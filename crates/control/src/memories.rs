@@ -303,7 +303,11 @@ const COMMAND_BUILTINS: [&str; 28] = [
 ];
 const FAILED_COMMAND_MEMORIES: i64 = 3;
 const FAILURE_TEXT_LIMIT: usize = 2000;
-const FAILURE_RANKING_WORDS: usize = 40;
+const FAILURE_ERROR_WORDS: usize = 40;
+const FAILURE_MATCHED_WORDS: usize = 2;
+const FAILURE_GENERIC_WORDS: [&str; 22] = [
+    "error", "errors", "failed", "failure", "fail", "fails", "found", "usage", "more", "information", "try", "help", "command", "exit", "exited", "code", "status", "warning", "see", "run", "for", "with",
+];
 pub const MEMORY_ORIGIN: &str = "memory";
 
 pub fn programs_in(command: &str) -> Vec<String> {
@@ -439,8 +443,14 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
         return Ok(());
     }
 
-    let error = error_text_of(update);
-    let ranking: Vec<String> = subjects.iter().cloned().chain(words_of(&error).into_iter().take(FAILURE_RANKING_WORDS)).collect();
+    let names: Vec<String> = subjects.iter().flat_map(|subject| words_of(subject)).collect();
+    let error_words: Vec<String> = words_of(&error_text_of(update)).into_iter().filter(|word| !FAILURE_GENERIC_WORDS.contains(&word.as_str()) && !names.contains(word)).take(FAILURE_ERROR_WORDS).collect();
+
+    if error_words.is_empty() {
+        return Ok(());
+    }
+
+    let needed = FAILURE_MATCHED_WORDS.min(error_words.len()) as i64;
     let shown = sqlx::query_scalar::<_, Uuid>(
         "select (jsonb_array_elements_text(payload->'memories'))::uuid from events where conversation_id = $1 and kind = 'user_message' and payload->>'origin' = $2",
     )
@@ -449,14 +459,18 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
     .fetch_all(&state.pool)
     .await?;
     let rows = sqlx::query_as::<_, MemoryRow>(sqlx::AssertSqlSafe(format!(
-        "select {MEMORY_COLUMNS} from memories
-         where owner = $1 and bank_id is null and not (id = any($4)) and to_tsvector('english', text) @@ websearch_to_tsquery('english', $2)
-         order by ts_rank(to_tsvector('english', text), websearch_to_tsquery('english', $3)) desc, created_at desc
+        "select {MEMORY_COLUMNS} from (
+           select *, (select count(*) from unnest($2::text[]) as word where to_tsvector('english', text) @@ plainto_tsquery('english', word)) as matched
+           from memories
+           where owner = $1 and bank_id is null and not (id = any($4)) and not to_tsvector('english', text) @@ to_tsquery('english', 'identity')
+         ) as candidates
+         where matched >= $3
+         order by matched desc, created_at desc
          limit $5"
     )))
     .bind(owner)
-    .bind(subjects.join(" or "))
-    .bind(ranking.join(" or "))
+    .bind(&error_words)
+    .bind(needed)
     .bind(&shown)
     .bind(FAILED_COMMAND_MEMORIES)
     .fetch_all(&state.pool)

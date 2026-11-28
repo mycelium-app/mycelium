@@ -710,13 +710,13 @@ async fn assert_turn_not_cancelled(server: &Server, link: &mut NodeLink, id: Uui
 }
 
 #[tokio::test]
-async fn a_failed_command_shows_the_running_turn_the_memories_about_its_program_once() {
+async fn a_failed_command_shows_the_running_turn_the_memories_about_its_error_once() {
     let server = Server::start().await;
     let mut link = server.online_node_as("laptop", STEERING_NODE).await;
     let id = started_conversation(&server, &mut link, Some("read the kubeconfig")).await;
     next_but_git(&mut link).await;
     sqlx::query("insert into memories (text, scopes, created_by, owner) values ('op can''t reach the desktop app; prefix PATH=/run/wrappers/bin', '{global}', 'someone', (select id from users limit 1))").execute(&server.pool).await.unwrap();
-    let fail = |seq: i64, call: &str| NodeToControl::AcpUpdate { conversation_id: id, seq, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "failed"}}) };
+    let fail = |seq: i64, call: &str| NodeToControl::AcpUpdate { conversation_id: id, seq, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "failed", "rawOutput": {"stderr": "[ERROR] connecting to the desktop app: connection refused"}}}) };
 
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": "KUBECONFIG=/tmp/k op read op://infra/kube/config > /tmp/k"}}}) }).await;
     link.send(fail(4, "t1")).await;
@@ -735,7 +735,7 @@ async fn a_failed_command_shows_the_running_turn_the_memories_about_its_program_
 }
 
 #[tokio::test]
-async fn a_failed_command_puts_the_memory_about_its_host_and_error_first() {
+async fn a_failed_command_shows_only_the_memories_that_share_its_error() {
     let server = Server::start().await;
     let mut link = server.online_node_as("laptop", STEERING_NODE).await;
     let id = started_conversation(&server, &mut link, Some("check the box")).await;
@@ -748,13 +748,45 @@ async fn a_failed_command_puts_the_memory_about_its_host_and_error_first() {
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "content": [{"type": "content", "content": {"type": "text", "text": "Connection reset by peer"}}]}}) }).await;
     let text = answer_steer(&mut link, "injected").await;
 
-    let jump = text.find("jump host").expect(&text);
-    let keys = text.find("loaded by the agent").expect(&text);
-    assert!(jump < keys, "{text}");
+    assert!(text.contains("jump host") && !text.contains("loaded by the agent"), "{text}");
 }
 
 #[tokio::test]
-async fn a_failed_tool_call_shows_the_memories_about_its_tool() {
+async fn a_failed_command_whose_error_no_memory_is_about_adds_no_notice() {
+    let server = Server::start().await;
+    let mut link = server.online_node_as("laptop", STEERING_NODE).await;
+    let id = started_conversation(&server, &mut link, Some("check the versions")).await;
+    next_but_git(&mut link).await;
+    for text in [
+        "Identity terms to keep out of repositories: Sam, sam@example.com, atlas",
+        "mycelium-node v0.3.11 fixed sign-in after curl showed the control plane answering 401",
+        "mycelium builds fill the disk on orion; clear the build cache first",
+    ] {
+        sqlx::query("insert into memories (text, scopes, created_by, owner) values ($1, '{global}', 'someone', (select id from users limit 1))").bind(text).execute(&server.pool).await.unwrap();
+    }
+
+    let command = "curl -s https://example.com/latest; ls /tmp/mycelium-node; mycelium --version";
+    let error = "error: unexpected argument '--version' found\n\nUsage: mycelium <COMMAND>\n\nFor more information, try '--help'.";
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": command}}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "rawOutput": {"output": "", "stderr": error}}}) }).await;
+    assert_turn_not_cancelled(&server, &mut link, id).await;
+}
+
+#[tokio::test]
+async fn a_memory_about_the_persons_identity_is_never_added_to_a_failure_notice() {
+    let server = Server::start().await;
+    let mut link = server.online_node_as("laptop", STEERING_NODE).await;
+    let id = started_conversation(&server, &mut link, Some("commit it")).await;
+    next_but_git(&mut link).await;
+    sqlx::query("insert into memories (text, scopes, created_by, owner) values ('Identity: commits are authored as Sam <sam@example.com>, and the author identity is unknown until git config sets it', '{global}', 'someone', (select id from users limit 1))").execute(&server.pool).await.unwrap();
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": "git commit -m wip"}}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "rawOutput": {"stderr": "Author identity unknown. Please tell me who you are: git config user.email"}}}) }).await;
+    assert_turn_not_cancelled(&server, &mut link, id).await;
+}
+
+#[tokio::test]
+async fn a_failed_tool_call_shows_the_memories_about_its_error() {
     let server = Server::start().await;
     let mut link = server.online_node_as("laptop", STEERING_NODE).await;
     let id = started_conversation(&server, &mut link, Some("deploy the app")).await;
