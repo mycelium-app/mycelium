@@ -214,11 +214,7 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
         onDispose { platform?.listenForFiles(null) }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            list.animateScrollToItem(messages.lastIndex)
-        }
-    }
+    rememberFollowNewest(list, messages.lastOrNull()?.id)
 
     if (assistant == null || chat == null) {
         return
@@ -265,8 +261,8 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
 
         Hairline()
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = Tokens.Space.S3), horizontalAlignment = Alignment.CenterHorizontally) {
-            items(messages, key = { it.id }) { message ->
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = Tokens.Space.S3), horizontalAlignment = Alignment.CenterHorizontally) {
+            items(messages.asReversed(), key = { it.id }) { message ->
                 Box(Modifier.widthIn(max = Tokens.Size.Measure).fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5)) {
                     VirtualChatMessage(store, assistant, message) { cancelled ->
                         text = TextFieldValue(cancelled, TextRange(cancelled.length))

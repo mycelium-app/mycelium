@@ -52,6 +52,10 @@ private const val Host = "77777777-7777-7777-7777-777777777777"
 private const val Captain = """{"id":"as1","name":"Release captain","colour":"violet","preferences":{},"conversation_id":"$Host","state":"idle","session_count":1,"created_at":"2026-10-01T10:00:00Z","secrets":[]}"""
 private const val Calendar = """{"id":"vc3","assistant_id":"as1","title":"Calendar pinned row","closed":false,"unread":false,"working":true,"todos":[],"created_at":"2026-11-28T08:00:00Z","updated_at":"2026-11-28T08:00:00Z"}"""
 
+private const val LongChat = """{"id":"vc4","assistant_id":"as1","title":"Long thread","closed":false,"unread":false,"todos":[],"created_at":"2026-11-28T07:00:00Z","updated_at":"2026-11-28T07:00:00Z"}"""
+
+private val LongMessages = (1..40).joinToString(",", "[", "]") { n -> """{"id":"lm$n","chat_id":"vc4","from_person":${n % 2 == 1},"text":"Long thread message $n","sending":false,"created_at":"2026-11-28T07:${(n % 60).toString().padStart(2, '0')}:00Z"}""" }
+
 private fun renamedRouting(body: String): String {
     val title = Regex("\"title\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: return Routing
 
@@ -82,7 +86,7 @@ class VirtualChatsTest {
 
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
 
-    private fun show(route: Route, platform: Platform = PlatformStub): Store {
+    private fun show(route: Route, platform: Platform = PlatformStub, preload: suspend Store.() -> Unit = {}): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -95,7 +99,9 @@ class VirtualChatsTest {
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc1/messages") -> """{"id":"m3","chat_id":"vc1","from_person":true,"text":"C","sending":false,"created_at":"2026-11-28T10:03:00Z"}"""
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> renamedRouting(String(request.body.toByteArray()))
                 request.method.value == "DELETE" -> ""
-                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini,$Calendar]"
+                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini,$Calendar,$LongChat]"
+                path.endsWith("/virtual-chats/vc4/messages") -> LongMessages
+                request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc4") -> LongChat
                 path.endsWith("/virtual-chats/vc1/messages") -> "[$Question,$Waiting]"
                 path.endsWith("/assistants") -> "[$Captain]"
                 path.endsWith("/conversations") || path.endsWith("/events") || path.endsWith("/queue") -> "[]"
@@ -109,6 +115,7 @@ class VirtualChatsTest {
         runBlocking {
             runCatching { store.refreshAssistants() }
             runCatching { store.refreshVirtualChats("as1") }
+            store.preload()
         }
 
         rule.setContent {
@@ -244,6 +251,16 @@ class VirtualChatsTest {
 
         rule.onNodeWithContentDescription("Discord routing rules").assertIsDisplayed()
         assertTrue(sent.none { it.first == "PATCH /api/v1/virtual-chats/vc1" })
+    }
+
+    @Test
+    fun aLongChatOpensAtItsLastMessageWithoutScrolling() {
+        rule.mainClock.autoAdvance = false
+        show(Route.VirtualChat("as1", "vc4")) { readVirtualChat("vc4") }
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.onNodeWithText("Long thread message 40").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Long thread message 1", substring = false).fetchSemanticsNodes().size)
     }
 
     @Test

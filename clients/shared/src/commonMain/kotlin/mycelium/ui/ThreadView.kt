@@ -65,6 +65,8 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.Stable
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -141,6 +143,33 @@ import mycelium.state.instantOrNull
 private const val ShortOutputLimit = 40
 private const val OlderLoadThreshold = 5
 
+@Stable
+internal class FollowNewest(state: LazyListState) {
+    val atNewest by derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 }
+    var following by mutableStateOf(true)
+}
+
+@Composable
+internal fun rememberFollowNewest(state: LazyListState, newest: Any?): FollowNewest {
+    val follow = remember(state) { FollowNewest(state) }
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) {
+                follow.following = follow.atNewest
+            }
+        }
+    }
+
+    LaunchedEffect(newest) {
+        if (follow.following) {
+            state.requestScrollToItem(0)
+        }
+    }
+
+    return follow
+}
+
 @Composable
 fun ThreadView(
     items: List<ThreadItem>,
@@ -172,16 +201,7 @@ fun ThreadView(
     val pinnedKeys = remember(pinned) { pinned.map { it.key }.toSet() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-    val atNewest by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 } }
-    var following by remember { mutableStateOf(true) }
-
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) {
-                following = atNewest
-            }
-        }
-    }
+    val follow = rememberFollowNewest(state, items.size to items.lastOrNull())
 
     LaunchedEffect(state, hasOlder, loadingOlder) {
         if (hasOlder && !loadingOlder) {
@@ -193,11 +213,6 @@ fun ThreadView(
         }
     }
 
-    LaunchedEffect(items.size, items.lastOrNull()) {
-        if (following) {
-            state.requestScrollToItem(0)
-        }
-    }
     val gallery = remember(items) {
         items.flatMap {
             when (it) {
@@ -310,11 +325,11 @@ fun ThreadView(
                     }
                 }
 
-                if (!atNewest) {
+                if (!follow.atNewest) {
                     Box(Modifier.align(Alignment.BottomEnd).padding(end = if (pinned.isNotEmpty() && beside) PinnedRailWidth + Tokens.Space.S8 else Tokens.Space.S4, bottom = Tokens.Space.S3)) {
                         MyButton(
                             onClick = {
-                                following = true
+                                follow.following = true
                                 scope.launch { state.animateScrollToItem(0) }
                             },
                             icon = MyIcon.ScrollToBottom,
