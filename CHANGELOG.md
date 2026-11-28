@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.34.83
+
+- A node that updates itself starts the new version on its own, so a node run by hand in a terminal or PowerShell window no longer stops after an update. On Linux and macOS it replaces itself in place; on Windows it starts the new copy, unless it runs under the scheduled task from install.ps1, which restarts it as before.
+- A node waiting to join shows in Needs you, with its code to match against the one the node printed and how long the code has left. Approve joins the node and Deny refuses it; either way, or when the code expires, the item leaves. Its link opens the Nodes page. The approve page works as before.
+- Closing a virtual chat removes it from the sidebar, as archiving a conversation does. It stays readable and searchable, and writing in it, from either side, reopens it and brings it back.
+- A node joined with its own config (MYCELIUM_NODE_CONFIG in a folder of its own) keeps its state in a folder of the same name, so two nodes on one machine no longer share sessions and status. The default config keeps the default state folder, and existing configs are unchanged.
+- A screenshot pasted into a virtual chat, or a file dropped on it, is attached to the message, as in a conversation.
+- The memories shown after a failed call are found by the words of its error, not by the names of the programs or tools it ran. A memory needs at least two of those words to be shown, a failure whose error no memory shares adds no notice, and memories about the person's identity are never shown there.
+
 ## v0.34.82
 
 - Virtual mode shows only what you wrote: messages Mycelium sends on your behalf (failed-call memories, messages relayed from other conversations, schedules, workflows, mentions and wake-ups) fold into the turn's Worked line, and the queue above the message box lists only what you typed; the others are still delivered. A turn that sent no virtual message shows its last reply as one, so every answer is visible without opening the turn.
