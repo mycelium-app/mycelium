@@ -305,6 +305,9 @@ const FAILED_COMMAND_MEMORIES: i64 = 3;
 const FAILURE_TEXT_LIMIT: usize = 2000;
 const FAILURE_ERROR_WORDS: usize = 40;
 const FAILURE_MATCHED_WORDS: usize = 2;
+const FAILURE_MATCHED_SHARE: f64 = 0.1;
+const FAILURE_RARITY_FROM: i64 = 4;
+const EXPECTED_OUTCOME: &str = "Nothing ";
 const FAILURE_GENERIC_WORDS: [&str; 22] = [
     "error", "errors", "failed", "failure", "fail", "fails", "found", "usage", "more", "information", "try", "help", "command", "exit", "exited", "code", "status", "warning", "see", "run", "for", "with",
 ];
@@ -443,8 +446,26 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
         return Ok(());
     }
 
+    let error = error_text_of(update);
+
+    if error.trim_start().starts_with(EXPECTED_OUTCOME) {
+        return Ok(());
+    }
+
     let names: Vec<String> = subjects.iter().flat_map(|subject| words_of(subject)).collect();
-    let error_words: Vec<String> = words_of(&error_text_of(update)).into_iter().filter(|word| !FAILURE_GENERIC_WORDS.contains(&word.as_str()) && !names.contains(word)).take(FAILURE_ERROR_WORDS).collect();
+    let candidates: Vec<String> = words_of(&error).into_iter().filter(|word| !FAILURE_GENERIC_WORDS.contains(&word.as_str()) && !names.contains(word)).take(FAILURE_ERROR_WORDS).collect();
+    let common = sqlx::query_scalar::<_, String>(
+        "with kept as (select text from memories where owner = $1 and bank_id is null)
+         select word from unnest($2::text[]) as word
+         where (select count(*) from kept) >= $3
+           and (select count(*) from kept where to_tsvector('english', text) @@ plainto_tsquery('english', word)) * 2 > (select count(*) from kept)",
+    )
+    .bind(owner)
+    .bind(&candidates)
+    .bind(FAILURE_RARITY_FROM)
+    .fetch_all(&state.pool)
+    .await?;
+    let error_words: Vec<String> = candidates.into_iter().filter(|word| !common.contains(word)).collect();
 
     if error_words.is_empty() {
         return Ok(());
@@ -464,7 +485,7 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
            from memories
            where owner = $1 and bank_id is null and not (id = any($4)) and not to_tsvector('english', text) @@ to_tsquery('english', 'identity')
          ) as candidates
-         where matched >= $3
+         where matched >= $3 and matched::float8 / greatest(coalesce(array_length(tsvector_to_array(to_tsvector('english', text)), 1), 1), 1) >= $6
          order by matched desc, created_at desc
          limit $5"
     )))
@@ -473,6 +494,7 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
     .bind(needed)
     .bind(&shown)
     .bind(FAILED_COMMAND_MEMORIES)
+    .bind(FAILURE_MATCHED_SHARE)
     .fetch_all(&state.pool)
     .await?;
 

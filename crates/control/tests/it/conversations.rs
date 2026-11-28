@@ -703,6 +703,16 @@ async fn user_message_texts(server: &Server, id: Uuid) -> Vec<String> {
     server.events(id).await.iter().filter(|event| event["kind"] == "user_message").map(|event| event["payload"]["text"].as_str().unwrap().to_string()).collect()
 }
 
+async fn first_notice_after_a_matching_failure(server: &Server, link: &mut NodeLink, id: Uuid, seq: i64) -> String {
+    sqlx::query("insert into memories (text, scopes, created_by, owner) values ('op cannot reach the desktop app; prefix PATH=/run/wrappers/bin', '{global}', 'someone', (select id from users limit 1))").execute(&server.pool).await.unwrap();
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "control", "kind": "execute", "rawInput": {"command": "op read op://infra/key"}}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: seq + 1, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "control", "status": "failed", "rawOutput": {"stderr": "[ERROR] connecting to the desktop app: connection refused"}}}) }).await;
+    let text = answer_steer(link, "injected").await;
+    assert!(text.contains("prefix PATH=/run/wrappers/bin"), "{text}");
+
+    text
+}
+
 async fn assert_turn_not_cancelled(server: &Server, link: &mut NodeLink, id: Uuid) {
     server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/cancel"))).await;
 
@@ -769,7 +779,49 @@ async fn a_failed_command_whose_error_no_memory_is_about_adds_no_notice() {
     let error = "error: unexpected argument '--version' found\n\nUsage: mycelium <COMMAND>\n\nFor more information, try '--help'.";
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": command}}}) }).await;
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "rawOutput": {"output": "", "stderr": error}}}) }).await;
-    assert_turn_not_cancelled(&server, &mut link, id).await;
+    let text = first_notice_after_a_matching_failure(&server, &mut link, id, 5).await;
+
+    assert!(!text.contains("Identity terms") && !text.contains("fixed sign-in") && !text.contains("build cache"), "{text}");
+}
+
+#[tokio::test]
+async fn an_expected_outcome_such_as_nothing_to_resolve_adds_no_notice() {
+    let server = Server::start().await;
+    let mut link = server.online_node_as("laptop", STEERING_NODE).await;
+    let id = started_conversation(&server, &mut link, Some("tidy up")).await;
+    next_but_git(&mut link).await;
+    sqlx::query("insert into memories (text, scopes, created_by, owner) values ('The working draft of the release notes is open in Outline, and this conversation keeps it up to date', '{global}', 'someone', (select id from users limit 1))").execute(&server.pool).await.unwrap();
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "other", "title": "mcp__mycelium__resolve_action_item", "rawInput": {"id": "a1"}}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "content": [{"type": "content", "content": {"type": "text", "text": "Nothing was resolved. This conversation has no open action item with that id."}}]}}) }).await;
+    let text = first_notice_after_a_matching_failure(&server, &mut link, id, 5).await;
+
+    assert!(!text.contains("release notes"), "{text}");
+}
+
+#[tokio::test]
+async fn words_most_memories_share_do_not_count_towards_a_match() {
+    let server = Server::start().await;
+    let mut link = server.online_node_as("laptop", STEERING_NODE).await;
+    let id = started_conversation(&server, &mut link, Some("ship it")).await;
+    next_but_git(&mut link).await;
+    for text in [
+        "the deploy server needs the agent forwarded",
+        "a deploy key without write access answers permission denied for the key",
+        "deploy to the staging server first",
+        "the deploy server keeps two releases",
+        "every deploy server runs the same image",
+        "restart the server after a deploy",
+    ] {
+        sqlx::query("insert into memories (text, scopes, created_by, owner) values ($1, '{global}', 'someone', (select id from users limit 1))").bind(text).execute(&server.pool).await.unwrap();
+    }
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": "git push origin main"}}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "rawOutput": {"stderr": "deploy to server rejected: permission denied for this key"}}}) }).await;
+    let text = answer_steer(&mut link, "injected").await;
+
+    assert!(text.contains("without write access"), "{text}");
+    assert!(!text.contains("agent forwarded") && !text.contains("staging server") && !text.contains("same image"), "{text}");
 }
 
 #[tokio::test]
@@ -782,7 +834,9 @@ async fn a_memory_about_the_persons_identity_is_never_added_to_a_failure_notice(
 
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "execute", "rawInput": {"command": "git commit -m wip"}}}) }).await;
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "rawOutput": {"stderr": "Author identity unknown. Please tell me who you are: git config user.email"}}}) }).await;
-    assert_turn_not_cancelled(&server, &mut link, id).await;
+    let text = first_notice_after_a_matching_failure(&server, &mut link, id, 5).await;
+
+    assert!(!text.contains("commits are authored"), "{text}");
 }
 
 #[tokio::test]
@@ -824,7 +878,9 @@ async fn a_failed_file_edit_or_everyday_command_is_not_searched_by_its_title() {
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"}}) }).await;
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 5, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t2", "kind": "execute", "title": "sleep 60; tail -5 /tmp/garden.log"}}) }).await;
     link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 6, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed"}}) }).await;
-    assert_turn_not_cancelled(&server, &mut link, id).await;
+    let text = first_notice_after_a_matching_failure(&server, &mut link, id, 7).await;
+
+    assert!(!text.contains("garden kotlin"), "{text}");
 }
 
 #[tokio::test]
