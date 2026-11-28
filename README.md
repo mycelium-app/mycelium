@@ -129,7 +129,9 @@ On Windows 11 ARM64, run this in PowerShell as yourself:
 ```
 
 It installs to `%LOCALAPPDATA%\Programs\Mycelium`, joins the node and starts it at every sign-in
-through the scheduled task "Mycelium node", which restarts it after an update.
+through the scheduled task "Mycelium node", which restarts it after an update. For a second node on
+the same machine, set `MYCELIUM_NODE_CONFIG`, `MYCELIUM_INSTALL_DIR` and `MYCELIUM_TASK_NAME` to a
+config, folder and task name of its own before you run the installer.
 
 On NixOS, nix-darwin or home-manager, add the flake as an input:
 

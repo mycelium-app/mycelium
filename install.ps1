@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'
 $releases = if ($env:MYCELIUM_RELEASES) { $env:MYCELIUM_RELEASES } else { 'https://github.com/mycelium-app/mycelium/releases/download' }
 $latest = if ($env:MYCELIUM_LATEST) { $env:MYCELIUM_LATEST } else { 'https://github.com/mycelium-app/mycelium/releases/latest/download/latest' }
 $asset = 'mycelium-windows-arm64.exe'
-$taskName = 'Mycelium node'
+$taskName = if ($env:MYCELIUM_TASK_NAME) { $env:MYCELIUM_TASK_NAME } else { 'Mycelium node' }
 
 function Fail([string]$message) {
     throw "mycelium install: $message"
@@ -25,7 +25,7 @@ if ("$arch" -ne 'Arm64') {
     Fail "unsupported architecture $arch. Published Windows builds are for ARM64."
 }
 
-$binDir = Join-Path $env:LOCALAPPDATA 'Programs\Mycelium'
+$binDir = if ($env:MYCELIUM_INSTALL_DIR) { $env:MYCELIUM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Mycelium' }
 $binary = Join-Path $binDir 'mycelium.exe'
 $runner = Join-Path $binDir 'node.ps1'
 $nodeConfig = if ($env:MYCELIUM_NODE_CONFIG) { $env:MYCELIUM_NODE_CONFIG } else { Join-Path $env:APPDATA 'mycelium\node.toml' }
@@ -64,7 +64,11 @@ function Install-Binary {
 
         Stop-Node
         Copy-Item -Force $source "$binary.new"
+        if (Test-Path -PathType Leaf $binary) {
+            Move-Item -Force $binary "$binary.old-$([DateTime]::UtcNow.Ticks)"
+        }
         Move-Item -Force "$binary.new" $binary
+        Get-ChildItem -Path $binDir -Filter 'mycelium.exe.old*' | Remove-Item -Force -ErrorAction SilentlyContinue
     } finally {
         Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }
@@ -108,7 +112,7 @@ function Start-Node {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
-    Register-ScheduledTask -Force -TaskName $taskName -Description 'Mycelium node' -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
+    Register-ScheduledTask -Force -TaskName $taskName -Description $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
     Start-ScheduledTask -TaskName $taskName
 }
 
