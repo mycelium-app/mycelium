@@ -31,11 +31,13 @@ $runner = Join-Path $binDir 'node.ps1'
 $nodeConfig = if ($env:MYCELIUM_NODE_CONFIG) { $env:MYCELIUM_NODE_CONFIG } else { Join-Path $env:APPDATA 'mycelium\node.toml' }
 
 function Stop-Node {
-    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-        Stop-ScheduledTask -TaskName $taskName
-    }
+    $processes = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' or Name = 'mycelium.exe'"
+    $runners = $processes | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($runner) }
+    $nodes = $processes | Where-Object { $_.ExecutablePath -eq $binary -and $_.CommandLine -match '\snode\s+run(\s|$)' }
 
-    Get-Process -Name mycelium -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $binary } | Stop-Process -Force
+    foreach ($process in @($runners) + @($nodes)) {
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Install-Binary {
