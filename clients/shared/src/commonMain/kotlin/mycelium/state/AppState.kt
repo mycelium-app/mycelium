@@ -80,6 +80,7 @@ data class AppState(
     val startProposals: Map<String, StartProposal> = emptyMap(),
     val apiAccessRequests: Map<String, ApiAccessRequest> = emptyMap(),
     val sshAccessRequests: Map<String, SshAccessRequest> = emptyMap(),
+    val pendingJoins: Map<String, mycelium.api.PendingDevice> = emptyMap(),
     val memories: Map<String, Memory> = emptyMap(),
     val memoryBanks: Map<String, mycelium.api.MemoryBank> = emptyMap(),
     val removedMemories: Set<String> = emptySet(),
@@ -228,6 +229,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
 
     is StreamMessage.ApiAccessRequestChanged -> state.copy(apiAccessRequests = state.apiAccessRequests + (message.request.id to message.request))
     is StreamMessage.SshAccessRequestChanged -> state.copy(sshAccessRequests = state.sshAccessRequests + (message.request.id to message.request))
+    is StreamMessage.DeviceJoinChanged -> state.copy(pendingJoins = state.pendingJoins + (message.device.userCode to message.device))
+    is StreamMessage.DeviceJoinEnded -> state.copy(pendingJoins = state.pendingJoins - message.userCode)
 
     is StreamMessage.MemoryChanged -> state.copy(
         memories = state.memories + (message.memory.id to message.memory),

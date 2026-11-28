@@ -88,7 +88,7 @@ class InboxFlagTest {
         setContent {
             val state by store.state.collectAsState()
 
-            MyceliumTheme(true) { InboxScreen(store, state, onOpenConversation = { opened += it }, onOpenUsageHistory = {}) }
+            MyceliumTheme(true) { InboxScreen(store, state, onOpenConversation = { opened += it }, onOpenNodes = {}, onOpenUsageHistory = {}) }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("receipts Restaurant receipt split breakdown").fetchSemanticsNodes().isNotEmpty() }
     }

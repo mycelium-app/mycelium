@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{ActionProposal, AssistantChange, ApiAccessRequest, Assistant, ArtifactAccessRequest, Artifact, ArtifactComment, Goal, ImportJob, InboxPost, InstructionProposal, Memory, MemoryBank, MessageProposal, MoveProgress, StartProposal, NodeSummary, Project, Schedule, SshAccessRequest, Walkthrough, WalkthroughNote, Workflow};
+use crate::api::{ActionProposal, AssistantChange, ApiAccessRequest, Assistant, ArtifactAccessRequest, Artifact, ArtifactComment, Goal, ImportJob, InboxPost, InstructionProposal, Memory, MemoryBank, MessageProposal, MoveProgress, StartProposal, NodeSummary, PendingDevice, Project, Schedule, SshAccessRequest, Walkthrough, WalkthroughNote, Workflow};
 use crate::link::ResourceSample;
 use crate::conversation::{Conversation, DeviceKind, DeviceState, Event, QueuedPrompt};
 
@@ -128,5 +128,9 @@ pub enum StreamMessage {
         hostname: String,
         state: DeviceState,
         result_id: Option<Uuid>,
+    },
+    DeviceJoin(PendingDevice),
+    DeviceJoinEnded {
+        user_code: String,
     },
 }

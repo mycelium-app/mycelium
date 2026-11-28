@@ -646,7 +646,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
-                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
+                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
                     Route.Empty, Route.New -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenNodes = { openNodes(null) })
                     is Route.Chat -> {
                         val chatWindows by platform.chatWindows.collectAsState()

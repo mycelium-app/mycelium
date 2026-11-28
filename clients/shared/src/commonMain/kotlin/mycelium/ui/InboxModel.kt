@@ -4,12 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import kotlin.math.roundToLong
+import kotlin.time.Clock
 import kotlin.time.Instant
 import mycelium.api.Activity
 import mycelium.api.Assistant
 import mycelium.api.InstructionProposal
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
+import mycelium.api.PendingDevice
 import mycelium.api.Project
 import mycelium.api.Workflow
 import mycelium.api.WorkflowKinds
@@ -39,11 +41,13 @@ sealed interface InboxRequest {
     data class Flag(val text: String) : InboxRequest
 
     data class ActionItem(val item: mycelium.api.ActionItem, val done: Boolean = false, val succeeded: Boolean = false) : InboxRequest
+
+    data class Join(val device: PendingDevice) : InboxRequest
 }
 
 data class InboxItem(
     val key: String,
-    val conversation: Conversation,
+    val conversation: Conversation?,
     val project: Project?,
     val projectName: String?,
     val assistant: Assistant?,
@@ -52,7 +56,7 @@ data class InboxItem(
     val request: InboxRequest,
     val thread: List<ThreadItem>,
 ) {
-    val name: String get() = assistant?.name ?: conversation.title
+    val name: String get() = assistant?.name ?: conversation?.title ?: (request as? InboxRequest.Join)?.let { "${it.device.label} wants to join" }.orEmpty()
 }
 
 private val RunningOrSucceeded = setOf("running", "succeeded")
@@ -60,7 +64,7 @@ private val RunningOrSucceeded = setOf("running", "succeeded")
 fun InboxItem.resolved(): InboxItem? = when (request) {
     is InboxRequest.Approval -> copy(request = InboxRequest.Approval(request.permission.copy(resolved = true)))
     is InboxRequest.Mycelium, is InboxRequest.Gate -> this
-    is InboxRequest.Instructions, is InboxRequest.Flag -> null
+    is InboxRequest.Instructions, is InboxRequest.Flag, is InboxRequest.Join -> null
     is InboxRequest.ActionItem -> copy(request = if (request.item.run?.status in RunningOrSucceeded) request.copy(succeeded = true) else request.copy(done = true))
 }
 
@@ -156,7 +160,7 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
 
         item(conversation, "${approval.kind}-${approval.id}", approval.createdAt, context, approval.request, thread)
     }
-    val approving = fromApprovals.map { it.conversation.id }.toSet()
+    val approving = fromApprovals.mapNotNull { it.conversation?.id }.toSet()
     val fromConversations = inboxConversations(state).flatMap { conversation ->
         val thread = threadOf(conversation.id)
         val pending = pendingRequests(thread, state).filter { it.request is InboxRequest.Approval }
@@ -183,7 +187,12 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
             InboxItem("${conversation.id}/workflow-${workflow.id}", conversation, project, project?.name ?: projectName(conversation.cwd).takeUnless { conversation.place == ConversationPlace.Scratch }, conversation.assistantId?.let { state.assistants[it] }, workflow.updatedAt, null, InboxRequest.Gate(workflow), emptyList())
         }
 
-    return (fromConversations + fromApprovals + fromGates).sortedByDescending { it.waitingSince }
+    val now = Clock.System.now()
+    val fromJoins = state.pendingJoins.values.filter { Instant.parse(it.expiresAt) > now }.map { device ->
+        InboxItem("join/${device.userCode}", null, null, "Nodes", null, device.createdAt ?: device.expiresAt, null, InboxRequest.Join(device), emptyList())
+    }
+
+    return (fromConversations + fromApprovals + fromGates + fromJoins).sortedByDescending { it.waitingSince }
 }
 
 @Composable
@@ -205,9 +214,10 @@ fun rememberInbox(store: Store, state: AppState): List<InboxItem> {
         attempt { store.refreshSshAccessRequests() }
         attempt { store.refreshArtifactAccessRequests() }
         attempt { store.refreshInstructionProposals() }
+        attempt { store.refreshPendingJoins() }
     }
 
-    return remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.workflows, state.projects, state.assistants) { inboxItems(state, builders) }
+    return remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
 }
 
 data class TokenSample(val at: Instant, val total: Long, val conversations: Map<String, Long>)

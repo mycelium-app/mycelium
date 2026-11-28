@@ -1,6 +1,7 @@
 use crate::common;
 use crate::common::Server;
 use mycelium_control::Cidr;
+use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 
 async fn start_device(server: &Server, kind: &str, label: &str) -> Value {
@@ -303,4 +304,48 @@ async fn a_session_cookie_cannot_approve_a_device_from_another_origin() {
     let from_the_control_plane = server.user.post(&path).header("origin", &server.base).send().await.unwrap();
 
     assert_eq!((from_an_artefact.status().as_u16(), from_the_control_plane.status().as_u16()), (403, 204));
+}
+
+#[tokio::test]
+async fn a_node_waiting_to_join_is_listed_and_streamed_until_it_is_approved_or_denied() {
+    let server = Server::start().await;
+    let mut stream = server.user.stream().await;
+
+    let willow = start_device(&server, "node", "willow").await;
+    let joining = stream.until(|message| match message {
+        StreamMessage::DeviceJoin(device) => Some(device),
+        _ => None,
+    }).await;
+    assert_eq!((joining.label.as_str(), joining.user_code.as_str()), ("willow", willow["user_code"].as_str().unwrap()));
+
+    let orion = start_device(&server, "node", "orion").await;
+    start_device(&server, "client", "sam's laptop").await;
+    let (status, listed) = server.user.json(server.user.get("/api/v1/device")).await;
+    assert_eq!(status, 200);
+    let labels: Vec<&str> = listed.as_array().unwrap().iter().map(|device| device["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, vec!["willow", "orion"]);
+
+    for (started, answer) in [(&willow, "approve"), (&orion, "deny")] {
+        let user_code = started["user_code"].as_str().unwrap();
+        server.user.json(server.user.post(&format!("/api/v1/device/{user_code}/{answer}"))).await;
+        let ended = stream.until(|message| match message {
+            StreamMessage::DeviceJoinEnded { user_code } => Some(user_code),
+            _ => None,
+        }).await;
+        assert_eq!(ended, user_code);
+    }
+
+    let (_, listed) = server.user.json(server.user.get("/api/v1/device")).await;
+    assert_eq!(listed, json!([]));
+}
+
+#[tokio::test]
+async fn an_expired_join_request_is_no_longer_listed() {
+    let server = Server::start().await;
+    start_device(&server, "node", "willow").await;
+
+    sqlx::query("update device_codes set expires_at = now() - interval '1 minute'").execute(&server.pool).await.unwrap();
+
+    let (_, listed) = server.user.json(server.user.get("/api/v1/device")).await;
+    assert_eq!(listed, json!([]));
 }

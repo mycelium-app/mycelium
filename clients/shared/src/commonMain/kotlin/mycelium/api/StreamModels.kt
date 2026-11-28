@@ -66,6 +66,10 @@ sealed interface StreamMessage {
 
     data class SshAccessRequestChanged(val request: SshAccessRequest) : StreamMessage
 
+    data class DeviceJoinChanged(val device: PendingDevice) : StreamMessage
+
+    data class DeviceJoinEnded(val userCode: String) : StreamMessage
+
     data class MemoryChanged(val memory: Memory) : StreamMessage
 
     data class MemoryRemoved(val memoryId: String) : StreamMessage
@@ -164,6 +168,8 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "start_proposal" -> StreamMessage.StartProposalChanged(MyceliumJson.decodeFromJsonElement(StartProposal.serializer(), element))
         "api_access_request" -> StreamMessage.ApiAccessRequestChanged(MyceliumJson.decodeFromJsonElement(ApiAccessRequest.serializer(), element))
         "ssh_access_request" -> StreamMessage.SshAccessRequestChanged(MyceliumJson.decodeFromJsonElement(SshAccessRequest.serializer(), element))
+        "device_join" -> StreamMessage.DeviceJoinChanged(MyceliumJson.decodeFromJsonElement(PendingDevice.serializer(), element))
+        "device_join_ended" -> StreamMessage.DeviceJoinEnded(element.requireString("user_code"))
         "memory" -> StreamMessage.MemoryChanged(MyceliumJson.decodeFromJsonElement(Memory.serializer(), element))
         "memory_removed" -> StreamMessage.MemoryRemoved(element.requireString("memory_id"))
         "memory_bank" -> StreamMessage.MemoryBankChanged(MyceliumJson.decodeFromJsonElement(MemoryBank.serializer(), element))

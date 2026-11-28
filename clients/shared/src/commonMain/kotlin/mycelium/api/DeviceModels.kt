@@ -49,5 +49,6 @@ data class PendingDevice(
     val os: String,
     val arch: String,
     val ip: String,
+    @SerialName("created_at") val createdAt: String? = null,
     @SerialName("expires_at") val expiresAt: String,
 )

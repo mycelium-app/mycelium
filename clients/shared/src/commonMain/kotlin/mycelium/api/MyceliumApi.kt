@@ -171,6 +171,9 @@ class MyceliumApi(
         return DevicePoll.Rejected(code, parsed?.message ?: "The sign-in request failed. Start again.")
     }
 
+    suspend fun pendingDevices(): List<PendingDevice> =
+        call("/device") { client.get(it) { authorise() } }.body()
+
     suspend fun pendingDevice(userCode: String): PendingDevice =
         call("/device/$userCode") { client.get(it) { authorise() } }.body()
 

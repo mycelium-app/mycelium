@@ -39,11 +39,18 @@ fn publish_device(state: &AppState, owner: Uuid, identity: &DeviceIdentity, devi
 
 async fn publish_expiry_when_due(state: AppState, identity: DeviceIdentity) {
     tokio::time::sleep(state.config.device_code_lifetime).await;
+    publish_join_ended(&state, &identity);
 
     let approver = sqlx::query_scalar::<_, Option<Uuid>>("select approved_by from device_codes where user_code = $1 and consumed_at is null and denied_at is null").bind(&identity.user_code).fetch_optional(&state.pool).await;
 
     if let Ok(Some(Some(approver))) = approver {
         let _ = publish_device(&state, approver, &identity, DeviceState::Expired, None);
+    }
+}
+
+fn publish_join_ended(state: &AppState, identity: &DeviceIdentity) {
+    if identity.kind == enum_text(&DeviceKind::Node) {
+        state.publish(None, StreamMessage::DeviceJoinEnded { user_code: identity.user_code.clone() });
     }
 }
 
@@ -92,10 +99,11 @@ async fn start_allowed(state: AppState, address: IpAddr, request: DeviceRequest,
 
     for _ in 0..5 {
         let user_code = new_user_code();
-        let inserted = sqlx::query(
+        let inserted = sqlx::query_as::<_, PendingRow>(
             "insert into device_codes (kind, device_code_hash, user_code, label, hostname, os, arch, ip, expires_at)
              values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))
-             on conflict (user_code) do nothing",
+             on conflict (user_code) do nothing
+             returning user_code, kind, label, hostname, os, arch, ip, created_at, expires_at",
         )
         .bind(enum_text(&request.kind))
         .bind(hash_token(&device_code))
@@ -106,10 +114,14 @@ async fn start_allowed(state: AppState, address: IpAddr, request: DeviceRequest,
         .bind(&request.arch)
         .bind(&ip)
         .bind(state.config.device_code_lifetime.as_secs_f64())
-        .execute(&state.pool)
+        .fetch_optional(&state.pool)
         .await?;
 
-        if inserted.rows_affected() == 1 {
+        if let Some(row) = inserted {
+            if request.kind == DeviceKind::Node {
+                state.publish(None, StreamMessage::DeviceJoin(row.to_proto()?));
+            }
+
             let verification_uri = format!("{}/approve", state.config.public_url);
             let identity = DeviceIdentity { user_code: user_code.clone(), kind: enum_text(&request.kind), label: label.clone(), hostname: request.hostname.clone() };
 
@@ -247,36 +259,51 @@ struct PendingRow {
     os: String,
     arch: String,
     ip: String,
+    created_at: chrono::DateTime<chrono::Utc>,
     expires_at: chrono::DateTime<chrono::Utc>,
 }
 
-pub async fn pending(State(state): State<AppState>, _user: AuthUser, Path(user_code): Path<String>) -> ApiResult<Json<PendingDevice>> {
-    let row = sqlx::query_as::<_, PendingRow>(
-        sqlx::AssertSqlSafe(format!("select user_code, kind, label, hostname, os, arch, ip, expires_at from device_codes where {PENDING_FILTER}")),
-    )
-    .bind(normalise(&user_code))
-    .fetch_optional(&state.pool)
-    .await?;
-    let row = row.ok_or_else(|| ApiError::not_found("That code"))?;
-
-    Ok(Json(PendingDevice {
-        user_code: row.user_code,
-        kind: parse_enum(&row.kind)?,
-        label: row.label,
-        hostname: row.hostname,
-        os: row.os,
-        arch: row.arch,
-        ip: row.ip,
-        expires_at: row.expires_at,
-    }))
+impl PendingRow {
+    fn to_proto(self) -> ApiResult<PendingDevice> {
+        Ok(PendingDevice {
+            user_code: self.user_code,
+            kind: parse_enum(&self.kind)?,
+            label: self.label,
+            hostname: self.hostname,
+            os: self.os,
+            arch: self.arch,
+            ip: self.ip,
+            created_at: self.created_at,
+            expires_at: self.expires_at,
+        })
+    }
 }
 
-const PENDING_FILTER: &str = "user_code = $1 and approved_at is null and denied_at is null and consumed_at is null and expires_at > now()";
+const PENDING_COLUMNS: &str = "user_code, kind, label, hostname, os, arch, ip, created_at, expires_at";
+const OPEN_FILTER: &str = "approved_at is null and denied_at is null and consumed_at is null and expires_at > now()";
+
+pub async fn list(State(state): State<AppState>, _user: AuthUser) -> ApiResult<Json<Vec<PendingDevice>>> {
+    let rows = sqlx::query_as::<_, PendingRow>(sqlx::AssertSqlSafe(format!("select {PENDING_COLUMNS} from device_codes where kind = 'node' and {OPEN_FILTER} order by created_at")))
+        .fetch_all(&state.pool)
+        .await?;
+
+    Ok(Json(rows.into_iter().map(PendingRow::to_proto).collect::<ApiResult<Vec<PendingDevice>>>()?))
+}
+
+pub async fn pending(State(state): State<AppState>, _user: AuthUser, Path(user_code): Path<String>) -> ApiResult<Json<PendingDevice>> {
+    let row = sqlx::query_as::<_, PendingRow>(sqlx::AssertSqlSafe(format!("select {PENDING_COLUMNS} from device_codes where user_code = $1 and {OPEN_FILTER}")))
+        .bind(normalise(&user_code))
+        .fetch_optional(&state.pool)
+        .await?;
+    let row = row.ok_or_else(|| ApiError::not_found("That code"))?;
+
+    Ok(Json(row.to_proto()?))
+}
 
 pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(user_code): Path<String>) -> ApiResult<StatusCode> {
     user.require_full_access()?;
 
-    let updated = sqlx::query_as::<_, DeviceIdentity>(sqlx::AssertSqlSafe(format!("update device_codes set approved_by = $2, approved_at = now() where {PENDING_FILTER} returning user_code, kind, label, hostname")))
+    let updated = sqlx::query_as::<_, DeviceIdentity>(sqlx::AssertSqlSafe(format!("update device_codes set approved_by = $2, approved_at = now() where user_code = $1 and {OPEN_FILTER} returning user_code, kind, label, hostname")))
         .bind(normalise(&user_code))
         .bind(user.id)
         .fetch_optional(&state.pool)
@@ -288,7 +315,7 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(user_co
 pub async fn deny(State(state): State<AppState>, user: AuthUser, Path(user_code): Path<String>) -> ApiResult<StatusCode> {
     user.require_full_access()?;
 
-    let updated = sqlx::query_as::<_, DeviceIdentity>(sqlx::AssertSqlSafe(format!("update device_codes set denied_at = now() where {PENDING_FILTER} returning user_code, kind, label, hostname")))
+    let updated = sqlx::query_as::<_, DeviceIdentity>(sqlx::AssertSqlSafe(format!("update device_codes set denied_at = now() where user_code = $1 and {OPEN_FILTER} returning user_code, kind, label, hostname")))
         .bind(normalise(&user_code))
         .fetch_optional(&state.pool)
         .await?;
@@ -300,6 +327,7 @@ fn resolved(state: &AppState, owner: Uuid, updated: Option<DeviceIdentity>, devi
     let identity = updated.ok_or_else(|| ApiError::not_found("That code"))?;
 
     publish_device(state, owner, &identity, device_state, None)?;
+    publish_join_ended(state, &identity);
 
     Ok(StatusCode::NO_CONTENT)
 }

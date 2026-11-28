@@ -230,7 +230,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/activity/conversations", get(activity::per_conversation))
         .route("/api/v1/sessions", get(sessions::list))
         .route("/api/v1/sessions/{id}", delete(sessions::end))
-        .route("/api/v1/device", post(device::start))
+        .route("/api/v1/device", get(device::list).post(device::start))
         .route("/api/v1/device/token", post(device::token))
         .route("/api/v1/device/{user_code}", get(device::pending))
         .route("/api/v1/device/{user_code}/approve", post(device::approve))

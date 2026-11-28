@@ -198,6 +198,7 @@ Device codes (one flow for nodes and for desktop clients):
 - Both device endpoints are limited per client address (a token bucket in memory: 10 starts a minute, 30 polls a minute, refilling steadily); beyond that they answer 429 `rate_limited` with `Retry-After`.
 - `POST /api/v1/device/token` `{device_code}` → `{"error":"authorization_pending"}` (400) until approved,
   then `{kind, id, token}` once. Expired or denied codes return `expired_token` or `access_denied`.
+- `GET /api/v1/device` (signed in) → the nodes waiting to join, oldest first, for Needs you. Each new one streams `device_join`, and `device_join_ended {user_code}` follows when it is approved, denied or expires.
 - `GET /api/v1/device/{user_code}` (signed in) → the pending request, for the approval page.
 - `POST /api/v1/device/{user_code}/approve` and `/deny` (signed in).
 - The web client serves the approval page at `/approve?code=WDJB-MJHT`.

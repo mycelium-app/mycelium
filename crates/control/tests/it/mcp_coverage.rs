@@ -291,6 +291,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/me", "auth identity of the browser session"),
     ("GET", "/api/v1/sessions", "browser/client sign-in sessions"),
     ("DELETE", "/api/v1/sessions/{id}", "browser/client sign-in sessions"),
+    ("GET", "/api/v1/device", "device flow"),
     ("POST", "/api/v1/device", "device flow"),
     ("POST", "/api/v1/device/token", "device flow"),
     ("GET", "/api/v1/device/{user_code}", "device flow"),

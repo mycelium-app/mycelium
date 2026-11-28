@@ -77,6 +77,7 @@ pub struct PendingDevice {
     pub os: String,
     pub arch: String,
     pub ip: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
     pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 

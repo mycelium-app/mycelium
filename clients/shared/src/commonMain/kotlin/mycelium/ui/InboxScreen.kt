@@ -60,8 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import mycelium.api.PendingDevice
 import mycelium.api.Project
 import mycelium.state.AppState
 import mycelium.state.Store
@@ -106,7 +108,7 @@ private data class InboxStats(val rate: TokenRate?, val now: kotlin.time.Instant
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> Unit, onOpenUsageHistory: () -> Unit) {
+fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, onOpenUsageHistory: () -> Unit) {
     val items = rememberInbox(store, state)
     val lingering = remember { mutableStateMapOf<String, InboxItem>() }
     var previous by remember { mutableStateOf(items) }
@@ -168,7 +170,7 @@ fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> U
     }
 
     val shown = (items + lingering.values.filter { lingered -> items.none { it.key == lingered.key } }).sortedByDescending { it.waitingSince }
-    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, state.needsYouFocus, voice.open, onOpenConversation, modifier, headed) }
+    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, state.needsYouFocus, voice.open, onOpenConversation, onOpenNodes, modifier, headed) }
     val feedColumn: @Composable (Modifier) -> Unit = { modifier -> FeedColumn(posts, state.projects.values, onOpenConversation, modifier) }
     val statsColumn: @Composable (Modifier) -> Unit = { modifier -> StatsColumn(store, state, stats, onOpenConversation, onOpenUsageHistory, modifier) }
 
@@ -227,7 +229,7 @@ private fun ColumnHeading(text: String) {
 }
 
 @Composable
-private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, focusedKey: String?, voiceInUse: Boolean, onOpenConversation: (String) -> Unit, modifier: Modifier, headed: Boolean) {
+private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, focusedKey: String?, voiceInUse: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, modifier: Modifier, headed: Boolean) {
     val listState = rememberLazyListState()
     val outlinedKey = focusedKey?.takeIf { key -> items.any { it.key == key } } ?: items.firstOrNull()?.key?.takeIf { voiceInUse }
 
@@ -253,7 +255,7 @@ private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>
                 LazyColumn(Modifier.fillMaxSize(), listState) {
                     items(items, key = { it.key }) { item ->
                         Hairline()
-                        InboxItemRow(store, state, item, item.key == outlinedKey, onOpenConversation)
+                        InboxItemRow(store, state, item, item.key == outlinedKey, onOpenConversation, onOpenNodes)
                     }
                 }
             }
@@ -265,7 +267,7 @@ private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>
 }
 
 @Composable
-private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused: Boolean, onOpenConversation: (String) -> Unit) {
+private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit) {
     val colors = MyTheme.colors
     var expanded by remember { mutableStateOf(false) }
     val conversation = item.conversation
@@ -275,6 +277,11 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
     val flagged = item.request is InboxRequest.Flag
 
     fun openConversation() {
+        if (conversation == null) {
+            onOpenNodes()
+            return
+        }
+
         if (flagged) {
             store.clearFlag(conversation.id)
         }
@@ -288,6 +295,8 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
                 AssistantAvatar(item.assistant)
             } else if (item.project != null) {
                 ProjectIcon(item.project)
+            } else if (item.request is InboxRequest.Join) {
+                Icon(MyIcon.Server, colors.textMuted, Tokens.Size.IconMd)
             }
 
             Row(Modifier.weight(1f)) {
@@ -310,7 +319,9 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
             }
 
             Label(relativeTime(item.waitingSince), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
-            MyButton({ expanded = !expanded }, icon = if (expanded) MyIcon.ChevronUp else MyIcon.ChevronDown, description = if (expanded) "Show less of ${item.name}" else "Show more of ${item.name}", size = ButtonSize.Sm, muted = true)
+            if (conversation != null) {
+                MyButton({ expanded = !expanded }, icon = if (expanded) MyIcon.ChevronUp else MyIcon.ChevronDown, description = if (expanded) "Show less of ${item.name}" else "Show more of ${item.name}", size = ButtonSize.Sm, muted = true)
+            }
         }
 
         item.context?.let { MarkdownText(it, style = Tokens.Type.Ui, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -327,7 +338,7 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
             }
         }
 
-        RequestCard(store, state, conversation.id, item.request, onOpenConversation)
+        RequestCard(store, state, conversation?.id.orEmpty(), item.request, onOpenConversation)
     }
 }
 
@@ -352,8 +363,47 @@ fun RequestCard(store: Store, state: AppState, conversationId: String, request: 
             onDismiss = { store.clearFlag(conversationId) },
         )
         is InboxRequest.ActionItem -> ActionItemCard(store, state, conversationId, request, onOpenConversation)
+        is InboxRequest.Join -> JoinCard(store, request.device)
     }
 }
+
+@Composable
+private fun JoinCard(store: Store, device: PendingDevice) {
+    val colors = MyTheme.colors
+    var now by remember { mutableStateOf(Clock.System.now()) }
+    val minutes = ((Instant.parse(device.expiresAt) - now).inWholeSeconds + 59).coerceAtLeast(0) / 60
+
+    LaunchedEffect(device.userCode) {
+        while (true) {
+            delay(JoinTickMillis)
+            now = Clock.System.now()
+        }
+    }
+
+    Card {
+        CardHead {
+            StatusMark("Waiting for your approval", Tone.Attention, MyIcon.Alert)
+        }
+
+        Column(Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+            Label(device.label, style = Tokens.Type.UiStrong)
+            Label("Code ${device.userCode}. Check it matches the code the node printed. Expires in $minutes ${if (minutes == 1L) "minute" else "minutes"}", style = Tokens.Type.Meta, color = colors.textMuted)
+        }
+
+        Hairline()
+
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MyButton({ store.act { store.answerJoin(device.userCode, approve = true) } }, text = "Approve", variant = ButtonVariant.Primary, description = "Approve ${device.label}")
+            MyButton({ store.act { store.answerJoin(device.userCode, approve = false) } }, text = "Deny", variant = ButtonVariant.Outline, description = "Deny ${device.label}")
+        }
+    }
+}
+
+private const val JoinTickMillis = 15_000L
 
 @Composable
 private fun FlagCard(text: String, onReply: (String) -> Unit, onOpen: () -> Unit, onDismiss: () -> Unit) {

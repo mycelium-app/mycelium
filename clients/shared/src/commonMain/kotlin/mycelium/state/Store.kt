@@ -1044,6 +1044,22 @@ class Store(
         mutableState.update { it.copy(sshAccessRequests = it.sshAccessRequests + (revoked.id to revoked)) }
     }
 
+    suspend fun refreshPendingJoins() {
+        val joins = api.pendingDevices()
+
+        mutableState.update { it.copy(pendingJoins = joins.associateBy { device -> device.userCode }) }
+    }
+
+    suspend fun answerJoin(userCode: String, approve: Boolean) {
+        if (approve) {
+            api.approveDevice(userCode)
+        } else {
+            api.denyDevice(userCode)
+        }
+
+        mutableState.update { it.copy(pendingJoins = it.pendingJoins - userCode) }
+    }
+
     suspend fun refreshArtifacts() {
         val artifacts = api.artifacts()
 

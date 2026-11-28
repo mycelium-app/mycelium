@@ -35,7 +35,7 @@ class InboxModelTest {
             ).associateBy { it.id },
         )
 
-        assertEquals(listOf("archivist-chat"), inboxItems(state).map { it.conversation.id })
+        assertEquals(listOf("archivist-chat"), inboxItems(state).map { it.conversation?.id })
     }
 
     private fun conversation(id: String, status: ConversationStatus, managedBy: String? = null, archivedAt: String? = null) = Conversation(
