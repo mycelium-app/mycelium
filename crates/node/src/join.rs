@@ -1,4 +1,4 @@
-use crate::config::{NodeConfig, config_path, default_projects_root, default_state_dir};
+use crate::config::{NodeConfig, config_path, default_projects_root, state_dir_for};
 use anyhow::{Context, Result, bail};
 use mycelium_proto::api::{DeviceRequest, DeviceResponse, DeviceTokenRequest, DeviceTokenResponse, ErrorBody, RedeemJoinToken};
 use mycelium_proto::conversation::DeviceKind;
@@ -65,16 +65,16 @@ pub async fn join(options: JoinOptions) -> Result<()> {
         }
     };
 
+    let path = options.config_path.unwrap_or_else(config_path);
     let config = NodeConfig {
         control_plane,
         node_id: granted.id,
         token: granted.token,
-        state_dir: default_state_dir(),
+        state_dir: state_dir_for(&path),
         projects_root: default_projects_root(),
         max_sessions: 8,
         kubernetes: Default::default(),
     };
-    let path = options.config_path.unwrap_or_else(config_path);
     config.save(&path)?;
 
     println!("Joined as node {}. Credential written to {}.", config.node_id, path.display());

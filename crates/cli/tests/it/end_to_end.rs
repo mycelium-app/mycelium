@@ -300,7 +300,7 @@ impl Environment {
         let api = Api { base, cookie, http };
         let streamed = Arc::new(Mutex::new(Vec::new()));
 
-        Some(Environment { api, node_config: directory.path().join("node.toml"), node_home, projects, data_dir: directory.path().join("data"), logs, streamed, _control: control, _directory: directory })
+        Some(Environment { api, node_config: directory.path().join("mycelium").join("node.toml"), node_home, projects, data_dir: directory.path().join("data"), logs, streamed, _control: control, _directory: directory })
     }
 
     async fn join_node(&self) {

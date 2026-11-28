@@ -316,6 +316,12 @@ pub fn default_state_dir() -> PathBuf {
     dirs::state_dir().or_else(dirs::data_local_dir).unwrap_or_else(|| PathBuf::from(".")).join("mycelium")
 }
 
+pub fn state_dir_for(config: &Path) -> PathBuf {
+    let folder = config.parent().and_then(Path::file_name).unwrap_or_else(|| std::ffi::OsStr::new("mycelium"));
+
+    default_state_dir().with_file_name(folder)
+}
+
 pub fn default_projects_root() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
@@ -401,6 +407,14 @@ mod tests {
             max_sessions: 8,
             kubernetes: KubernetesConfig::default(),
         }
+    }
+
+    #[test]
+    fn a_config_in_its_own_folder_gets_a_state_folder_of_the_same_name_and_the_default_one_keeps_the_default() {
+        let config_root = dirs::config_dir().unwrap();
+
+        assert_eq!(state_dir_for(&config_root.join("mycelium").join("node.toml")), default_state_dir());
+        assert_eq!(state_dir_for(&config_root.join("mycelium-installtest").join("node.toml")), default_state_dir().with_file_name("mycelium-installtest"));
     }
 
     #[test]
