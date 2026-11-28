@@ -251,7 +251,8 @@ async fn an_accounts_single_assistant_becomes_one_rule_for_any_server_and_everyo
     .unwrap();
     sqlx::query("insert into mention_triggers (owner, server_id, assistant_id) values ((select owner from chat_tool_servers where id = $1), $1, $2)").bind(integration["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap()).bind(helper["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap()).execute(pool).await.unwrap();
 
-    sqlx::raw_sql(include_str!("../../migrations/0206_mention_rules.sql")).execute(pool).await.unwrap();
+    let migration = format!("lock table projects, chat_tool_servers, mention_triggers in access exclusive mode;\n{}", include_str!("../../migrations/0206_mention_rules.sql"));
+    sqlx::raw_sql(sqlx::AssertSqlSafe(migration)).execute(pool).await.unwrap();
 
     let (_, rules) = server.user.json(server.user.get("/api/v1/mention-triggers")).await;
     assert_eq!(rules.as_array().unwrap().len(), 1);
