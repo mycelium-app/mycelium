@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -94,7 +95,7 @@ private fun statusName(status: PlanStatus): String = when (status) {
 }
 
 internal fun LazyListScope.virtualChatItems(state: AppState, assistant: Assistant, route: Route, onRoute: (Route) -> Unit, onNew: () -> Unit) {
-    val chats = state.virtualChatsOf(assistant.id)
+    val chats = state.virtualChatsOf(assistant.id).filter { !it.closed }
 
     if (chats.isEmpty()) {
         return
@@ -107,16 +108,15 @@ internal fun LazyListScope.virtualChatItems(state: AppState, assistant: Assistan
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = rowHeight())
-                .pressable({ onRoute(Route.VirtualChat(assistant.id, chat.id)) }, description = "${chat.title}${if (chat.unread) ", unread" else ""}${if (chat.closed) ", closed" else ""}", selected = here, shape = BlockShape)
+                .pressable({ onRoute(Route.VirtualChat(assistant.id, chat.id)) }, description = "${chat.title}${if (chat.unread) ", unread" else ""}", selected = here, shape = BlockShape)
                 .padding(start = Tokens.Space.S8, end = Tokens.Space.S2),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Label(chat.title, Modifier.weight(1f), color = if (chat.closed) MyTheme.colors.textMuted else MyTheme.colors.text, maxLines = 1)
+            Label(chat.title, Modifier.weight(1f), maxLines = 1)
 
-            when {
-                chat.unread -> UnreadDot()
-                chat.closed -> Label("Closed", style = Tokens.Type.Meta, color = MyTheme.colors.textFaint, maxLines = 1)
+            if (chat.unread) {
+                UnreadDot()
             }
         }
     }
@@ -181,6 +181,12 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
 
     LaunchedEffect(chatId) {
         store.act { store.readVirtualChat(chatId) }
+    }
+
+    DisposableEffect(platform, chatId) {
+        platform?.listenForFiles(attached::add)
+
+        onDispose { platform?.listenForFiles(null) }
     }
 
     LaunchedEffect(messages.size) {
@@ -252,7 +258,12 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
             AttachmentChips(AttachmentControls(attached.drafts, attached.problem, attached::add, attached::remove))
 
             Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape).padding(Tokens.Space.S2)) {
-                MessageField(text, { text = it }, source, onSubmit = ::send, onPaste = { false }, onKey = { false }, placeholder = "Message ${chat.title}")
+                MessageField(text, { text = it }, source, onSubmit = ::send, onPaste = {
+                    val pasted = platform?.clipboardFiles().orEmpty()
+
+                    attached.add(pasted)
+                    pasted.isNotEmpty()
+                }, onKey = { false }, placeholder = "Message ${chat.title}")
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     MyButton({ platform?.pickFiles(attached::add) }, icon = MyIcon.Paperclip, description = "Attach files", size = ButtonSize.Sm, muted = true)

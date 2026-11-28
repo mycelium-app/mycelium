@@ -8,8 +8,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.ktor.client.engine.mock.MockEngine
@@ -19,7 +23,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
+import mycelium.Platform
+import mycelium.state.PickedFile
 import mycelium.api.Me
+import mycelium.api.MyceliumJson
+import mycelium.api.StreamMessage
+import mycelium.api.VirtualChat
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.Accent
@@ -32,6 +41,7 @@ import mycelium.ui.Shell
 import org.junit.Rule
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val Host = "77777777-7777-7777-7777-777777777777"
@@ -40,6 +50,16 @@ private const val Routing = """{"id":"vc1","assistant_id":"as1","title":"Discord
 private const val MacMini = """{"id":"vc2","assistant_id":"as1","title":"Mac mini install","closed":true,"unread":false,"todos":[],"created_at":"2026-11-28T09:00:00Z","updated_at":"2026-11-28T09:00:00Z"}"""
 private const val Question = """{"id":"m1","chat_id":"vc1","from_person":false,"text":"Three ways to lay out the rules. Which one?","sending":false,"created_at":"2026-11-28T10:01:00Z"}"""
 private const val Waiting = """{"id":"m2","chat_id":"vc1","from_person":true,"text":"can the fallback be any server?","sending":true,"created_at":"2026-11-28T10:02:00Z"}"""
+
+private class PastePlatform(private val clipboard: List<PickedFile>) : Platform by PlatformStub {
+    var listener: ((List<PickedFile>) -> Unit)? = null
+
+    override fun clipboardFiles(): List<PickedFile> = clipboard
+
+    override fun listenForFiles(listener: ((List<PickedFile>) -> Unit)?) {
+        this.listener = listener
+    }
+}
 
 class VirtualChatsTest {
     @get:Rule
@@ -50,7 +70,7 @@ class VirtualChatsTest {
 
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
 
-    private fun show(route: Route): Store {
+    private fun show(route: Route, platform: Platform = PlatformStub): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -81,9 +101,9 @@ class VirtualChatsTest {
 
         rule.setContent {
             MyceliumTheme(true) {
-                CompositionLocalProvider(LocalAppearance provides Appearance(true, Accent.Neutral, Accent.entries.filter { it != Accent.System }, {}), LocalPlatform provides PlatformStub) {
+                CompositionLocalProvider(LocalAppearance provides Appearance(true, Accent.Neutral, Accent.entries.filter { it != Accent.System }, {}), LocalPlatform provides platform) {
                     Box(Modifier.size(1440.dp, 900.dp)) {
-                        Shell(store, PlatformStub, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route)
+                        Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route)
                     }
                 }
             }
@@ -97,13 +117,24 @@ class VirtualChatsTest {
     }
 
     @Test
-    fun anAssistantsVirtualChatsAreListedUnderItAndAClosedOneSaysSo() {
+    fun anAssistantsOpenVirtualChatsAreListedUnderItAndAClosedOneIsNot() {
         show(Route.Assistants)
 
         waitFor("Discord routing rules")
         rule.onNodeWithContentDescription("Discord routing rules").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Mac mini install, closed").assertIsDisplayed()
         rule.onNodeWithContentDescription("New virtual chat for Release captain").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Mac mini install").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aNewMessageInAClosedVirtualChatBringsItsRowBack() {
+        val store = show(Route.Assistants)
+        waitFor("Discord routing rules")
+
+        store.receive(StreamMessage.VirtualChatChanged(MyceliumJson.decodeFromString(VirtualChat.serializer(), MacMini.replace("\"closed\":true", "\"closed\":false").replace("\"unread\":false", "\"unread\":true"))))
+
+        waitFor("Mac mini install")
+        rule.onNodeWithContentDescription("Mac mini install, unread").assertIsDisplayed()
     }
 
     @Test
@@ -139,6 +170,27 @@ class VirtualChatsTest {
 
         rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/virtual-chats/vc1/messages" } }
         assertTrue(sent.first { it.first == "POST /api/v1/virtual-chats/vc1/messages" }.second.contains("\"text\":\"C\""))
+    }
+
+    @Test
+    fun aScreenshotPastedOrDroppedIntoTheChatIsAttachedToTheMessage() {
+        val screenshot = PickedFile("screenshot.png", "image/png", ByteArray(64) { 2 })
+        val platform = PastePlatform(listOf(screenshot))
+        show(Route.VirtualChat("as1", "vc1"), platform)
+
+        waitFor("Three ways to lay out the rules. Which one?")
+        rule.onNodeWithContentDescription("Message").performClick()
+        rule.onNodeWithContentDescription("Message").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.V)
+            keyUp(Key.CtrlLeft)
+        }
+
+        rule.onNodeWithContentDescription("Attached: screenshot.png, 64 B").assertIsDisplayed()
+
+        rule.runOnUiThread { platform.listener!!(listOf(PickedFile("dropped.png", "image/png", ByteArray(64) { 3 }))) }
+
+        rule.onNodeWithContentDescription("Attached: dropped.png, 64 B").assertIsDisplayed()
     }
 
     @Test

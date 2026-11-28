@@ -49,7 +49,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "close_virtual_chat",
-            "description": "Close one of this assistant's virtual chats once its topic is settled. It stays under the assistant marked Closed, and opens again when anyone writes in it.",
+            "description": "Close one of this assistant's virtual chats once its topic is settled. It leaves the sidebar, as an archived conversation does, but can still be read and searched, and opens again when anyone writes in it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
