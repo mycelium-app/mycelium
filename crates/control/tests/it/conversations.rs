@@ -865,8 +865,15 @@ async fn send_now_pressed_repeatedly_steers_the_message_into_the_turn_once() {
     let (_, text) = tokio::join!(presses, answer_steer(&mut link, "injected"));
 
     assert_eq!(text, "give me a command I can rerun");
-    assert_eq!(user_message_texts(&server, id).await, vec!["long task", "give me a command I can rerun"]);
+    let recorded = common::eventually("the injected message to be recorded", || async {
+        let texts = user_message_texts(&server, id).await;
+
+        (texts.len() > 1).then_some(texts)
+    })
+    .await;
+    assert_eq!(recorded, vec!["long task", "give me a command I can rerun"]);
     assert_turn_not_cancelled(&server, &mut link, id).await;
+    assert_eq!(user_message_texts(&server, id).await, vec!["long task", "give me a command I can rerun"]);
 }
 
 #[tokio::test]
