@@ -74,7 +74,9 @@ release binaries are static musl.
 | `MYCELIUM_ARTIFACT_HOST_TOKEN` | empty | Bearer token of the artifact host. Empty disables `/internal/artifacts/*` (404) |
 | `MYCELIUM_BROWSER_URL` | empty | DevTools endpoint of a headless browser, `http://host:9222` or `ws://`. Empty disables artifact snapshots |
 | `MYCELIUM_SKIP_MIGRATIONS` | `false` | For gated deploys only |
-| `MYCELIUM_RELEASE_URL` | `https://github.com/mycelium-app/mycelium/releases/latest/download/latest` | Plain-text tag of the newest Mycelium release, checked hourly |
+| `MYCELIUM_RELEASE_URL` | `https://github.com/mycelium-app/mycelium/releases/latest/download/latest` | Plain-text tag of the newest Mycelium release, checked every 10 minutes |
+| `MYCELIUM_UPDATE_HOOK_URL` | unset | Address the control plane POSTs to, once per release, when the newest release is newer than itself, such as Watchtower's `/v1/update` with `--http-api-update`. A failed call is retried at the next check |
+| `MYCELIUM_UPDATE_HOOK_TOKEN` | unset | Bearer token sent to the update hook, such as Watchtower's `WATCHTOWER_HTTP_API_TOKEN` |
 | `MYCELIUM_NPM_REGISTRY_URL` | `https://registry.npmjs.org` | Registry the newest `@agentclientprotocol/claude-agent-acp` and `@agentclientprotocol/codex-acp` are read from, checked hourly |
 | `MYCELIUM_HUGGINGFACE_URL` | `https://huggingface.co` | Where a local speech-to-text model chosen in Settings, Voice is downloaded from, into `speech-models/` under `MYCELIUM_DATA_DIR` |
 | `MYCELIUM_LOCAL_SPEECH_URL` | empty | The speech runner (`deploy/local-speech`) that turns speech into text with a downloaded model. It reads the same `speech-models/` folder. Empty means a local model downloads but cannot transcribe |

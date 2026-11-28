@@ -48,6 +48,18 @@ pub fn definitions() -> Value {
             },
         },
         {
+            "name": "rename_virtual_chat",
+            "description": "Rename one of this assistant's virtual chats, as the person can from its row menu.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat": {"type": "string", "description": "The virtual chat's id or exact name."},
+                    "title": {"type": "string", "description": "The new name."},
+                },
+                "required": ["chat", "title"],
+            },
+        },
+        {
             "name": "close_virtual_chat",
             "description": "Close one of this assistant's virtual chats once its topic is settled. It leaves the sidebar, as an archived conversation does, but can still be read and searched, and opens again when anyone writes in it.",
             "inputSchema": {
@@ -145,6 +157,20 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             }
 
             Ok(ToolReply::text(&format!("Opened the virtual chat {} ({}). Post to it with post_virtual_message.", chat.title, chat.id), false))
+        }
+        "rename_virtual_chat" => {
+            let (Some(named), Some(title)) = (field("chat"), field("title")) else {
+                return Ok(ToolReply::invalid("rename_virtual_chat needs chat, the id or name of a virtual chat, and title, its new name."));
+            };
+
+            match resolve(&caller, named).await? {
+                Ok((owner, chat)) => {
+                    let renamed = crate::virtual_chats::rename(caller.state, owner, chat.id, title).await?;
+
+                    Ok(ToolReply::text(&format!("Renamed the virtual chat {} to {}.", chat.title, renamed.title), false))
+                }
+                Err(reason) => Ok(ToolReply::text(&format!("Nothing was renamed. {reason}"), true)),
+            }
         }
         "close_virtual_chat" => {
             let Some(named) = field("chat") else {

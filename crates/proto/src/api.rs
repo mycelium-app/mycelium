@@ -3489,6 +3489,8 @@ pub struct VirtualChat {
     pub description: Option<String>,
     pub closed: bool,
     pub unread: bool,
+    #[serde(default)]
+    pub working: bool,
     pub todos: serde_json::Value,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
@@ -3515,6 +3517,8 @@ pub struct CreateVirtualChatRequest {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PatchVirtualChatRequest {
+    #[serde(default)]
+    pub title: Option<String>,
     #[serde(default)]
     pub closed: Option<bool>,
     #[serde(default)]

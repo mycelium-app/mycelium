@@ -143,6 +143,22 @@ async fn the_model_closes_a_chat_and_the_person_writing_in_it_opens_it_again() {
 }
 
 #[tokio::test]
+async fn the_person_and_the_model_rename_a_chat_through_the_same_path() {
+    let rig = rig(STEERING_NODE).await;
+    let chat = rig.chat("Discord routing rules").await;
+
+    let (status, renamed) = rig.server.user.json(rig.server.user.patch(&format!("/api/v1/virtual-chats/{}", chat["id"].as_str().unwrap())).json(&json!({"title": "Mention routing"}))).await;
+    let by_model = rig.tool("rename_virtual_chat", json!({"chat": "Mention routing", "title": "Mention rules"})).await;
+    let (blank, refused) = rig.server.user.json(rig.server.user.patch(&format!("/api/v1/virtual-chats/{}", chat["id"].as_str().unwrap())).json(&json!({"title": "  "}))).await;
+    let (_, chats) = rig.server.user.json(rig.server.user.get(&format!("/api/v1/assistants/{}/virtual-chats", rig.assistant))).await;
+
+    assert_eq!((status, renamed["title"].clone()), (200, json!("Mention routing")));
+    assert_eq!(by_model["isError"], json!(false), "{by_model}");
+    assert_eq!((blank, refused["message"].clone()), (400, json!("Enter a name for the virtual chat.")));
+    assert_eq!(chats[0]["title"], "Mention rules");
+}
+
+#[tokio::test]
 async fn a_message_waits_for_a_running_tool_call_to_finish_before_it_is_steered_in() {
     let mut rig = rig(STEERING_NODE).await;
     let chat = rig.chat("Discord routing rules").await;
@@ -180,12 +196,21 @@ async fn a_message_to_an_idle_session_is_sent_and_the_turns_answer_comes_back_to
 
     assert_eq!(status, 201, "{sent}");
     assert!(prompt.starts_with("C please") && prompt.contains("Discord routing rules"), "{prompt}");
-    let messages = common::eventually("the answer in the chat", || async {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let messages = loop {
         let messages = rig.messages(&chat).await;
 
-        (messages.len() == 2).then_some(messages)
-    })
-    .await;
+        if messages.len() == 2 {
+            break messages;
+        }
+
+        if std::time::Instant::now() > deadline {
+            let events: Vec<String> = rig.server.events(rig.host).await.iter().map(|event| format!("{} {} {}", event["seq"], event["kind"], event["payload"].to_string().chars().take(160).collect::<String>())).collect();
+            panic!("no answer in the chat.\nmessages: {messages:?}\nevents:\n{}", events.join("\n"));
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
     assert_eq!((messages[0]["sending"].clone(), messages[1]["text"].clone()), (json!(false), json!("C is with the owner.")));
     let mirrored = rig.server.events(rig.host).await.iter().filter(|event| event["kind"] == "user_message" && event["payload"]["origin"] == "virtual_chat").count();
     assert_eq!(mirrored, 1);
@@ -207,6 +232,29 @@ async fn a_message_sent_while_the_session_works_is_steered_in_and_stops_showing_
     common::eventually("the message to be read", || async { (rig.messages(&chat).await[0]["sending"] == json!(false)).then_some(()) }).await;
     let (cancelled, _) = rig.server.user.json(rig.server.user.delete(&format!("/api/v1/virtual-chats/{}/messages/{}", chat["id"].as_str().unwrap(), sent["id"].as_str().unwrap()))).await;
     assert_eq!(cancelled, 409);
+}
+
+async fn working_of(rig: &Rig) -> Value {
+    let (_, chats) = rig.server.user.json(rig.server.user.get(&format!("/api/v1/assistants/{}/virtual-chats", rig.assistant))).await;
+
+    chats[0]["working"].clone()
+}
+
+#[tokio::test]
+async fn a_chat_is_working_from_the_delivery_of_its_message_until_the_turn_ends() {
+    let mut rig = rig(STEERING_NODE).await;
+    let chat = rig.chat("Discord routing rules").await;
+    rig.say(&chat, "can the fallback be any server?").await;
+    let before = working_of(&rig).await;
+    let ControlToNode::Steer { request_id, .. } = next_but_git(&mut rig.link).await else {
+        panic!("expected a steer");
+    };
+    rig.link.send(NodeToControl::Steered { request_id, outcome: "injected".into(), error: None }).await;
+    common::eventually("the chat to be working", || async { (working_of(&rig).await == json!(true)).then_some(()) }).await;
+    rig.end_turn(5, "Yes, any server.").await;
+
+    common::eventually("the chat to be idle again", || async { (working_of(&rig).await == json!(false)).then_some(()) }).await;
+    assert_eq!(before, json!(false));
 }
 
 #[tokio::test]

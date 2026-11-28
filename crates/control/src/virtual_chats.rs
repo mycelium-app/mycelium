@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub const VIRTUAL_ORIGIN: &str = "virtual_chat";
 const CHAT_COLUMNS: &str = "c.id, c.assistant_id, c.title, c.description, c.closed_at is not null as closed,
     exists (select 1 from virtual_messages m where m.chat_id = c.id and not m.from_person and m.created_at > c.read_at) as unread,
+    c.working_since is not null as working,
     c.todos, c.created_at, c.updated_at";
 const MESSAGE_COLUMNS: &str = "id, chat_id, from_person, text, attachments, sending, created_at";
 pub const HISTORY_LIMIT: i64 = 50;
@@ -25,6 +26,7 @@ struct ChatRow {
     description: Option<String>,
     closed: bool,
     unread: bool,
+    working: bool,
     todos: sqlx::types::Json<Value>,
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
@@ -32,7 +34,7 @@ struct ChatRow {
 
 impl ChatRow {
     fn to_proto(self) -> VirtualChat {
-        VirtualChat { id: self.id, assistant_id: self.assistant_id, title: self.title, description: self.description, closed: self.closed, unread: self.unread, todos: self.todos.0, created_at: self.created_at, updated_at: self.updated_at }
+        VirtualChat { id: self.id, assistant_id: self.assistant_id, title: self.title, description: self.description, closed: self.closed, unread: self.unread, working: self.working, todos: self.todos.0, created_at: self.created_at, updated_at: self.updated_at }
     }
 }
 
@@ -87,12 +89,18 @@ pub async fn find(state: &AppState, owner: Uuid, assistant_id: Uuid, named: &str
     Ok(chats.into_iter().find(|chat| chat.id.to_string() == named.to_lowercase() || chat.title.eq_ignore_ascii_case(named)))
 }
 
-pub async fn create_for(state: &AppState, owner: Uuid, assistant_id: Uuid, title: &str, description: Option<&str>) -> ApiResult<VirtualChat> {
+fn named(title: &str) -> ApiResult<&str> {
     let title = title.trim();
 
     if title.is_empty() {
         return Err(ApiError::bad_request("title_required", "Enter a name for the virtual chat."));
     }
+
+    Ok(title)
+}
+
+pub async fn create_for(state: &AppState, owner: Uuid, assistant_id: Uuid, title: &str, description: Option<&str>) -> ApiResult<VirtualChat> {
+    let title = named(title)?;
 
     crate::assistants::find_owned(state, assistant_id, owner).await?;
     let id = sqlx::query_scalar::<_, Uuid>("insert into virtual_chats (owner, assistant_id, title, description) values ($1, $2, $3, $4) returning id")
@@ -119,6 +127,10 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Path(assistant_
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PatchVirtualChatRequest>) -> ApiResult<Json<VirtualChat>> {
     chat(&state, user.id, id).await?;
 
+    if let Some(title) = &request.title {
+        rename(&state, user.id, id, title).await?;
+    }
+
     if let Some(closed) = request.closed {
         close(&state, user.id, id, closed).await?;
     }
@@ -128,6 +140,12 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     }
 
     Ok(Json(publish_chat(&state, user.id, id).await?))
+}
+
+pub async fn rename(state: &AppState, owner: Uuid, id: Uuid, title: &str) -> ApiResult<VirtualChat> {
+    sqlx::query("update virtual_chats set title = $2, updated_at = now() where id = $1").bind(id).bind(named(title)?).execute(&state.pool).await?;
+
+    publish_chat(state, owner, id).await
 }
 
 pub async fn close(state: &AppState, owner: Uuid, id: Uuid, closed: bool) -> ApiResult<VirtualChat> {
@@ -177,7 +195,7 @@ pub async fn list_messages(State(state): State<AppState>, user: AuthUser, Path(i
     Ok(Json(messages_of(&state, id, i64::MAX, None).await?))
 }
 
-async fn insert_message(state: &AppState, chat_id: Uuid, from_person: bool, text: &str, attachments: &[Attachment], queue_id: Option<Uuid>) -> ApiResult<VirtualMessage> {
+async fn insert_message(tx: &mut sqlx::PgConnection, chat_id: Uuid, from_person: bool, text: &str, attachments: &[Attachment], queue_id: Option<Uuid>) -> ApiResult<VirtualMessage> {
     let row = sqlx::query_as::<_, MessageRow>(sqlx::AssertSqlSafe(format!(
         "insert into virtual_messages (chat_id, from_person, text, attachments, queue_id, sending) values ($1, $2, $3, $4, $5, $5 is not null) returning {MESSAGE_COLUMNS}"
     )))
@@ -186,15 +204,16 @@ async fn insert_message(state: &AppState, chat_id: Uuid, from_person: bool, text
     .bind(text)
     .bind(sqlx::types::Json(attachments))
     .bind(queue_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("update virtual_chats set closed_at = null, updated_at = now(), read_at = case when $2 then now() else read_at end where id = $1").bind(chat_id).bind(from_person).execute(&state.pool).await?;
+    sqlx::query("update virtual_chats set closed_at = null, updated_at = now(), read_at = case when $2 then now() else read_at end where id = $1").bind(chat_id).bind(from_person).execute(&mut *tx).await?;
 
     Ok(row.to_proto())
 }
 
 pub async fn post(state: &AppState, owner: Uuid, chat_id: Uuid, text: &str) -> ApiResult<VirtualMessage> {
-    let message = insert_message(state, chat_id, false, text, &[], None).await?;
+    let mut connection = state.pool.acquire().await?;
+    let message = insert_message(&mut connection, chat_id, false, text, &[], None).await?;
     state.publish(Some(owner), StreamMessage::VirtualMessage(message.clone()));
     publish_chat(state, owner, chat_id).await?;
 
@@ -215,11 +234,13 @@ pub async fn create_message(State(state): State<AppState>, user: AuthUser, Path(
 
     let host = sqlx::query_scalar::<_, Option<Uuid>>("select conversation_id from assistants where id = $1").bind(chat.assistant_id).fetch_one(&state.pool).await?;
     let attachments = crate::attachments::confirm(&state, user.id, &request.attachments).await?;
+    let mut tx = state.pool.begin().await?;
     let queued = match host {
-        Some(host) => queue_on(&state, user.id, host, &prompt_text(&chat, text), &attachments).await?,
+        Some(host) => queue_on(&state, &mut tx, user.id, host, &prompt_text(&chat, text), &attachments).await?,
         None => None,
     };
-    let message = insert_message(&state, id, true, text, &attachments, queued.map(|(_, queue_id)| queue_id)).await?;
+    let message = insert_message(&mut tx, id, true, text, &attachments, queued.map(|(_, queue_id)| queue_id)).await?;
+    tx.commit().await?;
     state.publish(Some(user.id), StreamMessage::VirtualMessage(message.clone()));
     publish_chat(&state, user.id, id).await?;
 
@@ -236,16 +257,14 @@ pub async fn create_message(State(state): State<AppState>, user: AuthUser, Path(
     Ok((StatusCode::CREATED, Json(message.to_proto())))
 }
 
-async fn queue_on(state: &AppState, owner: Uuid, host: Uuid, text: &str, attachments: &[Attachment]) -> ApiResult<Option<(Uuid, Uuid)>> {
+async fn queue_on(state: &AppState, tx: &mut sqlx::PgConnection, owner: Uuid, host: Uuid, text: &str, attachments: &[Attachment]) -> ApiResult<Option<(Uuid, Uuid)>> {
     let row = crate::store::find_owned(&state.pool, host, owner).await?;
 
     if crate::chats::is_chat(&row) || row.archived_at.is_some() {
         return Ok(None);
     }
 
-    let mut tx = state.pool.begin().await?;
-    let queue_id = crate::store::enqueue(&mut tx, host, text, attachments, Some(VIRTUAL_ORIGIN)).await?;
-    tx.commit().await?;
+    let queue_id = crate::store::enqueue(tx, host, text, attachments, Some(VIRTUAL_ORIGIN)).await?;
 
     Ok(Some((host, queue_id)))
 }
@@ -314,7 +333,19 @@ pub async fn delivered(state: &AppState, owner: Uuid, queue_id: Uuid) {
         .await;
 
     match row {
-        Ok(Some(row)) => state.publish(Some(owner), StreamMessage::VirtualMessage(row.to_proto())),
+        Ok(Some(row)) => {
+            let chat_id = row.chat_id;
+            state.publish(Some(owner), StreamMessage::VirtualMessage(row.to_proto()));
+
+            let working = sqlx::query("update virtual_chats set working_since = coalesce(working_since, now()) where id = $1").bind(chat_id).execute(&state.pool).await;
+
+            match working {
+                Ok(_) => {
+                    let _ = publish_chat(state, owner, chat_id).await;
+                }
+                Err(error) => tracing::warn!("could not mark a virtual chat working: {error}"),
+            }
+        }
         Ok(None) => {}
         Err(error) => tracing::warn!("could not mark a virtual chat message delivered: {error}"),
     }
@@ -344,6 +375,11 @@ pub async fn turn_ended(state: &AppState, conversation_id: Uuid) -> ApiResult<()
     let Some((owner, assistant_id)) = sqlx::query_as::<_, (Uuid, Uuid)>("select owner, id from assistants where conversation_id = $1").bind(conversation_id).fetch_optional(&state.pool).await? else {
         return Ok(());
     };
+    let finished = sqlx::query_scalar::<_, Uuid>("update virtual_chats set working_since = null where assistant_id = $1 and working_since is not null returning id").bind(assistant_id).fetch_all(&state.pool).await?;
+
+    for chat_id in finished {
+        publish_chat(state, owner, chat_id).await?;
+    }
     let turn_started = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
         "select max(created_at) from events where conversation_id = $1 and kind = 'turn_end' and seq < (select max(seq) from events where conversation_id = $1 and kind = 'turn_end')",
     )
