@@ -106,6 +106,7 @@ import mycelium.state.MarkedText
 import mycelium.state.EditHistory
 import mycelium.state.isImage
 import mycelium.state.orphanedImageIds
+import mycelium.state.DraftAttachment
 import mycelium.state.withImageMarkers
 import mycelium.state.withoutImageMarkers
 import androidx.compose.ui.geometry.CornerRadius
@@ -184,29 +185,7 @@ fun Composer(
     val removeDraft by rememberUpdatedState(attachments?.onRemove)
     val currentDrafts by rememberUpdatedState(drafts)
 
-    LaunchedEffect(drafts) {
-        val live = drafts.map { it.id }.toSet()
-        val cleaned = withoutImageMarkers(MarkedText(text.text, text.selection.end, images), images.values.toSet() - live)
-        val fresh = drafts.filter { isImage(it.file.mediaType) && it.id !in cleaned.images.values }.map { it.id }
-        val marked = withImageMarkers(cleaned, fresh, pastes.keys + citations.keys + chipReferences.keys + images.keys)
-
-        if (marked.text != text.text) {
-            text = TextFieldValue(marked.text, TextRange(marked.cursor))
-        }
-
-        images = marked.images
-    }
-
-    LaunchedEffect(conversation.id) {
-        snapshotFlow { text.text to images }.collect { (value, held) ->
-            val orphaned = orphanedImageIds(value, held)
-
-            if (orphaned.isNotEmpty()) {
-                images = held.filterValues { it !in orphaned }
-                currentDrafts.filter { it.id in orphaned }.forEach { removeDraft?.invoke(it) }
-            }
-        }
-    }
+    InlineImages(conversation.id, text, { text = it }, images, { images = it }, drafts, pastes.keys + citations.keys + chipReferences.keys, removeDraft)
 
     LaunchedEffect(conversation.id) {
         snapshotFlow { images }.collect { reportImages(it) }
@@ -708,6 +687,37 @@ private fun dictationProblemText(problem: DictationProblem) = when (problem) {
 val LocalComposerPlaceholder = compositionLocalOf { "Ask, plan or build" }
 
 @Composable
+internal fun InlineImages(key: Any, text: TextFieldValue, onText: (TextFieldValue) -> Unit, images: Map<Char, Int>, onImages: (Map<Char, Int>) -> Unit, drafts: List<DraftAttachment>, reserved: Set<Char>, onRemoveDraft: ((DraftAttachment) -> Unit)?) {
+    val currentText by rememberUpdatedState(text)
+    val currentImages by rememberUpdatedState(images)
+    val currentDrafts by rememberUpdatedState(drafts)
+
+    LaunchedEffect(drafts) {
+        val live = drafts.map { it.id }.toSet()
+        val cleaned = withoutImageMarkers(MarkedText(currentText.text, currentText.selection.end, currentImages), currentImages.values.toSet() - live)
+        val fresh = drafts.filter { isImage(it.file.mediaType) && it.id !in cleaned.images.values }.map { it.id }
+        val marked = withImageMarkers(cleaned, fresh, reserved + currentImages.keys)
+
+        if (marked.text != currentText.text) {
+            onText(TextFieldValue(marked.text, TextRange(marked.cursor)))
+        }
+
+        onImages(marked.images)
+    }
+
+    LaunchedEffect(key) {
+        snapshotFlow { currentText.text to currentImages }.collect { (value, held) ->
+            val orphaned = orphanedImageIds(value, held)
+
+            if (orphaned.isNotEmpty()) {
+                onImages(held.filterValues { it !in orphaned })
+                currentDrafts.filter { it.id in orphaned }.forEach { onRemoveDraft?.invoke(it) }
+            }
+        }
+    }
+}
+
+@Composable
 fun MessageField(text: TextFieldValue, onTextChange: (TextFieldValue) -> Unit, source: MutableInteractionSource, onSubmit: () -> Unit, onPaste: () -> Boolean, onKey: (Key) -> Boolean, modifier: Modifier = Modifier, onToggleTeachMe: (() -> Unit)? = null, onOpenActions: (() -> Unit)? = null, onUndo: (() -> Unit)? = null, onRedo: (() -> Unit)? = null, placeholder: String = LocalComposerPlaceholder.current, visualTransformation: VisualTransformation = VisualTransformation.None, alignment: Alignment = Alignment.CenterStart, badges: List<IntRange> = emptyList(), previews: Map<IntRange, ByteArray> = emptyMap()) {
     val colors = MyTheme.colors
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -895,7 +905,7 @@ private fun badgeLineRects(layout: TextLayoutResult, range: IntRange): List<Rect
 
 private data class ComposerEdit(val text: TextFieldValue, val pastes: Map<Char, String>, val images: Map<Char, Int>, val citations: Map<Char, String>, val references: Map<Char, ForgeReference>)
 
-private class PasteMarkerTransformation(private val display: PasteDisplay, private val labelColour: Color) : VisualTransformation {
+internal class PasteMarkerTransformation(private val display: PasteDisplay, private val labelColour: Color) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val shown = buildAnnotatedString {
             for (char in text.text) {

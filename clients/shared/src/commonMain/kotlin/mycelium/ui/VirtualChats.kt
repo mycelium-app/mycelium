@@ -38,6 +38,8 @@ import mycelium.api.TodoItem
 import mycelium.api.VirtualChat
 import mycelium.api.VirtualMessage
 import mycelium.state.AppState
+import mycelium.state.PasteDisplay
+import mycelium.state.serialisedPastes
 import mycelium.state.PlanEntry
 import mycelium.state.PlanStatus
 import mycelium.state.Store
@@ -174,6 +176,7 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
     val messages = state.virtualMessages[chatId].orEmpty()
     var text by remember(chatId) { mutableStateOf(TextFieldValue("")) }
     val attached = remember(chatId) { AttachmentDrafts() }
+    var images by remember(chatId) { mutableStateOf(emptyMap<Char, Int>()) }
     var menuOpen by remember { mutableStateOf(false) }
     val runner = rememberAction()
     val list = rememberLazyListState()
@@ -199,8 +202,10 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
         return
     }
 
+    InlineImages(chatId, text, { text = it }, images, { images = it }, attached.drafts, emptySet(), attached::remove)
+
     fun send() {
-        val typed = text.text.trim()
+        val typed = serialisedPastes(text.text, emptyMap()).trim()
 
         if (typed.isEmpty() && attached.drafts.isEmpty()) {
             return
@@ -208,6 +213,7 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
 
         val drafts = attached.drafts
         text = TextFieldValue("")
+        images = emptyMap()
         attached.replace(emptyList())
 
         runner {
@@ -255,7 +261,9 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
             }
 
             runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
-            AttachmentChips(AttachmentControls(attached.drafts, attached.problem, attached::add, attached::remove))
+            val display = PasteDisplay(text.text, emptyMap(), images.mapNotNull { (marker, id) -> attached.drafts.firstOrNull { it.id == id }?.let { marker to it.file.name } }.toMap())
+
+            AttachmentChips(AttachmentControls(attached.drafts.filter { !isImage(it.file.mediaType) }, attached.problem, attached::add, attached::remove))
 
             Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape).padding(Tokens.Space.S2)) {
                 MessageField(text, { text = it }, source, onSubmit = ::send, onPaste = {
@@ -263,7 +271,7 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
 
                     attached.add(pasted)
                     pasted.isNotEmpty()
-                }, onKey = { false }, placeholder = "Message ${chat.title}")
+                }, onKey = { false }, placeholder = "Message ${chat.title}", visualTransformation = PasteMarkerTransformation(display, colors.textMuted), badges = display.badgeRanges().values.toList(), previews = display.badgeRanges().mapNotNull { (marker, range) -> images[marker]?.let { id -> attached.drafts.firstOrNull { it.id == id } }?.let { range to it.file.bytes } }.toMap())
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     MyButton({ platform?.pickFiles(attached::add) }, icon = MyIcon.Paperclip, description = "Attach files", size = ButtonSize.Sm, muted = true)

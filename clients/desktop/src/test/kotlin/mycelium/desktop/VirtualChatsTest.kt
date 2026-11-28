@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.input.key.Key
@@ -173,7 +174,7 @@ class VirtualChatsTest {
     }
 
     @Test
-    fun aScreenshotPastedOrDroppedIntoTheChatIsAttachedToTheMessage() {
+    fun aScreenshotPastedOrDroppedIntoTheChatShowsAsAnInlineBadgeAsInTheConversationComposer() {
         val screenshot = PickedFile("screenshot.png", "image/png", ByteArray(64) { 2 })
         val platform = PastePlatform(listOf(screenshot))
         show(Route.VirtualChat("as1", "vc1"), platform)
@@ -186,11 +187,12 @@ class VirtualChatsTest {
             keyUp(Key.CtrlLeft)
         }
 
-        rule.onNodeWithContentDescription("Attached: screenshot.png, 64 B").assertIsDisplayed()
+        rule.onNodeWithText("Image · screenshot.png", substring = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithContentDescription("Attached: screenshot.png, 64 B").fetchSemanticsNodes().size)
 
         rule.runOnUiThread { platform.listener!!(listOf(PickedFile("dropped.png", "image/png", ByteArray(64) { 3 }))) }
 
-        rule.onNodeWithContentDescription("Attached: dropped.png, 64 B").assertIsDisplayed()
+        rule.onNodeWithText("Image · dropped.png", substring = true).assertIsDisplayed()
     }
 
     @Test
