@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.87
+
+- Reinstalling a Windows node with install.ps1 keeps its running sessions: it stops only the node and its runner, not the session keepers, and a binary that is still in use is set aside under a name of its own instead of being overwritten.
+- MYCELIUM_INSTALL_DIR and MYCELIUM_TASK_NAME give a second Windows node on the same machine its own folder and scheduled task.
+
 ## v0.34.86
 
 - A virtual chat opens at its last message, the way a conversation does, without scrolling down first. New messages still scroll into view while you are at the bottom.
