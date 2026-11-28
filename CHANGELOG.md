@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.85
+
+- A virtual chat's row has the same menu as a conversation's, from a right-click or long-press: Rename edits the name in the row (Enter saves, Escape cancels) and Close removes the row. An assistant can rename a chat too, with rename_virtual_chat. Renaming a conversation from its row menu works the same way, in the row, instead of in a dialog.
+- A virtual chat the assistant is working on shows in a muted colour, below the idle ones, and its name says working, until the turn that answers it ends.
+- A message written in a virtual chat while the assistant's previous turn was still ending no longer stays on Sending without an answer.
+- The text of a virtual message can be selected, copied and quoted, as a plain reply's can.
+- A virtual message is smaller and less tall, and its box starts where the thread's text starts.
+
 ## v0.34.84
 
 - A tool call that waits for your approval keeps its connection open while it waits, so approving after a minute or more still runs it. Before, every approval-gated call, such as tandoor__plan_meal or zulip__get_messages, was cut off after 60 seconds and nothing was saved.
