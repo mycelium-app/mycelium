@@ -22,6 +22,9 @@ const ADD_TO_SHOPPING_LIST: &str = "add_to_shopping_list";
 const CHECK_OFF_ITEM: &str = "check_off_item";
 const UNCHECK_ITEM: &str = "uncheck_item";
 const REMOVE_SHOPPING_ITEM: &str = "remove_shopping_item";
+const CREATE_FOOD: &str = "create_food";
+const BOOK_INVENTORY: &str = "book_inventory";
+const CREATE_INVENTORY_LOCATION: &str = "create_inventory_location";
 const DEFAULT_LIMIT: u64 = 20;
 const MAX_LIMIT: u64 = 100;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -149,6 +152,55 @@ pub fn tools() -> Vec<StoredTool> {
             read_only: None,
         },
         StoredTool {
+            name: "list_inventory".to_string(),
+            description: "List what is in the pantry: each entry's location, sub-location, code, food, amount, unit, expiry date and note.".to_string(),
+            input_schema: json!({"type": "object", "properties": {
+                "food": {"type": "string", "description": "Only this food, by name."},
+                "location": {"type": "string", "description": "Only this inventory location, by name."},
+                "limit": limit.clone()
+            }}),
+            read_only: None,
+        },
+        StoredTool {
+            name: "list_inventory_locations".to_string(),
+            description: "List the inventory locations, such as Freezer, and whether each is a freezer.".to_string(),
+            input_schema: json!({"type": "object", "properties": {}}),
+            read_only: None,
+        },
+        StoredTool {
+            name: "list_inventory_log".to_string(),
+            description: "List the pantry's booking history, newest first: what was added, removed or moved, with the amounts and locations before and after.".to_string(),
+            input_schema: json!({"type": "object", "properties": {
+                "food": {"type": "string", "description": "Only this food, by name."},
+                "entry": {"type": "integer", "description": "Only this entry, from list_inventory."},
+                "limit": limit.clone()
+            }}),
+            read_only: None,
+        },
+        StoredTool {
+            name: BOOK_INVENTORY.to_string(),
+            description: "Book food into the pantry (add), out of it (remove: lowers the entry's amount and deletes it at 0) or between locations (move). Always needs the person's approval in chats, even when Always allow is on.".to_string(),
+            input_schema: json!({"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["add", "remove", "move"]},
+                "entry": {"type": "integer", "description": "For remove and move: the entry's id, from list_inventory."},
+                "food": {"type": "string", "description": "For add: the food's name."},
+                "amount": {"type": "number", "description": "For add and remove: how much."},
+                "unit": {"type": "string", "description": "For add: the unit's name, such as g or piece."},
+                "location": {"type": "string", "description": "For add and move: the inventory location's name."},
+                "sub_location": {"type": "string", "description": "For add and move: where in the location, such as Top drawer."},
+                "expires": {"type": "string", "description": "For add: the expiry date, as year-month-day."},
+                "code": {"type": "string", "description": "For add: a label code for the entry."},
+                "note": {"type": "string", "description": "For add: a note on the entry."}
+            }, "required": ["action"]}),
+            read_only: None,
+        },
+        StoredTool {
+            name: CREATE_INVENTORY_LOCATION.to_string(),
+            description: "Add an inventory location, such as a garage freezer, to the household. Always needs the person's approval in chats, even when Always allow is on.".to_string(),
+            input_schema: json!({"type": "object", "properties": {"name": {"type": "string"}, "is_freezer": {"type": "boolean"}}, "required": ["name"]}),
+            read_only: None,
+        },
+        StoredTool {
             name: CREATE_RECIPE.to_string(),
             description: "Add a recipe, with its steps and their ingredients. Always needs the person's approval in chats, even when Always allow is on.".to_string(),
             input_schema: json!({"type": "object", "properties": create_properties, "required": ["name"]}),
@@ -177,14 +229,26 @@ pub fn tools() -> Vec<StoredTool> {
             read_only: None,
         },
         StoredTool {
+            name: CREATE_FOOD.to_string(),
+            description: "Add a food that no recipe uses yet, such as something shop-bought to keep in the pantry. Always needs the person's approval in chats, even when Always allow is on.".to_string(),
+            input_schema: json!({"type": "object", "properties": {
+                "name": {"type": "string"},
+                "plural_name": {"type": "string"},
+                "description": {"type": "string"},
+                "on_hand": {"type": "boolean", "description": "Whether the food is in the house, which search_recipes with makenow relies on."}
+            }, "required": ["name"]}),
+            read_only: None,
+        },
+        StoredTool {
             name: UPDATE_FOOD.to_string(),
-            description: "Set a food's nutrition properties. Replaces all of them, so include the ones to keep. Always needs the person's approval in chats, even when Always allow is on.".to_string(),
+            description: "Set a food's nutrition properties, whether it is on hand, or both. Properties replace all the food's properties, so include the ones to keep. Always needs the person's approval in chats, even when Always allow is on.".to_string(),
             input_schema: json!({"type": "object", "properties": {
                 "food": {"type": "integer", "description": "The food's id, from find_food."},
                 "properties": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "description": "The name of a property type from Tandoor, such as Calories."}, "amount": {"type": "number"}}, "required": ["name", "amount"]}},
                 "per_amount": {"type": "number", "description": "How much of the food the amounts are for. Defaults to 100."},
-                "per_unit": {"type": "string", "description": "The unit of per_amount, such as g."}
-            }, "required": ["food", "properties"]}),
+                "per_unit": {"type": "string", "description": "The unit of per_amount, such as g."},
+                "on_hand": {"type": "boolean", "description": "Whether the food is in the house, which search_recipes with makenow relies on."}
+            }, "required": ["food"]}),
             read_only: None,
         },
         StoredTool {
@@ -247,7 +311,7 @@ pub fn tools() -> Vec<StoredTool> {
 }
 
 pub fn always_asks(tool: &str) -> bool {
-    matches!(tool, CREATE_RECIPE | UPDATE_RECIPE | SET_RECIPE_IMAGE | DELETE_RECIPE | UPDATE_FOOD | PLAN_MEAL | UPDATE_MEAL_PLAN | DELETE_MEAL_PLAN | ADD_TO_SHOPPING_LIST | CHECK_OFF_ITEM | UNCHECK_ITEM | REMOVE_SHOPPING_ITEM)
+    matches!(tool, CREATE_RECIPE | UPDATE_RECIPE | SET_RECIPE_IMAGE | DELETE_RECIPE | CREATE_FOOD | UPDATE_FOOD | BOOK_INVENTORY | CREATE_INVENTORY_LOCATION | PLAN_MEAL | UPDATE_MEAL_PLAN | DELETE_MEAL_PLAN | ADD_TO_SHOPPING_LIST | CHECK_OFF_ITEM | UNCHECK_ITEM | REMOVE_SHOPPING_ITEM)
 }
 
 fn request(http: &reqwest::Client, credentials: &Credentials, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
@@ -428,6 +492,36 @@ async fn find_meal_type(http: &reqwest::Client, credentials: &Credentials, name:
     Ok(found)
 }
 
+async fn find_inventory_location(http: &reqwest::Client, credentials: &Credentials, name: &str) -> Result<Value, Failure> {
+    let locations = send(request(http, credentials, reqwest::Method::GET, &format!("inventory-location/?page_size={MAX_LIMIT}")), &credentials.address).await?;
+    let Some(found) = items(&locations).into_iter().find(|candidate| candidate["name"].as_str().is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))) else {
+        let names = items(&locations).iter().filter_map(|candidate| candidate["name"].as_str().map(str::to_string)).collect::<Vec<_>>().join(", ");
+
+        return Err(Failure::Other(format!("Tandoor has no inventory location called {name}. Use one of: {names}.")));
+    };
+
+    Ok(found)
+}
+
+async fn find_food_id(http: &reqwest::Client, credentials: &Credentials, name: &str) -> Result<u64, Failure> {
+    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("query", name).append_pair("page_size", &MAX_LIMIT.to_string()).finish();
+    let foods = send(request(http, credentials, reqwest::Method::GET, &format!("food/?{query}")), &credentials.address).await?;
+
+    items(&foods)
+        .iter()
+        .find(|candidate| candidate["name"].as_str().is_some_and(|candidate| candidate.eq_ignore_ascii_case(name)))
+        .and_then(|found| found["id"].as_u64())
+        .ok_or_else(|| Failure::Other(format!("Tandoor has no food called {name}. Find it with find_food, or add it with create_food.")))
+}
+
+fn inventory_summary(entry: &Value) -> Value {
+    json!({"id": entry["id"], "inventory_location": entry["inventory_location"]["name"], "sub_location": entry["sub_location"], "code": entry["code"], "food": entry["food"]["name"], "unit": entry["unit"]["name"], "amount": entry["amount"], "expires": entry["expires"], "note": entry["note"]})
+}
+
+fn inventory_log_summary(log: &Value) -> Value {
+    json!({"id": log["id"], "entry": log["entry"]["id"], "food": log["entry"]["food"]["name"], "booking_type": log["booking_type"], "old_amount": log["old_amount"], "new_amount": log["new_amount"], "old_inventory_location": log["old_inventory_location"]["name"], "new_inventory_location": log["new_inventory_location"]["name"], "note": log["note"], "created_at": log["created_at"]})
+}
+
 fn meal_plan_summary(plan: &Value) -> Value {
     json!({"id": plan["id"], "title": plan["title"], "recipe": plan["recipe"]["name"], "recipe_id": plan["recipe"]["id"], "meal_type": plan["meal_type"]["name"], "from_date": plan["from_date"], "servings": plan["servings"]})
 }
@@ -544,6 +638,33 @@ pub async fn call(http: &reqwest::Client, credentials: &Credentials, tool: &str,
 
                 Ok(Value::Array(items(&body).iter().filter(|entry| include_checked || entry["checked"] != json!(true)).map(shopping_summary).collect()))
             }
+            "list_inventory" | "list_inventory_log" => {
+                let mut pairs = vec![("page_size", limit(arguments).to_string())];
+
+                if let Some(food) = arguments["food"].as_str() {
+                    pairs.push(("food_id", find_food_id(http, credentials, food).await?.to_string()));
+                }
+
+                if let Some(location) = arguments["location"].as_str().filter(|_| tool == "list_inventory") {
+                    pairs.push(("inventory_location_id", find_inventory_location(http, credentials, location).await?["id"].to_string()));
+                }
+
+                if let Some(entry) = arguments["entry"].as_u64().filter(|_| tool == "list_inventory_log") {
+                    pairs.push(("entry_id", entry.to_string()));
+                }
+
+                let query = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(&pairs).finish();
+                let resource = if tool == "list_inventory" { "inventory-entry" } else { "inventory-log" };
+                let body = send(request(http, credentials, reqwest::Method::GET, &format!("{resource}/?{query}")), address).await?;
+                let summary = if tool == "list_inventory" { inventory_summary } else { inventory_log_summary };
+
+                Ok(Value::Array(items(&body).iter().map(summary).collect()))
+            }
+            "list_inventory_locations" => {
+                let body = send(request(http, credentials, reqwest::Method::GET, &format!("inventory-location/?page_size={MAX_LIMIT}")), address).await?;
+
+                Ok(Value::Array(items(&body).iter().map(|location| json!({"id": location["id"], "name": location["name"], "is_freezer": location["is_freezer"]})).collect()))
+            }
             CREATE_RECIPE => {
                 let Some(name) = arguments["name"].as_str().map(str::trim).filter(|name| !name.is_empty()) else {
                     return Err(Failure::Other("Give the recipe a name.".to_string()));
@@ -607,35 +728,70 @@ pub async fn call(http: &reqwest::Client, credentials: &Credentials, tool: &str,
 
                 Ok(json!({"recipe": id, "deleted": true}))
             }
-            UPDATE_FOOD => {
-                let (Some(id), Some(given)) = (arguments["food"].as_u64(), arguments["properties"].as_array()) else {
-                    return Err(Failure::Other("Give the food's id in food and its nutrition in properties.".to_string()));
+            CREATE_FOOD => {
+                let Some(name) = arguments["name"].as_str().map(str::trim).filter(|name| !name.is_empty()) else {
+                    return Err(Failure::Other("Give the food's name in name.".to_string()));
                 };
-                let found_types = send(request(http, credentials, reqwest::Method::GET, "property-type/?page_size=100"), address).await?;
-                let types = items(&found_types);
-                let mut properties = Vec::new();
+                let mut body = json!({"name": name});
 
-                for property in given {
-                    let (Some(name), Some(amount)) = (property["name"].as_str(), property["amount"].as_f64()) else {
-                        return Err(Failure::Other("Give each property a name and an amount.".to_string()));
-                    };
-                    let Some(found) = types.iter().find(|candidate| candidate["name"].as_str().is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))) else {
-                        let names = types.iter().filter_map(|candidate| candidate["name"].as_str()).collect::<Vec<_>>().join(", ");
-
-                        return Err(Failure::Other(format!("Tandoor has no property type called {name}. Use one of: {names}.")));
-                    };
-
-                    properties.push(json!({"property_amount": amount, "property_type": {"id": found["id"], "name": found["name"]}}));
+                for field in ["plural_name", "description"] {
+                    if let Some(text) = arguments[field].as_str() {
+                        body[field] = json!(text);
+                    }
                 }
 
-                let mut body = json!({"properties": properties});
-
-                if let Some(amount) = arguments["per_amount"].as_f64() {
-                    body["properties_food_amount"] = json!(amount);
+                if let Some(on_hand) = arguments["on_hand"].as_bool() {
+                    body["food_onhand"] = json!(on_hand);
                 }
 
-                if let Some(unit) = arguments["per_unit"].as_str() {
-                    body["properties_food_unit"] = named(unit);
+                let created = send(request(http, credentials, reqwest::Method::POST, "food/").json(&body), address).await?;
+
+                Ok(food_summary(&created))
+            }
+            UPDATE_FOOD => {
+                let Some(id) = arguments["food"].as_u64() else {
+                    return Err(Failure::Other("Give the food's id in food.".to_string()));
+                };
+                let given = arguments["properties"].as_array();
+                let on_hand = arguments["on_hand"].as_bool();
+
+                if given.is_none() && on_hand.is_none() {
+                    return Err(Failure::Other("Give the food's nutrition in properties, whether it is on hand in on_hand, or both.".to_string()));
+                }
+
+                let mut body = json!({});
+
+                if let Some(on_hand) = on_hand {
+                    body["food_onhand"] = json!(on_hand);
+                }
+
+                if let Some(given) = given {
+                    let found_types = send(request(http, credentials, reqwest::Method::GET, "property-type/?page_size=100"), address).await?;
+                    let types = items(&found_types);
+                    let mut properties = Vec::new();
+
+                    for property in given {
+                        let (Some(name), Some(amount)) = (property["name"].as_str(), property["amount"].as_f64()) else {
+                            return Err(Failure::Other("Give each property a name and an amount.".to_string()));
+                        };
+                        let Some(found) = types.iter().find(|candidate| candidate["name"].as_str().is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))) else {
+                            let names = types.iter().filter_map(|candidate| candidate["name"].as_str()).collect::<Vec<_>>().join(", ");
+
+                            return Err(Failure::Other(format!("Tandoor has no property type called {name}. Use one of: {names}.")));
+                        };
+
+                        properties.push(json!({"property_amount": amount, "property_type": {"id": found["id"], "name": found["name"]}}));
+                    }
+
+                    body["properties"] = Value::Array(properties);
+
+                    if let Some(amount) = arguments["per_amount"].as_f64() {
+                        body["properties_food_amount"] = json!(amount);
+                    }
+
+                    if let Some(unit) = arguments["per_unit"].as_str() {
+                        body["properties_food_unit"] = named(unit);
+                    }
                 }
 
                 let updated = send(request(http, credentials, reqwest::Method::PATCH, &format!("food/{id}/")).json(&body), address).await?;
@@ -732,6 +888,70 @@ pub async fn call(http: &reqwest::Client, credentials: &Credentials, tool: &str,
                 send(request(http, credentials, reqwest::Method::DELETE, &format!("shopping-list-entry/{id}/")), address).await?;
 
                 Ok(json!({"entry": id, "deleted": true}))
+            }
+            BOOK_INVENTORY => match arguments["action"].as_str() {
+                Some("add") => {
+                    let (Some(food), Some(amount), Some(unit), Some(location)) = (arguments["food"].as_str(), arguments["amount"].as_f64(), arguments["unit"].as_str(), arguments["location"].as_str()) else {
+                        return Err(Failure::Other("To add, give food, amount, unit and location.".to_string()));
+                    };
+                    let mut body = json!({"food": named(food), "unit": named(unit), "amount": amount, "inventory_location": find_inventory_location(http, credentials, location).await?});
+
+                    for field in ["sub_location", "expires", "code", "note"] {
+                        if let Some(text) = arguments[field].as_str() {
+                            body[field] = json!(text);
+                        }
+                    }
+
+                    let created = send(request(http, credentials, reqwest::Method::POST, "inventory-entry/").json(&body), address).await?;
+
+                    Ok(inventory_summary(&created))
+                }
+                Some("remove") => {
+                    let (Some(id), Some(amount)) = (arguments["entry"].as_u64(), arguments["amount"].as_f64()) else {
+                        return Err(Failure::Other("To remove, give the entry's id in entry and how much in amount.".to_string()));
+                    };
+                    let path = format!("inventory-entry/{id}/");
+                    let entry = send(request(http, credentials, reqwest::Method::GET, &path), address).await?;
+                    let left = entry["amount"].as_f64().unwrap_or_default() - amount;
+
+                    if left <= 0.0 {
+                        send(request(http, credentials, reqwest::Method::DELETE, &path), address).await?;
+
+                        return Ok(json!({"entry": id, "deleted": true}));
+                    }
+
+                    let updated = send(request(http, credentials, reqwest::Method::PATCH, &path).json(&json!({"amount": left})), address).await?;
+
+                    Ok(inventory_summary(&updated))
+                }
+                Some("move") => {
+                    let (Some(id), Some(location)) = (arguments["entry"].as_u64(), arguments["location"].as_str()) else {
+                        return Err(Failure::Other("To move, give the entry's id in entry and the new location's name in location.".to_string()));
+                    };
+                    let mut body = json!({"inventory_location": find_inventory_location(http, credentials, location).await?});
+
+                    if let Some(sub_location) = arguments["sub_location"].as_str() {
+                        body["sub_location"] = json!(sub_location);
+                    }
+
+                    let updated = send(request(http, credentials, reqwest::Method::PATCH, &format!("inventory-entry/{id}/")).json(&body), address).await?;
+
+                    Ok(inventory_summary(&updated))
+                }
+                _ => Err(Failure::Other("Give action as add, remove or move.".to_string())),
+            },
+            CREATE_INVENTORY_LOCATION => {
+                let Some(name) = arguments["name"].as_str().map(str::trim).filter(|name| !name.is_empty()) else {
+                    return Err(Failure::Other("Give the location's name in name.".to_string()));
+                };
+                let households = send(request(http, credentials, reqwest::Method::GET, "household/"), address).await?;
+                let Some(household) = items(&households).first().and_then(|household| household["id"].as_u64()) else {
+                    return Err(Failure::Other("Tandoor has no household to add the location to. Create one in Tandoor first.".to_string()));
+                };
+                let body = json!({"name": name, "is_freezer": arguments["is_freezer"].as_bool().unwrap_or(false), "household_id": household});
+                let created = send(request(http, credentials, reqwest::Method::POST, "inventory-location/").json(&body), address).await?;
+
+                Ok(json!({"id": created["id"], "name": created["name"], "is_freezer": created["is_freezer"]}))
             }
             _ => Err(Failure::Other(format!("Tandoor has no tool called {tool}."))),
         }

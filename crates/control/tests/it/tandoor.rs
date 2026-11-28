@@ -120,6 +120,38 @@ async fn record(State(fake): State<Arc<FakeTandoor>>, method: Method, uri: Uri, 
     }
 }
 
+const FREEZER: &str = r#"{"id": 2, "name": "Freezer", "is_freezer": true, "household": {"id": 1, "name": "Home"}}"#;
+
+fn pantry_entry(amount: f64) -> Value {
+    json!({"id": 11, "inventory_location": serde_json::from_str::<Value>(FREEZER).unwrap(), "sub_location": "Top drawer", "code": "A1", "food": {"id": 7, "name": "Oats"}, "unit": {"id": 8, "name": "g"}, "amount": amount, "expires": "2027-01-31", "note": null})
+}
+
+async fn inventory_locations(State(fake): State<Arc<FakeTandoor>>, uri: Uri) -> Json<Value> {
+    fake.sent.lock().unwrap().push(Sent { method: Method::GET, path: uri.to_string(), content_type: String::new(), body: Vec::new() });
+
+    Json(json!({"results": [serde_json::from_str::<Value>(FREEZER).unwrap(), {"id": 3, "name": "Cupboard", "is_freezer": false, "household": {"id": 1, "name": "Home"}}]}))
+}
+
+async fn inventory_entries(State(fake): State<Arc<FakeTandoor>>, uri: Uri) -> Json<Value> {
+    fake.sent.lock().unwrap().push(Sent { method: Method::GET, path: uri.to_string(), content_type: String::new(), body: Vec::new() });
+
+    Json(json!({"results": [pantry_entry(500.0)]}))
+}
+
+async fn inventory_entry() -> Json<Value> {
+    Json(pantry_entry(500.0))
+}
+
+async fn inventory_log(State(fake): State<Arc<FakeTandoor>>, uri: Uri) -> Json<Value> {
+    fake.sent.lock().unwrap().push(Sent { method: Method::GET, path: uri.to_string(), content_type: String::new(), body: Vec::new() });
+
+    Json(json!({"results": [{"id": 21, "entry": pantry_entry(400.0), "booking_type": "remove", "old_amount": 500, "new_amount": 400, "old_inventory_location": serde_json::from_str::<Value>(FREEZER).unwrap(), "new_inventory_location": serde_json::from_str::<Value>(FREEZER).unwrap(), "note": null, "created_at": "2026-11-28T18:00:00Z"}]}))
+}
+
+async fn households() -> Json<Value> {
+    Json(json!({"results": [{"id": 1, "name": "Home"}]}))
+}
+
 fn sent(fake: &FakeTandoor, method: Method, prefix: &str) -> Vec<Sent> {
     fake.sent.lock().unwrap().iter().filter(|sent| sent.method == method && sent.path.starts_with(prefix)).cloned().collect()
 }
@@ -133,6 +165,11 @@ async fn fake_tandoor() -> (String, Arc<FakeTandoor>) {
         .route("/api/meal-type/", get(meal_types))
         .route("/api/shopping-list-entry/", get(shopping))
         .route("/api/shopping-list-entry/{id}/", patch(check).delete(record))
+        .route("/api/inventory-location/", get(inventory_locations).post(record))
+        .route("/api/inventory-entry/", get(inventory_entries).post(record))
+        .route("/api/inventory-entry/{id}/", get(inventory_entry).patch(record).delete(record))
+        .route("/api/inventory-log/", get(inventory_log))
+        .route("/api/household/", get(households))
         .fallback(record)
         .with_state(fake.clone());
 
@@ -141,7 +178,7 @@ async fn fake_tandoor() -> (String, Arc<FakeTandoor>) {
 
 async fn call(server: &Server, token: &str, tool: &str, arguments: Value) -> Value {
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": format!("tandoor__{tool}"), "arguments": arguments}});
-    let asks = matches!(tool, "create_recipe" | "update_recipe" | "set_recipe_image" | "delete_recipe" | "update_food" | "plan_meal" | "update_meal_plan" | "delete_meal_plan" | "add_to_shopping_list" | "check_off_item" | "uncheck_item" | "remove_shopping_item");
+    let asks = matches!(tool, "create_recipe" | "update_recipe" | "set_recipe_image" | "delete_recipe" | "update_food" | "plan_meal" | "update_meal_plan" | "delete_meal_plan" | "add_to_shopping_list" | "check_off_item" | "uncheck_item" | "remove_shopping_item" | "book_inventory" | "create_inventory_location" | "create_food");
 
     if asks {
         return server.approved_agent_mcp(token, body).await["result"].clone();
@@ -470,4 +507,133 @@ async fn import_recipe_from_url_returns_the_parsed_recipe_without_saving_it() {
     assert_eq!(text(&failed), "Tandoor could not read a recipe from that page: No usable data could be found.");
     assert_eq!(posts[0].json(), json!({"url": "https://example.com/lentil-soup"}));
     assert!(fake.posted.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn list_inventory_finds_a_foods_entries_in_a_location_given_by_name() {
+    let (server, node, fake) = connected().await;
+
+    let listed = call(&server, &node.token, "list_inventory", json!({"food": "oats", "location": "freezer"})).await;
+    let paths = sent(&fake, Method::GET, "/api/inventory-entry/").into_iter().map(|sent| sent.path).collect::<Vec<_>>();
+
+    assert_eq!(paths, ["/api/inventory-entry/?page_size=20&food_id=7&inventory_location_id=2"]);
+    assert_eq!(serde_json::from_str::<Value>(&text(&listed)).unwrap(), json!([{"id": 11, "inventory_location": "Freezer", "sub_location": "Top drawer", "code": "A1", "food": "Oats", "unit": "g", "amount": 500.0, "expires": "2027-01-31", "note": null}]));
+}
+
+#[tokio::test]
+async fn list_inventory_names_the_locations_when_one_is_unknown() {
+    let (server, node, _fake) = connected().await;
+
+    let refused = call(&server, &node.token, "list_inventory", json!({"location": "Garage"})).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "Tandoor has no inventory location called Garage. Use one of: Freezer, Cupboard.".to_string()));
+}
+
+#[tokio::test]
+async fn booking_food_in_adds_an_entry_with_its_food_unit_and_location() {
+    let (server, node, fake) = connected().await;
+
+    let booked = call(&server, &node.token, "book_inventory", json!({"action": "add", "food": "Chicken Kiev", "amount": 2, "unit": "piece", "location": "Freezer", "sub_location": "Top drawer", "expires": "2027-02-14"})).await;
+    let posts = sent(&fake, Method::POST, "/api/inventory-entry/");
+
+    assert_ne!(booked["isError"], true, "{booked}");
+    assert_eq!(posts[0].json(), json!({"food": {"name": "Chicken Kiev"}, "unit": {"name": "piece"}, "amount": 2.0, "inventory_location": serde_json::from_str::<Value>(FREEZER).unwrap(), "sub_location": "Top drawer", "expires": "2027-02-14"}));
+}
+
+#[tokio::test]
+async fn booking_part_of_an_entry_out_lowers_its_amount_and_booking_the_rest_out_deletes_it() {
+    let (server, node, fake) = connected().await;
+
+    let lowered = call(&server, &node.token, "book_inventory", json!({"action": "remove", "entry": 11, "amount": 100})).await;
+    let emptied = call(&server, &node.token, "book_inventory", json!({"action": "remove", "entry": 11, "amount": 500})).await;
+
+    assert_ne!(lowered["isError"], true, "{lowered}");
+    assert_eq!(sent(&fake, Method::PATCH, "/api/inventory-entry/11/")[0].json(), json!({"amount": 400.0}));
+    assert_eq!(serde_json::from_str::<Value>(&text(&emptied)).unwrap(), json!({"entry": 11, "deleted": true}));
+    assert_eq!(sent(&fake, Method::DELETE, "/api/inventory-entry/11/").len(), 1);
+}
+
+#[tokio::test]
+async fn moving_an_entry_patches_its_location_by_name() {
+    let (server, node, fake) = connected().await;
+
+    let moved = call(&server, &node.token, "book_inventory", json!({"action": "move", "entry": 11, "location": "Cupboard", "sub_location": "Shelf 2"})).await;
+
+    assert_ne!(moved["isError"], true, "{moved}");
+    assert_eq!(sent(&fake, Method::PATCH, "/api/inventory-entry/11/")[0].json(), json!({"inventory_location": {"id": 3, "name": "Cupboard", "is_freezer": false, "household": {"id": 1, "name": "Home"}}, "sub_location": "Shelf 2"}));
+}
+
+#[tokio::test]
+async fn a_new_inventory_location_belongs_to_the_household() {
+    let (server, node, fake) = connected().await;
+
+    let created = call(&server, &node.token, "create_inventory_location", json!({"name": "Garage freezer", "is_freezer": true})).await;
+    let listed = call(&server, &node.token, "list_inventory_locations", json!({})).await;
+
+    assert_ne!(created["isError"], true, "{created}");
+    assert_eq!(sent(&fake, Method::POST, "/api/inventory-location/")[0].json(), json!({"name": "Garage freezer", "is_freezer": true, "household_id": 1}));
+    assert_eq!(serde_json::from_str::<Value>(&text(&listed)).unwrap(), json!([{"id": 2, "name": "Freezer", "is_freezer": true}, {"id": 3, "name": "Cupboard", "is_freezer": false}]));
+}
+
+#[tokio::test]
+async fn the_inventory_log_lists_a_foods_bookings() {
+    let (server, node, fake) = connected().await;
+
+    let log = call(&server, &node.token, "list_inventory_log", json!({"food": "Oats"})).await;
+
+    assert_eq!(sent(&fake, Method::GET, "/api/inventory-log/").into_iter().map(|sent| sent.path).collect::<Vec<_>>(), ["/api/inventory-log/?page_size=20&food_id=7"]);
+    assert_eq!(serde_json::from_str::<Value>(&text(&log)).unwrap(), json!([{"id": 21, "entry": 11, "food": "Oats", "booking_type": "remove", "old_amount": 500, "new_amount": 400, "old_inventory_location": "Freezer", "new_inventory_location": "Freezer", "note": null, "created_at": "2026-11-28T18:00:00Z"}]));
+}
+
+#[tokio::test]
+async fn update_food_marks_a_food_on_hand_without_touching_its_nutrition() {
+    let (server, node, fake) = connected().await;
+
+    let updated = call(&server, &node.token, "update_food", json!({"food": 7, "on_hand": true})).await;
+
+    assert_ne!(updated["isError"], true, "{updated}");
+    assert_eq!(sent(&fake, Method::PATCH, "/api/food/7/")[0].json(), json!({"food_onhand": true}));
+}
+
+#[tokio::test]
+async fn create_food_adds_a_food_without_a_recipe() {
+    let (server, node, fake) = connected().await;
+
+    let created = call(&server, &node.token, "create_food", json!({"name": "Chicken Kiev", "description": "Shop-bought, from the freezer aisle", "on_hand": true})).await;
+
+    assert_ne!(created["isError"], true, "{created}");
+    assert_eq!(sent(&fake, Method::POST, "/api/food/")[0].json(), json!({"name": "Chicken Kiev", "description": "Shop-bought, from the freezer aisle", "food_onhand": true}));
+}
+
+#[tokio::test]
+async fn a_meal_planned_while_its_approval_waits_streams_keep_alives_and_is_saved_once_approved() {
+    let server = Server::start_with(|config| config.mcp_keep_alive = std::time::Duration::from_millis(50)).await;
+    let node = server.online_node("laptop").await;
+    let (base, fake) = fake_tandoor().await;
+    server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Tandoor", "kind": "tandoor", "url": base, "bearer_token": TOKEN}))).await;
+    let conversation_id = server.node_conversation(&node.token).await;
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "tandoor__plan_meal", "arguments": {"date": "2026-11-28", "meal_type": "Dinner", "title": "Leftover curry"}}});
+    let anonymous = server.anonymous();
+    let request = anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {}", node.token)).header("x-mycelium-conversation", conversation_id.to_string()).header("accept", "application/json, text/event-stream").json(&body);
+    let mut response = anonymous.send(request).await;
+    let content_type = response.headers().get("content-type").map(|value| value.to_str().unwrap().to_string()).unwrap_or_default();
+    assert!(content_type.starts_with("text/event-stream"), "{} {content_type}", response.status());
+
+    let mut received = String::new();
+    while !received.contains(":\n") && !received.contains(": ") {
+        received.push_str(&String::from_utf8_lossy(&response.chunk().await.unwrap().unwrap()));
+    }
+    assert!(sent(&fake, Method::POST, "/api/meal-plan/").is_empty());
+
+    let request = server.open_request(conversation_id).await;
+    server.answer(conversation_id, &request, "approve").await;
+    while let Some(chunk) = response.chunk().await.unwrap() {
+        received.push_str(&String::from_utf8_lossy(&chunk));
+    }
+
+    let data = received.lines().find_map(|line| line.strip_prefix("data:")).expect(&received);
+    let reply: Value = serde_json::from_str(data.trim()).unwrap();
+    assert_eq!(reply["id"], 1);
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    assert_eq!(sent(&fake, Method::POST, "/api/meal-plan/")[0].json()["title"], "Leftover curry");
 }
