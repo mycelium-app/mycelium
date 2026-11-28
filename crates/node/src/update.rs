@@ -54,6 +54,28 @@ pub fn running_binary() -> Result<PathBuf> {
     std::env::current_exe().map_err(|error| anyhow!("Could not find the running binary: {error}"))
 }
 
+#[cfg(unix)]
+pub fn relaunch(target: &Path) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+
+    let error = std::process::Command::new(target).args(std::env::args_os().skip(1)).exec();
+
+    Err(anyhow!("Could not start {}: {error}", target.display()))
+}
+
+#[cfg(windows)]
+pub fn relaunch(target: &Path) -> Result<()> {
+    if std::env::var_os("MYCELIUM_SUPERVISED").is_some() {
+        return Ok(());
+    }
+
+    std::process::Command::new(target)
+        .args(std::env::args_os().skip(1))
+        .spawn()
+        .map(drop)
+        .map_err(|error| anyhow!("Could not start {}: {error}", target.display()))
+}
+
 async fn download(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     let response = client.get(url).send().await.map_err(|error| anyhow!("Could not download {url}: {error}"))?;
 

@@ -85,3 +85,26 @@ async fn a_directory_that_cannot_be_written_is_reported_as_a_nix_install() {
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(installed.unwrap_err().to_string(), "This node was installed by Nix; update it through the flake");
 }
+
+#[test]
+fn an_updated_node_starts_the_new_binary_with_its_own_arguments_in_its_own_process() {
+    if let Some(target) = std::env::var_os("RELAUNCH_TARGET") {
+        let _ = mycelium_node::update::relaunch(Path::new(&target));
+        std::process::exit(1);
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("mycelium");
+    let started = directory.path().join("started");
+    std::fs::write(&target, format!("#!/bin/sh\necho \"$$ $*\" > {}\n", started.display())).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let test = "node_update::an_updated_node_starts_the_new_binary_with_its_own_arguments_in_its_own_process";
+    let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test]).env("RELAUNCH_TARGET", &target).spawn().unwrap();
+    let pid = child.id();
+    let status = child.wait_with_output().unwrap().status;
+
+    let line = std::fs::read_to_string(&started).unwrap();
+    assert!(status.success());
+    assert_eq!(line.trim(), format!("{pid} --exact {test}"));
+}

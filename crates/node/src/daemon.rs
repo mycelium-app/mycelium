@@ -789,18 +789,23 @@ impl Daemon {
         tokio::spawn(async move {
             let asset = crate::update::asset_name(std::env::consts::OS, std::env::consts::ARCH);
             let installed = match (asset, crate::update::running_binary()) {
-                (Ok(asset), Ok(target)) => crate::update::install(&reqwest::Client::new(), &releases_url, &version, &asset, &target).await,
+                (Ok(asset), Ok(target)) => crate::update::install(&reqwest::Client::new(), &releases_url, &version, &asset, &target).await.map(|()| target),
                 (Err(message), _) | (_, Err(message)) => Err(message),
             };
 
             let ok = installed.is_ok();
-            let message = installed.err().map_or_else(|| format!("Updated to {version}"), |error| error.to_string());
+            let message = installed.as_ref().err().map_or_else(|| format!("Updated to {version}"), ToString::to_string);
             let _ = out.send(NodeToControl::UpdateResult { ok, message });
 
-            if ok {
+            if let Ok(target) = installed {
                 tokio::time::sleep(UPDATE_EXIT_DELAY).await;
                 #[cfg(unix)]
                 environments.stop_all().await;
+                tracing::info!("updated to {version}, starting it");
+                if let Err(error) = crate::update::relaunch(&target) {
+                    tracing::error!("{error:#}");
+                }
+
                 std::process::exit(0);
             }
         });

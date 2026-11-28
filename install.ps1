@@ -71,7 +71,7 @@ function Install-Binary {
 }
 
 function Write-Runner {
-    $lines = @("`$env:MYCELIUM_NODE_CONFIG = $(Quote $nodeConfig)")
+    $lines = @("`$env:MYCELIUM_NODE_CONFIG = $(Quote $nodeConfig)", "`$env:MYCELIUM_SUPERVISED = '1'")
     foreach ($name in 'MYCELIUM_CLAUDE_ACP', 'MYCELIUM_CODEX_ACP', 'MYCELIUM_VIBE_ACP') {
         $value = [System.Environment]::GetEnvironmentVariable($name)
         if ($value) {
