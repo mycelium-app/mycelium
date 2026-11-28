@@ -48,6 +48,7 @@ data class Palette(
     val shadowFloat: Color,
 ) {
     val focus: Color get() = accent
+    val textWorking: Color get() = androidx.compose.ui.graphics.lerp(bgPanel, textMuted, 0.75f)
 }
 
 enum class Accent(val label: String, val dark: Color, val light: Color) {
@@ -125,6 +126,7 @@ object Tokens {
         val S1: Dp = 4.dp
         val S1_5: Dp = 6.dp
         val S2: Dp = 8.dp
+        val S2_5: Dp = 10.dp
         val S3: Dp = 12.dp
         val S4: Dp = 16.dp
         val S6: Dp = 24.dp
@@ -219,6 +221,8 @@ object Tokens {
         val Meta = TextStyle(fontFamily = Sans, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
         val MetaStrong = TextStyle(fontFamily = Sans, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
         val Prose = TextStyle(fontFamily = Sans, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal)
+        val ProseSmall = TextStyle(fontFamily = Sans, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
+        val MetaSmall = TextStyle(fontFamily = Sans, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal)
         val Code = TextStyle(fontFamily = Mono, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
         val CodeSm = TextStyle(fontFamily = Mono, fontSize = 11.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
         val Recap = TextStyle(fontFamily = Sans, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)

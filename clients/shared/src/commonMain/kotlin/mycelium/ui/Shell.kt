@@ -1219,24 +1219,6 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             SnoozeMenu(onSnooze = onSnooze, onDismiss = { snoozing = false })
         }
 
-        if (renaming) {
-            var title by remember { mutableStateOf(row.title) }
-            val save = {
-                renaming = false
-                onRename(title.trim())
-            }
-
-            Dialog(onDismiss = { renaming = false }) {
-                Label("Rename conversation", Modifier.semantics { heading() }, Tokens.Type.Title)
-                TextInput(title, { title = it }, label = "Conversation name", placeholder = "Leave empty to use the suggested title", onSubmit = save)
-
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                    MyButton({ renaming = false }, text = "Cancel", muted = true)
-                    MyButton(save, text = "Save", variant = ButtonVariant.Outline)
-                }
-            }
-        }
-
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1289,7 +1271,18 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                     append(row.title)
                 }
                 val titleStyle = Tokens.Type.Ui.themed().copy(color = if (notRunning && !unread) colors.textMuted else colors.text)
-                BasicText(title, style = if (unread) titleStyle.copy(fontWeight = FontWeight.SemiBold) else titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                if (renaming) {
+                    RenameField(row.title, "Conversation name", { title ->
+                        renaming = false
+
+                        if (title != null && title != row.title) {
+                            onRename(title)
+                        }
+                    })
+                } else {
+                    BasicText(title, style = if (unread) titleStyle.copy(fontWeight = FontWeight.SemiBold) else titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
 
                 if (pausedUntil != null) {
                     Label(pausedUntil, style = Tokens.Type.Meta, color = colors.statusAttention, maxLines = 1)

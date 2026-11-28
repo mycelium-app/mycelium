@@ -195,7 +195,7 @@ internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, 
         }
     }
 
-    virtualChatItems(state, assistant, route, onRoute, onNew = { store.askNewVirtualChat(assistant.id) })
+    virtualChatItems(store, state, assistant, route, onRoute, onNew = { store.askNewVirtualChat(assistant.id) })
     }
 
     item(key = "assistants-gap") {

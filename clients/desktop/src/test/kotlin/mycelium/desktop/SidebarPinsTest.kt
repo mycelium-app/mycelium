@@ -8,6 +8,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.rightClick
 import io.ktor.client.engine.mock.MockEngine
@@ -189,10 +192,25 @@ class SidebarPinsTest {
         rule.onNodeWithText("Fix the build").performMouseInput { rightClick() }
         rule.onNodeWithText("Rename").performClick()
         rule.onNodeWithContentDescription("Conversation name").performTextReplacement("Ship the fix")
-        rule.onNodeWithText("Save").performClick()
+        rule.onNodeWithContentDescription("Conversation name").performKeyInput { pressKey(Key.Enter) }
 
         rule.waitUntil(5_000) { patches.isNotEmpty() }
         assertTrue("Ship the fix" in patches.single().second, patches.single().second)
+        assertEquals(0, rule.onAllNodesWithText("Rename conversation").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun escapeCancelsRenamingAConversationInItsRow() {
+        show(listOf(conversation("w1", "Fix the build")))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix the build").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Fix the build").performMouseInput { rightClick() }
+        rule.onNodeWithText("Rename").performClick()
+        rule.onNodeWithContentDescription("Conversation name").performTextReplacement("Something else")
+        rule.onNodeWithContentDescription("Conversation name").performKeyInput { pressKey(Key.Escape) }
+
+        rule.onNodeWithText("Fix the build").assertExists()
+        assertTrue(patches.isEmpty(), "$patches")
     }
 
     @Test

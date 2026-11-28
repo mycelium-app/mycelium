@@ -238,6 +238,17 @@ class AnnotationsTest {
     }
 
     @Test
+    fun theTextOfAVirtualMessageCanBeSelectedAndCopied() {
+        showMessage(item = ThreadItem.FinalReply("r1", "The retry delay is read from RESTORE_BACKOFF_MS"))
+
+        dragAcrossTheMessage()
+
+        waitForOffer()
+        rule.onNodeWithText("Copy").performClick()
+        assertEquals("The retry delay is read from RESTORE_BACKOFF_MS", memory.getText()?.text)
+    }
+
+    @Test
     fun escapeDismissesTheOffer() {
         showMessage()
 

@@ -13,6 +13,7 @@ data class VirtualChat(
     val description: String? = null,
     val closed: Boolean = false,
     val unread: Boolean = false,
+    val working: Boolean = false,
     val todos: JsonElement = JsonNull,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
@@ -33,7 +34,7 @@ data class VirtualMessage(
 data class CreateVirtualChatRequest(val title: String)
 
 @Serializable
-data class PatchVirtualChatRequest(val closed: Boolean? = null, val read: Boolean = false)
+data class PatchVirtualChatRequest(val title: String? = null, val closed: Boolean? = null, val read: Boolean = false)
 
 @Serializable
 data class SendVirtualMessageRequest(val text: String, val attachments: List<Attachment> = emptyList())

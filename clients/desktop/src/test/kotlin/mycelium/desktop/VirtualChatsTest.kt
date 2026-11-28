@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
@@ -47,6 +50,14 @@ import kotlin.test.assertTrue
 
 private const val Host = "77777777-7777-7777-7777-777777777777"
 private const val Captain = """{"id":"as1","name":"Release captain","colour":"violet","preferences":{},"conversation_id":"$Host","state":"idle","session_count":1,"created_at":"2026-10-01T10:00:00Z","secrets":[]}"""
+private const val Calendar = """{"id":"vc3","assistant_id":"as1","title":"Calendar pinned row","closed":false,"unread":false,"working":true,"todos":[],"created_at":"2026-11-28T08:00:00Z","updated_at":"2026-11-28T08:00:00Z"}"""
+
+private fun renamedRouting(body: String): String {
+    val title = Regex("\"title\":\"([^\"]*)\"").find(body)?.groupValues?.get(1) ?: return Routing
+
+    return Routing.replace("Discord routing rules", title)
+}
+
 private const val Routing = """{"id":"vc1","assistant_id":"as1","title":"Discord routing rules","closed":false,"unread":false,"todos":[{"content":"Pick a variant","status":"completed"},{"content":"Owner builds the rules page","status":"in_progress"},{"content":"Release","status":"pending"}],"created_at":"2026-11-28T10:00:00Z","updated_at":"2026-11-28T10:00:00Z"}"""
 private const val MacMini = """{"id":"vc2","assistant_id":"as1","title":"Mac mini install","closed":true,"unread":false,"todos":[],"created_at":"2026-11-28T09:00:00Z","updated_at":"2026-11-28T09:00:00Z"}"""
 private const val Question = """{"id":"m1","chat_id":"vc1","from_person":false,"text":"Three ways to lay out the rules. Which one?","sending":false,"created_at":"2026-11-28T10:01:00Z"}"""
@@ -82,9 +93,9 @@ class VirtualChatsTest {
 
             val body = when {
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc1/messages") -> """{"id":"m3","chat_id":"vc1","from_person":true,"text":"C","sending":false,"created_at":"2026-11-28T10:03:00Z"}"""
-                request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> Routing
+                request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> renamedRouting(String(request.body.toByteArray()))
                 request.method.value == "DELETE" -> ""
-                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini]"
+                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini,$Calendar]"
                 path.endsWith("/virtual-chats/vc1/messages") -> "[$Question,$Waiting]"
                 path.endsWith("/assistants") -> "[$Captain]"
                 path.endsWith("/conversations") || path.endsWith("/events") || path.endsWith("/queue") -> "[]"
@@ -193,6 +204,46 @@ class VirtualChatsTest {
         rule.runOnUiThread { platform.listener!!(listOf(PickedFile("dropped.png", "image/png", ByteArray(64) { 3 }))) }
 
         rule.onNodeWithText("Image · dropped.png", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aWorkingChatsRowComesAfterTheIdleOnesAndItsNameSaysWorking() {
+        show(Route.Assistants)
+
+        waitFor("Calendar pinned row")
+        val idle = rule.onNodeWithContentDescription("Discord routing rules").fetchSemanticsNode().boundsInRoot.top
+        val working = rule.onNodeWithContentDescription("Calendar pinned row, working").fetchSemanticsNode().boundsInRoot.top
+
+        assertTrue(working > idle, "the working chat at $working should come after the idle one at $idle")
+    }
+
+    @Test
+    fun renamingAVirtualChatFromItsRowMenuShowsTheNewNameInTheRow() {
+        show(Route.Assistants)
+
+        waitFor("Discord routing rules")
+        rule.onNodeWithText("Discord routing rules").performMouseInput { rightClick() }
+        rule.onNodeWithText("Rename").performClick()
+        rule.onNodeWithContentDescription("Virtual chat name").performTextReplacement("Mention routing")
+        rule.onNodeWithContentDescription("Virtual chat name").performKeyInput { pressKey(Key.Enter) }
+
+        waitFor("Mention routing")
+        rule.onNodeWithContentDescription("Mention routing").assertIsDisplayed()
+        assertTrue(sent.any { it.first == "PATCH /api/v1/virtual-chats/vc1" && it.second.contains("\"title\":\"Mention routing\"") })
+    }
+
+    @Test
+    fun escapeCancelsARenameAndKeepsTheName() {
+        show(Route.Assistants)
+
+        waitFor("Discord routing rules")
+        rule.onNodeWithText("Discord routing rules").performMouseInput { rightClick() }
+        rule.onNodeWithText("Rename").performClick()
+        rule.onNodeWithContentDescription("Virtual chat name").performTextReplacement("Something else")
+        rule.onNodeWithContentDescription("Virtual chat name").performKeyInput { pressKey(Key.Escape) }
+
+        rule.onNodeWithContentDescription("Discord routing rules").assertIsDisplayed()
+        assertTrue(sent.none { it.first == "PATCH /api/v1/virtual-chats/vc1" })
     }
 
     @Test

@@ -25,6 +25,15 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.semantics.contentDescription
 
 @Stable
 class RowMenuState {
@@ -90,5 +99,34 @@ fun ConfirmDialog(title: String, detail: String, confirm: String, onDismiss: () 
             MyButton(onDismiss, text = "Cancel", muted = true)
             MyButton(onConfirm, text = confirm, variant = ButtonVariant.Danger)
         }
+    }
+}
+
+@Composable
+fun RenameField(initial: String, label: String, onDone: (String?) -> Unit, modifier: Modifier = Modifier) {
+    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val focus = remember { FocusRequester() }
+
+    BasicTextField(
+        value,
+        { value = it },
+        modifier
+            .focusRequester(focus)
+            .semantics { contentDescription = label }
+            .onPreviewKeyEvent { event ->
+                when {
+                    event.type != KeyEventType.KeyDown -> false
+                    event.key == Key.Enter -> { onDone(value.text.trim()); true }
+                    event.key == Key.Escape -> { onDone(null); true }
+                    else -> false
+                }
+            },
+        singleLine = true,
+        textStyle = Tokens.Type.Ui.themed().copy(color = MyTheme.colors.text),
+        cursorBrush = SolidColor(MyTheme.colors.text),
+    )
+
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
     }
 }

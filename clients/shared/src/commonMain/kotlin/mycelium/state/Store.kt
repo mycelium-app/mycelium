@@ -1102,6 +1102,12 @@ class Store(
         return chat
     }
 
+    suspend fun renameVirtualChat(id: String, title: String) {
+        val chat = api.patchVirtualChat(id, mycelium.api.PatchVirtualChatRequest(title = title))
+
+        mutableState.update { it.copy(virtualChats = it.virtualChats + (chat.id to chat)) }
+    }
+
     suspend fun closeVirtualChat(id: String, closed: Boolean) {
         val chat = api.patchVirtualChat(id, mycelium.api.PatchVirtualChatRequest(closed = closed))
 

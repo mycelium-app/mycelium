@@ -63,18 +63,20 @@ internal fun VirtualBubble(speaker: Assistant?, text: String, modifier: Modifier
             .widthIn(max = Tokens.Size.Measure)
             .background(tint.copy(alpha = VirtualTintAlpha), BlockShape)
             .border(Tokens.Size.Hairline, tint, BlockShape)
-            .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
+            .padding(horizontal = Tokens.Space.S2_5, vertical = Tokens.Space.S1_5)
             .semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
     ) {
         if (speaker != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
                 AssistantAvatar(speaker, Tokens.Size.IconMd)
-                Label(speaker.name, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                Label(speaker.name, style = Tokens.Type.MetaSmall, color = colors.textMuted, maxLines = 1)
             }
         }
 
-        MarkdownBlocks(parsedMarkdown(text.trim()))
+        Annotatable {
+            MarkdownBlocks(parsedMarkdown(text.trim()), textStyle = Tokens.Type.ProseSmall)
+        }
     }
 }
 
@@ -96,8 +98,8 @@ private fun statusName(status: PlanStatus): String = when (status) {
     PlanStatus.Pending -> "pending"
 }
 
-internal fun LazyListScope.virtualChatItems(state: AppState, assistant: Assistant, route: Route, onRoute: (Route) -> Unit, onNew: () -> Unit) {
-    val chats = state.virtualChatsOf(assistant.id).filter { !it.closed }
+internal fun LazyListScope.virtualChatItems(store: Store, state: AppState, assistant: Assistant, route: Route, onRoute: (Route) -> Unit, onNew: () -> Unit) {
+    val chats = state.virtualChatsOf(assistant.id).filter { !it.closed }.sortedBy { it.working }
 
     if (chats.isEmpty()) {
         return
@@ -105,20 +107,40 @@ internal fun LazyListScope.virtualChatItems(state: AppState, assistant: Assistan
 
     items(chats, key = { "virtual-${it.id}" }) { chat ->
         val here = route == Route.VirtualChat(assistant.id, chat.id)
+        val menu = rememberRowMenuState()
+        var renaming by remember(chat.id) { mutableStateOf(false) }
+        val description = listOfNotNull(chat.title, "unread".takeIf { chat.unread }, "working".takeIf { chat.working }).joinToString(", ")
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = rowHeight())
-                .pressable({ onRoute(Route.VirtualChat(assistant.id, chat.id)) }, description = "${chat.title}${if (chat.unread) ", unread" else ""}", selected = here, shape = BlockShape)
-                .padding(start = Tokens.Space.S8, end = Tokens.Space.S2),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Label(chat.title, Modifier.weight(1f), maxLines = 1)
+        Box(Modifier.fillMaxWidth().rowContextMenu(menu)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = rowHeight())
+                    .pressable({ onRoute(Route.VirtualChat(assistant.id, chat.id)) }, description = description, selected = here, shape = BlockShape)
+                    .padding(start = Tokens.Space.S8, end = Tokens.Space.S2),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (renaming) {
+                    RenameField(chat.title, "Virtual chat name", { title ->
+                        renaming = false
 
-            if (chat.unread) {
-                UnreadDot()
+                        if (!title.isNullOrEmpty() && title != chat.title) {
+                            store.act { store.renameVirtualChat(chat.id, title) }
+                        }
+                    }, Modifier.weight(1f))
+                } else {
+                    Label(chat.title, Modifier.weight(1f), color = if (chat.working) MyTheme.colors.textWorking else MyTheme.colors.text, maxLines = 1)
+                }
+
+                if (chat.unread) {
+                    UnreadDot()
+                }
+            }
+
+            RowMenuPopup(menu) { close ->
+                MenuItem("Rename", onClick = { close(); renaming = true }, leading = MyIcon.Pencil)
+                MenuItem("Close", onClick = { close(); store.act { store.closeVirtualChat(chat.id, true) } }, leading = MyIcon.Archive)
             }
         }
     }
