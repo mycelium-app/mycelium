@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.86
+
+- A virtual chat opens at its last message, the way a conversation does, without scrolling down first. New messages still scroll into view while you are at the bottom.
+- The memories shown after a failed call have to share words that are rare among your memories, and enough of the memory's own words. Words most memories contain no longer count, and an expected outcome such as "Nothing was resolved" is not treated as a failure.
+
 ## v0.34.85
 
 - A virtual chat's row has the same menu as a conversation's, from a right-click or long-press: Rename edits the name in the row (Enter saves, Escape cancels) and Close removes the row. An assistant can rename a chat too, with rename_virtual_chat. Renaming a conversation from its row menu works the same way, in the row, instead of in a dialog.
