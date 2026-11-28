@@ -52,6 +52,7 @@ use uuid::Uuid;
 const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+const INTERNAL_ERROR: i64 = -32603;
 const TOOLS_CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
 
 pub const WORKSPACE_ONLY_TOOLS: [&str; 2] = ["find_integration_tools", "call_integration_tool"];
@@ -308,7 +309,34 @@ pub async fn handle(State(state): State<AppState>, session: AuthSession, headers
         crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
     }
 
-    respond(&state, session.node_id, Some(session.conversation_id), &headers, request).await
+    let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
+
+    if !streams || request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return respond(&state, session.node_id, Some(session.conversation_id), &headers, request).await;
+    }
+
+    let keep_alive = state.config.mcp_keep_alive;
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let answer = futures_util::stream::once(async move {
+        let response = match respond(&state, session.node_id, Some(session.conversation_id), &headers, request).await {
+            Ok(response) => response,
+            Err(error) => error.into_response(),
+        };
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap_or_default();
+        let data = match status.is_success() {
+            true => String::from_utf8_lossy(&body).into_owned(),
+            false => {
+                let message = serde_json::from_slice::<Value>(&body).ok().and_then(|body| body["message"].as_str().map(str::to_string)).unwrap_or_else(|| format!("The call failed with status {}.", status.as_u16()));
+
+                json!({"jsonrpc": "2.0", "id": id, "error": {"code": INTERNAL_ERROR, "message": message}}).to_string()
+            }
+        };
+
+        Ok::<Event, Infallible>(Event::default().event("message").data(data))
+    });
+
+    Ok(Sse::new(answer).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
 }
 
 pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uuid>, headers: &HeaderMap, request: Value) -> ApiResult<Response> {

@@ -198,3 +198,72 @@ async fn installing_an_agent_a_node_lacks_sends_the_latest_version_to_install() 
 
     assert_eq!(version, "2.2.0");
 }
+
+#[derive(Default)]
+struct Hook {
+    calls: Mutex<Vec<Option<String>>>,
+    failures_left: AtomicUsize,
+}
+
+async fn hooked(State(hook): State<Arc<Hook>>, headers: axum::http::HeaderMap) -> StatusCode {
+    hook.calls.lock().unwrap().push(headers.get("authorization").and_then(|value| value.to_str().ok()).map(str::to_string));
+
+    if hook.failures_left.load(Ordering::SeqCst) > 0 {
+        hook.failures_left.fetch_sub(1, Ordering::SeqCst);
+
+        return StatusCode::INTERNAL_SERVER_ERROR;
+    }
+
+    StatusCode::OK
+}
+
+async fn server_with_hook(release_tag: &str, failures: usize) -> (Server, Shared, Arc<Hook>) {
+    let (published, base) = publisher(release_tag, "2.1.308").await;
+    let hook = Arc::new(Hook { failures_left: AtomicUsize::new(failures), ..Hook::default() });
+    let hook_base = serve(Router::new().route("/v1/update", axum::routing::post(hooked)).with_state(hook.clone())).await;
+    let server = Server::start_with(move |config| {
+        config.release_url = format!("{base}/mycelium/latest");
+        config.npm_registry_url = format!("{base}/registry");
+        config.version_check_interval = Duration::from_millis(50);
+        config.update_hook_url = Some(format!("{hook_base}/v1/update"));
+        config.update_hook_token = Some("hook-token-1234".into());
+    })
+    .await;
+
+    (server, published, hook)
+}
+
+async fn checks_after(published: &Shared, more: usize) {
+    let before = published.requests.load(Ordering::SeqCst);
+
+    eventually("more release checks", || async { (published.requests.load(Ordering::SeqCst) >= before + more).then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_release_newer_than_the_control_plane_asks_the_update_hook_once() {
+    let (_server, published, hook) = server_with_hook("v99.0.0", 0).await;
+
+    eventually("the update hook", || async { (!hook.calls.lock().unwrap().is_empty()).then_some(()) }).await;
+    checks_after(&published, 3).await;
+
+    assert_eq!(*hook.calls.lock().unwrap(), vec![Some("Bearer hook-token-1234".to_string())]);
+}
+
+#[tokio::test]
+async fn a_release_that_is_not_newer_never_asks_the_update_hook() {
+    let (_server, published, hook) = server_with_hook("v0.0.1", 0).await;
+
+    checks_after(&published, 3).await;
+
+    assert!(hook.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_update_hook_that_failed_is_asked_again_at_the_next_check() {
+    let (_server, published, hook) = server_with_hook("v99.0.0", 1).await;
+
+    eventually("a second call", || async { (hook.calls.lock().unwrap().len() == 2).then_some(()) }).await;
+    checks_after(&published, 3).await;
+
+    assert_eq!(hook.calls.lock().unwrap().len(), 2);
+}

@@ -43,6 +43,19 @@ plane runs its migrations when it starts, so `/readyz` answers 503 until they fi
 `/healthz` stays 200. It is updated once `GET /api/v1/version` returns `{"version":"vX.Y.Z"}`.
 Nodes update themselves to the control plane's version after it.
 
+A control plane can ask for its own update. It checks the release marker every 10 minutes, and
+when the newest release is newer than itself it POSTs once to `MYCELIUM_UPDATE_HOOK_URL`, with
+`MYCELIUM_UPDATE_HOOK_TOKEN` as a bearer token; a failed call is retried at the next check. With
+Watchtower that is its HTTP API:
+
+- Watchtower runs with `--http-api-update` (and `--http-api-periodic-polls` to keep its daily run)
+  and `WATCHTOWER_HTTP_API_TOKEN` set to a generated token. Its API listens on port 8080 of the
+  Watchtower container, so give it a network the control plane shares, without publishing the port.
+- The control plane gets `MYCELIUM_UPDATE_HOOK_URL=http://<watchtower>:8080/v1/update` and
+  `MYCELIUM_UPDATE_HOOK_TOKEN` set to the same token.
+- Check: within 10 minutes of a release, `GET /api/v1/version` reports it, and the control
+  plane's log says "asked the update hook to install Mycelium vX.Y.Z".
+
 ## Signing key
 
 The Android key is the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets of the

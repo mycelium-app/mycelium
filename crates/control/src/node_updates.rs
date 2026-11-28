@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 static MESSAGES: LazyLock<Mutex<HashMap<Uuid, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn control_version() -> String {
+pub(crate) fn control_version() -> String {
     let version = option_env!("MYCELIUM_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
 
     format!("v{}", version.trim_start_matches('v'))

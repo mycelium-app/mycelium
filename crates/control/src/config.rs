@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const DEVICE_CODE_LIFETIME: Duration = Duration::from_secs(600);
-pub const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(3600);
+pub const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(600);
+pub const MCP_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 pub const STEER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -97,6 +98,9 @@ pub struct Config {
     pub exchange_rates_url: String,
     pub releases_url: String,
     pub version_check_interval: Duration,
+    pub update_hook_url: Option<String>,
+    pub mcp_keep_alive: Duration,
+    pub update_hook_token: Option<String>,
     pub scheduler_tick: Duration,
     pub forge_watch_interval: Duration,
     pub github_api_url: String,
@@ -203,6 +207,9 @@ impl Config {
             exchange_rates_url: optional(lookup, "MYCELIUM_EXCHANGE_RATES_URL").unwrap_or_else(|| "https://api.frankfurter.dev".into()),
             releases_url: optional(lookup, "MYCELIUM_RELEASES_URL").unwrap_or_else(|| "https://github.com/mycelium-app/mycelium/releases/download".into()),
             version_check_interval: VERSION_CHECK_INTERVAL,
+            update_hook_url: optional(lookup, "MYCELIUM_UPDATE_HOOK_URL"),
+            mcp_keep_alive: MCP_KEEP_ALIVE,
+            update_hook_token: optional(lookup, "MYCELIUM_UPDATE_HOOK_TOKEN"),
             scheduler_tick: SCHEDULER_TICK,
             forge_watch_interval: FORGE_WATCH_INTERVAL,
             github_api_url: optional(lookup, "MYCELIUM_GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()).trim_end_matches('/').to_string(),

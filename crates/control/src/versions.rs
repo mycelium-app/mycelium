@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 const MYCELIUM: &str = "mycelium";
+const UPDATE_ASKED: &str = "update hook";
 const AGENTS: [(AgentId, &str); 2] = [(AgentId::Claude, "@agentclientprotocol/claude-agent-acp"), (AgentId::Codex, "@agentclientprotocol/codex-acp")];
 
 #[derive(Default)]
@@ -89,7 +90,37 @@ async fn announce_refreshed(state: &AppState) -> ApiResult<()> {
         publish_summaries(state, summaries, None).await?;
     }
 
+    ask_for_update(state).await;
+
     Ok(())
+}
+
+async fn ask_for_update(state: &AppState) {
+    let Some(url) = &state.config.update_hook_url else {
+        return;
+    };
+    let Some(release) = newer(&crate::node_updates::control_version(), state.latest.get(MYCELIUM)) else {
+        return;
+    };
+
+    if state.latest.get(UPDATE_ASKED).as_deref() == Some(release.as_str()) {
+        return;
+    }
+
+    let mut request = state.http.post(url);
+
+    if let Some(token) = &state.config.update_hook_token {
+        request = request.bearer_auth(token);
+    }
+
+    match crate::traces::send(request).await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!("asked the update hook to install Mycelium {release}");
+            state.latest.keep(UPDATE_ASKED, release);
+        }
+        Ok(response) => tracing::warn!("the update hook answered {} when asked to install Mycelium {release}; asking again at the next check", response.status()),
+        Err(error) => tracing::warn!("could not reach the update hook to install Mycelium {release}: {error}; asking again at the next check"),
+    }
 }
 
 pub async fn refresh_regularly(state: AppState) {

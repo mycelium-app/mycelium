@@ -137,6 +137,14 @@ impl Client {
         request.headers_mut().insert("authorization", format!("Bearer myc_session_{secret}").parse().unwrap());
     }
 
+    pub async fn send(&self, builder: reqwest::RequestBuilder) -> reqwest::Response {
+        let mut request = builder.build().unwrap();
+
+        self.as_the_agent_session(&mut request).await;
+
+        self.http.execute(request).await.unwrap()
+    }
+
     pub async fn json(&self, response: reqwest::RequestBuilder) -> (u16, Value) {
         let mut request = response.build().unwrap();
 
@@ -427,6 +435,9 @@ impl Server {
             exchange_rates_url: "http://127.0.0.1:1".into(),
             releases_url: "http://127.0.0.1:1".into(),
             version_check_interval: mycelium_control::VERSION_CHECK_INTERVAL,
+            update_hook_url: None,
+            mcp_keep_alive: mycelium_control::MCP_KEEP_ALIVE,
+            update_hook_token: None,
             scheduler_tick: mycelium_control::SCHEDULER_TICK,
             forge_watch_interval: mycelium_control::FORGE_WATCH_INTERVAL,
             github_api_url: "http://127.0.0.1:1".into(),
