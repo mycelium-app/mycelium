@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.84
+
+- A tool call that waits for your approval keeps its connection open while it waits, so approving after a minute or more still runs it. Before, every approval-gated call, such as tandoor__plan_meal or zulip__get_messages, was cut off after 60 seconds and nothing was saved.
+- The control plane can update itself soon after a release: it checks for a new release every 10 minutes and, when one is newer than itself, calls the update hook set in MYCELIUM_UPDATE_HOOK_URL once, such as Watchtower's HTTP API.
+- Tandoor pantry tools: list_inventory, book_inventory (add, remove and move between locations), list_inventory_locations, create_inventory_location and list_inventory_log. update_food can mark a food on hand, which the makenow recipe search relies on, and create_food adds a food no recipe uses yet.
+- A Windows node whose running sessions started from an earlier version updates again: the running binary is set aside under a name of its own, and copies nothing uses any more are removed.
+- An image pasted or dropped into a virtual chat shows as an inline badge in the message, as in a conversation.
+
 ## v0.34.83
 
 - A node that updates itself starts the new version on its own, so a node run by hand in a terminal or PowerShell window no longer stops after an update. On Linux and macOS it replaces itself in place; on Windows it starts the new copy, unless it runs under the scheduled task from install.ps1, which restarts it as before.
