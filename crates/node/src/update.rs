@@ -114,24 +114,63 @@ fn swap(binary: &[u8], target: &Path) -> std::io::Result<()> {
     renamed
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn replace_running(staged: &Path, target: &Path) -> std::io::Result<()> {
-    let previous = beside(target, ".old");
-    let _ = std::fs::remove_file(&previous);
+    remove_retired(target);
 
-    std::fs::rename(target, &previous)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_nanos()).unwrap_or_default();
+    let retired = beside(target, &format!(".old-{stamp}"));
+
+    std::fs::rename(target, &retired)?;
     let renamed = std::fs::rename(staged, target);
 
     if renamed.is_err() {
-        let _ = std::fs::rename(&previous, target);
+        let _ = std::fs::rename(&retired, target);
     }
 
     renamed
 }
 
+#[cfg(any(windows, test))]
+fn remove_retired(target: &Path) {
+    let (Some(folder), Some(name)) = (target.parent(), target.file_name().and_then(|name| name.to_str())) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(|file| file.strip_prefix(name).is_some_and(|rest| rest.starts_with(".old"))) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retired_copy_still_in_use_does_not_block_the_next_update_and_unused_ones_are_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("mycelium.exe");
+        let staged = directory.path().join("mycelium.exe.new");
+        std::fs::write(&target, b"running build").unwrap();
+        std::fs::create_dir(directory.path().join("mycelium.exe.old")).unwrap();
+        std::fs::write(directory.path().join("mycelium.exe.old-1"), b"an earlier build").unwrap();
+        std::fs::write(&staged, b"new build").unwrap();
+
+        replace_running(&staged, &target).unwrap();
+
+        let mut left: Vec<String> = std::fs::read_dir(directory.path()).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new build");
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert_eq!(&left[..2], ["mycelium.exe", "mycelium.exe.old"]);
+        assert!(left[2].starts_with("mycelium.exe.old-") && left[2] != "mycelium.exe.old-1", "{left:?}");
+        assert_eq!(std::fs::read(directory.path().join(&left[2])).unwrap(), b"running build");
+    }
 
     #[test]
     fn a_version_is_current_by_number_not_by_text() {
