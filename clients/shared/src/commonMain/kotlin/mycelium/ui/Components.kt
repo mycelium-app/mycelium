@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -273,6 +274,7 @@ fun MyButton(
     wraps: Boolean = false,
     keptText: String? = null,
     flush: Boolean = false,
+    reserve: List<String> = emptyList(),
 ) {
     val colors = MyTheme.colors
     val source = remember { MutableInteractionSource() }
@@ -336,13 +338,18 @@ fun MyButton(
                 val style = textStyle.themed().copy(color = contentColor)
 
                 if (keptText == null) {
-                    BasicText(
-                        text,
-                        (if (fill) Modifier.weight(1f) else Modifier).then(if (textMaxWidth != null) Modifier.widthIn(max = textMaxWidth) else Modifier),
-                        style = style,
-                        softWrap = wraps,
-                        overflow = if (textMaxWidth != null) TextOverflow.Ellipsis else TextOverflow.Visible,
-                    )
+                    Box((if (fill) Modifier.weight(1f) else Modifier).then(if (textMaxWidth != null) Modifier.widthIn(max = textMaxWidth) else Modifier), contentAlignment = if (fill) Alignment.CenterStart else Alignment.Center) {
+                        for (other in reserve) {
+                            BasicText(other, Modifier.alpha(0f).clearAndSetSemantics {}, style = style, maxLines = 1, softWrap = false)
+                        }
+
+                        BasicText(
+                            text,
+                            style = style,
+                            softWrap = wraps,
+                            overflow = if (textMaxWidth != null) TextOverflow.Ellipsis else TextOverflow.Visible,
+                        )
+                    }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BasicText(text, if (textMaxWidth != null) Modifier.widthIn(max = textMaxWidth) else Modifier, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
