@@ -1,3 +1,4 @@
+use crate::api_access::includes_full_scope;
 use crate::auth::AuthUser;
 use crate::assistants;
 use crate::chats::{self, CHAT_AGENT};
@@ -31,7 +32,10 @@ pub struct Target {
 }
 
 pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ContinueRequest>) -> ApiResult<Json<Conversation>> {
-    user.require_full_access()?;
+    if !user.scopes.as_deref().is_some_and(includes_full_scope) {
+        user.require_full_access()?;
+    }
+
     let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty()).map(str::to_string);
     let target = Target { agent: request.agent, account, provider_id: request.provider_id, model: request.model, node_id: request.node_id, cwd: request.cwd };
 

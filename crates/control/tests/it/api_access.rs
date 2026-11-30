@@ -1,5 +1,7 @@
 use crate::common::{NodeLink, Server, eventually, hash};
+use crate::continue_elsewhere::{login, node_with_accounts};
 use mycelium_proto::api::{ApiAccessRequest, ApiAccessState};
+use mycelium_proto::conversation::LoginState;
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
@@ -553,11 +555,17 @@ async fn a_full_token_cannot_reach_another_persons_data_or_a_conversation_outsid
 
     assert_eq!(listed.as_array().unwrap().len(), 0);
     assert_eq!(status_with(&server, &token, "POST", &format!("/api/v1/message-proposals/{id}/decline")).await, 404);
-    assert_eq!(status_with(&server, &token, "GET", &format!("/api/v1/conversations/{}/events", Uuid::new_v4())).await, 403);
+
+    let connect = anonymous.post("/api/v1/conversation-connections").bearer_auth(&token).json(&json!({"source_id": own, "target_id": to}));
+    let (status, body) = anonymous.json(connect).await;
+    assert_eq!((status, body["error"].as_str()), (403, Some("full_access_required")), "{body}");
+
+    let (status, body) = refusal_with(&server, &token, "GET", &format!("/api/v1/conversations/{to}/events")).await;
+    assert_eq!((status, body["error"].as_str()), (403, Some("group_not_connected")), "{body}");
 }
 
 #[tokio::test]
-async fn full_access_is_requested_approved_and_shown_as_one_more_scope() {
+async fn an_approved_full_only_token_can_read_across_mycelium_api_scopes() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
     let conversation = working_conversation(&server, &mut link).await;
@@ -571,5 +579,41 @@ async fn full_access_is_requested_approved_and_shown_as_one_more_scope() {
     let (status, body) = approve(&server, listed[0]["id"].as_str().unwrap(), json!({})).await;
     assert_eq!((status, body["scopes"].clone()), (200, json!(["full"])), "{body}");
     let ControlToNode::ApiToken { token, .. } = link.next().await else { panic!("expected api_token") };
-    assert_eq!(status_with(&server, &token, "GET", "/api/v1/message-proposals").await, 200);
+    for path in [
+        "/api/v1/message-proposals".to_string(),
+        "/api/v1/conversations".to_string(),
+        format!("/api/v1/conversations/{conversation}/events"),
+        "/api/v1/nodes".to_string(),
+        "/api/v1/worktrees".to_string(),
+        "/api/v1/projects".to_string(),
+        "/api/v1/assistants".to_string(),
+    ] {
+        assert_eq!(status_with(&server, &token, "GET", &path).await, 200, "{path}");
+    }
+
+    let proxy = format!("/api/v1/integrations/{}/proxy/documents.list", Uuid::new_v4());
+    let (status, body) = refusal_with(&server, &token, "POST", &proxy).await;
+    assert_eq!((status, body["error"].as_str()), (403, Some("scope_not_granted")), "{body}");
+}
+
+#[tokio::test]
+async fn a_full_only_token_can_continue_its_bound_conversation_on_another_account() {
+    let server = Server::start().await;
+    let target = "sam@example.com";
+    let link = node_with_accounts(&server, "v0.11.0", vec![login(target, LoginState::SignedIn)]).await;
+    let conversation = server.create_conversation(link.id, None).await.id;
+    let (_, narrow) = insert_token(&server, Some(WRITE), Some("1 hour")).await;
+
+    let (id, token) = insert_token(&server, Some(FULL), Some("1 hour")).await;
+    sqlx::query("update client_tokens set conversation_id = $2 where id = $1").bind(id).bind(conversation).execute(&server.pool).await.unwrap();
+
+    let client = server.anonymous();
+    let path = format!("/api/v1/conversations/{conversation}/continue");
+    let request = |token: &str| client.post(&path).bearer_auth(token).json(&json!({"agent": "claude", "account": target}));
+    let (status, body) = client.json(request(&narrow)).await;
+    assert_eq!((status, body["error"].as_str()), (403, Some("full_access_required")), "{body}");
+
+    let (status, body) = client.json(request(&token)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["account"], target);
 }

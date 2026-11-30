@@ -73,6 +73,10 @@ impl RequestRow {
     }
 }
 
+pub fn includes_full_scope(scopes: &[String]) -> bool {
+    scopes.iter().any(|scope| scope == FULL_SCOPE)
+}
+
 fn need(method: &Method, route: &str) -> Need {
     let reading = method == Method::GET || method == Method::HEAD;
 
@@ -152,11 +156,11 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         None => match integration_proxy::server_of(&path) {
             Some(server_id) if scopes.iter().any(|granted| granted.starts_with(&integration_proxy::token_scope(server_id, ""))) => None,
             Some(_) => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include that integration. Ask the person for access that includes it.")),
+            None if includes_full_scope(&scopes) => None,
             None => match need(&method, &route) {
                 Need::Anyone => None,
                 Need::Scope(scope) if scopes.iter().any(|granted| granted == scope) => None,
                 Need::Scope(scope) => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", format!("This token does not include {scope}. Ask the person for access that includes it."))),
-                Need::Full { .. } if scopes.iter().any(|granted| granted == FULL_SCOPE) => None,
                 Need::Full { what, hint } => Some(ApiError::new(StatusCode::FORBIDDEN, "full_access_required", format!("{what} needs full access, which this token does not include.{hint}"))),
             },
         },
