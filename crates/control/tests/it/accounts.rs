@@ -46,6 +46,30 @@ async fn a_node_lists_every_account_signed_in_to_one_agent_and_forgets_the_ones_
 }
 
 #[tokio::test]
+async fn a_signed_in_claude_login_wins_over_an_expired_duplicate_in_either_report_order() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let email = "sam@example.com";
+    let signed_in = |usage_left| LoginInfo { managed: true, usage_left: Some(usage_left), ..login(email, LoginState::SignedIn) };
+    let expired = LoginInfo { managed: true, usage_left: Some(5), ..login(email, LoginState::Expired) };
+
+    for (mut logins, expected_usage) in [(vec![signed_in(65), expired.clone()], 65), (vec![expired, signed_in(70)], 70)] {
+        let marker = format!("willow-{expected_usage}@example.com");
+        logins.push(login(&marker, LoginState::SignedIn));
+        link.send(NodeToControl::Logins { logins }).await;
+
+        let reported = common::eventually("the updated account inventory", || async {
+            let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+            let accounts = nodes[0]["logins"].as_array().unwrap();
+
+            accounts.iter().any(|login| login["account"] == marker).then(|| accounts.clone())
+        }).await;
+        let [account, _] = reported.as_slice() else { panic!("expected two identities") };
+        assert_eq!((account["account"].as_str(), account["state"].as_str(), account["usage_left"].as_u64()), (Some(email), Some("signed_in"), Some(expected_usage)));
+    }
+}
+
+#[tokio::test]
 async fn the_usage_left_an_account_reports_is_shown_on_the_node_and_replaced_by_the_next_report() {
     let server = Server::start().await;
     let mut link = node_with_accounts(&server, vec![LoginInfo { managed: false, plan: None, usage_note: None, usage_left: Some(18), ..login("sam@example.com", LoginState::SignedIn) }, login("work@acme.example", LoginState::SignedIn)]).await;

@@ -633,6 +633,46 @@ async fn an_account_the_node_does_not_hold_fails_the_session_with_a_reason() {
 }
 
 #[tokio::test]
+async fn a_claude_session_launches_with_the_valid_profile_for_a_duplicate_identity() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let accounts = fixture.config.state_dir.join("accounts/claude");
+
+    for (profile, expires_at) in [("atlas", 1_i64), ("willow", 4102444800000)] {
+        let dir = accounts.join(profile);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".claude.json"), r#"{"oauthAccount": {"emailAddress": "sam@example.com"}}"#).unwrap();
+        let credentials = json!({"claudeAiOauth": {"accessToken": "placeholder", "expiresAt": expires_at}});
+        std::fs::write(dir.join(".credentials.json"), credentials.to_string()).unwrap();
+    }
+
+    let script = fixture.root.path().join("claude-acp");
+    std::fs::write(&script, r#"#!/bin/sh
+if [ "$1" = --version ]; then
+    echo "claude-acp 1.0.0"
+    exit 0
+fi
+[ "${CLAUDE_CONFIG_DIR##*/}" = willow ] || exit 1
+exec "$@"
+"#).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let command = vec![script.display().to_string(), fake_acp()];
+    fixture.options.agent_commands = Arc::new(move |agent| if agent == AgentId::Claude { command.clone() } else { Vec::new() });
+
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation_id = Uuid::new_v4();
+    connection.send(ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: Some("sam@example.com".into()), instructions: None, reload: false, env: vec![], mcp_token: String::new() });
+
+    let outcome = connection.next_matching(|message| matches!(message,
+        NodeToControl::SessionStarted { conversation_id: id, .. } | NodeToControl::SessionFailed { conversation_id: id, .. } if *id == conversation_id
+    )).await;
+    assert!(matches!(outcome, NodeToControl::SessionStarted { .. }), "Claude did not start with the valid profile");
+}
+
+#[tokio::test]
 async fn a_folder_outside_the_projects_root_is_refused() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

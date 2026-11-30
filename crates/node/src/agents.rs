@@ -153,6 +153,10 @@ pub fn account_label(home: &Path, agent: AgentId, account: &AccountHome) -> Opti
 }
 
 pub fn find_account(home: &Path, accounts_dir: &Path, agent: AgentId, label: &str) -> Option<AccountHome> {
+    if agent == AgentId::Claude && let Some(login) = account_logins(home, accounts_dir, agent).into_iter().find(|login| login.label.as_deref() == Some(label)) {
+        return Some(login.home);
+    }
+
     account_homes(home, accounts_dir, agent).into_iter().find(|account| account_label(home, agent, account).as_deref() == Some(label) || account.profile.as_deref() == Some(label))
 }
 
@@ -210,24 +214,49 @@ pub fn account_env(agent: AgentId, account: &AccountHome) -> Vec<(String, String
 
 const REJECTED_MARKER: &str = ".mycelium-rejected";
 
+struct AccountLogin {
+    home: AccountHome,
+    label: Option<String>,
+    method: &'static str,
+    state: LoginState,
+}
+
+fn account_logins(home: &Path, accounts_dir: &Path, agent: AgentId) -> Vec<AccountLogin> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut logins: Vec<AccountLogin> = Vec::new();
+
+    for account in account_homes(home, accounts_dir, agent) {
+        let (method, stored) = credential(home, agent, &account);
+        let state = match stored {
+            None => LoginState::SignedOut,
+            Some(stored) if rejected(&account, &stored) || claude_login_ended(agent, &stored, now) => LoginState::Expired,
+            Some(_) => LoginState::SignedIn,
+        };
+        let label = account_label(home, agent, &account);
+        let login = AccountLogin { home: account, label, method, state };
+
+        if agent == AgentId::Claude && login.label.is_some() && let Some(existing) = logins.iter_mut().find(|existing| existing.label == login.label) {
+            if login.state.credential_priority() > existing.state.credential_priority() {
+                *existing = login;
+            }
+        } else {
+            logins.push(login);
+        }
+    }
+
+    logins
+}
+
 pub fn login_state(home: &Path, accounts_dir: &Path, available: &[AgentInfo], usage: &UsageCache) -> Vec<LoginInfo> {
     let mut logins = Vec::new();
 
     for info in available.iter().filter(|info| info.available) {
-        for account in account_homes(home, accounts_dir, info.agent) {
-            let (method, stored) = credential(home, info.agent, &account);
-            let credential_present = stored.is_some();
-            let state = match stored {
-                None => LoginState::SignedOut,
-                Some(stored) if rejected(&account, &stored) || claude_login_ended(info.agent, &stored, chrono::Utc::now().timestamp_millis()) => LoginState::Expired,
-                Some(_) => LoginState::SignedIn,
-            };
-
-            let reading = usage.reading(&account.dir).filter(|_| credential_present);
+        for AccountLogin { home: account, label, method, state } in account_logins(home, accounts_dir, info.agent) {
+            let reading = usage.reading(&account.dir).filter(|_| state != LoginState::SignedOut);
             let usage_left = reading.as_ref().and_then(|reading| usage_left(&reading.windows));
             let (windows, usage_read_at, reset_credits, plan, usage_note) = reading.map_or((Vec::new(), None, None, None, None), |reading| (reading.windows, Some(reading.read_at), reading.reset_credits, reading.plan, reading.usage_note));
 
-            logins.push(LoginInfo { agent: info.agent, account: account_label(home, info.agent, &account), method: method.to_string(), state, usage_left, windows, usage_read_at, reset_credits, managed: account.profile.is_some(), plan, usage_note });
+            logins.push(LoginInfo { agent: info.agent, account: label, method: method.to_string(), state, usage_left, windows, usage_read_at, reset_credits, managed: account.profile.is_some(), plan, usage_note });
         }
     }
 
@@ -619,6 +648,30 @@ mod tests {
 
         let listed: Vec<(Option<&str>, LoginState)> = logins.iter().map(|login| (login.account.as_deref(), login.state)).collect();
         assert_eq!(listed, vec![(Some("sam@example.com"), LoginState::SignedIn), (Some("side"), LoginState::SignedOut), (Some("work@acme.example"), LoginState::SignedIn)]);
+    }
+
+    #[test]
+    fn duplicate_claude_identities_use_the_signed_in_profile_in_either_directory_order() {
+        for (valid, expired) in [("atlas", "willow"), ("willow", "atlas")] {
+            let home = tempfile::tempdir().unwrap();
+            let accounts = home.path().join("accounts");
+            let valid = accounts.join("claude").join(valid);
+            let expired = accounts.join("claude").join(expired);
+            let email = "sam@example.com";
+
+            for profile in [&valid, &expired] {
+                write(&profile.join(".claude.json"), r#"{"oauthAccount": {"emailAddress": "sam@example.com"}}"#);
+            }
+
+            write(&valid.join(".credentials.json"), r#"{"claudeAiOauth": {"accessToken": "placeholder-valid", "expiresAt": 4102444800000}}"#);
+            write(&expired.join(".credentials.json"), r#"{"claudeAiOauth": {"accessToken": "placeholder-expired", "expiresAt": 1}}"#);
+
+            let logins = login_state(home.path(), &accounts, &available(AgentId::Claude), &no_usage());
+            let reported: Vec<_> = logins.iter().filter(|login| login.account.as_deref() == Some(email)).map(|login| login.state).collect();
+            let selected = find_account(home.path(), &accounts, AgentId::Claude, email).unwrap();
+
+            assert_eq!((reported, selected.dir), (vec![LoginState::SignedIn], valid));
+        }
     }
 
     #[test]

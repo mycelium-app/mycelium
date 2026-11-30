@@ -103,6 +103,17 @@ pub enum LoginState {
     Unknown,
 }
 
+impl LoginState {
+    pub fn credential_priority(self) -> u8 {
+        match self {
+            Self::SignedIn => 3,
+            Self::Expired => 2,
+            Self::SignedOut => 1,
+            Self::Unknown => 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {

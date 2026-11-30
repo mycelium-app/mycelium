@@ -1308,10 +1308,30 @@ async fn store_node_status(state: &AppState, node_id: Uuid, kubernetes: Option<K
 }
 
 async fn store_logins(state: &AppState, node_id: Uuid, logins: Vec<LoginInfo>) -> ApiResult<()> {
+    let mut claude_profiles = HashMap::new();
+    let mut selected: Vec<LoginInfo> = Vec::with_capacity(logins.len());
+
+    for login in logins {
+        if login.agent == AgentId::Claude {
+            let key = login.account.clone().unwrap_or_default();
+            let index = *claude_profiles.entry(key).or_insert(selected.len());
+
+            if let Some(existing) = selected.get_mut(index) {
+                if login.state.credential_priority() > existing.state.credential_priority() {
+                    *existing = login;
+                }
+
+                continue;
+            }
+        }
+
+        selected.push(login);
+    }
+
     let mut tx = state.pool.begin().await?;
     sqlx::query("delete from logins where node_id = $1").bind(node_id).execute(&mut *tx).await?;
 
-    for mut login in logins {
+    for mut login in selected {
         crate::account_usage::cache(&mut tx, node_id, &mut login).await?;
         sqlx::query(
             "insert into logins (node_id, agent, account, method, state, usage_left, usage_windows, usage_read_at, reset_credits, managed, plan, usage_note) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
