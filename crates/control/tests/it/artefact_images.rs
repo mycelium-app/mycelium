@@ -58,11 +58,34 @@ async fn an_image_artefact_the_conversation_can_view_is_served_as_the_image() {
 }
 
 #[tokio::test]
-async fn an_artefact_the_conversation_cannot_view_is_not_shown_and_says_why() {
+async fn an_artefact_the_posting_conversation_cannot_view_is_shown_to_its_owner_and_stays_closed_to_the_conversation() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("hello")).await.id;
+    link.expect_start_session().await;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png());
+    let artifact = created(&server.user, json!({"kind": "file", "title": "Licence screenshot", "content_base64": encoded, "media_type": "image/png"})).await;
+
+    let (status, media_type, bytes) = image(&server.user, conversation, &format!("artifact:{artifact}")).await;
+    let request = server
+        .anonymous()
+        .post("/api/v1/mcp")
+        .header("authorization", format!("Bearer {}", link.token))
+        .header("x-mycelium-conversation", conversation.to_string())
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_artifact", "arguments": {"artifact": artifact}}}));
+    let (_, answer) = server.anonymous().json(request).await;
+
+    assert_eq!((status, media_type.as_str(), bytes), (200, "image/png", png()));
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+}
+
+#[tokio::test]
+async fn an_artefact_the_viewer_cannot_view_is_not_shown_and_says_why() {
     let server = Server::start().await;
     let conversation = conversation(&server).await;
+    let alex = server.second_user("alex@example.com").await;
     let encoded = base64::engine::general_purpose::STANDARD.encode(png());
-    let artifact = created(&server.user, json!({"kind": "file", "title": "Private", "content_base64": encoded, "media_type": "image/png"})).await;
+    let artifact = created(&alex, json!({"kind": "file", "title": "Private", "content_base64": encoded, "media_type": "image/png"})).await;
 
     let (status, _, body) = image(&server.user, conversation, &format!("artifact:{artifact}")).await;
     let refused: Value = serde_json::from_slice(&body).unwrap();

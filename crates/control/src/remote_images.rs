@@ -434,7 +434,7 @@ async fn recorded_addresses(state: &AppState, owner: Uuid, conversation: Uuid) -
     Ok(recorded.into_iter().flat_map(|address| [Url::parse(&address).map(|parsed| parsed.to_string()).unwrap_or_default(), address]).collect())
 }
 
-async fn artefact_image(state: &AppState, owner: Uuid, conversation: Uuid, address: &str) -> Result<Response, ImageError> {
+async fn artefact_image(state: &AppState, viewer: Uuid, address: &str) -> Result<Response, ImageError> {
     let reference = address.trim_start_matches(ARTEFACT_PREFIX);
     let (id, artboard) = match reference.split_once('#') {
         Some((id, artboard)) => (id, Some(artboard)),
@@ -444,7 +444,7 @@ async fn artefact_image(state: &AppState, owner: Uuid, conversation: Uuid, addre
         return Err(Refusal::artefact_not_viewable().into());
     };
 
-    if crate::artifact_access::require(state, owner, conversation, id, false).await.is_err() {
+    if crate::artifacts::find_owned(state, id, viewer).await.is_err() {
         return Err(Refusal::artefact_not_viewable().into());
     }
 
@@ -454,7 +454,7 @@ async fn artefact_image(state: &AppState, owner: Uuid, conversation: Uuid, addre
     };
     let sha256 = match artboard {
         None => sha256,
-        Some(wanted) if kind == "design" => match crate::snapshots::artboard_image(state, owner, id, version, &sha256, wanted).await {
+        Some(wanted) if kind == "design" => match crate::snapshots::artboard_image(state, viewer, id, version, &sha256, wanted).await {
             Ok(crate::snapshots::ArtboardImage::Drawn(drawn)) => drawn,
             Ok(crate::snapshots::ArtboardImage::NoBrowser) => return Err(Refusal::artefact_not_drawn("Mycelium has no browser to draw artboards with.").into()),
             Ok(crate::snapshots::ArtboardImage::NotFound) => return Err(Refusal::artefact_not_drawn(format!("The design has no artboard called {wanted}.")).into()),
@@ -478,7 +478,7 @@ pub async fn show(State(state): State<AppState>, user: AuthUser, Path(id): Path<
     find_owned(&state.pool, id, user.id).await?;
 
     if query.url.starts_with(ARTEFACT_PREFIX) {
-        return artefact_image(&state, user.id, id, &query.url).await;
+        return artefact_image(&state, user.id, &query.url).await;
     }
 
     let first = requested(&query.url)?;
@@ -514,7 +514,7 @@ pub async fn load_on_click(State(state): State<AppState>, user: AuthUser, Path(i
     find_owned(&state.pool, id, user.id).await?;
 
     if query.url.starts_with(ARTEFACT_PREFIX) {
-        return artefact_image(&state, user.id, id, &query.url).await;
+        return artefact_image(&state, user.id, &query.url).await;
     }
 
     let first = requested(&query.url)?;
