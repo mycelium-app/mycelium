@@ -15,6 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -97,6 +100,26 @@ internal fun AppDeployCard(call: DeployCall, name: ChatToolName?, fetch: suspend
         }
 
         Column(Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+            if (openApp != null || address != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    val appUuid = current?.appUuid
+
+                    if (openApp != null && appUuid != null) {
+                        MyButton({ openApp(appUuid, call.deploymentUuid) }, text = "Build log", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                    } else if (openApp != null) {
+                        Box(Modifier.alpha(0f).clearAndSetSemantics {}) {
+                            MyButton({}, Modifier.focusProperties { canFocus = false }, text = "Build log", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                        }
+                    }
+
+                    if (address != null && viewApp != null && appUuid != null) {
+                        MyButton({ viewApp(appUuid) }, text = "Open app", description = "Open ${addressLabel(address)}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                    } else if (address != null && platform != null) {
+                        MyButton({ platform.openUrl(addressUrl(address)) }, text = "Open app", description = "Open ${addressLabel(address)}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                    }
+                }
+            }
+
             for (step in current?.steps.orEmpty()) {
                 StepRow(step)
             }
@@ -112,20 +135,6 @@ internal fun AppDeployCard(call: DeployCall, name: ChatToolName?, fetch: suspend
                     for (line in current.logTail.takeLast(TailLines)) {
                         Label(line, style = Tokens.Type.Code, color = colors.statusFailed)
                     }
-                }
-            }
-
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                val appUuid = current?.appUuid
-
-                if (openApp != null && appUuid != null) {
-                    MyButton({ openApp(appUuid, call.deploymentUuid) }, text = "Build log", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                }
-
-                if (address != null && viewApp != null && appUuid != null) {
-                    MyButton({ viewApp(appUuid) }, text = "Open app", description = "Open ${addressLabel(address)}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                } else if (address != null && platform != null) {
-                    MyButton({ platform.openUrl(addressUrl(address)) }, text = "Open app", description = "Open ${addressLabel(address)}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
                 }
             }
         }

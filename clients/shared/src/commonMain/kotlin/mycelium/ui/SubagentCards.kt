@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -51,7 +53,7 @@ fun SubagentCards(actions: ThreadSubagents) {
 
     val colors = MyTheme.colors
     val waiting = subagents.filter { it.status == ConversationStatus.Input }
-    var expanded by remember(actions.conversationId, waiting.isNotEmpty()) { mutableStateOf(waiting.isNotEmpty()) }
+    var expanded by remember(actions.conversationId) { mutableStateOf(false) }
     val count = "${subagents.size} ${if (subagents.size == 1) "subagent" else "subagents"}"
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
@@ -124,6 +126,8 @@ private fun WaitingSubagentCard(actions: ThreadSubagents, subagent: Conversation
         Column(Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             if (question != null) {
                 Label(question.text)
+            } else {
+                Label(" ", Modifier.alpha(0f).clearAndSetSemantics {})
             }
 
             WaitingForAnswerLine()
