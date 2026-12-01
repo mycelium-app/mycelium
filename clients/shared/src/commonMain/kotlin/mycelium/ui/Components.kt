@@ -3,6 +3,7 @@ package mycelium.ui
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -999,11 +1000,17 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.35f))
                 .dismissOnTap(onDismiss)
-                .padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S3, top = Tokens.Size.DialogTop),
+                .padding(Tokens.Space.S3),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
                 Modifier
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val top = minOf((Tokens.Size.DialogTop - Tokens.Space.S3).roundToPx(), constraints.maxHeight - placeable.height).coerceAtLeast(0)
+
+                        layout(placeable.width, minOf(constraints.maxHeight, placeable.height + top)) { placeable.place(0, top) }
+                    }
                     .widthIn(max = width)
                     .fillMaxWidth()
                     .focusRequester(focus)

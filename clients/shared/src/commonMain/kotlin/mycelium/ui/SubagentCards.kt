@@ -53,7 +53,7 @@ fun SubagentCards(actions: ThreadSubagents) {
 
     val colors = MyTheme.colors
     val waiting = subagents.filter { it.status == ConversationStatus.Input }
-    var expanded by remember(actions.conversationId) { mutableStateOf(false) }
+    var expanded by remember(actions.conversationId) { mutableStateOf(waiting.isNotEmpty()) }
     val count = "${subagents.size} ${if (subagents.size == 1) "subagent" else "subagents"}"
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
