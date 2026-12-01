@@ -11,6 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Row
+import mycelium.ui.HeaderSlots
+import mycelium.ui.Label
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -127,7 +130,7 @@ class HeaderStabilityTest {
         return Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
     }
 
-    private fun showConversation(touch: Boolean = false): Store {
+    private fun showConversation(touch: Boolean = false, header: HeaderSlots? = null): Store {
         val store = store()
 
         runBlocking { store.refresh(); store.open("c1") }
@@ -138,7 +141,7 @@ class HeaderStabilityTest {
 
                 CompositionLocalProvider(LocalTouch provides touch) {
                     Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent)) {
-                        ConversationScreen(store, titled, "c1", onArchived = {}, panels = false)
+                        ConversationScreen(store, titled, "c1", onArchived = {}, panels = false, header = header)
                     }
                 }
             }
@@ -169,6 +172,15 @@ class HeaderStabilityTest {
         title = LongTitle
 
         assertEquals(before, bounds(nodeButton))
+    }
+
+    @Test
+    fun anAssistantHeaderKeepsThePlaceControlsBesideItsMenu() {
+        showConversation(header = HeaderSlots({ Row(Modifier.weight(1f)) { Label("Release captain") } }, {}, {}))
+        val node = bounds(nodeButton)
+        val more = bounds(compose.onNodeWithContentDescription("More for $ShortTitle"))
+
+        assertTrue(more.left - node.right < 24.dp, "the node button sits beside the menu, not mid-bar")
     }
 
     @Test

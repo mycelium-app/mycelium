@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.34.88
+
+- Controls keep their place and size. A button whose label changes, such as Show and Hide, Take over and Hand back, Saving or a count, is as wide as its longest label. Controls that appear late, such as usage, watches, badges, project icons and Build log, have their space reserved from the start.
+- The composer bar no longer moves while a turn runs: Stop keeps its slot beside Send, Stopping shows in that slot, and the usage, mode and settings buttons keep their widths. Dictate stays in voice mode, unavailable, and Send keeps its slot while a queued message is edited.
+- The conversation header keeps the watching, project and node controls beside the IDE and More buttons, so a long or changing title, renaming or a watch arriving no longer moves them. Project, node and assistant headers ellipsise long names instead of squeezing their menus.
+- Approval and inbox cards keep their buttons where they were clicked: errors show below the buttons, a resolved card keeps its height until it leaves, Revoke no longer appears where Approve was, an action item's output has a fixed height below its buttons, and the inbox stats line has a fixed height.
+- Sidebar rows with a session always have two lines, so a branch arriving late no longer changes the row's height, and their time, pop-out and node slots have fixed widths. The Cancel button for a scheduled resume sits in that slot.
+- Images in the thread, inline images and queued thumbnails keep one frame from loading to shown, so the thread no longer jumps when an image loads.
+- Dialogs grow downwards from a fixed top, search menus keep their list height while you type, and a paged table keeps its first page's column widths.
+- The new conversation and new chat screens are anchored from the top, so a notice, an error or a longer message no longer moves the card's controls.
+
 ## v0.34.87
 
 - Reinstalling a Windows node with install.ps1 keeps its running sessions: it stops only the node and its runner, not the session keepers, and a binary that is still in use is set aside under a name of its own instead of being overwritten.

@@ -1156,12 +1156,8 @@ private fun ConversationHeader(
                 }
             }
 
-            if (slots != null) {
-                if (archived) {
-                    Tag("Archived")
-                }
-
-                Box(Modifier.weight(1f))
+            if (slots != null && archived) {
+                Tag("Archived")
             }
         }
 

@@ -228,7 +228,7 @@ fun QueuedMessages(
                 SplitButton(
                     "Send now",
                     { if (!editing) onSendNow(item.id) },
-                    listOf(SplitAlternative("Move to front", { if (index > 0) onMove(item.id, 0) }, hint = "Already next".takeIf { index == 0 })),
+                    listOf(SplitAlternative("Move to front", { onMove(item.id, 0) }, hint = "Already next".takeIf { index == 0 }, available = index > 0)),
                     Modifier.keptHidden(editing),
                     variant = ButtonVariant.Outline,
                     size = ButtonSize.Sm,

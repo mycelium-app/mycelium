@@ -1,26 +1,11 @@
 package mycelium.ui
 
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import mycelium.api.Conversation
 import mycelium.state.hasSession
 import mycelium.state.hasWorkspace
@@ -112,32 +97,4 @@ fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, rende
 
         controls.inGroups(BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
     }
-}
-
-fun Modifier.keptHidden(hidden: Boolean): Modifier = if (!hidden) this else this
-    .alpha(0f)
-    .clearAndSetSemantics {}
-    .focusProperties { onEnter = { cancelFocusChange() } }
-    .focusGroup()
-    .pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) {
-                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-            }
-        }
-    }
-
-@Composable
-fun Modifier.heldHeight(max: Dp): Modifier {
-    val density = LocalDensity.current
-    var held by remember { mutableStateOf<Dp?>(null) }
-    val sized = held
-
-    return this
-        .then(if (sized == null) Modifier.heightIn(max = max) else Modifier.height(sized))
-        .onSizeChanged {
-            if (held == null) {
-                held = with(density) { it.height.toDp() }
-            }
-        }
 }

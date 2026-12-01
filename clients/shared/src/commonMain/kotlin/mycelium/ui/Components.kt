@@ -1,5 +1,9 @@
 package mycelium.ui
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -375,7 +379,35 @@ fun MyButton(
     }
 }
 
-data class SplitAlternative(val label: String, val onClick: () -> Unit, val hint: String? = null, val separated: Boolean = false, val icon: MyIcon? = null)
+fun Modifier.keptHidden(hidden: Boolean): Modifier = if (!hidden) this else this
+    .alpha(0f)
+    .clearAndSetSemantics {}
+    .focusProperties { onEnter = { cancelFocusChange() } }
+    .focusGroup()
+    .pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
+    }
+
+@Composable
+fun Modifier.heldHeight(max: Dp): Modifier {
+    val density = LocalDensity.current
+    var held by remember { mutableStateOf<Dp?>(null) }
+    val sized = held
+
+    return this
+        .then(if (sized == null) Modifier.heightIn(max = max) else Modifier.height(sized))
+        .onSizeChanged {
+            if (held == null) {
+                held = with(density) { it.height.toDp() }
+            }
+        }
+}
+
+data class SplitAlternative(val label: String, val onClick: () -> Unit, val hint: String? = null, val separated: Boolean = false, val icon: MyIcon? = null, val available: Boolean = true)
 
 @Composable
 fun SplitButton(
@@ -420,7 +452,7 @@ fun SplitButton(
                             Hairline(Modifier.padding(vertical = Tokens.Space.S1))
                         }
 
-                        MenuItem(alternative.label, { open = false; alternative.onClick() }, hint = alternative.hint, leading = alternative.icon)
+                        MenuItem(alternative.label, { open = false; alternative.onClick() }, hint = alternative.hint, leading = alternative.icon, greyed = !alternative.available)
                     }
                 }
             }
