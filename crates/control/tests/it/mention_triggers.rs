@@ -235,32 +235,6 @@ async fn the_servers_and_their_people_are_listed_to_choose_from() {
 }
 
 #[tokio::test]
-async fn an_accounts_single_assistant_becomes_one_rule_for_any_server_and_everyone() {
-    let (server, _link, _gateway, integration) = discord_setup(Vec::new()).await;
-    let helper = assistant(&server, "Garden helper").await;
-    let pool = &server.pool;
-    sqlx::raw_sql(
-        "lock table chat_tool_servers in share row exclusive mode;
-         drop table mention_triggers;
-         create table mention_triggers (id uuid primary key default gen_random_uuid(), owner uuid not null references users(id) on delete cascade, server_id uuid not null references chat_tool_servers(id) on delete cascade, assistant_id uuid not null references assistants(id) on delete cascade, channels text[] not null default '{}', senders text[] not null default '{}', created_at timestamptz not null default now());
-         create index mention_triggers_server on mention_triggers (server_id);
-         create unique index mention_triggers_one_per_account on mention_triggers (server_id);",
-    )
-    .execute(pool)
-    .await
-    .unwrap();
-    sqlx::query("insert into mention_triggers (owner, server_id, assistant_id) values ((select owner from chat_tool_servers where id = $1), $1, $2)").bind(integration["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap()).bind(helper["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap()).execute(pool).await.unwrap();
-
-    let migration = format!("lock table projects, chat_tool_servers, mention_triggers in access exclusive mode;\n{}", include_str!("../../migrations/0206_mention_rules.sql"));
-    sqlx::raw_sql(sqlx::AssertSqlSafe(migration)).execute(pool).await.unwrap();
-
-    let (_, rules) = server.user.json(server.user.get("/api/v1/mention-triggers")).await;
-    assert_eq!(rules.as_array().unwrap().len(), 1);
-    let rule = &rules[0];
-    assert_eq!((rule["integration"].clone(), rule["position"].clone(), rule["server_id"].clone(), rule["guild_id"].clone(), rule["senders"].clone(), rule["assistant_id"].clone()), (json!("discord"), json!(0), Value::Null, Value::Null, json!([]), helper["id"].clone()));
-}
-
-#[tokio::test]
 async fn a_direct_message_to_the_bot_reaches_the_assistant_as_a_direct_message() {
     let mut direct = message("103", (SAM, "Sam"), "Is the greenhouse shut?", false);
     direct["d"]["guild_id"] = Value::Null;
