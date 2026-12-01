@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 const GITHUB_TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
 const NARROW_TOKEN: &str = "narrow-scope-token";
+const LIMITED_TOKEN: &str = "rate-limited-token";
 const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
 
 fn authorised(headers: &HeaderMap, scheme: &str, token: &str) -> bool {
@@ -20,12 +21,19 @@ fn authorised(headers: &HeaderMap, scheme: &str, token: &str) -> bool {
 }
 
 fn fake_github() -> Router {
-    async fn user(headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    async fn user(headers: HeaderMap) -> Response {
         if authorised(&headers, "bearer", NARROW_TOKEN) {
-            return Err(StatusCode::FORBIDDEN);
+            return StatusCode::FORBIDDEN.into_response();
         }
 
-        authorised(&headers, "bearer", GITHUB_TOKEN).then(|| Json(json!({"login": "samexample"}))).ok_or(StatusCode::UNAUTHORIZED)
+        if authorised(&headers, "bearer", LIMITED_TOKEN) {
+            return (StatusCode::FORBIDDEN, [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1796155200")], Json(json!({"message": "API rate limit exceeded for 203.0.113.7."}))).into_response();
+        }
+
+        match authorised(&headers, "bearer", GITHUB_TOKEN) {
+            true => Json(json!({"login": "samexample"})).into_response(),
+            false => StatusCode::UNAUTHORIZED.into_response(),
+        }
     }
 
     async fn orgs(headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
@@ -289,6 +297,7 @@ async fn an_expired_token_and_a_token_without_scope_are_told_apart() {
     let (status, gitlab_scope) = connect(&server, "gitlab", &gitlab, NARROW_TOKEN).await;
     let (_, github_scope) = connect(&server, "github", &github, NARROW_TOKEN).await;
     let (_, other) = connect(&server, "gitlab", &gitlab, "blocked-token").await;
+    let (_, limited) = connect(&server, "github", &github, LIMITED_TOKEN).await;
 
     assert_eq!(expired["error"], "forge_token_rejected");
     assert!(expired["message"].as_str().unwrap().contains("has not expired"));
@@ -297,6 +306,7 @@ async fn an_expired_token_and_a_token_without_scope_are_told_apart() {
     assert_eq!(github_scope["error"], "forge_token_scope");
     assert!(github_scope["message"].as_str().unwrap().contains("classic token with the repo scope"));
     assert_eq!(other["error"], "forge_failed");
+    assert_eq!((limited["error"].clone(), limited["message"].clone()), (json!("forge_rate_limited"), json!("GitHub has paused answering Mycelium because its rate limit is used up. It answers again after a short wait.")));
 }
 
 #[tokio::test]

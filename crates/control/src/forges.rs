@@ -50,6 +50,7 @@ pub enum ForgeError {
     Conflict,
     WriteRefused(u16, String),
     CreateRefused,
+    RateLimited,
     Failed(u16),
 }
 
@@ -83,6 +84,7 @@ impl ForgeError {
             ForgeError::Conflict => ApiError::conflict("forge_file_changed", format!("The file changed on {name} since Mycelium last read it. Pull the latest version, then make your edit again.")),
             ForgeError::WriteRefused(status, reason) => ApiError::bad_request("forge_write_refused", format!("{name} did not accept the change (status {status}: {reason}). The file there has not changed, so trying again will not help until that is resolved.")),
             ForgeError::CreateRefused => ApiError::bad_request("forge_repository_refused", format!("{name} did not create that repository. It may already exist, or the name may not be allowed. Choose a different name and try again.")),
+            ForgeError::RateLimited => ApiError::bad_request("forge_rate_limited", format!("{name} has paused answering Mycelium because its rate limit is used up. It answers again after a short wait.")),
             ForgeError::Failed(status) => ApiError::bad_request("forge_failed", format!("{name} answered with status {status}. Try again in a moment.")),
         }
     }
@@ -259,8 +261,12 @@ impl ForgeApi {
     }
 
     async fn refused(&self, response: reqwest::Response) -> Result<reqwest::Response, ForgeError> {
+        let rate_limited = response.headers().get("x-ratelimit-remaining").is_some_and(|remaining| remaining.as_bytes() == b"0");
+
         match response.status() {
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS if rate_limited || response.status() == StatusCode::TOO_MANY_REQUESTS => Err(ForgeError::RateLimited),
             StatusCode::UNAUTHORIZED => Err(ForgeError::Rejected),
+            StatusCode::FORBIDDEN if self.token.is_empty() => Err(ForgeError::Failed(StatusCode::FORBIDDEN.as_u16())),
             StatusCode::FORBIDDEN => {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
                 let other_reason = self.kind == ForgeKind::Gitlab && body["error"].as_str().is_some_and(|error| error != "insufficient_scope");

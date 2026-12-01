@@ -2,6 +2,7 @@ use crate::common::{NodeLink, Server, serve};
 use crate::watches::{begun, connect, end_turn, prompt_for, quiet_for, text, tool};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hmac::{Hmac, KeyInit, Mac};
@@ -20,6 +21,7 @@ const FAST: Duration = Duration::from_millis(50);
 struct FakeForge {
     hooks_refused: bool,
     runs_refused: AtomicBool,
+    runs_rate_limited: AtomicBool,
     runs_authorised: AtomicBool,
     hook_secret: Mutex<Option<String>>,
     runs: Mutex<Vec<Value>>,
@@ -40,16 +42,20 @@ fn github_api(fake: &Fake) -> Router {
         StatusCode::CREATED
     }
 
-    async fn runs(State(fake): State<Fake>, Path(_): Path<(String, String)>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    async fn runs(State(fake): State<Fake>, Path(_): Path<(String, String)>, headers: HeaderMap) -> Response {
         if headers.contains_key("authorization") {
             fake.runs_authorised.store(true, Ordering::SeqCst);
         }
 
-        if fake.runs_refused.load(Ordering::SeqCst) {
-            return Err(StatusCode::FORBIDDEN);
+        if fake.runs_rate_limited.load(Ordering::SeqCst) {
+            return (StatusCode::FORBIDDEN, [("x-ratelimit-remaining", "0")], Json(json!({"message": "API rate limit exceeded for 203.0.113.7."}))).into_response();
         }
 
-        Ok(Json(json!({"workflow_runs": fake.runs.lock().unwrap().clone()})))
+        if fake.runs_refused.load(Ordering::SeqCst) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+
+        Json(json!({"workflow_runs": fake.runs.lock().unwrap().clone()})).into_response()
     }
 
     async fn release(State(fake): State<Fake>, Path(_): Path<(String, String, String)>) -> Result<Json<Value>, StatusCode> {
@@ -320,7 +326,7 @@ async fn a_release_watch_does_not_look_for_the_release_while_a_run_is_still_goin
 #[tokio::test]
 async fn a_release_watch_that_cannot_be_checked_tells_the_watcher_why_once_and_keeps_checking() {
     let fake = Fake::default();
-    fake.runs_refused.store(true, Ordering::SeqCst);
+    fake.runs_rate_limited.store(true, Ordering::SeqCst);
     *fake.runs.lock().unwrap() = vec![run(7, "v1.0.0", "completed", Some("success"))];
     let public = serve(github_api(&fake)).await;
     let server = quick_server(&public).await;
@@ -330,10 +336,11 @@ async fn a_release_watch_that_cannot_be_checked_tells_the_watcher_why_once_and_k
     let failed = prompt_for(&mut link, watcher).await;
     let repeated = quiet_for(&mut link, watcher).await;
     end_turn(&mut link, watcher, 3).await;
-    fake.runs_refused.store(false, Ordering::SeqCst);
+    fake.runs_rate_limited.store(false, Ordering::SeqCst);
     let told = prompt_for(&mut link, watcher).await;
 
-    assert!(failed.contains("Mycelium could not check acme/app v1.0.0") && failed.contains("This token cannot read your account"), "{failed}");
+    assert!(failed.contains("Mycelium could not check acme/app v1.0.0: GitHub has paused answering Mycelium because its rate limit is used up."), "{failed}");
+    assert!(!failed.contains("token"), "{failed}");
     assert!(repeated, "the same failure was told again");
     assert!(told.contains("From acme/app v1.0.0:") && told.contains("succeeded"), "{told}");
 }
@@ -353,4 +360,34 @@ async fn a_release_watch_on_github_com_reads_the_public_api_even_with_a_github_c
     assert_eq!(watched["isError"], false, "{watched}");
     assert!(told.contains("From acme/app v1.0.0:") && told.contains("succeeded"), "{told}");
     assert!(!fake.runs_authorised.load(Ordering::SeqCst), "the public repository was read with the connected token");
+}
+
+#[tokio::test]
+async fn a_public_repository_github_refuses_says_so_without_blaming_a_token() {
+    let fake = Fake::default();
+    fake.runs_refused.store(true, Ordering::SeqCst);
+    let public = serve(github_api(&fake)).await;
+    let server = quick_server(&public).await;
+    let (mut link, watcher) = idle_watcher(&server).await;
+
+    tool(&server, &link, watcher, "watch_release", json!({"forge": "github.com", "repository": "acme/app", "tag": "v1.0.0"})).await;
+    let failed = prompt_for(&mut link, watcher).await;
+
+    assert!(failed.contains("Mycelium could not check acme/app v1.0.0: GitHub answered with status 403."), "{failed}");
+    assert!(!fake.runs_authorised.load(Ordering::SeqCst), "the public repository was read with a token");
+}
+
+#[tokio::test]
+async fn a_connected_token_that_cannot_read_the_repository_is_named_as_the_cause() {
+    let fake = Fake::default();
+    fake.runs_refused.store(true, Ordering::SeqCst);
+    let github = serve_connected_github(&fake).await;
+    let server = quick_server("http://127.0.0.1:1").await;
+    let (mut link, watcher) = idle_watcher(&server).await;
+    let forge = connect_forge(&server, "github", &github, FORGE_TOKEN).await;
+
+    tool(&server, &link, watcher, "watch_release", json!({"forge": forge.to_string(), "repository": "acme/app", "tag": "v1.0.0"})).await;
+    let failed = prompt_for(&mut link, watcher).await;
+
+    assert!(failed.contains("This token cannot read your account"), "{failed}");
 }

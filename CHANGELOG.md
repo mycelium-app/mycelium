@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.94
+
+- A forge that has used up its rate limit, such as GitHub answering a watch on a public repository, now says so: "GitHub has paused answering Mycelium because its rate limit is used up." It is no longer reported as a token that cannot read your account. A refused read without a token shows its status, and only a token the forge refuses is blamed on the token.
+
 ## v0.34.93
 
 - Nodes keep their agents up to date on their own. When a node reports an ACP adapter, or a claude command, older than the latest release, the control plane starts the same update the Update button runs, once for each new version, without anyone pressing it. Nodes now report the version of their claude command alongside the adapter.
