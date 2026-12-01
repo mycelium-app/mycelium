@@ -1164,6 +1164,34 @@ async fn a_named_sign_in_runs_its_command_outside_the_home_folder_with_only_its_
 }
 
 #[tokio::test]
+async fn a_claude_code_too_old_for_signing_in_is_refused_without_starting_it() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let old = fixture.root.path().join("bin").join("claude");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.0.76 (Claude Code)'; else echo interactive-session-started; fi\n").unwrap();
+    std::fs::set_permissions(&old, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let program = old.display().to_string();
+    fixture.options.login_commands = Arc::new(move |agent, method| login_command(agent, method).map(|command| std::iter::once(program.clone()).chain(command.into_iter().skip(1)).collect()));
+    let account = fixture.config.state_dir.join("accounts").join("claude").join("alex@example.com");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let login_id = Uuid::from_u128(16);
+
+    connection.send(ControlToNode::StartLogin { login_id, agent: AgentId::Claude, method: "oauth_token".into(), account: Some("alex@example.com".into()) });
+
+    let output = connection.next_matching(|message| matches!(message, NodeToControl::LoginOutput { .. })).await;
+    let NodeToControl::LoginOutput { data, .. } = output else {
+        unreachable!();
+    };
+    let finished = connection.next_matching(|message| matches!(message, NodeToControl::LoginFinished { .. })).await;
+
+    assert_eq!(data.trim(), format!("Claude Code at {} is version 2.0.76, and signing in from Mycelium needs 2.1.126 or later. Update Claude Code on this node, then sign in again.", old.display()));
+    assert_eq!(finished, NodeToControl::LoginFinished { login_id, ok: false });
+    assert!(!account.exists());
+}
+
+#[tokio::test]
 async fn removing_a_login_deletes_its_account_folder_but_never_the_agents_home_login() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

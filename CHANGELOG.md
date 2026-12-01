@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.92
+
+- Signing in to Claude Code from Mycelium checks the version of the claude command it will run first. One too old to sign in from Mycelium (before 2.1.126) is refused with its path, its version and the version needed, instead of opening an interactive session.
+- Updating Claude Code on a node also updates the claude command the node runs, whether it came from npm or from the native installer, not just the ACP adapter.
+
 ## v0.34.91
 
 - Signing in to a named Claude Code account from Settings, Nodes no longer asks to trust the node's home folder or warns about its settings: the sign-in runs in the account's own folder, and agent updates and default sign-ins run in the node's state folder.

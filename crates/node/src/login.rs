@@ -185,7 +185,7 @@ pub fn pty_command(program: &str) -> CommandBuilder {
     }
 }
 
-fn discard(dir: Option<PathBuf>) {
+pub(crate) fn discard(dir: Option<PathBuf>) {
     if let Some(dir) = dir {
         let _ = std::fs::remove_dir_all(dir);
     }

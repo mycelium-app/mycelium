@@ -35,7 +35,7 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(windows)]
 pub use mycelium_keeper::windows::resolve_program;
 
-async fn report_version(program: &Path) -> Option<String> {
+pub async fn report_version(program: &Path) -> Option<String> {
     let output = Command::new(program).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output();
     let output = tokio::time::timeout(VERSION_TIMEOUT, output).await.ok()?.ok()?;
     if !output.status.success() {
@@ -478,6 +478,51 @@ fn shell(script: String) -> Vec<String> {
     ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded].map(str::to_string).to_vec()
 }
 
+pub fn login_minimum(agent: AgentId, method: &str) -> Option<&'static str> {
+    match (agent, method) {
+        (AgentId::Claude, "oauth_token") => Some("2.1.126"),
+        _ => None,
+    }
+}
+
+fn version_numbers(text: &str) -> Option<Vec<u64>> {
+    let word = text.split_whitespace().find(|word| word.chars().next().is_some_and(|first| first.is_ascii_digit()))?;
+    let numbers: Option<Vec<u64>> = word.trim_start_matches('v').split('.').map(|part| part.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()).collect();
+
+    numbers.filter(|numbers| numbers.len() >= 2)
+}
+
+pub fn too_old_to_sign_in(agent: AgentId, program: &Path, reported: &str, minimum: &str) -> Option<String> {
+    let found = version_numbers(reported)?;
+    let needed = version_numbers(minimum)?;
+
+    (found < needed).then(|| format!("{} at {} is version {}, and signing in from Mycelium needs {minimum} or later. Update {} on this node, then sign in again.", agent.display_name(), program.display(), found.iter().map(u64::to_string).collect::<Vec<_>>().join("."), agent.display_name()))
+}
+
+pub fn cli_update_command(agent: AgentId, cli: &Path) -> Option<Result<Vec<String>, String>> {
+    if agent != AgentId::Claude {
+        return None;
+    }
+
+    let real = std::fs::canonicalize(cli).unwrap_or_else(|_| cli.to_path_buf());
+    let path = installed_from(&real);
+
+    if path.starts_with("/nix/store/") {
+        return Some(Err(format!("The claude command at {} comes from Nix, so Mycelium cannot update it. Update it in the node's Nix configuration.", cli.display())));
+    }
+
+    if path.contains("/node_modules/@anthropic-ai/claude-code/") {
+        let mut command = vec!["npm".to_string(), "install".to_string(), "--global".to_string()];
+        #[cfg(windows)]
+        command.extend(["--prefix".to_string(), cli.parent().unwrap_or(cli).display().to_string()]);
+        command.push("@anthropic-ai/claude-code@latest".to_string());
+
+        return Some(Ok(command));
+    }
+
+    Some(Ok(vec![cli.display().to_string(), "update".to_string()]))
+}
+
 pub fn login_command(agent: AgentId, method: &str) -> Option<Vec<String>> {
     if (agent, method) == (AgentId::Vibe, "browser") {
         let node = std::env::current_exe().ok()?;
@@ -611,6 +656,37 @@ mod tests {
         let command = update_command(AgentId::Claude, "0.108.1", &prefix.path().join("bin/claude-agent-acp")).unwrap();
 
         assert_eq!(command, ["npm", "install", "--global", "@agentclientprotocol/claude-agent-acp@0.108.1"]);
+    }
+
+    #[test]
+    fn a_claude_code_too_old_for_signing_in_is_named_with_its_version_and_the_minimum() {
+        let program = Path::new("/home/sam/.local/bin/claude");
+
+        let refusal = too_old_to_sign_in(AgentId::Claude, program, "2.0.76 (Claude Code)", "2.1.126").unwrap();
+
+        assert_eq!(refusal, "Claude Code at /home/sam/.local/bin/claude is version 2.0.76, and signing in from Mycelium needs 2.1.126 or later. Update Claude Code on this node, then sign in again.");
+        assert_eq!(too_old_to_sign_in(AgentId::Claude, program, "2.1.126 (Claude Code)", "2.1.126"), None);
+        assert_eq!(too_old_to_sign_in(AgentId::Claude, program, "2.1.220 (Claude Code)", "2.1.126"), None);
+        assert_eq!(too_old_to_sign_in(AgentId::Claude, program, "unknown", "2.1.126"), None);
+    }
+
+    #[test]
+    fn updating_claude_code_also_updates_the_claude_command_the_node_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let native = home.path().join(".local/share/claude/versions/2.0.76");
+        write(&native, "");
+        std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
+        let linked = home.path().join(".local/bin/claude");
+        std::os::unix::fs::symlink(&native, &linked).unwrap();
+        let npm = home.path().join("lib/node_modules/@anthropic-ai/claude-code/cli.js");
+        write(&npm, "");
+        std::fs::create_dir_all(home.path().join("bin")).unwrap();
+        std::os::unix::fs::symlink(&npm, home.path().join("bin/claude")).unwrap();
+
+        assert_eq!(cli_update_command(AgentId::Claude, &linked), Some(Ok(vec![linked.display().to_string(), "update".to_string()])));
+        assert_eq!(cli_update_command(AgentId::Claude, &home.path().join("bin/claude")), Some(Ok(vec!["npm".to_string(), "install".to_string(), "--global".to_string(), "@anthropic-ai/claude-code@latest".to_string()])));
+        assert!(cli_update_command(AgentId::Claude, Path::new("/nix/store/abc-claude-code/bin/claude")).unwrap().unwrap_err().contains("comes from Nix"));
+        assert_eq!(cli_update_command(AgentId::Codex, &linked), None);
     }
 
     #[test]

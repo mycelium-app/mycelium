@@ -1,5 +1,5 @@
 use crate::acp::Command;
-use crate::agents::{install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_state, new_account, resolve_program, sign_out, update_command};
+use crate::agents::{cli_update_command, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
 use crate::login::run_streamed;
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
@@ -125,6 +125,7 @@ pub struct Daemon {
     pods: Option<PodRuntime>,
 }
 
+#[derive(Clone)]
 struct AgentCommandRunner {
     dir: PathBuf,
     out: mpsc::UnboundedSender<NodeToControl>,
@@ -134,7 +135,11 @@ struct AgentCommandRunner {
 }
 
 impl AgentCommandRunner {
-    fn run(self, command: Vec<String>) {
+    fn run(self, mut queue: std::collections::VecDeque<Vec<String>>) {
+        let Some(command) = queue.pop_front() else {
+            return;
+        };
+        let next = self.clone();
         let AgentCommandRunner { dir, out, running, commands, update_id } = self;
         let output = out.clone();
         let finished = out.clone();
@@ -149,6 +154,13 @@ impl AgentCommandRunner {
                 let _ = output.send(NodeToControl::AgentUpdateOutput { update_id, data });
             },
             move |ok| {
+                if ok && !queue.is_empty() {
+                    let _guard = runtime.enter();
+                    next.run(queue);
+
+                    return;
+                }
+
                 let _ = finished.send(NodeToControl::AgentUpdateFinished { update_id, ok });
 
                 runtime.spawn(async move {
@@ -572,7 +584,7 @@ impl Daemon {
             ControlToNode::SetConfig { conversation_id, mode, model, config } => self.with_session(conversation_id, |session| session.command(Command::SetConfig { mode, model, config })),
             ControlToNode::CloseSession { conversation_id } => self.close_session(conversation_id),
             ControlToNode::StartLogin { login_id, agent, method, account } => match (self.options.login_commands)(agent, &method) {
-                Some(command) => self.start_login(login_id, agent, command, account),
+                Some(command) => self.start_login(login_id, agent, login_minimum(agent, &method), command, account),
                 None => self.logins.refuse(login_id, format!("{} cannot sign in with {method} from here. Use the method this node lists for it, or sign in on the node itself.", agent.as_str())),
             },
             ControlToNode::LoginInput { login_id, text } => self.logins.input(login_id, &text),
@@ -914,24 +926,40 @@ impl Daemon {
         }
     }
 
-    fn start_login(&self, login_id: Uuid, agent: AgentId, command: Vec<String>, account: Option<String>) {
-        let Some(label) = account else {
-            self.logins.start(login_id, command, Vec::new(), &self.config.state_dir, None);
+    fn start_login(&self, login_id: Uuid, agent: AgentId, minimum: Option<&'static str>, command: Vec<String>, account: Option<String>) {
+        let (env, cwd, discard_on_failure) = match account {
+            None => (Vec::new(), self.config.state_dir.clone(), None),
+            Some(label) => {
+                let accounts = accounts_dir(&self.config.state_dir);
+                let found = find_account(&self.options.home, &accounts, agent, &label);
+                let created = found.is_none();
 
-            return;
-        };
-
-        let accounts = accounts_dir(&self.config.state_dir);
-        let found = find_account(&self.options.home, &accounts, agent, &label);
-
-        let created = found.is_none();
-        match found.map(Ok).unwrap_or_else(|| new_account(&accounts, agent, &label)) {
-            Ok(account) => {
-                let discard_on_failure = created.then(|| account.dir.clone());
-                self.logins.start(login_id, command, account_env(agent, &account), &account.dir, discard_on_failure);
+                match found.map(Ok).unwrap_or_else(|| new_account(&accounts, agent, &label)) {
+                    Ok(account) => (account_env(agent, &account), account.dir.clone(), created.then(|| account.dir.clone())),
+                    Err(error) => return self.logins.refuse(login_id, format!("Could not create a place for {label} on this node: {error}.")),
+                }
             }
-            Err(error) => self.logins.refuse(login_id, format!("Could not create a place for {label} on this node: {error}.")),
-        }
+        };
+        let logins = self.logins.clone();
+
+        tokio::spawn(async move {
+            let program = command.first().and_then(|program| resolve_program(program));
+
+            if let (Some(minimum), Some(program)) = (minimum, program) {
+                let refusal = match report_version(&program).await {
+                    Some(reported) => too_old_to_sign_in(agent, &program, &reported, minimum),
+                    None => None,
+                };
+
+                if let Some(refusal) = refusal {
+                    crate::login::discard(discard_on_failure);
+
+                    return logins.refuse(login_id, refusal);
+                }
+            }
+
+            logins.start(login_id, command, env, &cwd, discard_on_failure);
+        });
     }
 
     fn remove_login(&self, agent: AgentId, label: &str) {
@@ -961,8 +989,11 @@ impl Daemon {
         let runner = AgentCommandRunner { dir: self.config.state_dir.clone(), out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), update_id };
 
         if let Some(installed) = installed {
-            match update_command(agent, version, &installed) {
-                Ok(command) => runner.run(command),
+            let cli = login_command(agent, "oauth_token").and_then(|command| command.first().and_then(|program| resolve_program(program)));
+            let commands = std::iter::once(update_command(agent, version, &installed)).chain(cli.and_then(|cli| cli_update_command(agent, &cli))).collect::<Result<std::collections::VecDeque<_>, _>>();
+
+            match commands {
+                Ok(commands) => runner.run(commands),
                 Err(message) => refuse(message),
             }
 
@@ -983,7 +1014,7 @@ impl Daemon {
             let tools = Tools { npm: npm.as_deref(), uv: uv.as_deref(), node_download: download.as_deref(), node_folder: &node_folder };
 
             match install_command(agent, &version, &tools) {
-                Ok(command) => runner.run(command),
+                Ok(command) => runner.run([command].into()),
                 Err(message) => refuse(message),
             }
         });
