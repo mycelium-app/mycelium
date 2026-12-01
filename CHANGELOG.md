@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.90
+
+- An artefact or artboard image in a message is shown whenever you can view the artefact, even if the conversation that posted it cannot. The conversation's own artefact access is unchanged.
+
 ## v0.34.89
 
 - A message with a table or several images inside a quote or a callout no longer crashes the desktop app. Quote, callout, thinking and failure bars are drawn beside their content instead of being measured from it.
