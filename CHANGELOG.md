@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.91
+
+- Signing in to a named Claude Code account from Settings, Nodes no longer asks to trust the node's home folder or warns about its settings: the sign-in runs in the account's own folder, and agent updates and default sign-ins run in the node's state folder.
+
 ## v0.34.90
 
 - An artefact or artboard image in a message is shown whenever you can view the artefact, even if the conversation that posted it cannot. The conversation's own artefact access is unchanged.

@@ -1130,6 +1130,40 @@ async fn a_login_streams_its_output_and_reports_the_finish() {
 }
 
 #[tokio::test]
+async fn a_named_sign_in_runs_its_command_outside_the_home_folder_with_only_its_own_config() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let home = fixture.options.home.clone();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude").join("settings.json"), r#"{"permissions": {"defaultMode": "auto"}}"#).unwrap();
+    fixture.options.login_commands = Arc::new(|agent, method| {
+        login_command(agent, method).map(|command| ["sh".to_string(), "-c".to_string(), r#"echo "argv=$*"; echo "cwd=$(pwd -P)"; echo "config=$CLAUDE_CONFIG_DIR"; if [ -e .claude/settings.json ]; then echo project-settings=present; else echo project-settings=absent; fi; echo done-reporting"#.to_string(), "claude".to_string()].into_iter().chain(command.into_iter().skip(1)).collect())
+    });
+    let accounts = fixture.config.state_dir.join("accounts").join("claude");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let login_id = Uuid::from_u128(15);
+
+    connection.send(ControlToNode::StartLogin { login_id, agent: AgentId::Claude, method: "oauth_token".into(), account: Some("alex@example.com".into()) });
+
+    let mut output = String::new();
+    while !output.contains("done-reporting") {
+        let message = connection.next_matching(|message| matches!(message, NodeToControl::LoginOutput { .. })).await;
+        let NodeToControl::LoginOutput { data, .. } = message else {
+            unreachable!();
+        };
+        output.push_str(&data);
+    }
+    let account = accounts.join("alex@example.com").canonicalize().unwrap();
+    let lines: Vec<&str> = output.lines().map(str::trim).collect();
+
+    assert!(lines.contains(&"argv=auth login"), "{output}");
+    assert!(lines.contains(&format!("cwd={}", account.display()).as_str()), "{output}");
+    assert!(lines.contains(&format!("config={}", accounts.join("alex@example.com").display()).as_str()), "{output}");
+    assert!(lines.contains(&"project-settings=absent"), "{output}");
+}
+
+#[tokio::test]
 async fn removing_a_login_deletes_its_account_folder_but_never_the_agents_home_login() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

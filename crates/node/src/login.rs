@@ -3,7 +3,7 @@ use mycelium_proto::link::NodeToControl;
 use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -34,8 +34,8 @@ impl LoginManager {
         self.report_state.clone()
     }
 
-    pub fn start(&self, login_id: Uuid, command: Vec<String>, env: Vec<(String, String)>, discard_on_failure: Option<PathBuf>) {
-        if let Err(error) = self.try_start(login_id, &command, &env, discard_on_failure.clone()) {
+    pub fn start(&self, login_id: Uuid, command: Vec<String>, env: Vec<(String, String)>, cwd: &Path, discard_on_failure: Option<PathBuf>) {
+        if let Err(error) = self.try_start(login_id, &command, &env, cwd, discard_on_failure.clone()) {
             discard(discard_on_failure);
             self.refuse(login_id, format!("{error:#}"));
         }
@@ -67,7 +67,7 @@ impl LoginManager {
         }
     }
 
-    fn try_start(&self, login_id: Uuid, command: &[String], env: &[(String, String)], discard_on_failure: Option<PathBuf>) -> Result<()> {
+    fn try_start(&self, login_id: Uuid, command: &[String], env: &[(String, String)], cwd: &Path, discard_on_failure: Option<PathBuf>) -> Result<()> {
         let output = self.out.clone();
         let finished = self.out.clone();
         let report_state = self.report_state.clone();
@@ -77,6 +77,7 @@ impl LoginManager {
             login_id,
             command,
             env,
+            cwd,
             move |data| {
                 let _ = output.send(NodeToControl::LoginOutput { login_id, data });
             },
@@ -94,7 +95,7 @@ impl LoginManager {
 
 pub type Running = Arc<Mutex<HashMap<Uuid, LoginProcess>>>;
 
-pub fn run_streamed(running: &Running, id: Uuid, command: &[String], env: &[(String, String)], on_output: impl Fn(String) + Send + 'static, on_finished: impl FnOnce(bool) + Send + 'static) -> Result<()> {
+pub fn run_streamed(running: &Running, id: Uuid, command: &[String], env: &[(String, String)], cwd: &Path, on_output: impl Fn(String) + Send + 'static, on_finished: impl FnOnce(bool) + Send + 'static) -> Result<()> {
     let Some((program, args)) = command.split_first() else {
         anyhow::bail!("There is no command to run.");
     };
@@ -102,6 +103,7 @@ pub fn run_streamed(running: &Running, id: Uuid, command: &[String], env: &[(Str
     let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 100, pixel_width: 0, pixel_height: 0 }).context("open a terminal for the command")?;
     let mut builder = pty_command(program);
     builder.args(args);
+    builder.cwd(cwd);
 
     for (name, value) in env {
         builder.env(name, value);
@@ -239,7 +241,7 @@ mod tests {
         let manager = LoginManager::new(out, Arc::new(|| NodeToControl::Pong));
         let login_id = Uuid::from_u128(1);
 
-        manager.start(login_id, vec!["sh".into(), "-c".into(), "echo visit-the-link; read answer; echo got-$answer".into()], vec![], None);
+        manager.start(login_id, vec!["sh".into(), "-c".into(), "echo visit-the-link; read answer; echo got-$answer".into()], vec![], &std::env::temp_dir(), None);
 
         let mut seen = String::new();
         while !seen.contains("visit-the-link") {
@@ -271,7 +273,7 @@ mod tests {
         let manager = LoginManager::new(out, Arc::new(|| NodeToControl::Pong));
         let login_id = Uuid::from_u128(4);
 
-        manager.start(login_id, vec!["sh".into(), "-c".into(), r#"stty -icanon -echo min 6; printf '\033[6n'; reply=$(dd bs=6 count=1 2>/dev/null | od -An -c | tr -d ' \n'); echo "answered $reply""#.into()], vec![], None);
+        manager.start(login_id, vec!["sh".into(), "-c".into(), r#"stty -icanon -echo min 6; printf '\033[6n'; reply=$(dd bs=6 count=1 2>/dev/null | od -An -c | tr -d ' \n'); echo "answered $reply""#.into()], vec![], &std::env::temp_dir(), None);
 
         let mut seen = String::new();
         let mut next = next_message(&mut messages).await;
@@ -290,7 +292,7 @@ mod tests {
         let manager = LoginManager::new(out, Arc::new(|| NodeToControl::Pong));
         let login_id = Uuid::from_u128(2);
 
-        manager.start(login_id, vec!["sh".into(), "-c".into(), "echo ready; sleep 30".into()], vec![], None);
+        manager.start(login_id, vec!["sh".into(), "-c".into(), "echo ready; sleep 30".into()], vec![], &std::env::temp_dir(), None);
         while !matches!(next_message(&mut messages).await, NodeToControl::LoginOutput { .. }) {}
 
         manager.stop(login_id);
@@ -313,9 +315,9 @@ mod tests {
         std::fs::create_dir_all(&failed).unwrap();
         std::fs::create_dir_all(&kept).unwrap();
 
-        manager.start(Uuid::from_u128(4), vec!["sh".into(), "-c".into(), "exit 1".into()], vec![], Some(failed.clone()));
+        manager.start(Uuid::from_u128(4), vec!["sh".into(), "-c".into(), "exit 1".into()], vec![], accounts.path(), Some(failed.clone()));
         while !matches!(next_message(&mut messages).await, NodeToControl::LoginFinished { .. }) {}
-        manager.start(Uuid::from_u128(5), vec!["sh".into(), "-c".into(), "true".into()], vec![], Some(kept.clone()));
+        manager.start(Uuid::from_u128(5), vec!["sh".into(), "-c".into(), "true".into()], vec![], accounts.path(), Some(kept.clone()));
         while !matches!(next_message(&mut messages).await, NodeToControl::LoginFinished { .. }) {}
 
         assert!(!failed.exists());
@@ -328,7 +330,7 @@ mod tests {
         let manager = LoginManager::new(out, Arc::new(|| NodeToControl::Pong));
         let login_id = Uuid::from_u128(3);
 
-        manager.start(login_id, vec!["/nonexistent/agent".into(), "login".into()], vec![], None);
+        manager.start(login_id, vec!["/nonexistent/agent".into(), "login".into()], vec![], &std::env::temp_dir(), None);
 
         let NodeToControl::LoginOutput { data, .. } = next_message(&mut messages).await else {
             panic!("expected an explanation first");

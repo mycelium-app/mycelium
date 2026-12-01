@@ -126,6 +126,7 @@ pub struct Daemon {
 }
 
 struct AgentCommandRunner {
+    dir: PathBuf,
     out: mpsc::UnboundedSender<NodeToControl>,
     running: crate::login::Running,
     commands: CommandSource,
@@ -134,7 +135,7 @@ struct AgentCommandRunner {
 
 impl AgentCommandRunner {
     fn run(self, command: Vec<String>) {
-        let AgentCommandRunner { out, running, commands, update_id } = self;
+        let AgentCommandRunner { dir, out, running, commands, update_id } = self;
         let output = out.clone();
         let finished = out.clone();
         let runtime = tokio::runtime::Handle::current();
@@ -143,6 +144,7 @@ impl AgentCommandRunner {
             update_id,
             &command,
             &[],
+            &dir,
             move |data| {
                 let _ = output.send(NodeToControl::AgentUpdateOutput { update_id, data });
             },
@@ -914,7 +916,7 @@ impl Daemon {
 
     fn start_login(&self, login_id: Uuid, agent: AgentId, command: Vec<String>, account: Option<String>) {
         let Some(label) = account else {
-            self.logins.start(login_id, command, Vec::new(), None);
+            self.logins.start(login_id, command, Vec::new(), &self.config.state_dir, None);
 
             return;
         };
@@ -926,7 +928,7 @@ impl Daemon {
         match found.map(Ok).unwrap_or_else(|| new_account(&accounts, agent, &label)) {
             Ok(account) => {
                 let discard_on_failure = created.then(|| account.dir.clone());
-                self.logins.start(login_id, command, account_env(agent, &account), discard_on_failure);
+                self.logins.start(login_id, command, account_env(agent, &account), &account.dir, discard_on_failure);
             }
             Err(error) => self.logins.refuse(login_id, format!("Could not create a place for {label} on this node: {error}.")),
         }
@@ -956,7 +958,7 @@ impl Daemon {
         }
 
         let installed = (self.options.agent_commands)(agent).first().and_then(|program| resolve_program(program));
-        let runner = AgentCommandRunner { out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), update_id };
+        let runner = AgentCommandRunner { dir: self.config.state_dir.clone(), out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), update_id };
 
         if let Some(installed) = installed {
             match update_command(agent, version, &installed) {
