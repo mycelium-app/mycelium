@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import mycelium.state.Choice
 
 @Composable
@@ -56,6 +57,8 @@ fun LoadFailedState(things: String, onRetry: () -> Unit, modifier: Modifier = Mo
     }
 }
 
+private val FilterMaxWidth = 200.dp
+
 @Composable
 fun ProjectFilter(projects: List<Choice>, selectedId: String?, onSelect: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -63,7 +66,7 @@ fun ProjectFilter(projects: List<Choice>, selectedId: String?, onSelect: (String
     val label = chosen?.name ?: "All projects"
 
     Box {
-        MyButton({ open = true }, text = label, description = "Project: $label", variant = ButtonVariant.Outline, size = ButtonSize.Sm, muted = chosen == null, trailingIcon = MyIcon.ChevronDown, selected = open)
+        MyButton({ open = true }, text = label, description = "Project: $label", variant = ButtonVariant.Outline, size = ButtonSize.Sm, muted = chosen == null, trailingIcon = MyIcon.ChevronDown, selected = open, maxWidth = FilterMaxWidth, reserve = listOf("All projects") + projects.map { it.name })
 
         if (open) {
             MenuPopup(onDismiss = { open = false }) {

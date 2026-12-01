@@ -108,7 +108,7 @@ fun AccountsSettings(store: Store) {
                 val rows = agents.flatMap { agent -> listOf(agent to null) + listed.filter { it.agent == agent }.map { agent to it } }
 
                 Table(
-                    listOf(Col("Account", 160.dp, weight = 1f, rigid = true)) + nodes.map { Col(it.name, 96.dp, rigid = true) } + listOf(Col("Usage", 72.dp, rigid = true), ActionColumn),
+                    listOf(Col("Account", 160.dp, weight = 1f, rigid = true)) + nodes.map { Col(it.name, 96.dp, rigid = true) } + listOf(Col("Usage", 72.dp, preferred = 96.dp, rigid = true), ActionColumn),
                     rows.size,
                     { row, column ->
                         val account = rows[row].second

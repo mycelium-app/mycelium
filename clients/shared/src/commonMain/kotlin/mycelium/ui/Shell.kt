@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.focusProperties
@@ -1241,7 +1243,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             if (!inChatsSection) {
-                val iconSize = if (place.isNotEmpty()) Tokens.Size.TwoLineRowIcon else Tokens.Size.IconSm
+                val iconSize = if (row.hasSession) Tokens.Size.TwoLineRowIcon else Tokens.Size.IconSm
 
                 Box(Modifier.width(Tokens.Space.S8), contentAlignment = Alignment.Center) {
                     Box {
@@ -1252,10 +1254,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                         }
 
                         if (badge != null) {
-                            val onIcon = project != null
-                            val placement = if (onIcon) Modifier.align(Alignment.BottomEnd).offset(x = Tokens.Space.S0_5, y = Tokens.Space.S0_5) else Modifier.align(Alignment.Center)
-
-                            Box(placement.size(Tokens.Space.S2).background(badge, CircleShape))
+                            Box(Modifier.align(Alignment.BottomEnd).offset(x = Tokens.Space.S0_5, y = Tokens.Space.S0_5).size(Tokens.Space.S2).background(badge, CircleShape))
                         }
                     }
                 }
@@ -1295,7 +1294,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                     }
                 }
 
-                if (row.hasSession && place.isNotEmpty()) {
+                if (row.hasSession) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                         if (isWorktree(row, project)) {
                             Icon(MyIcon.Branch, colors.textMuted, Tokens.Size.IconSm)
@@ -1306,14 +1305,22 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                 }
             }
 
-            if (row.resumeAt != null) {
-                Box(Modifier.width(Tokens.Size.ControlMd * 2))
-            } else {
-                Label(timestamp(row.updatedAt), style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+            Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
+                Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
+
+                if (row.resumeAt != null) {
+                    MyButton(onCancelResume, text = "Cancel", description = "Cancel the automatic resume of ${row.title}, due at ${clockTime(row.resumeAt) { millis -> platform?.localDateTime(millis) }}", size = ButtonSize.Sm, muted = true)
+                } else {
+                    Label(timestamp(row.updatedAt), style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                }
             }
 
-            if (poppedOut) {
-                Icon(MyIcon.PopOut, colors.textMuted, Tokens.Size.IconSm)
+            if (platform?.opensChatWindows == true) {
+                Box(Modifier.size(Tokens.Size.IconSm)) {
+                    if (poppedOut) {
+                        Icon(MyIcon.PopOut, colors.textMuted, Tokens.Size.IconSm)
+                    }
+                }
             }
 
             if (inChatsSection) {
@@ -1336,6 +1343,8 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
 
             if (node != null) {
                 Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
+            } else if (!inChatsSection && row.hasSession) {
+                Box(Modifier.size(Tokens.Size.IconSm))
             }
         }
 
@@ -1357,12 +1366,6 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             MenuItem("Archive", onClick = { close(); onArchive() }, leading = MyIcon.Archive)
-        }
-
-        if (row.resumeAt != null) {
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = Tokens.Space.S2 * 3 + Tokens.Size.IconSm * 2 + Tokens.Size.ControlSm)) {
-                MyButton(onCancelResume, text = "Cancel", description = "Cancel the automatic resume of ${row.title}, due at ${clockTime(row.resumeAt) { millis -> platform?.localDateTime(millis) }}", size = ButtonSize.Sm, muted = true)
-            }
         }
 
         if (sideChats > 0) {

@@ -368,7 +368,7 @@ private fun StepDetail(
         }
 
         if (onApprove != null) {
-            MyButton(onApprove, text = if (approved) "Approved" else "Approve", icon = if (approved) MyIcon.CircleCheck else MyIcon.Circle, variant = ButtonVariant.Outline, size = ButtonSize.Sm, selected = approved)
+            MyButton(onApprove, text = if (approved) "Approved" else "Approve", reserve = listOf("Approved", "Approve"), icon = if (approved) MyIcon.CircleCheck else MyIcon.Circle, variant = ButtonVariant.Outline, size = ButtonSize.Sm, selected = approved)
         }
     }
 

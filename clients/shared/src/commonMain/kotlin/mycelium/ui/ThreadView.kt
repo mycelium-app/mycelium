@@ -1382,16 +1382,12 @@ private fun TurnEnd(item: ThreadItem.TurnEnd, suggestions: List<String>, onSugge
             }
         }
 
-        if (onCopy != null) {
-            MyButton(onCopy, icon = MyIcon.Copy, description = "Copy this agent response", size = ButtonSize.Sm, muted = true)
-        }
-
-        if (onScrollToMessage != null) {
-            MyButton(onScrollToMessage, icon = MyIcon.ScrollToMessage, description = "Scroll to your message", size = ButtonSize.Sm, muted = true)
-        }
-
-        if (onScrollToTop != null) {
-            MyButton(onScrollToTop, icon = MyIcon.ScrollToTop, description = "Scroll to the top of this reply", size = ButtonSize.Sm, muted = true)
+        for ((action, icon, description) in listOf(Triple(onCopy, MyIcon.Copy, "Copy this agent response"), Triple(onScrollToMessage, MyIcon.ScrollToMessage, "Scroll to your message"), Triple(onScrollToTop, MyIcon.ScrollToTop, "Scroll to the top of this reply"))) {
+            if (action != null) {
+                MyButton(action, icon = icon, description = description, size = ButtonSize.Sm, muted = true)
+            } else {
+                Box(Modifier.size(touchMin(Tokens.Size.ControlSm)))
+            }
         }
     }
 }

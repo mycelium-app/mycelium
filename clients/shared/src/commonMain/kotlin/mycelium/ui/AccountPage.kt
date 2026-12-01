@@ -174,7 +174,7 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
                         MyButton({ store.act { actions.onReplace(store.api.refreshChatToolServer(account.id)) } }, text = "Refresh tools", icon = MyIcon.Refresh, variant = ButtonVariant.Outline)
                     }
 
-                    MyButton({ patch(PatchChatToolServerRequest(enabled = !account.enabled)) }, text = if (account.enabled) "Disable account" else "Enable account", variant = ButtonVariant.Outline)
+                    MyButton({ patch(PatchChatToolServerRequest(enabled = !account.enabled)) }, text = if (account.enabled) "Disable account" else "Enable account", reserve = listOf("Disable account", "Enable account"), variant = ButtonVariant.Outline)
                     MyButton({ removing = true }, text = "Remove account", variant = ButtonVariant.Danger)
                 }
             }

@@ -626,7 +626,7 @@ fun TextInput(
                     }
 
                     if (masked) {
-                        MyButton({ revealed = !revealed }, text = if (revealed) "Hide" else "Show", description = "${if (revealed) "Hide" else "Show"} $label", size = ButtonSize.Sm, muted = true)
+                        MyButton({ revealed = !revealed }, text = if (revealed) "Hide" else "Show", reserve = listOf("Hide", "Show"), description = "${if (revealed) "Hide" else "Show"} $label", size = ButtonSize.Sm, muted = true)
                     }
 
                     trailing?.invoke()

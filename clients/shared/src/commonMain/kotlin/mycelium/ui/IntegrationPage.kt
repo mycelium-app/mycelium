@@ -153,6 +153,7 @@ fun IntegrationPage(store: Store, integration: Integration, actions: PageActions
                         }
                     },
                     text = if (enable) "Enable" else "Disable",
+                    reserve = listOf("Enable", "Disable"),
                     variant = ButtonVariant.Outline,
                 )
                 MyButton({ removing = true }, text = "Remove ${integration.name}", variant = ButtonVariant.Danger)

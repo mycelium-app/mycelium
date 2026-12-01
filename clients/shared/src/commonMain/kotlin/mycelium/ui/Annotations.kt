@@ -152,7 +152,7 @@ fun Annotatable(content: @Composable () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MyButton({ cite(quote) }, text = if (actions.withComment) "Add to message" else "Cite", description = if (actions.withComment) "Add to message, Ctrl+Shift+A" else "Cite, Ctrl+Shift+A", size = ButtonSize.Sm, muted = true)
+                    MyButton({ cite(quote) }, text = if (actions.withComment) "Add to message" else "Cite", reserve = listOf("Add to message", "Cite"), description = if (actions.withComment) "Add to message, Ctrl+Shift+A" else "Cite, Ctrl+Shift+A", size = ButtonSize.Sm, muted = true)
                     MyButton({ ask(quote) }, text = "Ask in a side chat", size = ButtonSize.Sm, muted = true)
                     MyButton({ clipboard.setText(AnnotatedString(quote)); offered = null; state.clear() }, text = "Copy", size = ButtonSize.Sm, muted = true)
                 }

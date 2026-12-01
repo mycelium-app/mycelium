@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -43,8 +45,6 @@ import mycelium.state.ThreadImage
 import mycelium.state.remoteThreadImage
 
 private val PlaceholderWidth = 427.dp
-private val RefusedWidth = 480.dp
-private val LoadingHeight = 120.dp
 private val CaptionHeight = 28.dp
 private val DashLength = 6.dp
 private val DashGap = 4.dp
@@ -85,34 +85,32 @@ private fun SingleImage(ref: InlineImageRef) {
         }
     }
 
-    when (val state = loaded) {
-        ImageState.Loading -> LoadingTile(Modifier.width(PlaceholderWidth).heightIn(min = LoadingHeight))
-        is ImageState.Shown -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            OpensViewer(image, focus, Modifier.clip(ControlShape).border(Tokens.Size.Hairline, colors.border, ControlShape)) {
-                Image(state.bitmap, contentDescription = null, Modifier.heightIn(max = Tokens.Size.Measure / 2.25f), contentScale = ContentScale.Fit)
-            }
+    val frame = (if (LocalTouch.current) Modifier.fillMaxWidth() else Modifier.width(PlaceholderWidth)).height(Tokens.Size.Measure / 2.25f)
+    val bordered = frame.clip(ControlShape).border(Tokens.Size.Hairline, colors.border, ControlShape)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                Label(ref.alt, Modifier.weight(1f, fill = false), Tokens.Type.Meta)
-                HostLine(ref.host)
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+        when (val state = loaded) {
+            ImageState.Loading -> LoadingTile(bordered)
+            is ImageState.Shown -> OpensViewer(image, focus, bordered) {
+                Image(state.bitmap, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+            is ImageState.NeedsClick -> LoadPlaceholder(ref, compact = false, onLoad = { pressed = true }, modifier = frame)
+            is ImageState.NotShown -> Row(
+                frame
+                    .border(Tokens.Size.Hairline, colors.border, BlockShape)
+                    .padding(Tokens.Space.S3),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+            ) {
+                Icon(state.icon, colors.textMuted)
+                Label("Not shown: ${state.reason}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted)
+
+                OpenLink(ref.url, Modifier.focusRequester(focus))
             }
         }
-        is ImageState.NeedsClick -> LoadPlaceholder(ref, compact = false, onLoad = { pressed = true })
-        is ImageState.NotShown -> Row(
-            Modifier
-                .widthIn(max = RefusedWidth)
-                .fillMaxWidth()
-                .border(Tokens.Size.Hairline, colors.border, BlockShape)
-                .padding(Tokens.Space.S3),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-        ) {
-            Icon(state.icon, colors.textMuted)
-            Column(Modifier.weight(1f)) {
-                Label(ref.alt)
-                Label("Not shown: ${state.reason}", style = Tokens.Type.Meta, color = colors.textMuted)
-            }
 
-            OpenLink(ref.url, Modifier.focusRequester(focus))
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+            Label(ref.alt, Modifier.weight(1f, fill = false), Tokens.Type.Meta)
+            HostLine(ref.host)
         }
     }
 }
@@ -247,17 +245,12 @@ private fun OpenLink(url: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LoadPlaceholder(ref: InlineImageRef, compact: Boolean, onLoad: () -> Unit) {
+private fun LoadPlaceholder(ref: InlineImageRef, compact: Boolean, onLoad: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
     val colors = MyTheme.colors
     val dash = colors.borderControl
-    val width = when {
-        compact -> Modifier.fillMaxWidth()
-        LocalTouch.current -> Modifier.fillMaxWidth()
-        else -> Modifier.width(PlaceholderWidth)
-    }
 
     Column(
-        width
+        modifier
             .drawBehind {
                 drawRoundRect(dash, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DashLength.toPx(), DashGap.toPx()))))
             }
@@ -266,18 +259,14 @@ private fun LoadPlaceholder(ref: InlineImageRef, compact: Boolean, onLoad: () ->
         horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
-            if (!compact) {
+        if (compact) {
+            Label(ref.alt, style = Tokens.Type.Meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HostLine(ref.host)
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
                 Icon(MyIcon.Image, colors.textMuted, Tokens.Size.IconSm, Modifier.padding(top = Tokens.Space.S0_5))
+                Label(NotFromSearch, Modifier.weight(1f, fill = false), Tokens.Type.Meta, colors.textMuted)
             }
-
-            Label(ref.alt, Modifier.weight(1f, fill = false), if (compact) Tokens.Type.Meta else Tokens.Type.Ui, maxLines = if (compact) 2 else Int.MAX_VALUE)
-        }
-
-        HostLine(ref.host)
-
-        if (!compact) {
-            Label(NotFromSearch, style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
         MyButton(onLoad, text = "Load image from ${ref.host}", icon = MyIcon.Image, description = "Load image from ${ref.host}: ${ref.alt}", variant = ButtonVariant.Outline, size = ButtonSize.Sm, wraps = compact)

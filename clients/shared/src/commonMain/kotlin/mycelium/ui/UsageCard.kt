@@ -304,6 +304,7 @@ private fun BankedResets(account: AgentAccount, banked: ResetCredits, localDateT
                         }
                     },
                     text = if (chosenCredit != null) "Mark as used" else "Use reset",
+                    reserve = listOf("Mark as used", "Use reset"),
                     variant = ButtonVariant.Primary,
                 )
             }

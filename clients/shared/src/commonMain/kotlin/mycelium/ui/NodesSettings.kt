@@ -143,7 +143,7 @@ fun NodesSettings(store: Store, platform: Platform, onOpenNode: (String) -> Unit
                                 MyButton({ changing = updates }, text = "Update", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Update ${node.name}")
                             }
 
-                            else -> TableCell.Slot("", extra = Tokens.Size.ControlSm) {
+                            else -> TableCell.Slot("Update", extra = Tokens.Space.S3 * 2) {
                                 RowMenu(node.name) { close ->
                                     MenuItem("Open", onClick = { close(); onOpenNode(node.id) }, leading = MyIcon.ChevronRight)
                                 }
@@ -289,7 +289,9 @@ private fun ChangeLine(title: String, done: Boolean, failed: Boolean, detail: St
 
 private fun versionCell(version: String, update: String?): TableCell {
     if (update == null) {
-        return TableCell.Text(version)
+        return TableCell.Slot("$version $version", extra = Tokens.Size.IconSm + Tokens.Space.S1 * 2) {
+            Label(version, maxLines = 1)
+        }
     }
 
     return TableCell.Slot("$version $update", extra = Tokens.Size.IconSm + Tokens.Space.S1 * 2) {
@@ -484,7 +486,7 @@ fun LoginPanel(
         }
 
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-            MyButton(onClose, text = if (finished == null) "Cancel" else "Close", size = ButtonSize.Sm, muted = true)
+            MyButton(onClose, text = if (finished == null) "Cancel" else "Close", reserve = listOf("Cancel", "Close"), size = ButtonSize.Sm, muted = true)
         }
     }
 }

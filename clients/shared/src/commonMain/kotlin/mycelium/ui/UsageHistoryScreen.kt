@@ -166,7 +166,7 @@ private fun AccountHistory(account: UsageHistoryAccount, localDateTime: ((Long) 
             )
         }
 
-        MyButton({ onSetPrice(account) }, text = if (account.yourPrice == null) "Set your price" else "Change your price", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        MyButton({ onSetPrice(account) }, text = if (account.yourPrice == null) "Set your price" else "Change your price", reserve = listOf("Set your price", "Change your price"), variant = ButtonVariant.Outline, size = ButtonSize.Sm)
 
         val readingTimes = account.readings.mapNotNull { instantOrNull(it.at)?.toEpochMilliseconds() }
         val from = readingTimes.minOrNull() ?: 0L

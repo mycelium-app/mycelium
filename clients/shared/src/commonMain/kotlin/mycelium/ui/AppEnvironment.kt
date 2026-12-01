@@ -89,7 +89,7 @@ internal fun AppEnvironmentView(store: Store, app: AppDetail, act: (suspend () -
                                 if (env.secret) {
                                     Tag("Secret")
                                 } else if (env.value != null) {
-                                    MyButton({ revealed = if (shown) revealed - env.key else revealed + env.key }, text = if (shown) "Hide" else "Show", description = "${if (shown) "Hide" else "Show"} the value of ${env.key}", size = ButtonSize.Sm, muted = true)
+                                    MyButton({ revealed = if (shown) revealed - env.key else revealed + env.key }, text = if (shown) "Hide" else "Show", reserve = listOf("Hide", "Show"), description = "${if (shown) "Hide" else "Show"} the value of ${env.key}", size = ButtonSize.Sm, muted = true)
                                 }
                             }
                         }

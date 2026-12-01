@@ -98,7 +98,7 @@ fun HoursBanner(notice: HoursNotice, onAction: () -> Unit) {
         Icon(MyIcon.Moon, colors.textMuted, Tokens.Size.IconSm)
         Label(notice.message, Modifier.weight(1f).padding(vertical = Tokens.Space.S1_5).semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
         Label("${notice.minutesLeft} min left", Modifier.semantics { contentDescription = "${notice.minutesLeft} ${if (notice.minutesLeft == 1) "minute" else "minutes"} left" }, Tokens.Type.Meta, colors.textMuted, maxLines = 1)
-        MyButton(onAction, text = if (notice.action == HoursAction.CloseNow) "Close now" else "Hours", size = ButtonSize.Sm, muted = true)
+        MyButton(onAction, text = if (notice.action == HoursAction.CloseNow) "Close now" else "Hours", reserve = listOf("Close now", "Hours"), size = ButtonSize.Sm, muted = true)
     }
 }
 
