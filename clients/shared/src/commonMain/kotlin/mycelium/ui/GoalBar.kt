@@ -65,20 +65,20 @@ fun GoalBar(goal: Goal, controls: GoalControls) {
         GoalState.Stalled, GoalState.OverBudget, GoalState.LimitReached -> colors.statusFailed
     }
     val actions: @Composable () -> Unit = {
-        when (goal.state) {
-            GoalState.Active -> if (goal.delivery == GoalDelivery.Failed) {
-                MyButton(controls.onSendAgain, text = "Send again", description = "Send the goal to the agent again", size = ButtonSize.Sm, muted = true)
-            } else {
-                if (goalCanNudgeNow(goal)) {
-                    MyButton(controls.onNudge, text = "Nudge now", description = "Nudge ${agentName(agent)} now instead of waiting", size = ButtonSize.Sm, muted = true)
-                }
+        if (goal.state == GoalState.Active) {
+            val nudgeable = goalCanNudgeNow(goal) && goal.delivery != GoalDelivery.Failed
 
-                MyButton(controls.onPause, text = "Pause", description = "Pause the goal", size = ButtonSize.Sm, muted = true)
-            }
-            GoalState.Paused, GoalState.Stalled -> MyButton(controls.onResume, text = "Resume", description = "Resume the goal", size = ButtonSize.Sm, muted = true)
-            GoalState.Stuck -> MyButton({ continuing = true }, text = "Continue", description = "Continue the goal", size = ButtonSize.Sm, muted = true)
-            else -> Unit
+            MyButton({ if (nudgeable) controls.onNudge() }, Modifier.keptHidden(!nudgeable), text = "Nudge now", description = "Nudge ${agentName(agent)} now instead of waiting", size = ButtonSize.Sm, muted = true)
         }
+
+        val action = when (goal.state) {
+            GoalState.Active -> if (goal.delivery == GoalDelivery.Failed) GoalAction("Send again", "Send the goal to the agent again", controls.onSendAgain) else GoalAction("Pause", "Pause the goal", controls.onPause)
+            GoalState.Paused, GoalState.Stalled -> GoalAction("Resume", "Resume the goal", controls.onResume)
+            GoalState.Stuck -> GoalAction("Continue", "Continue the goal") { continuing = true }
+            else -> null
+        }
+
+        MyButton({ action?.onClick?.invoke() }, Modifier.keptHidden(action == null), text = action?.label ?: "Pause", description = action?.description, size = ButtonSize.Sm, muted = true, reserve = GoalActionLabels)
     }
     val platform = LocalPlatform.current
     val message = goalMessage(goal, agent) { instant -> clockTime(instant) { millis -> platform?.localDateTime(millis) } }
@@ -152,6 +152,10 @@ fun GoalButton(controls: GoalControls) {
 }
 
 private const val ClockTickMillis = 30_000L
+
+private class GoalAction(val label: String, val description: String, val onClick: () -> Unit)
+
+private val GoalActionLabels = listOf("Pause", "Resume", "Continue", "Send again")
 
 const val RepeatLimitError = "Enter how many turns, as a whole number like 3, or leave it empty."
 

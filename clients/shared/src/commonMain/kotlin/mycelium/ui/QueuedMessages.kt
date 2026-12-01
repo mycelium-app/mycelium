@@ -223,33 +223,38 @@ fun QueuedMessages(
                     }
                 }
 
-                if (!item.editing) {
-                    if (index > 0) {
-                        SplitButton("Send now", { onSendNow(item.id) }, listOf(SplitAlternative("Move to front", { onMove(item.id, 0) })), variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Send queued message ${index + 1} now", menuLabel = "Queued message ${index + 1}")
-                    } else {
-                        MyButton({ onSendNow(item.id) }, text = "Send now", variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Send queued message ${index + 1} now")
-                    }
+                val editing = item.editing
 
-                    Box {
-                        MyButton({ menuOpen = true }, icon = MyIcon.MoreVertical, description = "Actions for queued message ${index + 1}", size = ButtonSize.Sm, muted = true, selected = menuOpen)
+                SplitButton(
+                    "Send now",
+                    { if (!editing) onSendNow(item.id) },
+                    listOf(SplitAlternative("Move to front", { if (index > 0) onMove(item.id, 0) }, hint = "Already next".takeIf { index == 0 })),
+                    Modifier.keptHidden(editing),
+                    variant = ButtonVariant.Outline,
+                    size = ButtonSize.Sm,
+                    description = "Send queued message ${index + 1} now",
+                    menuLabel = "Queued message ${index + 1}",
+                )
 
-                        if (menuOpen) {
-                            MenuPopup(onDismiss = { menuOpen = false }) {
-                                if (editable) {
-                                    MenuItem("Edit", { menuOpen = false; onEdit(item) }, leading = MyIcon.Pencil)
-                                }
+                Box(Modifier.keptHidden(editing)) {
+                    MyButton({ if (!editing) menuOpen = true }, icon = MyIcon.MoreVertical, description = "Actions for queued message ${index + 1}", size = ButtonSize.Sm, muted = true, selected = menuOpen, tooltip = "Actions for queued message ${index + 1}".takeIf { !editing })
 
-                                if (index > 0) {
-                                    MenuItem("Move up", { menuOpen = false; onMove(item.id, index - 1) }, leading = MyIcon.ArrowUp)
-                                }
-
-                                if (index < queue.lastIndex) {
-                                    MenuItem("Move down", { menuOpen = false; onMove(item.id, index + 1) }, leading = MyIcon.ArrowDown)
-                                }
-
-                                Hairline(Modifier.padding(vertical = Tokens.Space.S1))
-                                MenuItem("Remove", { menuOpen = false; onRemove(item.id) }, leading = MyIcon.Close)
+                    if (menuOpen && !editing) {
+                        MenuPopup(onDismiss = { menuOpen = false }) {
+                            if (editable) {
+                                MenuItem("Edit", { menuOpen = false; onEdit(item) }, leading = MyIcon.Pencil)
                             }
+
+                            if (index > 0) {
+                                MenuItem("Move up", { menuOpen = false; onMove(item.id, index - 1) }, leading = MyIcon.ArrowUp)
+                            }
+
+                            if (index < queue.lastIndex) {
+                                MenuItem("Move down", { menuOpen = false; onMove(item.id, index + 1) }, leading = MyIcon.ArrowDown)
+                            }
+
+                            Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+                            MenuItem("Remove", { menuOpen = false; onRemove(item.id) }, leading = MyIcon.Close)
                         }
                     }
                 }

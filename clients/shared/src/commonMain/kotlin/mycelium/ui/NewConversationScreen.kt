@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,6 +76,8 @@ private const val RecentProjects = 3
 private const val NewProjectForgePreference = "new-project-forge"
 
 internal val PlaceMenuWidth = 360.dp
+
+internal const val StartScreenAnchor = 0.2f
 
 fun startableNodes(state: AppState) = state.nodes.values.filter { it.online && !it.draining }.sortedBy { it.name }
 
@@ -350,9 +353,9 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
             BarTitle("New conversation")
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = readingMeasure()).fillMaxWidth().padding(Tokens.Space.S4),
+                Modifier.widthIn(max = readingMeasure()).fillMaxWidth().padding(top = maxHeight * StartScreenAnchor).padding(Tokens.Space.S4),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6),
             ) {
@@ -407,9 +410,9 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                         Label("?", style = Tokens.Type.Display)
                     }
 
-                    if (project != null || creatingProject) {
-                        MyButton({ chooseProject(null) }, text = "or start without a project", size = ButtonSize.Sm, muted = true)
-                    }
+                    val withoutProjectOffered = project != null || creatingProject
+
+                    MyButton({ if (withoutProjectOffered) chooseProject(null) }, Modifier.keptHidden(!withoutProjectOffered), text = "or start without a project", size = ButtonSize.Sm, muted = true)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {

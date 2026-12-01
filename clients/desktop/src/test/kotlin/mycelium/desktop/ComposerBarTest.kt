@@ -201,16 +201,14 @@ class ComposerBarTest {
 
     @Test
     fun aNewConversationHasOneModelControlWithNoSeparateAccount() {
-        val everything = HarnessReport(voice = true, working = true, models = true, modes = true, settings = true)
+        val everything = HarnessReport(voice = true, models = true, modes = true, settings = true)
 
         assertEquals(listOf(BarControl.Attach, BarControl.Mode, BarControl.Model, BarControl.Send), barControls(BarSubject.NewConversation, everything))
     }
 
     @Test
-    fun aStopThatIsUnderWayReplacesStopWithStoppingAheadOfThePickers() {
-        val stopping = HarnessReport(working = true, stopping = true, models = true)
-
-        assertEquals(listOf(BarControl.Attach, BarControl.Goal, BarControl.Stopping, BarControl.Model, BarControl.Usage, BarControl.Send), barControls(BarSubject.of(conversation()), stopping))
+    fun aConversationAlwaysKeepsTheStopSlotBesideSend() {
+        assertEquals(listOf(BarControl.Attach, BarControl.Goal, BarControl.Model, BarControl.Usage, BarControl.Stop, BarControl.Send), barControls(BarSubject.of(conversation()), HarnessReport(models = true)))
     }
 
     @Test
@@ -221,7 +219,7 @@ class ComposerBarTest {
 
     @Test
     fun aNewChatHasOnlyAttachModelAndSend() {
-        val everything = HarnessReport(voice = true, working = true, models = true, modes = true, settings = true)
+        val everything = HarnessReport(voice = true, models = true, modes = true, settings = true)
 
         assertEquals(listOf(BarControl.Attach, BarControl.Model, BarControl.Send), barControls(BarSubject.NewChat, everything))
     }

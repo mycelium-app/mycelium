@@ -98,7 +98,7 @@ class ComposerWorkingTest {
         rule.captureScreen("composer-running")
         rule.onNodeWithContentDescription("Stop the agent").performClick()
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Stopping").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Stopping").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithContentDescription("Stop the agent").fetchSemanticsNodes().size)
         rule.captureScreen("composer-stopping")
     }
@@ -109,12 +109,12 @@ class ComposerWorkingTest {
 
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Stop the agent").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Stop the agent").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Stopping").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Stopping").fetchSemanticsNodes().isNotEmpty() }
 
         rule.mainClock.advanceTimeBy(16_000)
         rule.waitForIdle()
 
-        assertEquals(0, rule.onAllNodesWithText("Stopping").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("Stopping").fetchSemanticsNodes().size)
         rule.onNodeWithContentDescription("Error: The agent didn't stop. Close the session to end it.").assertExists()
         rule.onNodeWithText("Close session").performClick()
 
@@ -126,12 +126,12 @@ class ComposerWorkingTest {
     fun aCloseTheNodeNeverConfirmsEndsInTheSameFailureInsteadOfKeepingStop() {
         show(conversation("done", agentActive = true), RunningTurn)
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Stopping").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Stopping").fetchSemanticsNodes().isNotEmpty() }
 
         rule.mainClock.advanceTimeBy(16_000)
         rule.waitForIdle()
 
-        assertEquals(0, rule.onAllNodesWithText("Stopping").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("Stopping").fetchSemanticsNodes().size)
         rule.onNodeWithContentDescription("Error: The agent didn't stop. Close the session to end it.").assertExists()
     }
 
