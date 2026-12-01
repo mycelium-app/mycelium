@@ -342,9 +342,9 @@ private fun ColumnScope.ActiveEnvironment(
         StatusMark(environmentActivity(environment), if (person) Tone.Attention else Tone.Muted, if (person) MyIcon.Person else MyIcon.Agent, Modifier.weight(1f))
 
         if (!phone && person) {
-            MyButton({ store.handBackEnvironment(conversation.id) }, text = "Hand back", size = ButtonSize.Sm, variant = ButtonVariant.Primary)
+            MyButton({ store.handBackEnvironment(conversation.id) }, text = "Hand back", size = ButtonSize.Sm, variant = ButtonVariant.Primary, reserve = listOf("Take over"))
         } else if (!phone) {
-            MyButton({ store.takeOverEnvironment(conversation.id) }, text = "Take over", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+            MyButton({ store.takeOverEnvironment(conversation.id) }, text = "Take over", size = ButtonSize.Sm, variant = ButtonVariant.Outline, reserve = listOf("Hand back"))
         }
 
         if (!expanded) {

@@ -54,7 +54,7 @@ fun WatchingButton(watches: List<Watch>, statusOf: (String) -> ConversationStatu
         if (compact) {
             MyButton({ open = true }, icon = MyIcon.Eye, description = label, muted = true, selected = open)
         } else {
-            MyButton({ open = true }, text = label, icon = MyIcon.Eye, trailingIcon = MyIcon.ChevronDown, description = "$label, show the list", size = ButtonSize.Sm, muted = true, selected = open)
+            MyButton({ open = true }, text = label, icon = MyIcon.Eye, trailingIcon = MyIcon.ChevronDown, description = "$label, show the list", size = ButtonSize.Sm, muted = true, selected = open, reserve = (0..9).map { "Watching $it$it" })
         }
 
         if (open) {

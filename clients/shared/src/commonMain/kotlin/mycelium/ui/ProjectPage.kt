@@ -61,15 +61,15 @@ fun ProjectPage(store: Store, state: AppState, projectId: String, onBack: () -> 
             if (project == null) {
                 Label("This project no longer exists.", color = colors.textMuted)
             } else {
-                Label("/", color = colors.textFaint)
-                ProjectIcon(project)
-                Label(project.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                    Label("/", color = colors.textFaint)
+                    ProjectIcon(project)
+                    Label(project.name, Modifier.weight(1f, fill = false).semantics { heading() }, Tokens.Type.Title, maxLines = 1)
 
-                project.repository?.let { repository ->
-                    Label(forge?.let { "$repository on ${forgeProduct(it)}" } ?: repository, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    project.repository?.let { repository ->
+                        Label(forge?.let { "$repository on ${forgeProduct(it)}" } ?: repository, Modifier.weight(1f, fill = false), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    }
                 }
-
-                Box(Modifier.weight(1f))
 
                 MyButton({ onNewConversation(project.id) }, text = "New conversation", variant = ButtonVariant.Outline, description = "New conversation in ${project.name}")
 

@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,7 +32,7 @@ import androidx.compose.ui.semantics.semantics
 class MainTab(val key: String, val title: String, val closeLabel: String? = null, val badge: MyIcon? = null, val badgeLabel: String? = null)
 
 @Composable
-fun MainTabStrip(tabs: List<MainTab>, selected: String, onSelect: (String) -> Unit, onClose: (String) -> Unit, groupLabel: String, modifier: Modifier = Modifier) {
+fun MainTabStrip(tabs: List<MainTab>, selected: String, onSelect: (String) -> Unit, onClose: (String) -> Unit, groupLabel: String, modifier: Modifier = Modifier, badges: Boolean = false) {
     val colors = MyTheme.colors
 
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).semantics { contentDescription = groupLabel }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
@@ -60,10 +62,14 @@ fun MainTabStrip(tabs: List<MainTab>, selected: String, onSelect: (String) -> Un
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                        Label(tab.title, style = if (on) Tokens.Type.UiStrong else Tokens.Type.Ui, color = if (on) colors.text else colors.textMuted, maxLines = 1)
+                        Label(tab.title, Modifier.widthIn(max = Tokens.Size.ActionColumn), style = if (on) Tokens.Type.UiStrong else Tokens.Type.Ui, color = if (on) colors.text else colors.textMuted, maxLines = 1)
 
-                        if (tab.badge != null) {
-                            Icon(tab.badge, colors.statusWorking, Tokens.Size.IconSm, Modifier.semantics { contentDescription = tab.badgeLabel.orEmpty() })
+                        if (badges) {
+                            Box(Modifier.size(Tokens.Size.IconSm)) {
+                                if (tab.badge != null) {
+                                    Icon(tab.badge, colors.statusWorking, Tokens.Size.IconSm, Modifier.semantics { contentDescription = tab.badgeLabel.orEmpty() })
+                                }
+                            }
                         }
                     }
                     Box(Modifier.width(Tokens.Space.S6).height(Tokens.Size.FocusRing).background(if (on) colors.text else Color.Transparent))
