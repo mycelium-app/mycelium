@@ -35,6 +35,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -132,6 +133,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -687,6 +689,10 @@ private fun AgentMessage(text: String) {
     }
 }
 
+private fun Modifier.leadingBar(color: Color): Modifier = drawBehind {
+    drawRect(color, size = Size(Tokens.Size.FocusRing.toPx(), size.height))
+}
+
 @Composable
 internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3) {
     val colors = MyTheme.colors
@@ -743,18 +749,14 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                 }
                 is MarkdownBlock.Bullets -> ListBlock(block.items, textStyle, blockSpacing, null)
                 is MarkdownBlock.Numbered -> ListBlock(block.items, textStyle, blockSpacing) { index -> "${block.start + index}." }
-                is MarkdownBlock.Quote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    Box(Modifier.fillMaxHeight().width(Tokens.Size.FocusRing).background(colors.border))
-                    Box(Modifier.weight(1f).padding(start = Tokens.Space.S3)) {
-                        MarkdownBlocks(block.blocks, textStyle, blockSpacing)
-                    }
+                is MarkdownBlock.Quote -> Box(Modifier.fillMaxWidth().leadingBar(colors.border).padding(start = Tokens.Size.FocusRing + Tokens.Space.S3)) {
+                    MarkdownBlocks(block.blocks, textStyle, blockSpacing)
                 }
                 is MarkdownBlock.Callout -> {
                     val tone = calloutTone(block.kind)
 
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(colors.bgPanel, BlockShape)) {
-                        Box(Modifier.fillMaxHeight().width(Tokens.Size.FocusRing).background(tone.color))
-                        Column(Modifier.weight(1f).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    Box(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).leadingBar(tone.color).padding(start = Tokens.Size.FocusRing)) {
+                        Column(Modifier.fillMaxWidth().padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(tone.icon, tone.color)
                                 Label(block.kind.label, style = Tokens.Type.UiStrong, color = tone.color)

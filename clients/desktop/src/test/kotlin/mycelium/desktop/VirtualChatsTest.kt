@@ -70,6 +70,7 @@ private const val MacMini = """{"id":"vc2","assistant_id":"as1","title":"Mac min
 private const val Question = """{"id":"m1","chat_id":"vc1","from_person":false,"text":"Three ways to lay out the rules. Which one?","sending":false,"created_at":"2026-11-28T10:01:00Z"}"""
 private const val Board = "artifact:6f1c2d4e-0000-4000-8000-000000000001#a101"
 private const val Rich = """{"id":"rm1","chat_id":"vc3","from_person":false,"text":"Two variants:\n\n![Variant A, the list keeps its width]($Board)\n\n```mycelium-ui\n{\"type\":\"button\",\"label\":\"Pick variant A\",\"action\":{\"type\":\"send_message\",\"text\":\"A\"}}\n```","sending":false,"created_at":"2026-11-28T08:01:00Z"}"""
+private const val Quoted = """{"id":"rm3","chat_id":"vc3","from_person":false,"text":"> Two variants:\n>\n> ![Variant A, the list keeps its width]($Board) ![Variant B, the list folds]($Board)\n>\n> | Variant | Width |\n> |---|---|\n> | A | fixed |\n>\n> ```mycelium-ui\n> {\"type\":\"button\",\"label\":\"Pick variant B\",\"action\":{\"type\":\"send_message\",\"text\":\"B\"}}\n> ```\n\n> [!NOTE]\n> | Check | Result |\n> |---|---|\n> | build | passed |","sending":false,"created_at":"2026-11-28T08:03:00Z"}"""
 private const val Waiting = """{"id":"m2","chat_id":"vc1","from_person":true,"text":"can the fallback be any server?","sending":true,"created_at":"2026-11-28T10:02:00Z"}"""
 
 private class PastePlatform(private val clipboard: List<PickedFile>) : Platform by PlatformStub {
@@ -106,7 +107,7 @@ class VirtualChatsTest {
 
             val body = when {
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc3/messages") -> """{"id":"rm2","chat_id":"vc3","from_person":true,"text":"A","sending":false,"created_at":"2026-11-28T08:02:00Z"}"""
-                path.endsWith("/virtual-chats/vc3/messages") -> "[$Rich]"
+                path.endsWith("/virtual-chats/vc3/messages") -> "[$Rich,$Quoted]"
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc3") -> Calendar
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc1/messages") -> """{"id":"m3","chat_id":"vc1","from_person":true,"text":"C","sending":false,"created_at":"2026-11-28T10:03:00Z"}"""
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> renamedRouting(String(request.body.toByteArray()))
@@ -190,6 +191,16 @@ class VirtualChatsTest {
 
         rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/virtual-chats/vc3/messages" } }
         assertTrue(sent.first { it.first == "POST /api/v1/virtual-chats/vc3/messages" }.second.contains("\"text\":\"A\""))
+    }
+
+    @Test
+    fun aQuoteOrCalloutHoldingImagesATableAndAnInterfaceShowsThemAll() {
+        show(Route.VirtualChat("as1", "vc3"))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Variant B, the list folds. Open larger").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("fixed", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("passed", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasText("Pick variant B") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).assertIsDisplayed()
     }
 
     @Test
