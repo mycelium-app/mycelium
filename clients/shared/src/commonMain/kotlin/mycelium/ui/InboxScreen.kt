@@ -2,7 +2,11 @@ package mycelium.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -169,8 +172,11 @@ fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> U
         }
     }
 
-    val shown = (items + lingering.values.filter { lingered -> items.none { it.key == lingered.key } }).sortedByDescending { it.waitingSince }
-    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, state.needsYouFocus, voice.open, onOpenConversation, onOpenNodes, modifier, headed) }
+    val waitingKeys = items.map { it.key }.toSet()
+    val departing = previous.filter { it.key !in waitingKeys }.mapNotNull { it.resolved() }
+    val resolved = (lingering.values + departing).filter { it.key !in waitingKeys }.distinctBy { it.key }
+    val shown = (items + resolved).sortedByDescending { it.waitingSince }
+    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, resolved.map { it.key }.toSet(), state.needsYouFocus, voice.open, onOpenConversation, onOpenNodes, modifier, headed) }
     val feedColumn: @Composable (Modifier) -> Unit = { modifier -> FeedColumn(posts, state.projects.values, onOpenConversation, modifier) }
     val statsColumn: @Composable (Modifier) -> Unit = { modifier -> StatsColumn(store, state, stats, onOpenConversation, onOpenUsageHistory, modifier) }
 
@@ -229,7 +235,7 @@ private fun ColumnHeading(text: String) {
 }
 
 @Composable
-private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, focusedKey: String?, voiceInUse: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, modifier: Modifier, headed: Boolean) {
+private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, resolvedKeys: Set<String>, focusedKey: String?, voiceInUse: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, modifier: Modifier, headed: Boolean) {
     val listState = rememberLazyListState()
     val outlinedKey = focusedKey?.takeIf { key -> items.any { it.key == key } } ?: items.firstOrNull()?.key?.takeIf { voiceInUse }
 
@@ -254,8 +260,10 @@ private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>
             } else {
                 LazyColumn(Modifier.fillMaxSize(), listState) {
                     items(items, key = { it.key }) { item ->
-                        Hairline()
-                        InboxItemRow(store, state, item, item.key == outlinedKey, onOpenConversation, onOpenNodes)
+                        Column(Modifier.animateItem()) {
+                            Hairline()
+                            InboxItemRow(store, state, item, item.key == outlinedKey, item.key in resolvedKeys, onOpenConversation, onOpenNodes)
+                        }
                     }
                 }
             }
@@ -267,9 +275,11 @@ private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>
 }
 
 @Composable
-private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit) {
+private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused: Boolean, resolved: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit) {
     val colors = MyTheme.colors
+    val density = LocalDensity.current
     var expanded by remember { mutableStateOf(false) }
+    var tallest by remember { mutableStateOf(0) }
     val conversation = item.conversation
     val recent = item.thread.filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage }.takeLast(RecentMessages)
 
@@ -289,7 +299,9 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
         onOpenConversation(conversation.id)
     }
 
-    Column(Modifier.fillMaxWidth().then(outline).semantics { selected = focused }.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    val held = if (resolved) Modifier.heightIn(min = with(density) { tallest.toDp() }) else Modifier
+
+    Column(Modifier.fillMaxWidth().onSizeChanged { tallest = maxOf(tallest, it.height) }.then(held).then(outline).semantics { selected = focused }.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             if (item.assistant != null) {
                 AssistantAvatar(item.assistant)
@@ -324,7 +336,19 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
             }
         }
 
-        item.context?.let { MarkdownText(it, style = Tokens.Type.Ui, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        val mayHaveContext = conversation != null && (item.request is InboxRequest.Approval || item.request is InboxRequest.Mycelium || item.request is InboxRequest.Instructions)
+
+        if (mayHaveContext || item.context != null) {
+            Box {
+                if (mayHaveContext) {
+                    Label(" \n ", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Ui)
+                }
+
+                item.context?.let { MarkdownText(it, style = Tokens.Type.Ui, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+
+        RequestCard(store, state, conversation?.id.orEmpty(), item.request, onOpenConversation)
 
         if (expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
@@ -337,8 +361,6 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
                 }
             }
         }
-
-        RequestCard(store, state, conversation?.id.orEmpty(), item.request, onOpenConversation)
     }
 }
 
@@ -500,7 +522,11 @@ private fun StatsStrip(state: AppState, stats: InboxStats, showingAll: Boolean, 
     )
 
     Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+        Row(Modifier.weight(1f).clipToBounds(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S4), verticalAlignment = Alignment.CenterVertically) {
+            if (stats.rate == null) {
+                Label("${formatTokens(0)} tokens today", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
+            }
+
             for (span in spans) {
                 Label(span, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
             }

@@ -77,6 +77,7 @@ fun GateDecisionDialog(workflow: Workflow, choice: GateChoice, onDismiss: () -> 
                     }
                 },
                 text = if (choice.sendBack) "Send back" else "Approve",
+                reserve = listOf(if (choice.sendBack) "Approve" else "Send back"),
                 description = if (choice.sendBack) (if (workflow.lastRound()) "Send back and end the workflow" else "Send back and start round ${workflow.round + 1}") else "Approve and continue",
                 variant = ButtonVariant.Primary,
             )

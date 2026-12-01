@@ -2,6 +2,7 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,13 +50,17 @@ internal fun MyceliumWorkflowCard(workflow: Workflow, onUnpin: (() -> Unit)? = n
         CardHead {
             Icon(MyIcon.Workflow, colors.textMuted, Tokens.Size.IconSm)
 
-            if (open != null) {
-                MyButton({ open(workflow.id) }, text = workflow.title, description = "Open ${workflow.title}", size = ButtonSize.Sm, muted = true)
-            } else {
-                Label(workflow.title, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            }
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                    if (open != null) {
+                        MyButton({ open(workflow.id) }, text = workflow.title, description = "Open ${workflow.title}", size = ButtonSize.Sm, muted = true, maxWidth = maxWidth)
+                    } else {
+                        Label(workflow.title, Modifier.semantics { heading() }, Tokens.Type.UiStrong, maxLines = 1)
+                    }
+                }
 
-            Label("$finished of ${workflow.plan.steps.size}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+                Label("$finished of ${workflow.plan.steps.size}", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+            }
             WorkflowStatusMark(look)
 
             if (!workflow.ended()) {

@@ -140,7 +140,7 @@ class ApiAccessCardTest {
         rule.onNodeWithText("Asked for full API access").assertExists()
         rule.onNodeWithText("Full access").assertExists()
         rule.onNodeWithText("Every API route, within this conversation's access and only until it expires.").assertExists()
-        rule.onNodeWithText("Or only, if you untick full access").assertExists()
+        rule.onNodeWithText("Or only").assertExists()
         rule.onNodeWithContentDescription("Allow full access").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Allowed"))
         rule.onNodeWithText("Approve").performClick()
 

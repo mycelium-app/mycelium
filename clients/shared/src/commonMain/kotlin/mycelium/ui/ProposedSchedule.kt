@@ -139,12 +139,12 @@ fun ProposedScheduleDialog(store: Store, schedule: Schedule, state: AppState, on
             }
         }
 
-        action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
-
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             MyButton(onDismiss, text = "Cancel", muted = true)
             MyButton({ finish { store.declineSchedule(schedule) } }, text = "Decline", description = "Decline the proposed schedule", muted = true)
             MyButton(::confirm, text = "Confirm", description = "Confirm the schedule", variant = ButtonVariant.Outline)
         }
+
+        action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
     }
 }

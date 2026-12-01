@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
@@ -113,16 +113,6 @@ fun ActionItemCard(store: Store, state: AppState, conversationId: String, reques
                 if (command != null) {
                     CommandBox(command, copyable = true)
                     PlaceRow(state, item)
-
-                    if (phase != ActionItemPhase.Waiting) {
-                        val reason = run?.reason ?: failure
-                        val feed = run?.let { state.terminalOutput[it.terminalId] }
-                        val streamed = feed?.cleanText().orEmpty()
-                        val recorded = run?.output?.let { cleanTerminalText(it) }.orEmpty()
-                        val output = listOf(if (phase == ActionItemPhase.Running) streamed.ifBlank { recorded } else recorded.ifBlank { streamed }, reason.orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
-
-                        OutputArea(command, output)
-                    }
                 }
             }
 
@@ -139,31 +129,32 @@ fun ActionItemCard(store: Store, state: AppState, conversationId: String, reques
 
         if (command != null && !request.done && phase != ActionItemPhase.Succeeded) {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                val openInTerminal = {
-                    if (run != null) {
-                        store.openActionItemTerminal(conversationId, run.terminalId) { onOpenConversation(conversationId) }
-                    }
+                val runLabels = listOf("Run", "Stop", "Retry")
+
+                if (run != null && phase != ActionItemPhase.Waiting) {
+                    MyButton({ store.openActionItemTerminal(conversationId, run.terminalId) { onOpenConversation(conversationId) } }, text = "Open in terminal", icon = MyIcon.Terminal, variant = ButtonVariant.Outline, description = "Open in terminal: $command")
                 }
 
                 when (phase) {
-                    ActionItemPhase.Waiting -> {
-                        MyButton({ conversation?.let { store.runActionItem(it, item.id) } }, text = "Run", icon = MyIcon.Play, variant = ButtonVariant.Primary, description = "Run $command on $node")
-                        MyButton(::done, text = "Mark as done", variant = ButtonVariant.Outline, description = "Mark as done: ${item.text}")
-                    }
-                    ActionItemPhase.Running -> {
-                        MyButton({ store.stopActionItemRun(run!!.terminalId) }, text = "Stop", icon = MyIcon.Stop, variant = ButtonVariant.Outline, description = "Stop $command")
-                        MyButton(openInTerminal, text = "Open in terminal", icon = MyIcon.Terminal, variant = ButtonVariant.Outline, description = "Open in terminal: $command")
-                    }
-                    ActionItemPhase.Failed, ActionItemPhase.Stopped -> {
-                        MyButton({ conversation?.let { store.runActionItem(it, item.id) } }, text = "Retry", icon = MyIcon.Refresh, variant = ButtonVariant.Primary, description = "Retry $command on $node")
-                        MyButton(::done, text = "Mark as done", variant = ButtonVariant.Outline, description = "Mark as done: ${item.text}")
-
-                        if (run != null) {
-                            MyButton(openInTerminal, text = "Open in terminal", icon = MyIcon.Terminal, variant = ButtonVariant.Outline, description = "Open in terminal: $command")
-                        }
-                    }
+                    ActionItemPhase.Waiting -> MyButton({ conversation?.let { store.runActionItem(it, item.id) } }, text = "Run", icon = MyIcon.Play, variant = ButtonVariant.Primary, description = "Run $command on $node", reserve = runLabels - "Run")
+                    ActionItemPhase.Running -> MyButton({ store.stopActionItemRun(run!!.terminalId) }, text = "Stop", icon = MyIcon.Stop, variant = ButtonVariant.Primary, description = "Stop $command", reserve = runLabels - "Stop")
+                    ActionItemPhase.Failed, ActionItemPhase.Stopped -> MyButton({ conversation?.let { store.runActionItem(it, item.id) } }, text = "Retry", icon = MyIcon.Refresh, variant = ButtonVariant.Primary, description = "Retry $command on $node", reserve = runLabels - "Retry")
                     ActionItemPhase.Succeeded, ActionItemPhase.Done -> Unit
                 }
+
+                MyButton(::done, text = "Mark as done", variant = ButtonVariant.Outline, description = "Mark as done: ${item.text}")
+            }
+        }
+
+        if (command != null && phase != ActionItemPhase.Waiting && phase != ActionItemPhase.Done) {
+            val reason = run?.reason ?: failure
+            val feed = run?.let { state.terminalOutput[it.terminalId] }
+            val streamed = feed?.cleanText().orEmpty()
+            val recorded = run?.output?.let { cleanTerminalText(it) }.orEmpty()
+            val output = listOf(if (phase == ActionItemPhase.Running) streamed.ifBlank { recorded } else recorded.ifBlank { streamed }, reason.orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
+
+            Box(Modifier.padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S2)) {
+                OutputArea(command, output)
             }
         }
     }
@@ -237,7 +228,7 @@ private fun OutputArea(command: String, output: String) {
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(max = OutputMaxHeight)
+            .height(OutputMaxHeight)
             .background(colors.bgPanel, ControlShape)
             .border(Tokens.Size.Hairline, colors.border, ControlShape)
             .semantics { contentDescription = "Output of $command"; liveRegion = LiveRegionMode.Polite }

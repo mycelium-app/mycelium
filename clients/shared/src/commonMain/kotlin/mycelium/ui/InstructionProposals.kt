@@ -96,6 +96,7 @@ fun InstructionProposals(store: Store, onOpenGroup: ((String) -> Unit)? = null, 
                 MyButton(
                     { showingDecided = !showingDecided },
                     text = if (showingDecided) "Hide decided" else "Show decided (${decided.size})",
+                    reserve = listOf(if (showingDecided) "Show decided (${decided.size})" else "Hide decided"),
                     size = ButtonSize.Sm,
                     variant = ButtonVariant.Outline,
                 )
@@ -163,21 +164,17 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal, onOpenGro
                 )
             }
 
-            if (declining) {
-                TextInput(note, { note = it }, "Note to the agent (optional)", Modifier.fillMaxWidth(), placeholder = "Why you are declining it")
-            }
-
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                if (proposal.outOfDate) {
+                    MyButton({ store.act { store.declineInstructionProposal(proposal, null, redo = true) } }, text = "Ask the agent to redo", variant = ButtonVariant.Primary, description = "Decline the out of date edit and ask the agent to propose it again")
+                } else {
+                    MyButton({ store.act { store.approveInstructionProposal(proposal) } }, text = "Approve", icon = MyIcon.Check, variant = ButtonVariant.Primary, description = "Approve the proposed edit to the ${proposal.layerName} instructions")
+                }
+
                 if (declining) {
                     MyButton({ store.act { store.declineInstructionProposal(proposal, note, redo = false) } }, text = "Decline", variant = ButtonVariant.Danger, description = "Decline the proposed edit to the ${proposal.layerName} instructions")
                     MyButton({ declining = false; note = "" }, text = "Cancel", variant = ButtonVariant.Outline)
                 } else {
-                    if (proposal.outOfDate) {
-                        MyButton({ store.act { store.declineInstructionProposal(proposal, null, redo = true) } }, text = "Ask the agent to redo", variant = ButtonVariant.Primary, description = "Decline the out of date edit and ask the agent to propose it again")
-                    } else {
-                        MyButton({ store.act { store.approveInstructionProposal(proposal) } }, text = "Approve", icon = MyIcon.Check, variant = ButtonVariant.Primary, description = "Approve the proposed edit to the ${proposal.layerName} instructions")
-                    }
-
                     SplitButton(
                         text = "Decline",
                         onClick = { declining = true },
@@ -187,6 +184,10 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal, onOpenGro
                         menuWidth = 280.dp,
                     )
                 }
+            }
+
+            if (declining) {
+                TextInput(note, { note = it }, "Note to the agent (optional)", Modifier.fillMaxWidth(), placeholder = "Why you are declining it")
             }
         }
     }

@@ -105,8 +105,6 @@ private fun CheckQuestion(check: WalkthroughCheck, answer: WalkthroughAnswer?, o
             }
         }
 
-        runner.failure?.let { Label(it, style = Tokens.Type.MetaStrong, color = colors.statusFailed) }
-
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             MyButton(
                 {
@@ -128,6 +126,8 @@ private fun CheckQuestion(check: WalkthroughCheck, answer: WalkthroughAnswer?, o
                 MyButton(onSkip, text = "Skip the questions", size = ButtonSize.Sm, muted = true)
             }
         }
+
+        runner.failure?.let { Label(it, style = Tokens.Type.MetaStrong, color = colors.statusFailed) }
 
         if (answer != null) {
             Hairline()

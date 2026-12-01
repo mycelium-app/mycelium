@@ -48,20 +48,10 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
     Dialog(onDismiss) {
         Label("${artifact.title}: access", Modifier.semantics { heading() }, Tokens.Type.Title)
 
-        for (link in links) {
-            val name = link.projectId?.let { state.projects[it]?.name ?: "Project $it" } ?: link.conversationId?.let { state.conversations[it]?.title ?: "Conversation $it" }.orEmpty()
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                Label(name, Modifier.weight(1f), maxLines = 2)
-                Label(link.permission.replaceFirstChar { it.uppercase() }, style = Tokens.Type.Meta)
-                MyButton({ store.act { store.api.unlinkArtifact(artifact.id, link.id); links = store.api.artifactLinks(artifact.id) } }, text = "Remove", description = "Remove access for $name", muted = true)
-            }
-        }
-
         Segmented(listOf("Project", "Conversation"), targetKind, { targetKind = it; selected = null }, groupLabel = "Access target")
         TextInput(query, { query = it }, label = "Search projects or conversations")
         Box {
-            MyButton({ choosing = true }, text = chosen?.second ?: "Choose ${targetKind.lowercase()}", trailingIcon = MyIcon.ChevronDown)
+            MyButton({ choosing = true }, text = chosen?.second ?: "Choose ${targetKind.lowercase()}", trailingIcon = MyIcon.ChevronDown, fill = true)
 
             if (choosing) {
                 MenuPopup({ choosing = false }) {
@@ -72,6 +62,17 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
             }
         }
         Segmented(listOf("View", "Edit"), permission, { permission = it }, groupLabel = "Artefact permission")
+
+        for (link in links) {
+            val name = link.projectId?.let { state.projects[it]?.name ?: "Project $it" } ?: link.conversationId?.let { state.conversations[it]?.title ?: "Conversation $it" }.orEmpty()
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                Label(name, Modifier.weight(1f), maxLines = 2)
+                Label(link.permission.replaceFirstChar { it.uppercase() }, style = Tokens.Type.Meta)
+                MyButton({ store.act { store.api.unlinkArtifact(artifact.id, link.id); links = store.api.artifactLinks(artifact.id) } }, text = "Remove", description = "Remove access for $name", muted = true)
+            }
+        }
+
         val requests = state.artifactAccessRequests.values.filter { it.artifactId == artifact.id && it.state == "requested" }
 
         if (requests.isNotEmpty()) {

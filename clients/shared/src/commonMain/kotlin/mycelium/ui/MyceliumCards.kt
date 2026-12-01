@@ -2,12 +2,15 @@ package mycelium.ui
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -407,8 +410,6 @@ private fun SendToConversationBody(parsed: MyceliumCall.SendToConversation) {
     MarkdownText(parsed.message, style = Tokens.Type.Ui, maxLines = ExcerptLines)
     MarkdownText(parsed.reason, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = ExcerptLines)
 
-    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
-
     if (proposals != null && proposal != null && proposal.waiting) {
         val betweenGroups = proposal.sourceGroup != null && proposal.targetGroup != null && proposal.sourceGroup != proposal.targetGroup
 
@@ -431,6 +432,8 @@ private fun SendToConversationBody(parsed: MyceliumCall.SendToConversation) {
             MyButton({ decide(proposals.decline) }, text = "Don't send", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
     }
+
+    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 }
 
 @Composable
@@ -499,9 +502,11 @@ private fun StartProposedBody(parsed: MyceliumCall.StartProposed) {
             val options = step.modelChoices.map { ModelOption(step.agent, null, it.id, it.name) }
             val model = choice?.model ?: step.model
 
+            val label = options.firstOrNull { it.model == model }?.name ?: model ?: "Default model"
+
             ModelPicker(
                 ModelPickerControls(
-                    label = options.firstOrNull { it.model == model }?.name ?: model ?: "Default model",
+                    label = label,
                     options = options,
                     favourites = favourites?.list.orEmpty(),
                     providers = emptyList(),
@@ -509,7 +514,9 @@ private fun StartProposedBody(parsed: MyceliumCall.StartProposed) {
                     onFavourite = { option, on -> favourites?.toggle?.invoke(option, on) },
                     chosen = ModelChoice(agent = step.agent, model = model),
                 ),
-            )
+            ) { open, expanded ->
+                MyButton(open, text = label, description = "Model: $label", icon = step.agent?.let(::agentIcon) ?: MyIcon.Chat, muted = true, trailingIcon = MyIcon.ChevronDown, selected = expanded, fill = true)
+            }
         }
 
         if (step.dependsOn.isNotEmpty()) {
@@ -528,8 +535,6 @@ private fun StartProposedBody(parsed: MyceliumCall.StartProposed) {
             Label("Connecting allows messages in both directions between these two conversations until you revoke it in Settings.", style = Tokens.Type.Meta, color = colors.textMuted)
         }
     }
-
-    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 
     if (proposals != null && proposal != null && proposal.waiting) {
         val missing = proposal.steps.firstNotNullOfOrNull { step ->
@@ -560,6 +565,8 @@ private fun StartProposedBody(parsed: MyceliumCall.StartProposed) {
             MyButton({ if (!action.running) { action { proposals.decline(proposal) } } }, text = "Don't create", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
     }
+
+    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 }
 
 @Composable
@@ -592,14 +599,16 @@ private fun RequestApiAccessBody(parsed: MyceliumCall.RequestApiAccess) {
         }
 
         if (narrow.isNotEmpty()) {
-            Label(if (fullTicked) "Or only, if you untick full access" else "Or only", Modifier.padding(top = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
+            Label("Or only", Modifier.padding(top = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
         }
     }
 
     for (scopeName in if (waiting) narrow else asked) {
         if (waiting && fullTicked) {
-            Row(Modifier.semantics(mergeDescendants = true) { contentDescription = "Included: ${apiScopeLabel(scopeName)}" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                Icon(MyIcon.Check, colors.textMuted, Tokens.Size.IconMd)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(touchMin(Tokens.Size.ControlMd)).semantics { contentDescription = "Included: ${apiScopeLabel(scopeName)}" }, contentAlignment = Alignment.Center) {
+                    Icon(MyIcon.Check, colors.textMuted, Tokens.Size.IconMd)
+                }
                 Label(apiScopeLabel(scopeName), style = Tokens.Type.Ui, color = colors.textMuted)
             }
         } else if (waiting) {
@@ -614,8 +623,6 @@ private fun RequestApiAccessBody(parsed: MyceliumCall.RequestApiAccess) {
 
     (request?.hours ?: parsed.hours)?.let { Label("For ${apiAccessDuration(it)}", style = Tokens.Type.Meta, color = colors.textMuted) }
     MarkdownText(parsed.reason, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = ExcerptLines)
-
-    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 
     if (access != null && request != null && waiting) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
@@ -636,6 +643,8 @@ private fun RequestApiAccessBody(parsed: MyceliumCall.RequestApiAccess) {
             MyButton({ if (!action.running) { action { access.decline(request) } } }, text = "Decline", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
     }
+
+    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 }
 
 @Composable
@@ -655,7 +664,13 @@ private fun RequestSshAccessBody(parsed: MyceliumCall.RequestSshAccess) {
 
     val waiting = access != null && request != null && request.waiting
 
-    Label("Node ${request?.nodeName ?: parsed.node}", style = Tokens.Type.Ui)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        Label("Node ${request?.nodeName ?: parsed.node}", Modifier.weight(1f), Tokens.Type.Ui)
+
+        if (access != null && request != null && request.state == "approved") {
+            MyButton({ if (!action.running) { action { access.revoke(request) } } }, text = "Revoke", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        }
+    }
 
     if (waiting) {
         val durations = (SshMinuteChoices.filter { it < requested } + requested).associateBy { sshAccessDuration(it) }
@@ -663,34 +678,30 @@ private fun RequestSshAccessBody(parsed: MyceliumCall.RequestSshAccess) {
         Segmented(durations.keys.toList(), sshAccessDuration(chosen), { label -> durations[label]?.let { chosen = it } }, "Duration")
     } else {
         Label("For ${sshAccessDuration(request?.minutes ?: requested)}", style = Tokens.Type.Meta, color = colors.textMuted)
-
-        request?.expiresAt?.takeIf { request.state == "approved" }?.let { Label("Until ${it.substring(11, 16)} UTC", style = Tokens.Type.Meta, color = colors.textMuted) }
     }
 
     MarkdownText(parsed.reason, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = ExcerptLines)
-
-    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 
     if (access != null && request != null && waiting) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
             MyButton({ if (!action.running) { action { access.approve(request, chosen) } } }, text = "Approve", variant = ButtonVariant.Primary, size = ButtonSize.Sm)
             MyButton({ if (!action.running) { action { access.decline(request) } } }, text = "Decline", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
+    } else {
+        request?.expiresAt?.takeIf { request.state == "approved" }?.let {
+            Row(Modifier.heightIn(min = touchMin(Tokens.Size.ControlSm)), verticalAlignment = Alignment.CenterVertically) {
+                Label("Until ${it.substring(11, 16)} UTC", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
+        }
     }
 
-    if (access != null && request != null && request.state == "approved") {
-        MyButton({ if (!action.running) { action { access.revoke(request) } } }, text = "Revoke", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-    }
+    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 }
 
 @Composable
 private fun Collapsible(items: List<String>, noun: String, entry: @Composable (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val shown = if (expanded) items else items.take(CollapsedLimit)
-
-    for (item in shown) {
-        entry(item)
-    }
 
     if (items.size > CollapsedLimit) {
         MyButton(
@@ -699,6 +710,11 @@ private fun Collapsible(items: List<String>, noun: String, entry: @Composable (S
             description = if (expanded) "Show fewer $noun" else "Show all ${items.size} $noun",
             size = ButtonSize.Sm,
             muted = true,
+            reserve = listOf(if (expanded) "Show all ${items.size}" else "Show fewer"),
         )
+    }
+
+    for (item in shown) {
+        entry(item)
     }
 }

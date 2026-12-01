@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import mycelium.state.UsageLimitNote
@@ -76,13 +78,6 @@ internal fun LimitNote(limit: UsageLimitNote, agent: String, actions: LimitActio
             val pending = actions.resumeAt?.let(time)
 
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                if (pending != null) {
-                    Label("Resumes automatically at $pending.", color = colors.textMuted)
-                    MyButton(actions.onCancelResume, text = "Cancel", description = "Cancel the automatic resume", size = ButtonSize.Sm, muted = true)
-                } else if (resumeTime != null) {
-                    MyButton(actions.onResume, text = "Resume at $resumeTime", description = "Resume this conversation at $resumeTime", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
-                }
-
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Size.Hairline), verticalAlignment = Alignment.CenterVertically) {
                     MyButton(actions.onRetryNow, text = "Retry now", description = "Retry this conversation now", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
 
@@ -100,6 +95,20 @@ internal fun LimitNote(limit: UsageLimitNote, agent: String, actions: LimitActio
                         }
                     }
                 }
+
+                val resumeLabel = resumeTime?.let { "Resume at $it" }
+
+                if (pending != null) {
+                    MyButton(actions.onCancelResume, text = "Cancel", description = "Cancel the automatic resume", size = ButtonSize.Sm, muted = true, reserve = listOfNotNull(resumeLabel))
+                } else if (resumeLabel != null) {
+                    MyButton(actions.onResume, text = resumeLabel, description = "Resume this conversation at $resumeTime", size = ButtonSize.Sm, variant = ButtonVariant.Outline, reserve = listOf("Cancel"))
+                }
+            }
+
+            if (pending != null) {
+                Label("Resumes automatically at $pending.", color = colors.textMuted)
+            } else if (resumeTime != null) {
+                Label("Resumes automatically at $resumeTime.", Modifier.alpha(0f).clearAndSetSemantics {}, color = colors.textMuted)
             }
         }
     }
