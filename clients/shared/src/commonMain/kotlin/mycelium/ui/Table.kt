@@ -206,9 +206,12 @@ fun Table(
             }
         }
 
+        val firstPage = remember(columns, visible, fonts, codeScale, density) { FirstPageWidths() }
+        val settled = if (onNearEnd == null) natural else firstPage.settle(natural, rows)
+
         val headerFloor = if (header) visible.map { measure(it, headerCell(it)) } else visible.map { 0 }
-        val outerNatural = visible.mapIndexed { position, column -> maxOf(natural[position], with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
-        val outerMin = visible.mapIndexed { position, column -> maxOf(headerFloor[position], if (columns[column].rigid) maxOf(natural[position], with(density) { columns[column].min.roundToPx() }) else with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
+        val outerNatural = visible.mapIndexed { position, column -> maxOf(settled[position], with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
+        val outerMin = visible.mapIndexed { position, column -> maxOf(headerFloor[position], if (columns[column].rigid) maxOf(settled[position], with(density) { columns[column].min.roundToPx() }) else with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
         val borderTotal = if (card) border * 2 else 0
         val available = if (constraints.hasBoundedWidth) constraints.maxWidth - borderTotal else outerNatural.sum()
         val resolved = resolveTable(outerMin, outerNatural, visible.map { columns[it].weight }, available, fill)
@@ -351,5 +354,24 @@ private fun CellBox(spec: Col, source: TableCell, wrapped: Boolean, last: Boolea
 
             is TableCell.Slot -> source.content()
         }
+    }
+}
+
+private class FirstPageWidths {
+    private var widths: List<Int>? = null
+    private var rows = 0
+
+    fun settle(natural: List<Int>, rows: Int): List<Int> {
+        val kept = widths
+        val nextPage = kept != null && this.rows > 0 && rows >= this.rows
+        this.rows = rows
+
+        if (nextPage) {
+            return kept
+        }
+
+        widths = natural
+
+        return natural
     }
 }

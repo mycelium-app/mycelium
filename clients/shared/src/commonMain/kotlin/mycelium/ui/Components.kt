@@ -967,8 +967,8 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.35f))
                 .dismissOnTap(onDismiss)
-                .padding(Tokens.Space.S3),
-            contentAlignment = Alignment.Center,
+                .padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S3, top = Tokens.Size.DialogTop),
+            contentAlignment = Alignment.TopCenter,
         ) {
             Column(
                 Modifier
