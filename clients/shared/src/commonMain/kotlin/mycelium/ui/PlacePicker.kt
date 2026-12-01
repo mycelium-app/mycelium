@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import mycelium.api.Forge
 import mycelium.api.NodeSummary
 import mycelium.api.Project
@@ -85,9 +86,16 @@ fun PlacePicker(store: Store, state: AppState, place: Place, withBranch: Boolean
     val colors = MyTheme.colors
     val nodes = startableNodes(state)
     var projectMenu by remember { mutableStateOf(false) }
+    var projectsLoaded by remember { mutableStateOf(state.projects.isNotEmpty()) }
 
     LaunchedEffect(Unit) {
-        store.load { store.refreshProjects() }
+        store.load {
+            try {
+                store.refreshProjects()
+            } finally {
+                projectsLoaded = true
+            }
+        }
     }
 
     val projects = state.projects.values.filter { it.archivedAt == null }.sortedBy { it.name }
@@ -98,25 +106,28 @@ fun PlacePicker(store: Store, state: AppState, place: Place, withBranch: Boolean
     val node = projectNode ?: nodes.firstOrNull { it.id == place.nodeId }?.takeIf { project == null } ?: nodes.firstOrNull()
     val agents = node?.agents?.filter { it.available }.orEmpty()
 
-    if (projects.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            Label("Project", style = Tokens.Type.MetaStrong, color = colors.textMuted)
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+        val choosable = projects.isNotEmpty()
+        val projectLabel = if (!projectsLoaded && !choosable) "Loading projects" else project?.name ?: "No project"
 
-            Box {
-                MyButton(
-                    { projectMenu = true },
-                    text = project?.name ?: "No project",
-                    icon = MyIcon.Folder,
-                    description = "Project: ${project?.name ?: "No project"}",
-                    variant = ButtonVariant.Outline,
-                    trailingIcon = MyIcon.ChevronDown,
-                )
+        Label("Project", style = Tokens.Type.MetaStrong, color = colors.textMuted)
 
-                if (projectMenu) {
-                    ProjectMenu(projects, state.nodes, project?.id, "Work in", onDismiss = { projectMenu = false }, showNodes = false) {
-                        place.projectId = it
-                        projectMenu = false
-                    }
+        Box {
+            MyButton(
+                { if (choosable) projectMenu = true },
+                Modifier.semantics { if (!choosable) disabled() },
+                text = projectLabel,
+                icon = MyIcon.Folder,
+                description = "Project: $projectLabel",
+                variant = ButtonVariant.Outline,
+                muted = !choosable,
+                trailingIcon = MyIcon.ChevronDown,
+            )
+
+            if (projectMenu) {
+                ProjectMenu(projects, state.nodes, project?.id, "Work in", onDismiss = { projectMenu = false }, showNodes = false) {
+                    place.projectId = it
+                    projectMenu = false
                 }
             }
         }
@@ -151,9 +162,7 @@ fun PlacePicker(store: Store, state: AppState, place: Place, withBranch: Boolean
             }
         }
 
-        if (choosingNode) {
-            Label("Choose a node to run on.", color = colors.statusFailed)
-        }
+        Label("Choose a node to run on.", Modifier.keptHidden(!choosingNode), color = colors.statusFailed)
     }
 
     if (project == null) {
@@ -267,16 +276,21 @@ fun ProjectMenu(projects: List<Project>, nodes: Map<String, NodeSummary>, select
     val touch = LocalTouch.current
     val searchFocus = remember { FocusRequester() }
 
+    var formShown by remember { mutableStateOf(false) }
+
     MenuPopup(onDismiss = onDismiss) {
+        if (newProject != null && formShown) {
+            MenuItem("Back to projects", onClick = { formShown = false }, leading = MyIcon.ChevronLeft)
+            MenuLabel("New project")
+            NewProjectForm(newProject)
+
+            return@MenuPopup
+        }
+
         MenuLabel(label)
 
         if (newProject != null) {
-            MenuItem("New project", onClick = newProject.onChoose, checked = newProject.chosen, hint = newProject.nodeName, leading = MyIcon.FolderPlus)
-
-            if (newProject.chosen) {
-                NewProjectForm(newProject)
-            }
-
+            MenuItem("New project", onClick = { newProject.onChoose(); formShown = true }, checked = newProject.chosen, hint = newProject.nodeName, leading = MyIcon.FolderPlus)
             Hairline(Modifier.padding(vertical = Tokens.Space.S1))
         }
 
@@ -290,7 +304,7 @@ fun ProjectMenu(projects: List<Project>, nodes: Map<String, NodeSummary>, select
 
         val scroll = rememberLazyListState()
 
-        LazyColumn(Modifier.heightIn(max = 320.dp).scrollbar(scroll), state = scroll) {
+        LazyColumn(Modifier.heldHeight(320.dp).scrollbar(scroll), state = scroll) {
             if (recentShown.isNotEmpty()) {
                 item { MenuLabel("Recent projects") }
 

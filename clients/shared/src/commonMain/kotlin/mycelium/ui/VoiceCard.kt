@@ -293,8 +293,9 @@ fun VoiceCard(state: VoiceState, actions: VoiceCardActions, modifier: Modifier =
                 }
                 .verticalScroll(rememberScrollState()),
         ) {
-            Row(Modifier.fillMaxWidth().padding(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(Tokens.Space.S1_5), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 Label("Voice", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
+                VoiceCardActionsRow(state, actions)
                 MyButton(actions.onOpenConversation, icon = MyIcon.Move, description = "Open the Voice thread", size = ButtonSize.Sm, muted = true)
             }
 
@@ -308,7 +309,6 @@ fun VoiceCard(state: VoiceState, actions: VoiceCardActions, modifier: Modifier =
                 when (val phase = state.phase) {
                     VoicePhase.Idle -> {
                         Label("Select Start listening, or press $VoiceShortcutLabel.", style = Tokens.Type.Meta, color = colors.textMuted)
-                        MyButton(actions.onTalkAgain, text = "Start listening", icon = MyIcon.Microphone, variant = ButtonVariant.Outline)
                     }
 
                     VoicePhase.Listening -> {
@@ -319,29 +319,17 @@ fun VoiceCard(state: VoiceState, actions: VoiceCardActions, modifier: Modifier =
                             Tokens.Type.Prose,
                             if (state.heard.isBlank()) colors.textMuted else colors.text,
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                            MyButton(actions.onStopListening, text = "Send", icon = MyIcon.Send, variant = ButtonVariant.Primary)
-                            MyButton(actions.onCancel, text = "Cancel", muted = true)
-                        }
                     }
 
                     VoicePhase.Thinking -> {
                         Label("Thinking", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
                         turn.tool?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1) }
-                        Row { MyButton(actions.onStopTurn, text = "Stop", icon = MyIcon.Stop, variant = ButtonVariant.Outline) }
                     }
 
                     VoicePhase.Speaking -> {
                         turn.tool?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1) }
                         Label(turn.reply, style = Tokens.Type.Prose)
                         Label("Speaking", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                            MyButton(actions.onStopSpeaking, text = "Stop speaking", icon = MyIcon.Stop, variant = ButtonVariant.Outline)
-
-                            if (turn.conversationId != null) {
-                                MyButton(actions.onOpenConversation, text = "Open conversation", muted = true)
-                            }
-                        }
                     }
 
                     VoicePhase.Ended -> {
@@ -350,14 +338,6 @@ fun VoiceCard(state: VoiceState, actions: VoiceCardActions, modifier: Modifier =
                         if (turn.readingFailed) {
                             Label("The reply could not be read aloud. The text is above.", style = Tokens.Type.Meta, color = colors.textMuted)
                         }
-
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                            MyButton(actions.onTalkAgain, text = "Talk again", icon = MyIcon.Microphone, variant = ButtonVariant.Outline)
-
-                            if (turn.conversationId != null) {
-                                MyButton(actions.onOpenConversation, text = "Open conversation", muted = true)
-                            }
-                        }
                     }
 
                     is VoicePhase.Problem -> VoiceProblemBlock(phase.problem, actions)
@@ -365,6 +345,33 @@ fun VoiceCard(state: VoiceState, actions: VoiceCardActions, modifier: Modifier =
             }
         }
     }
+}
+
+private class VoiceAction(val label: String, val icon: MyIcon?, val onClick: () -> Unit)
+
+private val VoiceMainLabels = listOf("Start listening", "Send", "Stop", "Stop speaking", "Talk again")
+
+private val VoiceOtherLabels = listOf("Cancel", "Open conversation")
+
+@Composable
+private fun VoiceCardActionsRow(state: VoiceState, actions: VoiceCardActions) {
+    val opens = state.turn.conversationId != null
+    val main = when (state.phase) {
+        VoicePhase.Idle -> VoiceAction("Start listening", MyIcon.Microphone, actions.onTalkAgain)
+        VoicePhase.Listening -> VoiceAction("Send", MyIcon.Send, actions.onStopListening)
+        VoicePhase.Thinking -> VoiceAction("Stop", MyIcon.Stop, actions.onStopTurn)
+        VoicePhase.Speaking -> VoiceAction("Stop speaking", MyIcon.Stop, actions.onStopSpeaking)
+        VoicePhase.Ended -> VoiceAction("Talk again", MyIcon.Microphone, actions.onTalkAgain)
+        is VoicePhase.Problem -> null
+    }
+    val other = when (state.phase) {
+        VoicePhase.Listening -> VoiceAction("Cancel", null, actions.onCancel)
+        VoicePhase.Speaking, VoicePhase.Ended -> if (opens) VoiceAction("Open conversation", null, actions.onOpenConversation) else null
+        else -> null
+    }
+
+    MyButton({ other?.onClick?.invoke() }, Modifier.keptHidden(other == null), text = other?.label ?: VoiceOtherLabels.first(), muted = true, reserve = VoiceOtherLabels)
+    MyButton({ main?.onClick?.invoke() }, Modifier.keptHidden(main == null), text = main?.label ?: VoiceMainLabels.first(), icon = main?.icon ?: MyIcon.Microphone, variant = ButtonVariant.Outline, reserve = VoiceMainLabels)
 }
 
 @Composable

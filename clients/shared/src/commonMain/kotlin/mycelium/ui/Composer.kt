@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.horizontalScroll
@@ -491,8 +492,9 @@ fun Composer(
 
     val controls = barControls(
         BarSubject.of(conversation),
-        HarnessReport(voice = dictation != null, voiceMode = voiceMode != null, inVoiceMode = voiceMode?.phase != null, teachMe = onTeachMe != null, working = working, stopping = stopping, models = options.models.isNotEmpty(), modes = modes.isNotEmpty(), settings = settings.isNotEmpty()),
-    ).filterNot { it == BarControl.Send && queueEdit != null }
+        HarnessReport(voice = dictation != null, voiceMode = voiceMode != null, teachMe = onTeachMe != null, models = options.models.isNotEmpty(), modes = modes.isNotEmpty(), settings = settings.isNotEmpty()),
+    )
+    val inVoiceMode = voiceMode?.phase != null
 
     var permissionsOpen by remember(conversation.id) { mutableStateOf(false) }
 
@@ -504,7 +506,14 @@ fun Composer(
         when (which) {
             BarControl.Attach -> MyButton({ attachments?.let { platform?.pickFiles(it.onAdd) } }, icon = MyIcon.Paperclip, description = "Attach files", muted = true)
             BarControl.Actions -> assistantActions?.let { ActionsButton(it) }
-            BarControl.Dictate -> MyButton(::toggleDictation, icon = MyIcon.Microphone, description = if (listening) "Stop dictating" else "Dictate", selected = listening, muted = !listening)
+            BarControl.Dictate -> MyButton(
+                { if (!inVoiceMode) toggleDictation() },
+                Modifier.semantics { if (inVoiceMode) disabled() }.alpha(if (inVoiceMode) UnavailableAlpha else 1f),
+                icon = MyIcon.Microphone,
+                description = if (listening) "Stop dictating" else "Dictate",
+                selected = listening,
+                muted = !listening,
+            )
             BarControl.VoiceMode -> voiceMode?.let { held ->
                 val phase = held.phase
 
@@ -516,13 +525,14 @@ fun Composer(
 
                         held.onToggle()
                     },
-                    text = phase?.let(::voiceModeLabel).takeIf { !LocalTouch.current },
+                    text = (phase?.let(::voiceModeLabel) ?: "").takeIf { !LocalTouch.current },
                     icon = MyIcon.AudioLines,
                     description = "Voice mode",
                     stateDescription = phase?.let { "On, ${voiceModeLabel(it)}" } ?: "Off",
                     tooltip = if (phase == null) "Voice mode: talk, and hear replies read aloud" else "Leave voice mode",
                     selected = phase != null,
                     muted = phase == null,
+                    reserve = VoiceModeLabels,
                 )
             }
             BarControl.TeachMe -> MyButton(
@@ -541,20 +551,31 @@ fun Composer(
                 modes,
                 options.currentMode,
                 onSetMode,
+                reserve = (modes + fallbackModes(conversation.agent)).map { it.name },
                 footer = permissions?.let { OptionFooter("Permissions for this session", if (it.granted.isEmpty()) "None" else "${it.granted.size} approved", MyIcon.Key) { permissionsOpen = true } },
             )
             BarControl.Settings -> {
                 for (setting in settings) {
-                    OptionMenu(setting.name, setting.choices, setting.current, { value -> onSetSetting(setting.id, value) })
+                    OptionMenu(setting.name, setting.choices, setting.current, { value -> onSetSetting(setting.id, value) }, reserve = setting.choices.map { it.name })
                 }
             }
             BarControl.Usage -> usage()
-            BarControl.Stop -> MyButton(onStop, icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline)
-            BarControl.Stopping -> Row(Modifier.padding(horizontal = Tokens.Space.S1).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                Icon(MyIcon.Working, MyTheme.colors.statusWorking, Tokens.Size.IconSm)
-                Label("Stopping", Modifier, Tokens.Type.Meta, MyTheme.colors.textMuted)
+            BarControl.Stop -> if (working && stopping) {
+                MyButton(
+                    {},
+                    Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        disabled()
+                    },
+                    icon = MyIcon.Working,
+                    description = "Stopping",
+                    variant = ButtonVariant.Outline,
+                    iconColour = MyTheme.colors.statusWorking,
+                )
+            } else {
+                MyButton({ if (working) onStop() }, Modifier.keptHidden(!working), icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline, tooltip = "Stop the agent".takeIf { working })
             }
-            BarControl.Send -> MyButton(::submit, icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true)
+            BarControl.Send -> MyButton({ if (queueEdit == null) submit() }, Modifier.keptHidden(queueEdit != null), icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true, tooltip = (if (working) "Queue message" else "Send").takeIf { queueEdit == null })
         }
     }
 
@@ -590,7 +611,7 @@ fun Composer(
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     field(Modifier.weight(1f).padding(start = Tokens.Space.S2))
-                    controls.inGroups(BarGroup.Status, BarGroup.Turn).forEach { control(it) }
+                    controls.inGroups(BarGroup.Turn).forEach { control(it) }
                 }
 
                 Row(Modifier.fillMaxWidth().horizontalScrollFaded(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
@@ -599,6 +620,7 @@ fun Composer(
                     if (controls.inGroups(BarGroup.Pickers, BarGroup.Usage).isNotEmpty()) {
                         MyButton(
                             { optionsOpen = true },
+                            Modifier.width(Tokens.Size.AccountControl),
                             text = harnessChoices.joinToString(" · ").ifEmpty { "Options" },
                             icon = MyIcon.Sliders,
                             description = "Conversation options: ${harnessChoices.joinToString(", ")}",
@@ -669,6 +691,10 @@ fun Composer(
 private const val TeachMeShortcut = "Ctrl or Cmd+Shift+T"
 
 data class VoiceModeControls(val phase: VoicePhase?, val heard: String, val problem: String?, val onToggle: () -> Unit, val onSendHeard: () -> Unit)
+
+private val VoiceModeLabels = listOf("On", "Listening", "Thinking", "Speaking", "Not listening")
+
+private const val UnavailableAlpha = 0.4f
 
 private fun voiceModeLabel(phase: VoicePhase) = when (phase) {
     VoicePhase.Listening -> "Listening"
@@ -966,6 +992,7 @@ fun OptionMenu(
     tooltip: String? = null,
     maxWidth: Dp? = null,
     variant: ButtonVariant = ButtonVariant.Ghost,
+    reserve: List<String> = emptyList(),
 ) {
     val buttonLabel = buttonText ?: choices.firstOrNull { it.id == current }?.name ?: label ?: name
     var open by remember { mutableStateOf(false) }
@@ -974,7 +1001,7 @@ fun OptionMenu(
     val shown = if (search.isBlank()) choices else choices.filter { it.name.contains(search, ignoreCase = true) || it.id.contains(search, ignoreCase = true) }
 
     Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
-        MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill, maxWidth = maxWidth)
+        MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill, maxWidth = maxWidth, reserve = reserve)
 
         if (open) {
             MenuPopup(onDismiss = { open = false }, width = if (choices.any { it.description != null }) Tokens.Size.Popover else Tokens.Size.Menu) {
@@ -984,7 +1011,7 @@ fun OptionMenu(
                     TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1))
                 }
 
-                Column(Modifier.heightIn(max = Tokens.Size.MenuList).verticalScrollWithBar()) {
+                Column(Modifier.heldHeight(Tokens.Size.MenuList).verticalScrollWithBar()) {
                     for ((index, choice) in shown.withIndex()) {
                         if (choice.group != null && choice.group != shown.getOrNull(index - 1)?.group) {
                             MenuLabel(choice.group)

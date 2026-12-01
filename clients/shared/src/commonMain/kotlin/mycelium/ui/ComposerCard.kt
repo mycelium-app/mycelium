@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -121,19 +124,22 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
             val split = controls.label.lastIndexOf(AccountSeparator).takeIf { controls.account != null && it > 0 }
             val parts = split?.let { listOf(controls.label.substring(0, it), controls.label.substring(it + AccountSeparator.length)) } ?: listOf(controls.label)
 
-            MyButton(
-                { open = true },
-                Modifier.then(controls.focus?.let { Modifier.focusRequester(it) } ?: Modifier).semantics { controls.problem?.let { error(it) } },
-                text = parts.first(),
-                keptText = parts.getOrNull(1)?.let { "$AccountSeparator$it" },
-                description = "$ModelMenuTitle: ${controls.label}",
-                icon = if (controls.anyChosen) MyIcon.Layers else controls.chosen?.agent?.let(::agentIcon) ?: MyIcon.Chat,
-                muted = true,
-                trailingIcon = MyIcon.ChevronDown,
-                selected = open,
-                tooltip = controls.tooltip ?: ModelMenuTitle,
-                maxWidth = maxWidth,
-            )
+            Box(Modifier.width(IntrinsicSize.Max).widthIn(min = maxWidth)) {
+                MyButton(
+                    { open = true },
+                    Modifier.then(controls.focus?.let { Modifier.focusRequester(it) } ?: Modifier).semantics { controls.problem?.let { error(it) } },
+                    text = parts.first(),
+                    keptText = parts.getOrNull(1)?.let { "$AccountSeparator$it" },
+                    description = "$ModelMenuTitle: ${controls.label}",
+                    icon = if (controls.anyChosen) MyIcon.Layers else controls.chosen?.agent?.let(::agentIcon) ?: MyIcon.Chat,
+                    muted = true,
+                    trailingIcon = MyIcon.ChevronDown,
+                    selected = open,
+                    tooltip = controls.tooltip ?: ModelMenuTitle,
+                    maxWidth = maxWidth,
+                    fill = true,
+                )
+            }
         }
 
         if (open) {
@@ -215,7 +221,7 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                     )
                     val scroll = rememberLazyListState()
 
-                    LazyColumn(Modifier.heightIn(max = Tokens.Size.MenuList).scrollbar(scroll), state = scroll) {
+                    LazyColumn(Modifier.heldHeight(Tokens.Size.MenuList).scrollbar(scroll), state = scroll) {
                         if (anyListed) {
                             item(key = "any") {
                                 MenuItem(
@@ -292,8 +298,6 @@ fun ComposerCard(
     }
 
     Column(modifier.fillMaxWidth()) {
-        setup?.invoke()
-
         Column(
             Modifier
                 .fillMaxWidth()
@@ -317,12 +321,10 @@ fun ComposerCard(
                 },
                 onKey = { false },
                 onOpenActions = assistantActions?.let { { it.menu.open = true } },
-                modifier = Modifier.heightIn(min = 88.dp).padding(top = Tokens.Space.S1),
+                modifier = Modifier.heightIn(min = 88.dp, max = CardFieldMaxHeight).padding(top = Tokens.Space.S1),
                 alignment = Alignment.TopStart,
                 placeholder = placeholder,
             )
-
-            notice?.invoke()
 
             val control: @Composable (BarControl) -> Unit = { which ->
                 when (which) {
@@ -348,6 +350,8 @@ fun ComposerCard(
             } else {
                 ComposerBar(barControls(subject, HarnessReport(models = model != null, modes = mode != null)), render = control)
             }
+
+            notice?.invoke()
         }
 
         if (strip != null) {
@@ -368,11 +372,13 @@ fun ComposerCard(
             }
         }
 
-        if (error != null) {
-            Row(Modifier.padding(top = Tokens.Space.S1).semantics { liveRegion = LiveRegionMode.Assertive }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                Icon(MyIcon.Failed, colors.statusFailed, Tokens.Size.IconSm)
-                Label(error, style = Tokens.Type.Meta, color = colors.statusFailed)
-            }
+        setup?.invoke()
+
+        Row(Modifier.padding(top = Tokens.Space.S1).keptHidden(error == null).semantics { liveRegion = LiveRegionMode.Assertive }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+            Icon(MyIcon.Failed, colors.statusFailed, Tokens.Size.IconSm)
+            Label(error ?: " ", style = Tokens.Type.Meta, color = colors.statusFailed)
         }
     }
 }
+
+private val CardFieldMaxHeight = 240.dp

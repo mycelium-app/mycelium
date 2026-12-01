@@ -140,8 +140,8 @@ fun TodoList(entries: List<PlanEntry>, conversationId: String, modifier: Modifie
                 Icon(if (expanded) MyIcon.ChevronDown else MyIcon.ChevronUp, colors.textMuted, Tokens.Size.IconSm)
             }
 
-            if (expanded && onSave != null) {
-                MyButton(::startEditing, Modifier.padding(end = Tokens.Space.S2), text = "Edit", icon = MyIcon.Pencil, description = "Edit the to-do list", size = ButtonSize.Sm, muted = true)
+            if (onSave != null) {
+                MyButton({ if (expanded) startEditing() }, Modifier.padding(end = Tokens.Space.S2).keptHidden(!expanded), text = "Edit", icon = MyIcon.Pencil, description = "Edit the to-do list", size = ButtonSize.Sm, muted = true)
             }
         }
 

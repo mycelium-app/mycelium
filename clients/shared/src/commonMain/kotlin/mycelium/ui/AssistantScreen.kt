@@ -84,7 +84,6 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
 
                 title()
                 RunOnMenu(store, state, place)
-                Box(Modifier.weight(1f))
 
                 val menuState = rememberRowMenuState()
 
@@ -101,13 +100,15 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
 private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBack: () -> Unit) {
     val groupName = assistant.groupId?.let { state.groups[it]?.name }
 
-    if (LocalOpenList.current != null) {
-        BackButton("Assistants", onBack)
-    }
+    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        if (LocalOpenList.current != null) {
+            BackButton("Assistants", onBack)
+        }
 
-    AssistantAvatar(assistant)
-    Label(assistant.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
-    groupName?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
+        AssistantAvatar(assistant)
+        Label(assistant.name, Modifier.weight(1f, fill = false).semantics { heading() }, Tokens.Type.Title, maxLines = 1)
+        groupName?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
+    }
 }
 
 @Composable
@@ -247,6 +248,8 @@ private fun RunOnMenu(store: Store, state: AppState, place: FirstMessagePlace) {
             size = ButtonSize.Sm,
             selected = open,
             trailingIcon = MyIcon.ChevronDown,
+            maxWidth = Tokens.Size.AccountControl,
+            reserve = listOf("Any node") + online.map { it.name },
         )
 
         if (open) {

@@ -2,6 +2,7 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -139,26 +140,13 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
             return@Column
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = readingMeasure()).fillMaxWidth().padding(Tokens.Space.S4),
+                Modifier.widthIn(max = readingMeasure()).fillMaxWidth().padding(top = maxHeight * StartScreenAnchor).padding(Tokens.Space.S4),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6),
             ) {
                 Label("What's on your mind?", style = Tokens.Type.Display)
-
-                agentProblem?.let { problem ->
-                    Column(
-                        Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-                    ) {
-                        Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
-                        MyButton({ runCatching { accountFocus.requestFocus() } }, text = problem, variant = ButtonVariant.Ghost, description = "Go to Account: $problem")
-                        Row {
-                            MyButton(onOpenNodes, text = "Nodes", icon = MyIcon.Server, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                        }
-                    }
-                }
 
                 ComposerCard(
                     value = message,
@@ -202,6 +190,19 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                         )
                     },
                 )
+
+                agentProblem?.let { problem ->
+                    Column(
+                        Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+                    ) {
+                        Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
+                        MyButton({ runCatching { accountFocus.requestFocus() } }, text = problem, variant = ButtonVariant.Ghost, description = "Go to Account: $problem")
+                        Row {
+                            MyButton(onOpenNodes, text = "Nodes", icon = MyIcon.Server, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                        }
+                    }
+                }
             }
         }
     }

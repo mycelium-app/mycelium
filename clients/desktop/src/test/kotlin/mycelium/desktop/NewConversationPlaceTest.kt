@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -251,6 +252,7 @@ class NewConversationPlaceTest {
         rule.onNodeWithText("Your message stays here.", substring = true).assertDoesNotExist()
         rule.onNodeWithContentDescription("Message").performTextInput("Restore the copy")
         rule.onNodeWithContentDescription("Send").performClick()
+        rule.onNodeWithContentDescription("Message").performMouseInput { moveTo(center) }
         rule.onNodeWithContentDescription("Nodes").performClick()
 
         assertEquals(true, openedNodes)

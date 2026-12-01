@@ -167,7 +167,7 @@ class QueuedMessagesTest {
         val moved = mutableListOf<Pair<String, Int>>()
         show(move = { id, to -> moved += id to to })
 
-        rule.onNodeWithContentDescription("More ways to send now").performClick()
+        rule.onAllNodesWithContentDescription("More ways to send now")[1].performClick()
         rule.onNodeWithText("Move to front").performClick()
 
         assertEquals(listOf("q2" to 0), moved)

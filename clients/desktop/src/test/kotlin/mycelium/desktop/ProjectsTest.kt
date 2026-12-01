@@ -343,7 +343,7 @@ class ProjectsTest {
         rule.setContent { MyceliumTheme(true) { val state by store.state.collectAsState(); NewConversationScreen(store, state, onCreated = { created = it }) } }
 
         rule.onNodeWithContentDescription("Project: ", substring = true).performClick()
-        rule.onNodeWithText("New project").assertExists()
+        rule.onNodeWithText("New project").performClick()
         rule.onNodeWithContentDescription("Name").performTextReplacement("calm-heron")
         rule.onNodeWithText("~/projects/calm-heron").assertExists()
         rule.onNodeWithContentDescription("Also create a repository on github.com").performClick()
@@ -369,6 +369,7 @@ class ProjectsTest {
         rule.setContent { MyceliumTheme(true) { val state by store.state.collectAsState(); NewConversationScreen(store, state, onCreated = { created = it }) } }
 
         rule.onNodeWithContentDescription("Project: ", substring = true).performClick()
+        rule.onNodeWithText("New project").performClick()
         rule.onNodeWithContentDescription("Name").performTextReplacement("brisk-wren")
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: GitHub").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Also create a repository on").performClick()
