@@ -62,8 +62,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Stable
@@ -578,10 +576,8 @@ private fun ThinkingBlock(text: String?, startedAt: String?) {
     val started = remember(startedAt) { startedAt?.let(::instantOrNull) ?: Clock.System.now() }
     val seconds = (tickingNow() - started).inWholeSeconds.coerceAtLeast(0)
 
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite; contentDescription = "Thinking, ${elapsedText(seconds)}" }) {
-        Box(Modifier.fillMaxHeight().width(Tokens.Size.FocusRing).background(colors.borderControl))
-
-        Column(Modifier.padding(start = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+    Box(Modifier.fillMaxWidth().leadingBar(colors.borderControl).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite; contentDescription = "Thinking, ${elapsedText(seconds)}" }) {
+        Column(Modifier.padding(start = Tokens.Size.FocusRing + Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 ThinkingDots()
                 Label("Thinking", style = Tokens.Type.UiStrong)
@@ -602,10 +598,8 @@ private fun ThoughtSummary(item: ThreadItem.Thought) {
     val seconds = thoughtSeconds(item)
     val title = if (seconds == null) "Thought" else "Thought for ${elapsedText(seconds)}"
 
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        Box(Modifier.fillMaxHeight().width(Tokens.Size.FocusRing).background(colors.borderControl))
-
-        Column(Modifier.padding(start = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+    Box(Modifier.fillMaxWidth().leadingBar(colors.borderControl)) {
+        Column(Modifier.padding(start = Tokens.Size.FocusRing + Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
             MyButton(
                 { expanded = !expanded },
                 text = title,
@@ -689,8 +683,8 @@ private fun AgentMessage(text: String) {
     }
 }
 
-private fun Modifier.leadingBar(color: Color): Modifier = drawBehind {
-    drawRect(color, size = Size(Tokens.Size.FocusRing.toPx(), size.height))
+internal fun Modifier.leadingBar(color: Color, width: Dp = Tokens.Size.FocusRing): Modifier = drawBehind {
+    drawRect(color, size = Size(width.toPx(), size.height))
 }
 
 @Composable

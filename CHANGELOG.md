@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.89
+
+- A message with a table or several images inside a quote or a callout no longer crashes the desktop app. Quote, callout, thinking and failure bars are drawn beside their content instead of being measured from it.
+
 ## v0.34.88
 
 - Controls keep their place and size. A button whose label changes, such as Show and Hide, Take over and Hand back, Saving or a count, is as wide as its longest label. Controls that appear late, such as usage, watches, badges, project icons and Build log, have their space reserved from the start.

@@ -71,6 +71,9 @@ private const val Question = """{"id":"m1","chat_id":"vc1","from_person":false,"
 private const val Board = "artifact:6f1c2d4e-0000-4000-8000-000000000001#a101"
 private const val Rich = """{"id":"rm1","chat_id":"vc3","from_person":false,"text":"Two variants:\n\n![Variant A, the list keeps its width]($Board)\n\n```mycelium-ui\n{\"type\":\"button\",\"label\":\"Pick variant A\",\"action\":{\"type\":\"send_message\",\"text\":\"A\"}}\n```","sending":false,"created_at":"2026-11-28T08:01:00Z"}"""
 private const val Quoted = """{"id":"rm3","chat_id":"vc3","from_person":false,"text":"> Two variants:\n>\n> ![Variant A, the list keeps its width]($Board) ![Variant B, the list folds]($Board)\n>\n> | Variant | Width |\n> |---|---|\n> | A | fixed |\n>\n> ```mycelium-ui\n> {\"type\":\"button\",\"label\":\"Pick variant B\",\"action\":{\"type\":\"send_message\",\"text\":\"B\"}}\n> ```\n\n> [!NOTE]\n> | Check | Result |\n> |---|---|\n> | build | passed |","sending":false,"created_at":"2026-11-28T08:03:00Z"}"""
+private const val Screenshot = """{"id":"pm1","chat_id":"vc5","from_person":true,"text":"the sidebar is cut off here","attachments":[{"sha256":"5a1d","name":"screenshot.png","media_type":"image/png","size":64}],"sending":false,"created_at":"2026-11-28T06:01:00Z"}"""
+private const val Steps = """{"id":"pm2","chat_id":"vc5","from_person":false,"text":"1. Open `Settings`\n2. Read [the guide](https://docs.example.com/outline)","sending":false,"created_at":"2026-11-28T06:02:00Z"}"""
+private const val OutlineDocs = """{"id":"vc5","assistant_id":"as1","title":"Outline docs","closed":false,"unread":false,"todos":[],"created_at":"2026-11-28T06:00:00Z","updated_at":"2026-11-28T06:00:00Z"}"""
 private const val Waiting = """{"id":"m2","chat_id":"vc1","from_person":true,"text":"can the fallback be any server?","sending":true,"created_at":"2026-11-28T10:02:00Z"}"""
 
 private class PastePlatform(private val clipboard: List<PickedFile>) : Platform by PlatformStub {
@@ -101,6 +104,10 @@ class VirtualChatsTest {
                 sent += "${request.method.value} $path" to String(request.body.toByteArray())
             }
 
+            if (path.endsWith("/attachments/5a1d")) {
+                return@MockEngine respond(testPng(950, 200), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+            }
+
             if (path.endsWith("/conversations/$Host/remote-images") && request.url.parameters["url"] == Board) {
                 return@MockEngine respond(testPng(320, 320), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
             }
@@ -108,11 +115,13 @@ class VirtualChatsTest {
             val body = when {
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc3/messages") -> """{"id":"rm2","chat_id":"vc3","from_person":true,"text":"A","sending":false,"created_at":"2026-11-28T08:02:00Z"}"""
                 path.endsWith("/virtual-chats/vc3/messages") -> "[$Rich,$Quoted]"
+                path.endsWith("/virtual-chats/vc5/messages") -> "[$Screenshot,$Steps]"
+                request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc5") -> OutlineDocs
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc3") -> Calendar
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc1/messages") -> """{"id":"m3","chat_id":"vc1","from_person":true,"text":"C","sending":false,"created_at":"2026-11-28T10:03:00Z"}"""
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> renamedRouting(String(request.body.toByteArray()))
                 request.method.value == "DELETE" -> ""
-                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini,$Calendar,$LongChat]"
+                path.endsWith("/assistants/as1/virtual-chats") -> "[$Routing,$MacMini,$Calendar,$LongChat,$OutlineDocs]"
                 path.endsWith("/virtual-chats/vc4/messages") -> LongMessages
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc4") -> LongChat
                 path.endsWith("/virtual-chats/vc1/messages") -> "[$Question,$Waiting]"
@@ -201,6 +210,15 @@ class VirtualChatsTest {
         rule.onNodeWithText("fixed", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("passed", useUnmergedTree = true).assertIsDisplayed()
         rule.onNode(hasText("Pick variant B") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aScreenshotTheOperatorSentShowsInTheirMessageBesideTheAssistantsSteps() {
+        show(Route.VirtualChat("as1", "vc5"))
+
+        waitFor("the sidebar is cut off here")
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("screenshot.png", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Settings", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

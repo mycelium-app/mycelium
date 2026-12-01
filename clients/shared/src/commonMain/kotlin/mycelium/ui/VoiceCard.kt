@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -399,11 +397,9 @@ private fun VoiceProblemBlock(problem: VoiceProblem, actions: VoiceCardActions) 
 
 @Composable
 internal fun FailureBlock(content: @Composable ColumnScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        Box(Modifier.width(Tokens.Space.S0_5).fillMaxHeight().background(MyTheme.colors.statusFailed))
-
+    Box(Modifier.fillMaxWidth().leadingBar(MyTheme.colors.statusFailed, Tokens.Space.S0_5)) {
         Column(
-            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive },
+            Modifier.fillMaxWidth().padding(start = Tokens.Space.S0_5 + Tokens.Space.S2).semantics { liveRegion = LiveRegionMode.Assertive },
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
             content = content,
         )
