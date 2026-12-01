@@ -323,7 +323,7 @@ impl NodeLink {
             hostname: "laptop".into(),
             os: "linux".into(),
             arch: "x86_64".into(),
-            agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.1.308".into()), available: true, update_available: None }],
+            agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.1.308".into()), available: true, update_available: None, cli_version: None }],
             sessions: sessions.into_iter().map(|(conversation_id, last_seq)| mycelium_proto::conversation::SessionPosition { conversation_id, last_seq, live: true }).collect(),
             kubernetes: None,
         })

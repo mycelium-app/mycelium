@@ -11,6 +11,8 @@ use std::sync::Mutex;
 const MYCELIUM: &str = "mycelium";
 const UPDATE_ASKED: &str = "update hook";
 const AGENTS: [(AgentId, &str); 2] = [(AgentId::Claude, "@agentclientprotocol/claude-agent-acp"), (AgentId::Codex, "@agentclientprotocol/codex-acp")];
+pub const CLAUDE_CLI: &str = "claude-cli";
+const CLAUDE_CLI_PACKAGE: &str = "@anthropic-ai/claude-code";
 
 #[derive(Default)]
 pub struct LatestVersions {
@@ -72,6 +74,8 @@ async fn refresh(state: &AppState) -> bool {
         found.push((enum_text(&agent), package.to_string(), fetch_agent_version(state, package).await));
     }
 
+    found.push((CLAUDE_CLI.to_string(), CLAUDE_CLI_PACKAGE.to_string(), fetch_agent_version(state, CLAUDE_CLI_PACKAGE).await));
+
     for (source, name, result) in found {
         match result {
             Ok(latest) if parse(&latest).is_some() => changed |= state.latest.keep(&source, latest),
@@ -91,6 +95,7 @@ async fn announce_refreshed(state: &AppState) -> ApiResult<()> {
     }
 
     ask_for_update(state).await;
+    crate::agent_updates::offer_to_online_nodes(state).await?;
 
     Ok(())
 }

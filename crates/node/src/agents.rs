@@ -48,7 +48,7 @@ pub async fn report_version(program: &Path) -> Option<String> {
     (!first_line.is_empty()).then(|| first_line.to_string())
 }
 
-pub async fn detect_agents(commands: impl Fn(AgentId) -> Vec<String>) -> Vec<AgentInfo> {
+pub async fn detect_agents(commands: impl Fn(AgentId) -> Vec<String>, cli: impl Fn(AgentId) -> Option<PathBuf>) -> Vec<AgentInfo> {
     let mut agents = Vec::new();
 
     for agent in AgentId::ALL {
@@ -58,19 +58,23 @@ pub async fn detect_agents(commands: impl Fn(AgentId) -> Vec<String>) -> Vec<Age
             Some(program) => report_version(program).await,
             None => None,
         };
+        let cli_version = match cli(agent) {
+            Some(program) => report_version(&program).await,
+            None => None,
+        };
 
-        agents.push(AgentInfo { agent, version, available: resolved.is_some(), update_available: None });
+        agents.push(AgentInfo { agent, version, available: resolved.is_some(), update_available: None, cli_version });
     }
 
     agents
 }
 
 pub fn pod_agents() -> Vec<AgentInfo> {
-    POD_AGENTS.into_iter().map(|agent| AgentInfo { agent, version: None, available: true, update_available: None }).collect()
+    POD_AGENTS.into_iter().map(|agent| AgentInfo { agent, version: None, available: true, update_available: None, cli_version: None }).collect()
 }
 
 pub async fn detect_default_agents() -> Vec<AgentInfo> {
-    detect_agents(agent_command).await
+    detect_agents(agent_command, |agent| sign_in_cli(&login_command, agent)).await
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -478,6 +482,10 @@ fn shell(script: String) -> Vec<String> {
     ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded].map(str::to_string).to_vec()
 }
 
+pub fn sign_in_cli(logins: &dyn Fn(AgentId, &str) -> Option<Vec<String>>, agent: AgentId) -> Option<PathBuf> {
+    (agent == AgentId::Claude).then(|| logins(agent, "oauth_token")).flatten()?.first().and_then(|program| resolve_program(program))
+}
+
 pub fn login_minimum(agent: AgentId, method: &str) -> Option<&'static str> {
     match (agent, method) {
         (AgentId::Claude, "oauth_token") => Some("2.1.126"),
@@ -574,16 +582,20 @@ mod tests {
     async fn an_agent_is_available_when_its_command_resolves_and_reports_its_version() {
         let dir = tempfile::tempdir().unwrap();
         let claude = write_script(dir.path(), "claude-acp", "echo 'claude-acp 1.2.3'; echo ignored");
+        let cli = write_script(dir.path(), "claude", "echo '2.0.76 (Claude Code)'");
         let missing = dir.path().join("nowhere").display().to_string();
 
-        let agents = detect_agents(|agent| match agent {
-            AgentId::Claude => vec![claude.display().to_string()],
-            AgentId::Codex | AgentId::Vibe => vec![missing.clone()],
-        })
+        let agents = detect_agents(
+            |agent| match agent {
+                AgentId::Claude => vec![claude.display().to_string()],
+                AgentId::Codex | AgentId::Vibe => vec![missing.clone()],
+            },
+            |agent| (agent == AgentId::Claude).then(|| cli.clone()),
+        )
         .await;
 
-        assert_eq!(agents[0], AgentInfo { agent: AgentId::Claude, version: Some("claude-acp 1.2.3".into()), available: true, update_available: None });
-        assert_eq!(agents[1], AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None });
+        assert_eq!(agents[0], AgentInfo { agent: AgentId::Claude, version: Some("claude-acp 1.2.3".into()), available: true, update_available: None, cli_version: Some("2.0.76 (Claude Code)".into()) });
+        assert_eq!(agents[1], AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None, cli_version: None });
     }
 
     #[tokio::test]
@@ -591,15 +603,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let codex = write_script(dir.path(), "codex-acp", "exit 2");
 
-        let agents = detect_agents(|_| vec![codex.display().to_string()]).await;
+        let agents = detect_agents(|_| vec![codex.display().to_string()], |_| None).await;
 
-        assert_eq!(agents[1], AgentInfo { agent: AgentId::Codex, version: None, available: true, update_available: None });
+        assert_eq!(agents[1], AgentInfo { agent: AgentId::Codex, version: None, available: true, update_available: None, cli_version: None });
     }
 
     #[test]
     fn codex_is_signed_in_when_its_auth_file_holds_a_token() {
         let home = tempfile::tempdir().unwrap();
-        let available = [AgentInfo { agent: AgentId::Codex, version: None, available: true, update_available: None }];
+        let available = [AgentInfo { agent: AgentId::Codex, version: None, available: true, update_available: None, cli_version: None }];
 
         assert_eq!(login_state(home.path(), &home.path().join("accounts"), &available, &no_usage())[0].state, LoginState::SignedOut);
 
@@ -627,13 +639,13 @@ mod tests {
     #[test]
     fn unavailable_agents_have_no_login_entry() {
         let home = tempfile::tempdir().unwrap();
-        let unavailable = [AgentInfo { agent: AgentId::Claude, version: None, available: false, update_available: None }];
+        let unavailable = [AgentInfo { agent: AgentId::Claude, version: None, available: false, update_available: None, cli_version: None }];
 
         assert!(login_state(home.path(), &home.path().join("accounts"), &unavailable, &no_usage()).is_empty());
     }
 
     fn available(agent: AgentId) -> [AgentInfo; 1] {
-        [AgentInfo { agent, version: None, available: true, update_available: None }]
+        [AgentInfo { agent, version: None, available: true, update_available: None, cli_version: None }]
     }
 
     fn no_usage() -> UsageCache {

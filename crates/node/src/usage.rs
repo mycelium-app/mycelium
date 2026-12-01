@@ -476,7 +476,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join(".credentials.json"), json!({"claudeAiOauth": {"accessToken": "fake-access-token"}}).to_string()).unwrap();
         let cache = UsageCache::new(&endpoint, CODEX_USAGE_ENDPOINT, "codex", USAGE_MIN_AGE);
-        let available = [AgentInfo { agent: AgentId::Claude, version: None, available: true, update_available: None }];
+        let available = [AgentInfo { agent: AgentId::Claude, version: None, available: true, update_available: None, cli_version: None }];
 
         cache.refresh(std::slice::from_ref(&work)).await;
         let logins = crate::agents::login_state(home.path(), &accounts, &available, &cache);
@@ -526,7 +526,7 @@ mod tests {
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join(".credentials.json"), json!({"claudeAiOauth": {"accessToken": "fake-access-token"}}).to_string()).unwrap();
         let cache = UsageCache::new(&endpoint, CODEX_USAGE_ENDPOINT, "codex", USAGE_MIN_AGE);
-        let available = [AgentInfo { agent: AgentId::Claude, version: None, available: true, update_available: None }];
+        let available = [AgentInfo { agent: AgentId::Claude, version: None, available: true, update_available: None, cli_version: None }];
 
         cache.refresh(std::slice::from_ref(&work)).await;
         let logins = crate::agents::login_state(home.path(), &accounts, &available, &cache);

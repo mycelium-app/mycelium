@@ -4,6 +4,7 @@ const PROXY_BODY_LIMIT: usize = 25 * 1024 * 1024;
 
 mod account_usage;
 mod agent_settings;
+mod agent_updates;
 mod routing;
 mod subscription_prices;
 mod action_items;

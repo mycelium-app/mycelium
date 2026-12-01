@@ -508,7 +508,7 @@ pub async fn node_summaries(state: &AppState, only: Option<Uuid>) -> ApiResult<V
         for (_, agent, version, available) in agents.iter().filter(|row| row.0 == node.id) {
             let agent_id: AgentId = parse_enum(agent)?;
             let update_available = version.as_deref().and_then(|installed| newer(installed, state.latest.get(agent)));
-            node_agents.push(AgentInfo { agent: agent_id, version: version.clone(), available: *available, update_available });
+            node_agents.push(AgentInfo { agent: agent_id, version: version.clone(), available: *available, update_available, cli_version: None });
         }
 
         let mut node_logins = Vec::new();

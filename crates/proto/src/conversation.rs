@@ -282,6 +282,8 @@ pub struct AgentInfo {
     pub available: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_available: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

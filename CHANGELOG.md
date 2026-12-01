@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.93
+
+- Nodes keep their agents up to date on their own. When a node reports an ACP adapter, or a claude command, older than the latest release, the control plane starts the same update the Update button runs, once for each new version, without anyone pressing it. Nodes now report the version of their claude command alongside the adapter.
+
 ## v0.34.92
 
 - Signing in to Claude Code from Mycelium checks the version of the claude command it will run first. One too old to sign in from Mycelium (before 2.1.126) is refused with its path, its version and the version needed, instead of opening an interactive session.

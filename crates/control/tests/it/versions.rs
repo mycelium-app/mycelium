@@ -40,9 +40,17 @@ async fn claude(State(published): State<Shared>) -> impl IntoResponse {
     (StatusCode::OK, json!({"name": "@agentclientprotocol/claude-agent-acp", "version": *published.claude.lock().unwrap()}).to_string())
 }
 
+async fn claude_code() -> impl IntoResponse {
+    (StatusCode::OK, json!({"name": "@anthropic-ai/claude-code", "version": "2.1.333"}).to_string())
+}
+
 async fn publisher(release_tag: &str, claude_version: &str) -> (Shared, String) {
     let published = Arc::new(Published { release: Mutex::new(release_tag.into()), claude: Mutex::new(claude_version.into()), failing: AtomicBool::new(false), requests: AtomicUsize::new(0) });
-    let router = Router::new().route("/mycelium/latest", get(release)).route("/registry/@agentclientprotocol/claude-agent-acp/latest", get(claude)).with_state(published.clone());
+    let router = Router::new()
+        .route("/mycelium/latest", get(release))
+        .route("/registry/@agentclientprotocol/claude-agent-acp/latest", get(claude))
+        .route("/registry/@anthropic-ai/claude-code/latest", get(claude_code))
+        .with_state(published.clone());
 
     (published, serve(router).await)
 }
@@ -152,7 +160,7 @@ async fn updating_an_agent_sends_the_offered_version_to_its_node_and_streams_the
 
     link.send(NodeToControl::AgentUpdateOutput { update_id, data: "added 1 package".into() }).await;
     link.send(NodeToControl::AgentUpdateFinished { update_id, ok: true }).await;
-    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.2.0".into()), available: true, update_available: None }] }).await;
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.2.0".into()), available: true, update_available: None, cli_version: None }] }).await;
 
     let mut streamed = Vec::new();
     while streamed.len() < 2 {
@@ -182,7 +190,7 @@ async fn installing_an_agent_a_node_lacks_sends_the_latest_version_to_install() 
     let (_, base) = publisher("v0.1.16", "2.2.0").await;
     let server = server_checking(&base, Duration::from_millis(50)).await;
     let mut link = server.online_node("atlas").await;
-    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Claude, version: None, available: false, update_available: None }] }).await;
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Claude, version: None, available: false, update_available: None, cli_version: None }] }).await;
     eventually("the missing agent", || async { (first_node(&server).await["agents"][0]["available"] == false).then_some(()) }).await;
     eventually("the latest version", || async { server.user.json(server.user.get("/api/v1/nodes")).await.1[0]["update_available"].is_string().then_some(()) }).await;
 
@@ -266,4 +274,25 @@ async fn an_update_hook_that_failed_is_asked_again_at_the_next_check() {
     checks_after(&published, 3).await;
 
     assert_eq!(hook.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_node_whose_claude_command_is_behind_is_updated_without_anyone_asking_and_only_once() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let mut link = server.online_node("atlas").await;
+    let current = AgentInfo { agent: AgentId::Claude, version: Some("2.2.0".into()), available: true, update_available: None, cli_version: Some("2.0.76 (Claude Code)".into()) };
+
+    link.send(NodeToControl::Agents { agents: vec![current.clone()] }).await;
+    let (update_id, version) = next_matching(&mut link, |message| match message {
+        ControlToNode::UpdateAgent { update_id, agent: AgentId::Claude, version } => Some((*update_id, version.clone())),
+        _ => None,
+    })
+    .await;
+    link.send(NodeToControl::AgentUpdateFinished { update_id, ok: true }).await;
+    link.send(NodeToControl::Agents { agents: vec![current] }).await;
+    let again = tokio::time::timeout(Duration::from_millis(500), next_matching(&mut link, |message| matches!(message, ControlToNode::UpdateAgent { .. }).then_some(()))).await;
+
+    assert_eq!(version, "2.2.0");
+    assert!(again.is_err(), "the same update was offered twice");
 }

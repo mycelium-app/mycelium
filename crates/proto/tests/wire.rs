@@ -102,7 +102,7 @@ fn node_hello_is_tagged_snake_case_with_exact_fields() {
         hostname: "h".into(),
         os: "linux".into(),
         arch: "x86_64".into(),
-        agents: vec![AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None }],
+        agents: vec![AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None, cli_version: None }],
         sessions: vec![SessionPosition { conversation_id: id(), last_seq: 4, live: true }],
         kubernetes: None,
     });

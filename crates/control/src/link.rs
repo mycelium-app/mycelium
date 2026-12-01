@@ -640,11 +640,12 @@ async fn store_agents(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, node_id: U
     sqlx::query("delete from agents where node_id = $1").bind(node_id).execute(&mut **tx).await?;
 
     for agent in agents {
-        sqlx::query("insert into agents (node_id, agent, version, available) values ($1, $2, $3, $4)")
+        sqlx::query("insert into agents (node_id, agent, version, available, cli_version) values ($1, $2, $3, $4, $5)")
             .bind(node_id)
             .bind(enum_text(&agent.agent))
             .bind(&agent.version)
             .bind(agent.available)
+            .bind(&agent.cli_version)
             .execute(&mut **tx)
             .await?;
     }
@@ -656,6 +657,7 @@ async fn replace_agents(state: &AppState, node_id: Uuid, agents: &[AgentInfo]) -
     let mut tx = state.pool.begin().await?;
     store_agents(&mut tx, node_id, agents).await?;
     tx.commit().await?;
+    crate::agent_updates::offer(state, node_id).await?;
 
     publish_node(state, node_id).await
 }
@@ -698,6 +700,7 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
 
     crate::instructions::push_to(state, node_id, false).await?;
     crate::node_updates::offer_to_an_older_node(state, node_id, &version);
+    crate::agent_updates::offer(state, node_id).await?;
     publish_node(state, node_id).await?;
 
     let waiting = sqlx::query_scalar::<_, Uuid>("select distinct q.conversation_id from queued_prompts q join conversations c on c.id = q.conversation_id where c.node_id = $1")

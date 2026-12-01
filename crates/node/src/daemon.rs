@@ -1,5 +1,5 @@
 use crate::acp::Command;
-use crate::agents::{cli_update_command, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
+use crate::agents::{cli_update_command, sign_in_cli, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
 use crate::login::run_streamed;
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
@@ -131,6 +131,7 @@ struct AgentCommandRunner {
     out: mpsc::UnboundedSender<NodeToControl>,
     running: crate::login::Running,
     commands: CommandSource,
+    logins: LoginCommandSource,
     update_id: Uuid,
 }
 
@@ -140,7 +141,7 @@ impl AgentCommandRunner {
             return;
         };
         let next = self.clone();
-        let AgentCommandRunner { dir, out, running, commands, update_id } = self;
+        let AgentCommandRunner { dir, out, running, commands, logins, update_id } = self;
         let output = out.clone();
         let finished = out.clone();
         let runtime = tokio::runtime::Handle::current();
@@ -164,7 +165,7 @@ impl AgentCommandRunner {
                 let _ = finished.send(NodeToControl::AgentUpdateFinished { update_id, ok });
 
                 runtime.spawn(async move {
-                    let agents = detect_agents(|agent| commands(agent)).await;
+                    let agents = detect_agents(|agent| commands(agent), |agent| sign_in_cli(&*logins, agent)).await;
                     let _ = finished.send(NodeToControl::Agents { agents });
                 });
             },
@@ -242,7 +243,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     #[cfg(unix)]
     let agents = match &pods {
         Some(_) => pod_agents(),
-        None => detect_agents(|agent| (options.agent_commands)(agent)).await,
+        None => detect_agents(|agent| (options.agent_commands)(agent), |agent| sign_in_cli(&*options.login_commands, agent)).await,
     };
     #[cfg(windows)]
     if config.kubernetes.enabled {
@@ -250,7 +251,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     }
 
     #[cfg(windows)]
-    let agents = detect_agents(|agent| (options.agent_commands)(agent)).await;
+    let agents = detect_agents(|agent| (options.agent_commands)(agent), |agent| sign_in_cli(&*options.login_commands, agent)).await;
     let logins_home = options.home.clone();
     let logins_accounts = accounts_dir(&config.state_dir);
     let usage = Arc::new(UsageCache::new(&options.usage_endpoint, &options.codex_usage_endpoint, &options.codex_command, USAGE_MIN_AGE).with_vibe_endpoint(&options.vibe_billing_endpoint));
@@ -831,7 +832,7 @@ impl Daemon {
             return pod_agents();
         }
 
-        detect_agents(|agent| (self.options.agent_commands)(agent)).await
+        detect_agents(|agent| (self.options.agent_commands)(agent), |agent| sign_in_cli(&*self.options.login_commands, agent)).await
     }
 
     fn logins_for(&self, agents: &[AgentInfo]) -> Vec<LoginInfo> {
@@ -986,10 +987,10 @@ impl Daemon {
         }
 
         let installed = (self.options.agent_commands)(agent).first().and_then(|program| resolve_program(program));
-        let runner = AgentCommandRunner { dir: self.config.state_dir.clone(), out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), update_id };
+        let runner = AgentCommandRunner { dir: self.config.state_dir.clone(), out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), logins: self.options.login_commands.clone(), update_id };
 
         if let Some(installed) = installed {
-            let cli = login_command(agent, "oauth_token").and_then(|command| command.first().and_then(|program| resolve_program(program)));
+            let cli = sign_in_cli(&*self.options.login_commands, agent);
             let commands = std::iter::once(update_command(agent, version, &installed)).chain(cli.and_then(|cli| cli_update_command(agent, &cli))).collect::<Result<std::collections::VecDeque<_>, _>>();
 
             match commands {
