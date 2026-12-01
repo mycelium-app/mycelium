@@ -221,6 +221,7 @@ fun TerminalPanel(store: Store, state: AppState, conversation: Conversation, mod
                     onClose = { tabId -> change { it.closeTab(tabId) } },
                     groupLabel = "Terminals",
                     modifier = Modifier.weight(1f),
+                    badges = true,
                 )
                 MyButton({ change { it.split(SplitDirection.Right) } }, icon = MyIcon.SplitRight, description = "Split right", muted = true)
                 MyButton({ change { it.split(SplitDirection.Down) } }, icon = MyIcon.SplitDown, description = "Split down", muted = true)
@@ -417,7 +418,7 @@ private fun TerminalView(store: Store, state: AppState, conversation: Conversati
     Column(modifier) {
         if (id != null && (if (touch) selecting else LocalAnnotate.current != null)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2), horizontalArrangement = Arrangement.End) {
-                MyButton({ selecting = !selecting }, text = if (selecting) "Back to terminal" else "Select output", size = ButtonSize.Sm, muted = true)
+                MyButton({ selecting = !selecting }, text = if (selecting) "Back to terminal" else "Select output", size = ButtonSize.Sm, muted = true, reserve = listOf("Back to terminal", "Select output"))
             }
         }
 

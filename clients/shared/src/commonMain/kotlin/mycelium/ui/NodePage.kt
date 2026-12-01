@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -92,25 +91,25 @@ fun NodePage(store: Store, state: AppState, nodeId: String, platform: Platform, 
             if (node == null) {
                 Label("This node no longer exists.", color = colors.textMuted)
             } else {
-                Label("/", color = colors.textFaint)
-                Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
-                Label(node.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                    Label("/", color = colors.textFaint)
+                    Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
+                    Label(node.name, Modifier.weight(1f, fill = false).semantics { heading() }, Tokens.Type.Title, maxLines = 1)
 
-                if (node.kubernetes != null) {
-                    Tag("Kubernetes")
-                }
-
-                if (!LocalTouch.current) {
-                    val presence = when {
-                        node.draining -> "Draining"
-                        node.online -> "Online"
-                        else -> "Offline"
+                    if (node.kubernetes != null) {
+                        Tag("Kubernetes")
                     }
 
-                    Label("$presence  ·  ${node.os} ${node.arch}  ·  ${versionWithUpdate(node.version, node.updateAvailable)}", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
-                }
+                    if (!LocalTouch.current) {
+                        val presence = when {
+                            node.draining -> "Draining"
+                            node.online -> "Online"
+                            else -> "Offline"
+                        }
 
-                Box(Modifier.weight(1f))
+                        Label("$presence  ·  ${node.os} ${node.arch}  ·  ${versionWithUpdate(node.version, node.updateAvailable)}", Modifier.weight(1f, fill = false), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    }
+                }
 
                 RowMenu(node.name) { close ->
                     NodeMenuItems(

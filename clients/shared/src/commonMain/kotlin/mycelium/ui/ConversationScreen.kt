@@ -1069,7 +1069,6 @@ private fun ConversationHeader(
     val measured = barWidth > 0.dp
     val ideInMore = !compact && ide != null && measured && barWidth < reserved + placeWidth + ideWidth
     val placeInMore = !compact && measured && barWidth < reserved + placeWidth
-    val titleMax = (barWidth - fixedWidth - (if (placeInMore) 0.dp else placeWidth) - (if (ideInMore || ide == null) 0.dp else ideWidth)).coerceIn(Tokens.Size.HeaderTitleMin, Tokens.Size.Measure / 2)
 
     val nodeMenu: @Composable () -> Unit = {
         if (nodeMenuOpen) {
@@ -1092,28 +1091,36 @@ private fun ConversationHeader(
 
         if (slots != null) {
             slots.title(this)
-        } else if (renaming) {
-            TextInput(draft, { draft = it }, label = "Conversation name", placeholder = "Leave empty to use the suggested title", modifier = if (compact) Modifier.weight(1f) else Modifier.width(Tokens.Size.FormColumn), showLabel = false, onSubmit = {
-                onRename(draft.trim())
-                renaming = false
-            })
-            MyButton({ onRename(draft.trim()); renaming = false }, text = "Save", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
-            MyButton({ renaming = false; draft = conversation.title }, text = "Cancel", size = ButtonSize.Sm, muted = true)
         } else {
-            Row(
-                (if (compact) Modifier.weight(1f) else Modifier.widthIn(max = titleMax))
-                    .heightIn(min = touchMin(0.dp))
-                    .pressable(
-                        { if (compact) menuOpen = true else renaming = true },
-                        description = if (compact) "${conversation.title}, rename or archive" else "Rename conversation ${conversation.title}",
-                        shape = ControlShape,
-                        source = titleSource,
-                    )
-                    .padding(horizontal = Tokens.Space.S1),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label(conversation.title, style = Tokens.Type.Title, maxLines = 1)
-                Tooltip(conversation.title, titleSource)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                if (renaming) {
+                    TextInput(draft, { draft = it }, label = "Conversation name", placeholder = "Leave empty to use the suggested title", modifier = if (compact) Modifier.weight(1f) else Modifier.weight(1f).widthIn(max = Tokens.Size.FormColumn), showLabel = false, onSubmit = {
+                        onRename(draft.trim())
+                        renaming = false
+                    })
+                    MyButton({ onRename(draft.trim()); renaming = false }, text = "Save", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+                    MyButton({ renaming = false; draft = conversation.title }, text = "Cancel", size = ButtonSize.Sm, muted = true)
+                } else {
+                    Row(
+                        Modifier.weight(1f, fill = compact)
+                            .heightIn(min = touchMin(0.dp))
+                            .pressable(
+                                { if (compact) menuOpen = true else renaming = true },
+                                description = if (compact) "${conversation.title}, rename or archive" else "Rename conversation ${conversation.title}",
+                                shape = ControlShape,
+                                source = titleSource,
+                            )
+                            .padding(horizontal = Tokens.Space.S1),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Label(conversation.title, style = Tokens.Type.Title, maxLines = 1)
+                        Tooltip(conversation.title, titleSource)
+                    }
+
+                    if (archived && !compact) {
+                        Tag("Archived")
+                    }
+                }
             }
         }
 
@@ -1122,8 +1129,8 @@ private fun ConversationHeader(
             WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch, compact = true)
             MyButton(onEnvironment, icon = MyIcon.Desktop, description = "Environment", muted = true)
         } else if (compact) {
-            MyButton(onNode, icon = node?.let(::nodeIcon) ?: MyIcon.Server, description = "Running on ${node?.name ?: "an unknown node"}", muted = true)
             WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch, compact = true)
+            MyButton(onNode, icon = node?.let(::nodeIcon) ?: MyIcon.Server, description = "Running on ${node?.name ?: "an unknown node"}", muted = true)
 
             if (conversation.place != ConversationPlace.Scratch) {
                 MyButton(onTerminal, icon = MyIcon.Terminal, description = if (terminalShown) "Hide terminal" else "Show terminal", muted = true, selected = terminalShown)
@@ -1134,6 +1141,8 @@ private fun ConversationHeader(
         } else {
             if (!placeInMore) {
                 Row(Modifier.onSizeChanged { placeWidth = with(density) { it.width.toDp() } }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                    WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch)
+
                     if (conversation.hasWorkspace) {
                         ProjectBreadcrumb(project, projects, nodes, onProject, setUpFolder = conversation.cwd.takeIf { project == null }, onSetUp = onSetUp)
                     }
@@ -1144,16 +1153,16 @@ private fun ConversationHeader(
                             nodeMenu()
                         }
                     }
-
-                    WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch)
                 }
             }
 
-            if (archived) {
-                Tag("Archived")
-            }
+            if (slots != null) {
+                if (archived) {
+                    Tag("Archived")
+                }
 
-            Box(Modifier.weight(1f))
+                Box(Modifier.weight(1f))
+            }
         }
 
         if (ide != null && !compact && !ideInMore) {
