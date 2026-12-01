@@ -37,11 +37,14 @@ import mycelium.api.NodeSummary
 import mycelium.api.Project
 import mycelium.api.StreamMessage
 import mycelium.api.Watch
+import mycelium.api.parseStreamMessage
 import mycelium.state.AppState
 import mycelium.state.Store
 import mycelium.ui.AnnotateActions
 import mycelium.ui.ConversationScreen
+import mycelium.ui.EnvironmentPanel
 import mycelium.ui.LocalAnnotate
+import mycelium.ui.LocalPlatform
 import mycelium.ui.LocalTouch
 import mycelium.ui.MainTab
 import mycelium.ui.MainTabStrip
@@ -67,6 +70,11 @@ private const val ConversationJson = """{"id":"c1","owner":"u","node_id":"n","ag
 private fun nodeJson(id: String, name: String, online: Boolean = true) = """{"id":"$id","name":"$name","hostname":"$name","os":"linux","arch":"x86_64","version":"v0.1.10","online":$online,"draining":false,"agents":[],"logins":[]}"""
 
 private const val TimerWatch = """{"id":"w1","kind":"timer","note":"Check the release run finished","due_at":"2026-10-23T09:00:00Z"}"""
+
+private const val EnvironmentNode = """{"id":"n1","name":"atlas-box","hostname":"atlas-box","os":"linux","arch":"x86_64","version":"v0.14.0","online":true,"draining":false,"environment":{"available":true}}"""
+
+private fun environmentJson(controller: String) =
+    """{"type":"environment","conversation_id":"c1","state":"running","controller":"$controller","node_id":"n1","node_name":"atlas-box","size":{"width":1280,"height":800},"started_at":"2026-10-28T10:00:00Z","browser":"Chromium 141"}"""
 
 private object StabilityPlatform : Platform {
     override val originUrl: String? = null
@@ -287,6 +295,29 @@ class HeaderStabilityTest {
         name = LongTitle
 
         assertEquals(before, bounds(compose.onNodeWithContentDescription("More for $LongTitle")))
+    }
+
+    @Test
+    fun takingOverTheEnvironmentKeepsTheControlButtonsSize() {
+        var controller by mutableStateOf("agent")
+        val store = store()
+        val conversation = MyceliumJson.decodeFromString(Conversation.serializer(), ConversationJson)
+        val node = MyceliumJson.decodeFromString(NodeSummary.serializer(), EnvironmentNode)
+        compose.setContent {
+            MyceliumTheme(true) {
+                val environment = (parseStreamMessage(environmentJson(controller)) as StreamMessage.EnvironmentChanged).environment
+                val state = AppState(conversations = mapOf("c1" to conversation), nodes = mapOf("n1" to node), environments = mapOf("c1" to environment))
+
+                CompositionLocalProvider(LocalPlatform provides StabilityPlatform) {
+                    EnvironmentPanel(store, state, conversation, false, {}, {}, {}, {}, {})
+                }
+            }
+        }
+        val before = bounds(compose.onNodeWithText("Take over"))
+
+        controller = "person"
+
+        assertEquals(before, bounds(compose.onNodeWithText("Hand back")))
     }
 
     @Test
