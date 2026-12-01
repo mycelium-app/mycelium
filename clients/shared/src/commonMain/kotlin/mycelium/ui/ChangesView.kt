@@ -235,7 +235,7 @@ fun ChangesTabView(store: Store, conversation: Conversation, tab: DiffTab, modif
                                 editing = null
                             }
                         }
-                    }, text = if (runner.running) "Saving" else "Save")
+                    }, text = if (runner.running) "Saving" else "Save", reserve = listOf("Saving", "Save"))
                     MyButton({ editing = null }, text = "Cancel", variant = ButtonVariant.Outline)
                 }
             }
@@ -462,7 +462,7 @@ fun DiffStack(
                             if (line != null) {
                                 Label(line.text, Modifier.weight(1f), style = Tokens.Type.Code, color = colors.textMuted, maxLines = 1)
                                 val staged = row < section.stagedRows
-                                MyButton({ onHunk(section, row, if (staged) "unstage" else "stage") }, text = if (staged) "Unstage hunk" else "Stage hunk", size = ButtonSize.Sm)
+                                MyButton({ onHunk(section, row, if (staged) "unstage" else "stage") }, text = if (staged) "Unstage hunk" else "Stage hunk", reserve = listOf("Unstage hunk", "Stage hunk"), size = ButtonSize.Sm)
 
                                 if (!staged && section.tag != "Untracked") {
                                     MyButton({ onHunk(section, row, "revert") }, text = "Revert hunk", size = ButtonSize.Sm)

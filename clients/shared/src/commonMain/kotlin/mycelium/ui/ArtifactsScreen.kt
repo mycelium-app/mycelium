@@ -170,7 +170,7 @@ private fun KindFilter(kindName: String, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
 
     Box {
-        MyButton({ open = true }, text = kindName, description = "Kind: $kindName", variant = ButtonVariant.Outline, size = ButtonSize.Sm, muted = kindName == AnyKind, trailingIcon = MyIcon.ChevronDown, selected = open)
+        MyButton({ open = true }, text = kindName, description = "Kind: $kindName", variant = ButtonVariant.Outline, size = ButtonSize.Sm, muted = kindName == AnyKind, trailingIcon = MyIcon.ChevronDown, selected = open, reserve = listOf(AnyKind) + ArtifactKindFilters.map { it.second })
 
         if (open) {
             MenuPopup(onDismiss = { open = false }) {

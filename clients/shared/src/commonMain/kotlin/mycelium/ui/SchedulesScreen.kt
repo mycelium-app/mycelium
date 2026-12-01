@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import mycelium.api.ConversationStatus
 import mycelium.api.CreateScheduleRequest
 import mycelium.api.EachRun
 import mycelium.api.LoginState
@@ -121,7 +122,7 @@ fun SchedulesScreen(store: Store, state: AppState, embedded: Boolean = false) {
                         Col("Project", 100.dp, max = 240.dp, priority = 1),
                         Col("When", 100.dp, max = 240.dp, priority = 1),
                         Col("Each run", 88.dp, priority = 1),
-                        Col("Next", 72.dp, max = 120.dp),
+                        Col("Next", 72.dp, preferred = 120.dp, max = 120.dp),
                         ActionColumn,
                     ),
                     schedules.size,
@@ -161,7 +162,7 @@ fun SchedulesScreen(store: Store, state: AppState, embedded: Boolean = false) {
                         when (column) {
                             0 -> TableCell.Text(stamp(run.ranAt, true), color = colors.textMuted)
                             1 -> TableCell.Text(conversation?.title ?: state.schedules[run.scheduleId]?.prompt.orEmpty())
-                            else -> TableCell.Slot(if (run.outcome == SkippedOutcome) "Skipped: ${run.reason.orEmpty()}" else if (run.outcome == HeldOutcome) "Held: ${run.reason.orEmpty()}" else conversation?.let { statusSectionName(it.status) }.orEmpty(), Tokens.Size.IconSm + Tokens.Space.S1_5) {
+                            else -> TableCell.Slot(if (run.outcome == SkippedOutcome) "Skipped: ${run.reason.orEmpty()}" else if (run.outcome == HeldOutcome) "Held: ${run.reason.orEmpty()}" else ConversationStatus.entries.map(::statusSectionName).maxBy { it.length }, Tokens.Size.IconSm + Tokens.Space.S1_5) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
                                     if (run.outcome == SkippedOutcome) {
                                         StatusMark("Skipped: ${run.reason.orEmpty()}", Tone.Attention, MyIcon.Alert)

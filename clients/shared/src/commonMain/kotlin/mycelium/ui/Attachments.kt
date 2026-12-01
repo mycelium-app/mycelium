@@ -6,6 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -270,6 +273,8 @@ fun MessageAttachments(files: List<Attachment>, images: List<ThreadImage>) {
     }
 }
 
+private const val ImageFrameAspect = 1.5f
+
 @Composable
 fun ThreadImageView(image: ThreadImage, alt: String, tileHeight: Dp? = null) {
     val colors = MyTheme.colors
@@ -285,19 +290,22 @@ fun ThreadImageView(image: ThreadImage, alt: String, tileHeight: Dp? = null) {
     val loaded by rememberLoadedImage(image)
     val bitmap = (loaded as? ImageState.Shown)?.bitmap
     var enlarged by remember { mutableStateOf(false) }
+    val height = tileHeight ?: (Tokens.Size.Measure / 3)
+    val frame = Modifier
+        .size(height * ImageFrameAspect, height)
+        .clip(ControlShape)
+        .border(Tokens.Size.Hairline, colors.border, ControlShape)
+        .background(colors.bgPanel)
 
-    when {
-        bitmap != null -> Image(
-            bitmap,
-            contentDescription = alt,
-            (if (tileHeight == null) Modifier.heightIn(max = Tokens.Size.Measure / 3) else Modifier.testTag("queued-thumbnail").size((tileHeight * (bitmap.width.toFloat() / bitmap.height)).coerceIn(Tokens.Size.TileMin, Tokens.Size.Measure / 4), tileHeight).background(colors.bgPanel))
-                .clip(ControlShape)
-                .border(Tokens.Size.Hairline, colors.border, ControlShape)
-                .clickable(onClickLabel = "Open larger", role = Role.Button) { enlarged = true },
-            contentScale = ContentScale.Fit,
-        )
-        loaded is ImageState.NotShown -> Label("$alt could not be shown", style = Tokens.Type.Meta, color = colors.textMuted)
-        else -> Label("Loading $alt", style = Tokens.Type.Meta, color = colors.textMuted)
+    Box(
+        if (bitmap == null) frame else frame.then(if (tileHeight == null) Modifier else Modifier.testTag("queued-thumbnail")).clickable(onClickLabel = "Open larger", role = Role.Button) { enlarged = true },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            bitmap != null -> Image(bitmap, contentDescription = alt, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            loaded is ImageState.NotShown -> Label("$alt could not be shown", Modifier.padding(Tokens.Space.S1), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            else -> Label("Loading $alt", Modifier.padding(Tokens.Space.S1), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 
     if (enlarged && bitmap != null) {

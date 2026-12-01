@@ -59,7 +59,7 @@ internal fun AppStatus(status: String) {
 
 @Composable
 internal fun AppsStopStart(running: Boolean, onStop: () -> Unit, onStart: () -> Unit) {
-    MyButton(if (running) onStop else onStart, text = if (running) "Stop" else "Start", variant = ButtonVariant.Outline)
+    MyButton(if (running) onStop else onStart, text = if (running) "Stop" else "Start", reserve = listOf("Stop", "Start"), variant = ButtonVariant.Outline)
 }
 
 @Composable

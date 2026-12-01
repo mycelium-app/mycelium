@@ -54,7 +54,7 @@ fun SessionsSettings(store: Store, onSignOut: () -> Unit) {
                     listOf(
                         Col("Client", 120.dp, weight = 1f, overflow = Overflow.Wrap),
                         Col("Address", 100.dp, max = 240.dp, priority = 1),
-                        Col("Last used", 88.dp),
+                        Col("Last used", 88.dp, preferred = 136.dp),
                         ActionColumn,
                     ),
                     shown.size,

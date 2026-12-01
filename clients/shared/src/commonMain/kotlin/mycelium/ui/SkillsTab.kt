@@ -284,12 +284,12 @@ fun ExerciseCard(store: Store, exercise: Exercise, modifier: Modifier = Modifier
 
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
             if (!started) {
-                MyButton({ store.learning.startExercise(exercise) }, text = if (busy) "Starting" else "Start exercise", variant = ButtonVariant.Primary)
+                MyButton({ store.learning.startExercise(exercise) }, text = if (busy) "Starting" else "Start exercise", reserve = listOf("Starting", "Start exercise"), variant = ButtonVariant.Primary)
             } else {
                 MyButton({ showingSolution = true }, text = "Show a solution", description = "Show a solution to ${exercise.title}", muted = true)
                 OpenInIdeButton(branchNode, branchChat?.cwd.orEmpty(), labelled = true)
                 MyButton({ store.learning.runTests(exercise) }, text = "Run tests", description = "Run tests for ${exercise.title}", variant = ButtonVariant.Outline)
-                MyButton({ store.learning.requestReview(exercise) }, text = if (review == null) "Ask for review" else "Review again", description = "Ask for a review of ${exercise.title}", variant = ButtonVariant.Outline)
+                MyButton({ store.learning.requestReview(exercise) }, text = if (review == null) "Ask for review" else "Review again", reserve = listOf("Ask for review", "Review again"), description = "Ask for a review of ${exercise.title}", variant = ButtonVariant.Outline)
 
                 if (exercise.state != "done") {
                     MyButton({ store.learning.finishExercise(exercise) }, text = "Mark done", description = "Mark ${exercise.title} done", variant = ButtonVariant.Outline)

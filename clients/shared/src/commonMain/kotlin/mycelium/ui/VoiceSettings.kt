@@ -303,7 +303,7 @@ fun VoiceSettings(store: Store, platform: Platform?) {
                         }
                     }) {
                         if (recorder != null && local?.state != DownloadingState && local?.state != FailedState) {
-                            MyButton(::toggleRecording, text = if (recording) "Stop" else "Try it", icon = if (recording) MyIcon.Stop else MyIcon.Microphone, description = if (recording) "Stop speech to text" else "Try speech to text", size = ButtonSize.Sm, muted = true)
+                            MyButton(::toggleRecording, text = if (recording) "Stop" else "Try it", reserve = listOf("Stop", "Try it"), icon = if (recording) MyIcon.Stop else MyIcon.Microphone, description = if (recording) "Stop speech to text" else "Try speech to text", size = ButtonSize.Sm, muted = true)
                         }
 
                         MyButton({ changing = SpeechToTextUse }, text = "Change", description = "Change speech to text", size = ButtonSize.Sm, muted = true)

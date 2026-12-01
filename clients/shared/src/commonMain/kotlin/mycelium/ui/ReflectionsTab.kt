@@ -139,6 +139,7 @@ private fun ReflectionCard(store: Store, platform: Platform, reflection: Reflect
             MyButton(
                 { started = true; store.learning.redraft(reflection) },
                 text = if (drafting) "Drafting" else "Redraft",
+                reserve = listOf("Drafting", "Redraft"),
                 description = "Redraft the ${heading.replaceFirstChar { it.lowercase() }}",
                 variant = ButtonVariant.Outline,
                 size = ButtonSize.Sm,
