@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -47,6 +48,7 @@ import mycelium.state.ThreadImage
 import mycelium.state.isImage
 import mycelium.state.parsedMarkdown
 import mycelium.state.planEntries
+import mycelium.state.runsOnModel
 import mycelium.state.virtualChatsOf
 
 val LocalVirtualSpeaker = compositionLocalOf<Assistant?> { null }
@@ -190,7 +192,7 @@ internal fun NewVirtualChatDialog(store: Store, assistant: Assistant, onDismiss:
 }
 
 @Composable
-fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId: String, onBack: () -> Unit) {
+fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId: String, onBack: () -> Unit, onOpenConversation: (String) -> Unit) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
     val assistant = state.assistants[assistantId]
@@ -261,11 +263,20 @@ fun VirtualChatScreen(store: Store, state: AppState, assistantId: String, chatId
 
         Hairline()
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = Tokens.Space.S3), horizontalAlignment = Alignment.CenterHorizontally) {
-            items(messages.asReversed(), key = { it.id }) { message ->
-                Box(Modifier.widthIn(max = Tokens.Size.Measure).fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5)) {
-                    VirtualChatMessage(store, assistant, message) { cancelled ->
-                        text = TextFieldValue(cancelled, TextRange(cancelled.length))
+        val host = assistant.conversationId
+        val sideKind = if (state.conversations[host]?.runsOnModel == true) "side" else "btw"
+        val actions = GeneratedUiActions(
+            onSendMessage = { typed -> runner { store.sendVirtualMessage(chatId, typed, emptyList()) } },
+            onSideChat = { typed -> if (host != null) store.act { onOpenConversation(store.api.startSideChat(host, sideKind, typed).id) } },
+        )
+
+        CompositionLocalProvider(LocalGeneratedUiActions provides actions, LocalRemoteImages provides remember(host) { host?.let(store::remoteImages) }) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = Tokens.Space.S3), horizontalAlignment = Alignment.CenterHorizontally) {
+                items(messages.asReversed(), key = { it.id }) { message ->
+                    Box(Modifier.widthIn(max = Tokens.Size.Measure).fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5)) {
+                        VirtualChatMessage(store, assistant, message) { cancelled ->
+                            text = TextFieldValue(cancelled, TextRange(cancelled.length))
+                        }
                     }
                 }
             }

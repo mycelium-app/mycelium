@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -65,6 +68,8 @@ private fun renamedRouting(body: String): String {
 private const val Routing = """{"id":"vc1","assistant_id":"as1","title":"Discord routing rules","closed":false,"unread":false,"todos":[{"content":"Pick a variant","status":"completed"},{"content":"Owner builds the rules page","status":"in_progress"},{"content":"Release","status":"pending"}],"created_at":"2026-11-28T10:00:00Z","updated_at":"2026-11-28T10:00:00Z"}"""
 private const val MacMini = """{"id":"vc2","assistant_id":"as1","title":"Mac mini install","closed":true,"unread":false,"todos":[],"created_at":"2026-11-28T09:00:00Z","updated_at":"2026-11-28T09:00:00Z"}"""
 private const val Question = """{"id":"m1","chat_id":"vc1","from_person":false,"text":"Three ways to lay out the rules. Which one?","sending":false,"created_at":"2026-11-28T10:01:00Z"}"""
+private const val Board = "artifact:6f1c2d4e-0000-4000-8000-000000000001#a101"
+private const val Rich = """{"id":"rm1","chat_id":"vc3","from_person":false,"text":"Two variants:\n\n![Variant A, the list keeps its width]($Board)\n\n```mycelium-ui\n{\"type\":\"button\",\"label\":\"Pick variant A\",\"action\":{\"type\":\"send_message\",\"text\":\"A\"}}\n```","sending":false,"created_at":"2026-11-28T08:01:00Z"}"""
 private const val Waiting = """{"id":"m2","chat_id":"vc1","from_person":true,"text":"can the fallback be any server?","sending":true,"created_at":"2026-11-28T10:02:00Z"}"""
 
 private class PastePlatform(private val clipboard: List<PickedFile>) : Platform by PlatformStub {
@@ -95,7 +100,14 @@ class VirtualChatsTest {
                 sent += "${request.method.value} $path" to String(request.body.toByteArray())
             }
 
+            if (path.endsWith("/conversations/$Host/remote-images") && request.url.parameters["url"] == Board) {
+                return@MockEngine respond(testPng(320, 320), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+            }
+
             val body = when {
+                request.method.value == "POST" && path.endsWith("/virtual-chats/vc3/messages") -> """{"id":"rm2","chat_id":"vc3","from_person":true,"text":"A","sending":false,"created_at":"2026-11-28T08:02:00Z"}"""
+                path.endsWith("/virtual-chats/vc3/messages") -> "[$Rich]"
+                request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc3") -> Calendar
                 request.method.value == "POST" && path.endsWith("/virtual-chats/vc1/messages") -> """{"id":"m3","chat_id":"vc1","from_person":true,"text":"C","sending":false,"created_at":"2026-11-28T10:03:00Z"}"""
                 request.method.value == "PATCH" && path.endsWith("/virtual-chats/vc1") -> renamedRouting(String(request.body.toByteArray()))
                 request.method.value == "DELETE" -> ""
@@ -165,6 +177,19 @@ class VirtualChatsTest {
         rule.onNodeWithText("2 of 3").assertIsDisplayed()
         rule.onNodeWithText("Sending").assertIsDisplayed()
         rule.onNodeWithContentDescription("Attach files").assertIsDisplayed()
+    }
+
+    @Test
+    fun aVirtualMessageShowsItsArtboardImageAndAWorkingButtonAsInAConversation() {
+        show(Route.VirtualChat("as1", "vc3"))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Variant A, the list keeps its width. Open larger").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithText(Board, substring = true).fetchSemanticsNodes().size)
+
+        rule.onNode(hasText("Pick variant A") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/virtual-chats/vc3/messages" } }
+        assertTrue(sent.first { it.first == "POST /api/v1/virtual-chats/vc3/messages" }.second.contains("\"text\":\"A\""))
     }
 
     @Test

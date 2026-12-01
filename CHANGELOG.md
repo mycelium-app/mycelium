@@ -10,6 +10,9 @@
 - Images in the thread, inline images and queued thumbnails keep one frame from loading to shown, so the thread no longer jumps when an image loads.
 - Dialogs grow downwards from a fixed top, search menus keep their list height while you type, and a paged table keeps its first page's column widths.
 - The new conversation and new chat screens are anchored from the top, so a notice, an error or a longer message no longer moves the card's controls.
+- Virtual chats show rich messages as the conversation does: artefact and artboard images load at once, and buttons in a generated interface send their message to the chat or open a side chat.
+- Full API access covers the narrower Mycelium scopes, including reading nodes and worktrees and continuing a conversation on another account. Conversation reach, expiry and per-integration grants still apply.
+- When Claude profiles on a node share one sign-in, Mycelium lists that account once and uses the signed-in profile when starting a session.
 
 ## v0.34.87
 
