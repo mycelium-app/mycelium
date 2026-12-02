@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import mycelium.ui.BottomSheet
 import mycelium.ui.Dialog
 import mycelium.ui.Label
@@ -19,6 +20,7 @@ import mycelium.ui.MyceliumTheme
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class DialogStabilityTest {
     @get:Rule
@@ -51,18 +53,17 @@ class DialogStabilityTest {
     }
 
     @Test
-    fun aTouchSheetKeepsItsBoundsWhenMoreChoicesLoad() {
-        var loaded by mutableStateOf(false)
+    fun aLoadingTouchSheetKeepsItsBoundsAndShowsSeveralLoadedRows() {
+        var loading by mutableStateOf(true)
 
         rule.setContent {
             MyceliumTheme {
                 CompositionLocalProvider(LocalTouch provides true) {
-                    BottomSheet(onDismiss = {}) {
-                        Label("Share with")
-                        MyButton({}, text = "Sam")
-
-                        if (loaded) {
-                            MyButton({}, text = "Alex")
+                    BottomSheet(onDismiss = {}, loading = loading) {
+                        if (loading) {
+                            Label("Loading people")
+                        } else {
+                            repeat(20) { MyButton({}, text = "Person ${it + 1}") }
                         }
                     }
                 }
@@ -70,14 +71,36 @@ class DialogStabilityTest {
         }
 
         val sheet = rule.onNode(hasScrollAction())
-        val title = rule.onNodeWithText("Share with")
         val sheetBounds = sheet.getUnclippedBoundsInRoot()
-        val titleBounds = title.getUnclippedBoundsInRoot()
-        rule.runOnIdle { loaded = true }
-        rule.onNodeWithText("Alex").assertExists()
+        rule.runOnIdle { loading = false }
+        rule.onNodeWithText("Person 20").assertExists()
 
         assertEquals(sheetBounds, sheet.getUnclippedBoundsInRoot())
-        assertEquals(titleBounds, title.getUnclippedBoundsInRoot())
-        rule.onNodeWithText("Alex").performScrollTo().assertIsDisplayed()
+
+        for (person in 1..4) {
+            val row = rule.onNodeWithText("Person $person").assertIsDisplayed()
+
+            assertTrue(row.getUnclippedBoundsInRoot().bottom <= sheetBounds.bottom)
+        }
+
+        rule.onNodeWithText("Person 20").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun aTouchSheetWithAllItsContentOpensAtItsNaturalHeight() {
+        rule.setContent {
+            MyceliumTheme {
+                CompositionLocalProvider(LocalTouch provides true) {
+                    BottomSheet(onDismiss = {}) {
+                        MyButton({}, text = "Sam")
+                    }
+                }
+            }
+        }
+
+        val bounds = rule.onNode(hasScrollAction()).getUnclippedBoundsInRoot()
+
+        assertTrue(bounds.bottom - bounds.top < 120.dp)
+        rule.onNodeWithText("Sam").assertIsDisplayed()
     }
 }

@@ -1,5 +1,6 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +20,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
@@ -61,7 +63,7 @@ class InstructionsTest {
         return requests.toList().first { it.first == method && it.second.endsWith(pathEnd) }
     }
 
-    private fun show(document: String = DocumentJson) {
+    private fun show(document: String = DocumentJson, forgesReady: CompletableDeferred<String>? = null) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -75,7 +77,7 @@ class InstructionsTest {
                 path.endsWith("/instruction-proposals") -> "[]"
                 path.endsWith("/groups") && request.method == HttpMethod.Get -> GroupsJson
                 path.endsWith("/projects") -> ProjectsJson
-                path.endsWith("/forges") -> "[]"
+                path.endsWith("/forges") -> forgesReady?.await() ?: "[]"
                 path.contains("/projects/") -> """{"id":"p1","node_id":"n1","name":"mycelium","path":"/p/mycelium","group_id":"g1","created_at":"2026-10-22T10:00:00Z"}"""
                 path.contains("/instructions/") -> """{"layer":"global","name":"Global","text":"x"}"""
                 else -> "{}"
@@ -99,6 +101,22 @@ class InstructionsTest {
         rule.onNodeWithText("## Diffs").assertExists()
         assertEquals(0, rule.onAllNodesWithContentDescription("Instructions for the slop group").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("New group").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun lateInstructionForgesKeepTheEditorActionsInPlace() {
+        val forges = CompletableDeferred<String>()
+        show(forgesReady = forges)
+
+        rule.onNodeWithContentDescription("More for Global instructions").performClick()
+        rule.onNodeWithText("Change repository").performClick()
+        rule.onNodeWithText("Connect GitHub or GitLab in Settings, Forges, first.").assertExists()
+        val save = rule.onNodeWithText("Save and commit")
+        val before = save.getUnclippedBoundsInRoot()
+        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Alex","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: GitLab Alex").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(before, save.getUnclippedBoundsInRoot())
     }
 
     @Test

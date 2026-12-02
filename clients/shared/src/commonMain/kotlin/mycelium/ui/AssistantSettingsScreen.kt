@@ -59,11 +59,18 @@ enum class AssistantSection(val label: String, val icon: MyIcon) {
 fun AssistantSettingsScreen(store: Store, state: AppState, assistantId: String, startOn: AssistantSection = AssistantSection.Identity, onDone: () -> Unit, onBack: () -> Unit) {
     var loaded by remember(assistantId) { mutableStateOf<Assistant?>(null) }
     var section by remember(assistantId) { mutableStateOf(startOn) }
+    var loadingGroups by remember(assistantId) { mutableStateOf(true) }
     val runner = rememberAction(assistantId)
     val touch = LocalTouch.current
 
     LaunchedEffect(assistantId) {
-        store.load { store.refreshGroups() }
+        store.load {
+            try {
+                store.refreshGroups()
+            } finally {
+                loadingGroups = false
+            }
+        }
         store.act { store.refreshAssistantChanges() }
         runner { loaded = store.api.assistant(assistantId) }
     }
@@ -116,7 +123,7 @@ fun AssistantSettingsScreen(store: Store, state: AppState, assistantId: String, 
                 if (current != null) {
                     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
                         when (section) {
-                            AssistantSection.Identity -> IdentitySection(store, state, current, onChanged = { loaded = it }, onArchived = onDone)
+                            AssistantSection.Identity -> IdentitySection(store, state, current, loadingGroups, onChanged = { loaded = it }, onArchived = onDone)
                             AssistantSection.Instructions -> InstructionsSection(store, current, onChanged = { loaded = it })
                             AssistantSection.StorageAndSecrets -> {
                                 StorageSection(store, current.id)
@@ -142,7 +149,7 @@ private fun SectionActions(onSave: () -> Unit, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun IdentitySection(store: Store, state: AppState, assistant: Assistant, onChanged: (Assistant) -> Unit, onArchived: () -> Unit) {
+private fun IdentitySection(store: Store, state: AppState, assistant: Assistant, loadingGroups: Boolean, onChanged: (Assistant) -> Unit, onArchived: () -> Unit) {
     val colors = MyTheme.colors
     var name by remember(assistant.id) { mutableStateOf(assistant.name) }
     var description by remember(assistant.id) { mutableStateOf(assistant.description.orEmpty()) }
@@ -205,7 +212,7 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label("Group", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group, width = Tokens.Size.AccountControl)
+            OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group, width = Tokens.Size.AccountControl, loading = loadingGroups)
         }
 
         SectionActions(
@@ -547,9 +554,16 @@ private fun BackupSection(store: Store, state: AppState, assistant: Assistant) {
     val runner = rememberAction(assistant.id)
 
     var forges by remember(assistant.id) { mutableStateOf(emptyList<mycelium.api.Forge>()) }
+    var loadingForges by remember(assistant.id) { mutableStateOf(true) }
 
     LaunchedEffect(assistant.id) {
-        runner { forges = store.api.forges() }
+        runner {
+            try {
+                forges = store.api.forges()
+            } finally {
+                loadingForges = false
+            }
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
@@ -570,18 +584,20 @@ private fun BackupSection(store: Store, state: AppState, assistant: Assistant) {
                 Label("Connect a forge in Settings, Forges to choose a repository.", color = colors.textMuted)
             }
 
-            Row(Modifier.keptHidden(forges.isEmpty()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Bottom) {
-                OptionMenu("Forge", forges.map { Choice(it.id, "${it.account} on ${it.baseUrl}") }, forge, { forge = it }, title = "Forge")
-                TextInput(repository, { repository = it }, label = "Repository", placeholder = "owner/name", mono = true, modifier = Modifier.widthIn(max = Tokens.Size.FormColumn))
-                MyButton(
-                    {
-                        val chosen = forge ?: forges.firstOrNull()?.id ?: return@MyButton
+            if (loadingForges || forges.isNotEmpty()) {
+                Row(Modifier.keptHidden(forges.isEmpty()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Bottom) {
+                    OptionMenu("Forge", forges.map { Choice(it.id, "${it.account} on ${it.baseUrl}") }, forge, { forge = it }, title = "Forge")
+                    TextInput(repository, { repository = it }, label = "Repository", placeholder = "owner/name", mono = true, modifier = Modifier.widthIn(max = Tokens.Size.FormColumn))
+                    MyButton(
+                        {
+                            val chosen = forge ?: forges.firstOrNull()?.id ?: return@MyButton
 
-                        runner { store.api.setAssistantBackup(assistant.id, SetAssistantBackupRequest(chosen, repository.trim())) }
-                    },
-                    text = "Back up to this repository",
-                    variant = ButtonVariant.Outline,
-                )
+                            runner { store.api.setAssistantBackup(assistant.id, SetAssistantBackupRequest(chosen, repository.trim())) }
+                        },
+                        text = "Back up to this repository",
+                        variant = ButtonVariant.Outline,
+                    )
+                }
             }
         }
     }

@@ -108,6 +108,7 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
     val state by store.state.collectAsState()
     var document by remember { mutableStateOf<Instructions?>(null) }
     var forges by remember { mutableStateOf<List<Forge>>(emptyList()) }
+    var loadingForges by remember { mutableStateOf(true) }
     var extensions by remember { mutableStateOf<Extensions?>(null) }
     var choosingSource by remember { mutableStateOf(false) }
     var sourceForge by remember { mutableStateOf<String?>(null) }
@@ -123,8 +124,13 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
 
     val load = {
         store.load {
-            document = store.api.instructions()
-            forges = store.api.forges()
+            try {
+                document = store.api.instructions()
+                forges = store.api.forges()
+            } finally {
+                loadingForges = false
+            }
+
             extensions = store.api.extensions()
         }
     }
@@ -157,6 +163,10 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
                 Box(Modifier.widthIn(max = Tokens.Size.FormColumn)) {
                     if (forges.isEmpty()) {
                         Label("Connect GitHub or GitLab in Settings, Forges, first.", color = colors.textMuted)
+
+                        if (!loadingForges) {
+                            return@Box
+                        }
                     }
 
                     Column(Modifier.keptHidden(forges.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {

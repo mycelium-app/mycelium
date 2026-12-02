@@ -564,6 +564,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     }
 
     var openedWorkflowId by remember(id) { mutableStateOf<String?>(null) }
+    var loadingWorkflows by remember(id) { mutableStateOf(true) }
     val openedWorkflow = openedWorkflowId?.let { state.workflows[it] }
     val workflowControl: (String, WorkflowControlRequest) -> Unit = { workflowId, request -> store.act { store.controlWorkflow(workflowId, request) } }
     val conversationWorkflows = ConversationWorkflows(
@@ -574,6 +575,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
     LaunchedEffect(id) {
         runCatching { store.refreshWorkflows() }
+        loadingWorkflows = false
     }
 
     val agentOpener: (String) -> (() -> Unit)? = { agentId -> state.conversations.values.firstOrNull { it.parentId == id && it.agentId == agentId }?.let { agentConversation -> { onOpenConversation(agentConversation.id) } } }
@@ -969,7 +971,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
     if (compact && conversation.hasSession && panels && panel != null) {
         key(panel, openedWorkflowId) {
-            BottomSheet(onDismiss = { openPanel(null) }) {
+            BottomSheet(onDismiss = { openPanel(null) }, loading = panel == SidePanel.Subagents && openedWorkflow == null && loadingWorkflows) {
                 when (panel) {
                     SidePanel.Subagents -> if (openedWorkflow != null) {
                         WorkflowPanelDetail(openedWorkflow, state.conversations.values, { openedWorkflowId = null }, onOpenConversation) { workflowControl(openedWorkflow.id, it) }

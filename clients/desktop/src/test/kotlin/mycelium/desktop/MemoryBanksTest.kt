@@ -1,6 +1,8 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +15,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
@@ -36,7 +39,7 @@ class MemoryBanksTest {
 
     private val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
 
-    private fun show(experiments: String) {
+    private fun show(experiments: String, memory: String = StoredMemory, banksReady: CompletableDeferred<String>? = null) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val body = String(request.body.toByteArray())
@@ -45,16 +48,33 @@ class MemoryBanksTest {
             when {
                 request.url.encodedPath.endsWith("/experiments") -> respond(experiments, HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/memory-banks") && request.method == HttpMethod.Post -> respond(HealthBank, HttpStatusCode.Created, json)
-                request.url.encodedPath.endsWith("/memory-banks") -> respond("[]", HttpStatusCode.OK, json)
+                request.url.encodedPath.endsWith("/memory-banks") -> respond(banksReady?.await() ?: "[]", HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/bank") -> respond(StoredMemory.replace("\"scopes\"", "\"bank_id\":\"b1\",\"scopes\""), HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/groups") -> respond("[]", HttpStatusCode.OK, json)
-                else -> respond("[$StoredMemory]", HttpStatusCode.OK, json)
+                else -> respond("[$memory]", HttpStatusCode.OK, json)
             }
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refreshExperiments() }
         rule.setContent { MyceliumTheme(true) { MemoriesSettings(store) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Staging listens on 5433").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aLateBankNameKeepsTheSelectorAndMoveActionInPlace() {
+        val banks = CompletableDeferred<String>()
+        show("{}", StoredMemory.replace("\"scopes\"", "\"bank_id\":\"b1\",\"scopes\""), banks)
+        rule.onNodeWithContentDescription("More for Staging listens on 5433").performClick()
+        rule.onNodeWithText("Move to bank").performClick()
+        val move = rule.onNodeWithText("Move memory")
+        val moveBounds = move.getUnclippedBoundsInRoot()
+        val bankBounds = rule.onNodeWithContentDescription("Bank: Bank").getUnclippedBoundsInRoot()
+        banks.complete("""[{"id":"b1","name":"Sam and Alex's project notes","model_class":"cloud","group_ids":[],"created_at":"2026-11-01T10:00:00Z"}]""")
+        val bank = "Bank: Sam and Alex's project notes"
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription(bank).fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(bankBounds, rule.onNodeWithContentDescription(bank).getUnclippedBoundsInRoot())
+        assertEquals(moveBounds, move.getUnclippedBoundsInRoot())
     }
 
     @Test

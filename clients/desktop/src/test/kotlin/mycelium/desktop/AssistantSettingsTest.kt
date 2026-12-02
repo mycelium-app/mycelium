@@ -1,5 +1,13 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -8,8 +16,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -17,6 +27,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
@@ -65,7 +76,7 @@ class AssistantSettingsTest {
 
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
-    private fun shell() {
+    private fun shell(forgesReady: CompletableDeferred<String>? = null) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -74,7 +85,7 @@ class AssistantSettingsTest {
 
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/forges") -> Forges
+                path.endsWith("/forges") -> forgesReady?.await() ?: Forges
                 path.endsWith("/assistants/a1/backup") && request.method == HttpMethod.Put -> Saved
                 path.endsWith("/assistants/a1/secrets") -> Secrets
                 path.endsWith("/secrets/GITHUB_TOKEN") && request.method == HttpMethod.Put -> """{"name":"GITHUB_TOKEN","state":"set","set_by":"person"}"""
@@ -95,7 +106,13 @@ class AssistantSettingsTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
 
-        rule.setContent { MyceliumTheme(true) { Shell(store, SettingsPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.AssistantSettings("a1")) } }
+        rule.setContent {
+            MyceliumTheme(true) {
+                Box(if (forgesReady == null) Modifier else Modifier.height(320.dp)) {
+                    Shell(store, SettingsPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.AssistantSettings("a1"))
+                }
+            }
+        }
     }
 
     private fun openSection(label: String) {
@@ -212,6 +229,28 @@ class AssistantSettingsTest {
 
         rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/assistants/a1/backup" } }
         assertEquals("""{"forge_id":"f1","repository":"samexample/standup"}""", requests.last { it.first == "PUT /api/v1/assistants/a1/backup" }.second)
+    }
+
+    @Test
+    fun lateBackupForgesKeepTheBackupSectionInPlaceAtTheEndOfThePage() {
+        val forges = CompletableDeferred<String>()
+        shell(forges)
+        openSection("Storage and secrets")
+
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("Connect a forge in Settings, Forges to choose a repository.").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithContentDescription("More for notes/today.md").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithContentDescription("More for GITHUB_TOKEN").fetchSemanticsNodes().isNotEmpty()
+        }
+        val page = rule.onNode(hasScrollAction() and hasAnyDescendant(hasText("Backup")))
+        val section = rule.onNodeWithText("Backup")
+        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+        val before = section.getUnclippedBoundsInRoot()
+        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Sam","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: Forge").fetchSemanticsNodes().isNotEmpty() }
+        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+
+        assertEquals(before, section.getUnclippedBoundsInRoot())
     }
 
     @Test

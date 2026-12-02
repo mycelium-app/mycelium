@@ -112,6 +112,9 @@ fun VoiceSettings(store: Store, platform: Platform?) {
     val readsAloudOff = speaker == null || device.readAloud == ReadAloudOff
     val downloading = local?.state == DownloadingState
     var providers by remember { mutableStateOf<List<ModelProvider>>(emptyList()) }
+    var loadingProviders by remember(store) { mutableStateOf(true) }
+    var loadingAssistants by remember(store) { mutableStateOf(true) }
+    var loadingVoices by remember(store) { mutableStateOf(true) }
     var changing by remember { mutableStateOf<String?>(null) }
     var recording by remember { mutableStateOf(false) }
     var heard by remember { mutableStateOf<String?>(null) }
@@ -185,8 +188,21 @@ fun VoiceSettings(store: Store, platform: Platform?) {
     LaunchedEffect(store) {
         store.voice.load()
         store.voice.loadVoices()
-        store.load("providers") { providers = store.api.modelProviders() }
-        store.load("assistants") { store.loadAssistants() }
+        loadingVoices = false
+        store.load("providers") {
+            try {
+                providers = store.api.modelProviders()
+            } finally {
+                loadingProviders = false
+            }
+        }
+        store.load("assistants") {
+            try {
+                store.loadAssistants()
+            } finally {
+                loadingAssistants = false
+            }
+        }
     }
 
     LaunchedEffect(downloading) {
@@ -354,18 +370,20 @@ fun VoiceSettings(store: Store, platform: Platform?) {
                         MyButton({ changing = "text_to_speech" }, text = "Change", description = "Change reading aloud", size = ButtonSize.Sm, muted = true)
                     }
 
-                    Column(Modifier.keptHidden(assistant == null), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-                        SettingRow("Voice", narrow, {
-                            Row {
-                                OptionMenu("Voice", voice.voices.map { Choice(it, it) }, assistant?.preferences?.voiceName, { picked -> savePreferences { it.copy(voiceName = picked) } }, title = "Voice", label = "Provider default", size = ButtonSize.Sm, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl)
-                            }
-                        })
+                    if (loadingAssistants || assistant != null) {
+                        Column(Modifier.keptHidden(assistant == null), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+                            SettingRow("Voice", narrow, {
+                                Row {
+                                    OptionMenu("Voice", voice.voices.map { Choice(it, it) }, assistant?.preferences?.voiceName, { picked -> savePreferences { it.copy(voiceName = picked) } }, title = "Voice", label = "Provider default", size = ButtonSize.Sm, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl, loading = loadingVoices)
+                                }
+                            })
 
-                        SettingRow("Speaking speed", narrow, {
-                            val speed = assistant?.preferences?.speechSpeed ?: SpeechSpeedNormal
+                            SettingRow("Speaking speed", narrow, {
+                                val speed = assistant?.preferences?.speechSpeed ?: SpeechSpeedNormal
 
-                            Segmented(SpeechSpeeds.map { it.second }, SpeechSpeeds.first { it.first == speed }.second, { picked -> savePreferences { it.copy(speechSpeed = SpeechSpeeds.first { speed -> speed.second == picked }.first) } }, groupLabel = "Speaking speed")
-                        })
+                                Segmented(SpeechSpeeds.map { it.second }, SpeechSpeeds.first { it.first == speed }.second, { picked -> savePreferences { it.copy(speechSpeed = SpeechSpeeds.first { speed -> speed.second == picked }.first) } }, groupLabel = "Speaking speed")
+                            })
+                        }
                     }
 
                     speakingRunner.failure?.let { ErrorBanner(it, onDismiss = { speakingRunner.failure = null }) }
@@ -413,7 +431,7 @@ fun VoiceSettings(store: Store, platform: Platform?) {
     }
 
     uses.firstOrNull { it.id == changing }?.let { use ->
-        SpeechModelDialog(store, use, openAiCompatible, local, { changing = null }) {
+        SpeechModelDialog(store, use, openAiCompatible, loadingProviders, local, { changing = null }) {
             changing = null
             store.openScreen("settings/chat-models/$AddSpeechProviderAnchor")
         }
@@ -478,7 +496,7 @@ private fun StatusBlock(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun SpeechModelDialog(store: Store, use: SpeechUse, providers: List<ModelProvider>, localModel: LocalSpeechModel?, onDismiss: () -> Unit, onAddProvider: () -> Unit) {
+private fun SpeechModelDialog(store: Store, use: SpeechUse, providers: List<ModelProvider>, loadingProviders: Boolean, localModel: LocalSpeechModel?, onDismiss: () -> Unit, onAddProvider: () -> Unit) {
     val colors = MyTheme.colors
     val start = providers.firstOrNull { it.id == use.chosen?.providerId } ?: providers.firstOrNull { use.recognised(it).isNotEmpty() } ?: providers.firstOrNull()
     var usesLocal by remember { mutableStateOf(use.local && localModel != null) }
@@ -554,34 +572,38 @@ private fun SpeechModelDialog(store: Store, use: SpeechUse, providers: List<Mode
             }
         } else {
             Box {
-                Column(Modifier.keptHidden(providers.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                        Label("Provider")
-                        Row {
-                            OptionMenu("Provider", providers.map { Choice(it.id, it.name) }, providerId, { picked ->
-                                providerId = picked
-                                model = providers.firstOrNull { it.id == picked }?.let(use.recognised)?.firstOrNull()
-                                runner.failure = null
-                            }, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl)
+                if (loadingProviders || providers.isNotEmpty()) {
+                    Column(Modifier.keptHidden(providers.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                            Label("Provider")
+                            Row {
+                                OptionMenu("Provider", providers.map { Choice(it.id, it.name) }, providerId, { picked ->
+                                    providerId = picked
+                                    model = providers.firstOrNull { it.id == picked }?.let(use.recognised)?.firstOrNull()
+                                    runner.failure = null
+                                }, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl)
+                            }
+
+                            if (provider != null && provider.models.isEmpty()) {
+                                Label("${provider.name} offers no models. Select another provider, or refresh its models in Chat models.", style = Tokens.Type.Meta, color = colors.statusFailed)
+                            }
                         }
 
-                        if (provider != null && provider.models.isEmpty()) {
-                            Label("${provider.name} offers no models. Select another provider, or refresh its models in Chat models.", style = Tokens.Type.Meta, color = colors.statusFailed)
-                        }
-                    }
-
-                    Column(Modifier.keptHidden(provider == null || provider.models.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                        Label("Model")
-                        Row {
-                            OptionMenu(
-                                "Model",
-                                recognised.map { Choice(it, it) } + others.map { Choice(it, it, group = OtherModels.takeIf { recognised.isNotEmpty() }) },
-                                model,
-                                { model = it; runner.failure = null },
-                                title = if (recognised.isNotEmpty()) use.recognisedTitle else OtherModels,
-                                variant = ButtonVariant.Outline,
-                                width = Tokens.Size.AccountControl,
-                            )
+                        if (provider != null && provider.models.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                                Label("Model")
+                                Row {
+                                    OptionMenu(
+                                        "Model",
+                                        recognised.map { Choice(it, it) } + others.map { Choice(it, it, group = OtherModels.takeIf { recognised.isNotEmpty() }) },
+                                        model,
+                                        { model = it; runner.failure = null },
+                                        title = if (recognised.isNotEmpty()) use.recognisedTitle else OtherModels,
+                                        variant = ButtonVariant.Outline,
+                                        width = Tokens.Size.AccountControl,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

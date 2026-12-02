@@ -38,7 +38,7 @@ class DecisionsSettingsTest {
     private val posted = CopyOnWriteArrayList<Pair<String, String>>()
     private var listed = "[$JevJson]"
 
-    private fun store(chatProviders: CompletableDeferred<String>? = null): Store {
+    private fun store(chatProviders: CompletableDeferred<String>? = null, modelsReady: CompletableDeferred<Unit>? = null): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val body = String(request.body.toByteArray())
@@ -47,6 +47,7 @@ class DecisionsSettingsTest {
                 request.url.encodedPath.endsWith("/model-providers") -> respond(chatProviders?.await() ?: "[]", HttpStatusCode.OK, json)
                 request.method == HttpMethod.Post && request.url.encodedPath.endsWith("/test") -> {
                     posted += "test" to body
+                    modelsReady?.await()
                     respond("""{"models":["openjev-latest","diffusiongemma-26b"]}""", HttpStatusCode.OK, json)
                 }
 
@@ -96,14 +97,28 @@ class DecisionsSettingsTest {
     @Test
     fun testingTheConnectionFillsTheModelMenuAndSaveSendsTheChosenUses() {
         listed = "[]"
-        val store = store()
+        val modelsReady = CompletableDeferred<Unit>()
+        val providers = CompletableDeferred<String>()
+        val store = store(providers, modelsReady)
         rule.setContent { MyceliumTheme(true) { DecisionsSettings(store) } }
 
         rule.onNodeWithText("Add a decisions provider").performClick()
         rule.onNodeWithContentDescription("Name").performTextInput("Home")
         rule.onNodeWithContentDescription("Address").performTextInput("http://gpu-box.example:8080")
-        val saveBounds = rule.onNodeWithText("Save").getUnclippedBoundsInRoot()
-        rule.onNodeWithText("Test").performClick()
+        val name = rule.onNodeWithContentDescription("Name")
+        val address = rule.onNodeWithContentDescription("Address")
+        val sourceGap = address.getUnclippedBoundsInRoot().top - name.getUnclippedBoundsInRoot().top
+        providers.complete("[]")
+        rule.waitUntil(5_000) { address.getUnclippedBoundsInRoot().top - name.getUnclippedBoundsInRoot().top < sourceGap }
+
+        val save = rule.onNodeWithText("Save")
+        val test = rule.onNodeWithText("Test")
+        val uses = rule.onNodeWithText("Use it for")
+        val beforeTest = uses.getUnclippedBoundsInRoot().top - test.getUnclippedBoundsInRoot().top
+        test.performClick()
+        val saveBounds = save.getUnclippedBoundsInRoot()
+        assertTrue(uses.getUnclippedBoundsInRoot().top - test.getUnclippedBoundsInRoot().top > beforeTest)
+        modelsReady.complete(Unit)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Connected. The server offers 2 models.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(saveBounds, rule.onNodeWithText("Save").getUnclippedBoundsInRoot())
         rule.onNodeWithText("Save").performClick()

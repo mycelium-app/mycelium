@@ -134,24 +134,37 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
     var tested by remember { mutableStateOf<Int?>(null) }
     var chatProvider by remember { mutableStateOf(draft.chatProvider) }
     var chatProviders by remember { mutableStateOf<List<ModelProvider>>(emptyList()) }
+    var loadingSources by remember { mutableStateOf(true) }
+    var testingModels by remember { mutableStateOf(false) }
     val runner = rememberAction()
     val chosen = chatProviders.firstOrNull { it.id == chatProvider }
     val fromChatProvider = chatProvider != null
     val modelChoices = (chosen?.models ?: models).map { Choice(it, it) }
 
     LaunchedEffect(Unit) {
-        store.act { chatProviders = store.api.modelProviders().filter { it.kind == "openai_compatible" } }
+        store.act {
+            try {
+                chatProviders = store.api.modelProviders().filter { it.kind == "openai_compatible" }
+            } finally {
+                loadingSources = false
+            }
+        }
     }
 
     fun test() {
         tested = null
+        testingModels = true
 
         runner {
-            val found = store.api.testDecisionProvider(TestDecisionProviderRequest(address.trim(), key.trim().ifEmpty { null })).models
-            models = found
-            model = model.takeIf { it in found } ?: found.firstOrNull().orEmpty()
-            tested = found.size
-            runner.failure = null
+            try {
+                val found = store.api.testDecisionProvider(TestDecisionProviderRequest(address.trim(), key.trim().ifEmpty { null })).models
+                models = found
+                model = model.takeIf { it in found } ?: found.firstOrNull().orEmpty()
+                tested = found.size
+                runner.failure = null
+            } finally {
+                testingModels = false
+            }
         }
     }
 
@@ -171,7 +184,7 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
         Label("Decisions provider", Modifier.semantics { heading() }, Tokens.Type.Title)
         TextInput(name, { name = it }, label = "Name", placeholder = "OpenJev")
 
-        if (draft.id == null) {
+        if (draft.id == null && (loadingSources || chatProviders.isNotEmpty())) {
             Column(Modifier.keptHidden(chatProviders.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
                 Label("Source", style = Tokens.Type.Meta, color = colors.textMuted)
                 OptionMenu(
@@ -195,17 +208,22 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
                 MyButton(::test, text = "Test", icon = MyIcon.Check, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                val count = tested ?: 0
 
-                Label("Connected. The server offers $count ${if (count == 1) "model" else "models"}.", Modifier.keptHidden(tested == null), style = Tokens.Type.Meta, color = colors.textMuted)
+                if (testingModels || tested != null) {
+                    val count = tested ?: 0
+
+                    Label("Connected. The server offers $count ${if (count == 1) "model" else "models"}.", Modifier.keptHidden(tested == null), style = Tokens.Type.Meta, color = colors.textMuted)
+                }
             }
         } else {
             Label("Reads the probability of each answer from the provider's token probabilities. If a model reports none, the answer says so and counts as certain.", style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
-        Column(Modifier.keptHidden(chosen == null && modelChoices.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-            Label("Model", style = Tokens.Type.Meta, color = colors.textMuted)
-            OptionMenu("Model", modelChoices, model, { model = it }, width = Tokens.Size.AccountControl)
+        if (testingModels || (fromChatProvider && loadingSources) || modelChoices.isNotEmpty()) {
+            Column(Modifier.keptHidden(modelChoices.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+                Label("Model", style = Tokens.Type.Meta, color = colors.textMuted)
+                OptionMenu("Model", modelChoices, model, { model = it }, width = Tokens.Size.AccountControl, loading = testingModels || (fromChatProvider && loadingSources))
+            }
         }
 
         Label("Use it for", Modifier.semantics { heading() }, Tokens.Type.UiStrong)

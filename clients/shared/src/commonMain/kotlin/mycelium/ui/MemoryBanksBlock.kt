@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,13 +44,6 @@ fun MemoryBanksBlock(store: Store) {
     var drafting by remember { mutableStateOf<BankDraft?>(null) }
     var deleting by remember { mutableStateOf<MemoryBank?>(null) }
     val runner = rememberAction()
-
-    LaunchedEffect(Unit) {
-        store.act {
-            store.refreshGroups()
-            store.refreshMemoryBanks()
-        }
-    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

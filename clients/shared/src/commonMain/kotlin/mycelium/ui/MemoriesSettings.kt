@@ -29,6 +29,7 @@ fun MemoriesSettings(store: Store) {
     val live by store.state.collectAsState()
     var memories by remember { mutableStateOf<List<Memory>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    var loadingBanks by remember(store) { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Memory?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -46,6 +47,17 @@ fun MemoriesSettings(store: Store) {
         val arrived = live.memories.values.filter { it.id !in held }.sortedByDescending { it.createdAt }
 
         (arrived + memories.map { live.memories[it.id] ?: it }).filter { it.id !in live.removedMemories }
+    }
+
+    LaunchedEffect(store) {
+        store.act {
+            try {
+                store.refreshGroups()
+                store.refreshMemoryBanks()
+            } finally {
+                loadingBanks = false
+            }
+        }
     }
 
     LaunchedEffect(query, if (searching) live.memoryRevision else 0, retry) {
@@ -167,7 +179,7 @@ fun MemoriesSettings(store: Store) {
             val choices = listOf(Choice(noBank, "No bank")) + live.memoryBanks.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) }
 
             Label("Move to bank", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            OptionMenu("Bank", choices, destination ?: noBank, { destination = it.takeIf { id -> id != noBank } }, width = Tokens.Size.AccountControl)
+            OptionMenu("Bank", choices, destination ?: noBank, { destination = it.takeIf { id -> id != noBank } }, width = Tokens.Size.AccountControl, loading = loadingBanks)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 MyButton({
                     store.act {

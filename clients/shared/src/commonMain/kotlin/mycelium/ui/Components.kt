@@ -871,11 +871,11 @@ fun rememberAction(vararg keys: Any?, unreachable: String = ControlPlaneUnreacha
 }
 
 @Composable
-fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = Tokens.Size.Menu, sheetOnTouch: Boolean = true, content: @Composable () -> Unit) {
+fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = Tokens.Size.Menu, sheetOnTouch: Boolean = true, loading: Boolean = false, content: @Composable () -> Unit) {
     val colors = MyTheme.colors
 
     if (LocalTouch.current && sheetOnTouch) {
-        BottomSheet(onDismiss) { content() }
+        BottomSheet(onDismiss, loading = loading) { content() }
 
         return
     }
@@ -940,9 +940,10 @@ private object ScreenPopup : PopupPositionProvider {
 private fun Modifier.dismissOnTap(onDismiss: () -> Unit): Modifier = pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
 
 @Composable
-fun BottomSheet(onDismiss: () -> Unit, keepHeight: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+fun BottomSheet(onDismiss: () -> Unit, loading: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = MyTheme.colors
-    val height = if (keepHeight) Modifier.heldHeight(Dp.Infinity) else Modifier
+    val reserveHeight = remember { loading }
+    val height = if (reserveHeight) Modifier.statusBarsPadding().padding(top = Tokens.Size.Touch).fillMaxHeight() else Modifier
 
     Popup(popupPositionProvider = ScreenPopup, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalOpenList provides null) {
@@ -985,7 +986,7 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
     val colors = MyTheme.colors
 
     if (LocalTouch.current) {
-        BottomSheet(onDismiss, keepHeight = false) {
+        BottomSheet(onDismiss) {
             Column(Modifier.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4), content = content)
         }
 

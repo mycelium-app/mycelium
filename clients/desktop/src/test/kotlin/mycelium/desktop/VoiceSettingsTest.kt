@@ -87,7 +87,7 @@ class VoiceSettingsTest {
     private var experiments = EnabledExperiments.replace("\"voice\":true", "\"voice\":false")
     private var afterLocalChosen = privacyJson(local = localJson("downloading", 46_000_000, 113_000_000))
 
-    private fun store(voicesReady: CompletableDeferred<Unit>? = null): Store {
+    private fun store(voicesReady: CompletableDeferred<Unit>? = null, assistantsReady: CompletableDeferred<String>? = null): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -117,7 +117,7 @@ class VoiceSettingsTest {
                     voicesReady?.await()
                     respond("""{"voices":["alloy","verse"]}""", HttpStatusCode.OK, json)
                 }
-                path.endsWith("/assistants") -> respond("[$VoiceAssistantJson]", HttpStatusCode.OK, json)
+                path.endsWith("/assistants") -> respond(assistantsReady?.await() ?: "[$VoiceAssistantJson]", HttpStatusCode.OK, json)
                 path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/decision-providers") -> respond("[]", HttpStatusCode.OK, json)
                 else -> respond("{}", HttpStatusCode.OK, json)
             }
@@ -154,6 +154,21 @@ class VoiceSettingsTest {
 
         assertEquals(voiceBounds, rule.onNodeWithContentDescription("Voice: alloy").getUnclippedBoundsInRoot())
         assertEquals(speedBounds, speed.getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun anEmptyAssistantResponseReleasesTheSpaceReservedForVoiceControls() {
+        val assistants = CompletableDeferred<String>()
+        val store = store(assistantsReady = assistants)
+        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
+
+        rule.waitUntil(5_000) { sent.any { it.first == "GET /api/v1/assistants" } }
+        val nextSection = rule.onNodeWithText("What leaves this machine")
+        val before = nextSection.getUnclippedBoundsInRoot()
+        assistants.complete("[]")
+        rule.waitUntil(5_000) { nextSection.getUnclippedBoundsInRoot().top < before.top }
+
+        rule.onNodeWithContentDescription("Speaking speed").assertDoesNotExist()
     }
 
     @Test

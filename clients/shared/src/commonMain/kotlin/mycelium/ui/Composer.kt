@@ -1000,6 +1000,7 @@ fun OptionMenu(
     reserve: List<String> = emptyList(),
     chosen: Set<String>? = null,
     width: Dp? = null,
+    loading: Boolean = false,
 ) {
     val buttonLabel = buttonText ?: choices.firstOrNull { it.id == current }?.name ?: label ?: name
     var open by remember { mutableStateOf(false) }
@@ -1025,7 +1026,7 @@ fun OptionMenu(
                 else -> Tokens.Size.Menu
             }
 
-            MenuPopup(onDismiss = { open = false }, width = popupWidth, sheetOnTouch = chosen == null) {
+            MenuPopup(onDismiss = { open = false }, width = popupWidth, sheetOnTouch = chosen == null, loading = loading) {
                 val focusManager = LocalFocusManager.current
                 val menu = remember { FocusRequester() }
 
