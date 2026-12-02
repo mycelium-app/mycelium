@@ -184,7 +184,11 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
 
 async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiResult<()> {
     match message {
-        NodeToControl::Hello { version, hostname, os, arch, agents, sessions, kubernetes } => hello(state, node_id, version, hostname, os, arch, agents, sessions, kubernetes).await,
+        NodeToControl::Hello { version, hostname, os, arch, agents, sessions, kubernetes, queues_agent_updates } => {
+            crate::agent_updates::set_queueing(node_id, queues_agent_updates);
+
+            hello(state, node_id, version, hostname, os, arch, agents, sessions, kubernetes).await
+        }
         NodeToControl::SessionStarted { conversation_id, acp_session_id, modes, models, config_options } => session_started(state, node_id, conversation_id, acp_session_id, modes, models, config_options).await,
         NodeToControl::HarnessOffered { agent, modes, models, config_options } => harness_offered(state, node_id, agent, modes, models, config_options).await,
         NodeToControl::PromptReceived { conversation_id, prompt_id } => {
@@ -516,7 +520,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
 
             Ok(())
         }
-        NodeToControl::UpdateResult { message, .. } => crate::node_updates::record_result(state, node_id, message).await,
+        NodeToControl::UpdateResult { ok, message } => crate::node_updates::record_result(state, node_id, ok, message).await,
         NodeToControl::ProcessStopped { request_id, ok, error } => {
             state.hub.answer(node_id, request_id, ProcessAnswer { ok, error });
 

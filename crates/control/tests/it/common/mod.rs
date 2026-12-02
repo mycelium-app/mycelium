@@ -326,6 +326,7 @@ impl NodeLink {
             agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.1.308".into()), available: true, update_available: None, cli_version: None }],
             sessions: sessions.into_iter().map(|(conversation_id, last_seq)| mycelium_proto::conversation::SessionPosition { conversation_id, last_seq, live: true }).collect(),
             kubernetes: None,
+            queues_agent_updates: true,
         })
         .await;
     }
@@ -435,6 +436,7 @@ impl Server {
             exchange_rates_url: "http://127.0.0.1:1".into(),
             releases_url: "http://127.0.0.1:1".into(),
             version_check_interval: mycelium_control::VERSION_CHECK_INTERVAL,
+            agent_update_retry: mycelium_control::AGENT_UPDATE_RETRY,
             update_hook_url: None,
             mcp_keep_alive: mycelium_control::MCP_KEEP_ALIVE,
             update_hook_token: None,

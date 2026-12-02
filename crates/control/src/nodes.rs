@@ -173,6 +173,10 @@ pub async fn update_agent(State(state): State<AppState>, user: AuthUser, Path((i
         },
     };
 
+    if crate::node_updates::is_pending(id) && !crate::agent_updates::queues(id) {
+        return Err(ApiError::conflict("node_updating", "This node is updating itself. Try again once it has finished."));
+    }
+
     let update_id = Uuid::new_v4();
     state.hub.track_agent_update(update_id, id, user.id);
 

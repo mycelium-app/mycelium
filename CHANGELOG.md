@@ -5,6 +5,11 @@
 - The group selector at the top of the sidebar takes several groups. Choosing a row ticks or unticks it and the menu stays open, Workspaces lists the conversations of every ticked group, No group included, and All groups clears the rest. The closed selector lists the chosen names. A choice saved before carries over.
 - The selector's menu has the same left and right edges as the selector at every sidebar width and in the phone's drawer.
 - In option menus the up and down arrow keys move between the rows.
+- In a sidebar narrower than its default, a conversation row gives its first line to the title and puts the time, Cancel and the icons on the second, so titles show at every width.
+- Agent updates on a node run one at a time, and the node's own update waits for the one running. A new adapter or claude command installs into a folder of its own, has to answer, and only then replaces the one in use, so a failed or interrupted update leaves the previous version working and a retry starts clean. npm's global folder is no longer changed.
+- A replaced agent version is removed only when no process on the node can be using it, and the version before the current one is always kept.
+- Nodes log every agent update: what was asked, each command, its result and the reason it failed.
+- The control plane offers an agent update only when no update of the node itself is pending, offers a failed one again after an hour and then at doubling intervals up to a day, and no longer skips a node whose adapter reports no version.
 
 ## v0.34.94
 

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 pub const DEVICE_CODE_LIFETIME: Duration = Duration::from_secs(600);
 pub const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(600);
+pub const AGENT_UPDATE_RETRY: Duration = Duration::from_secs(60 * 60);
 pub const MCP_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
@@ -98,6 +99,7 @@ pub struct Config {
     pub exchange_rates_url: String,
     pub releases_url: String,
     pub version_check_interval: Duration,
+    pub agent_update_retry: Duration,
     pub update_hook_url: Option<String>,
     pub mcp_keep_alive: Duration,
     pub update_hook_token: Option<String>,
@@ -207,6 +209,7 @@ impl Config {
             exchange_rates_url: optional(lookup, "MYCELIUM_EXCHANGE_RATES_URL").unwrap_or_else(|| "https://api.frankfurter.dev".into()),
             releases_url: optional(lookup, "MYCELIUM_RELEASES_URL").unwrap_or_else(|| "https://github.com/mycelium-app/mycelium/releases/download".into()),
             version_check_interval: VERSION_CHECK_INTERVAL,
+            agent_update_retry: AGENT_UPDATE_RETRY,
             update_hook_url: optional(lookup, "MYCELIUM_UPDATE_HOOK_URL"),
             mcp_keep_alive: MCP_KEEP_ALIVE,
             update_hook_token: optional(lookup, "MYCELIUM_UPDATE_HOOK_TOKEN"),

@@ -12,10 +12,25 @@ use tokio::process::Command;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub async fn offered(agent: AgentId, command: &[String], folder: &Path) -> Result<NodeToControl> {
-    tokio::time::timeout(PROBE_TIMEOUT, ask(agent, command, folder)).await.map_err(|_| anyhow!("{} did not say which models it offers within a minute.", agent.as_str()))?
+    let requests = [initialize(), json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": folder, "mcpServers": []}})];
+    let asked = tokio::time::timeout(PROBE_TIMEOUT, ask(agent, command, folder, &requests)).await;
+    let session = asked.map_err(|_| anyhow!("{} did not say which models it offers within a minute.", agent.as_str()))??;
+    let field = |name: &str| session.get(name).filter(|value| !value.is_null()).cloned();
+
+    Ok(NodeToControl::HarnessOffered { agent, modes: field("modes"), models: field("models"), config_options: field("configOptions") })
 }
 
-async fn ask(agent: AgentId, command: &[String], folder: &Path) -> Result<NodeToControl> {
+pub async fn answers(agent: AgentId, command: &[String], folder: &Path) -> Result<()> {
+    let asked = tokio::time::timeout(PROBE_TIMEOUT, ask(agent, command, folder, &[initialize()])).await;
+
+    asked.map_err(|_| anyhow!("{} did not answer within a minute.", agent.as_str()))?.map(drop)
+}
+
+fn initialize() -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "mycelium", "version": env!("CARGO_PKG_VERSION")}}})
+}
+
+async fn ask(agent: AgentId, command: &[String], folder: &Path, requests: &[Value]) -> Result<Value> {
     let (program, arguments) = command.split_first().ok_or_else(|| anyhow!("{} has no ACP command on this node.", agent.as_str()))?;
     std::fs::create_dir_all(folder)?;
 
@@ -32,10 +47,6 @@ async fn ask(agent: AgentId, command: &[String], folder: &Path) -> Result<NodeTo
         .spawn()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("{} has no input.", agent.as_str()))?;
     let mut lines = BufReader::new(child.stdout.take().ok_or_else(|| anyhow!("{} has no output.", agent.as_str()))?).lines();
-    let requests = [
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "mycelium", "version": env!("CARGO_PKG_VERSION")}}}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": folder, "mcpServers": []}}),
-    ];
     let mut session = Value::Null;
 
     for request in requests {
@@ -63,7 +74,5 @@ async fn ask(agent: AgentId, command: &[String], folder: &Path) -> Result<NodeTo
         };
     }
 
-    let field = |name: &str| session.get(name).filter(|value| !value.is_null()).cloned();
-
-    Ok(NodeToControl::HarnessOffered { agent, modes: field("modes"), models: field("models"), config_options: field("configOptions") })
+    Ok(session)
 }

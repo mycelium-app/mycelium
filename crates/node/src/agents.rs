@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
-const VERSION_TIMEOUT: Duration = Duration::from_secs(3);
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 const POD_AGENTS: [AgentId; 2] = [AgentId::Claude, AgentId::Codex];
 
@@ -322,7 +322,13 @@ pub fn vibe_key(dir: &Path, default: bool) -> Option<String> {
     stored.or_else(|| default.then(|| std::env::var("MISTRAL_API_KEY").ok()).flatten().filter(|key| !key.is_empty()))
 }
 
-pub fn update_command(agent: AgentId, version: &str, installed: &Path) -> Result<Vec<String>, String> {
+pub const CLAUDE_CODE_LATEST: &str = "@anthropic-ai/claude-code@latest";
+
+pub fn npm_install_into(folder: &Path, package: &str) -> Vec<String> {
+    ["npm", "install", "--global", "--prefix", &folder.display().to_string(), package].map(str::to_string).to_vec()
+}
+
+pub fn update_command(agent: AgentId, version: &str, installed: &Path, folder: &Path) -> Result<Vec<String>, String> {
     let name = agent.display_name();
     let real = std::fs::canonicalize(installed).unwrap_or_else(|_| installed.to_path_buf());
     let path = installed_from(&real);
@@ -332,12 +338,7 @@ pub fn update_command(agent: AgentId, version: &str, installed: &Path) -> Result
     }
 
     if let Some(package) = path.split("/node_modules/").nth(1).map(|rest| rest.split('/').take(if rest.starts_with('@') { 2 } else { 1 }).collect::<Vec<_>>().join("/")) {
-        let mut command = vec!["npm".to_string(), "install".to_string(), "--global".to_string()];
-        #[cfg(windows)]
-        command.extend(["--prefix".to_string(), installed.parent().unwrap_or(installed).display().to_string()]);
-        command.push(format!("{package}@{version}"));
-
-        return Ok(command);
+        return Ok(npm_install_into(folder, &format!("{package}@{version}")));
     }
 
     if let Some(tool) = path.split("/uv/").nth(1).and_then(|rest| rest.strip_prefix("data/").unwrap_or(rest).strip_prefix("tools/")).and_then(|rest| rest.split('/').next()) {
@@ -364,6 +365,7 @@ pub struct Tools<'a> {
     pub uv: Option<&'a Path>,
     pub node_download: Option<&'a str>,
     pub node_folder: &'a Path,
+    pub prefix: &'a Path,
 }
 
 pub fn install_command(agent: AgentId, version: &str, tools: &Tools) -> Result<Vec<String>, String> {
@@ -383,8 +385,8 @@ pub fn install_command(agent: AgentId, version: &str, tools: &Tools) -> Result<V
 
             match (tools.npm, tools.node_download) {
                 (Some(npm), _) if from_nix(npm) => return Err(format!("Node.js on this node comes from Nix, so Mycelium cannot install {name} with it. Add {name} to the node's Nix configuration.")),
-                (Some(npm), _) => npm_install(npm, &packages),
-                (None, Some(url)) => node_js_then_npm_install(url, tools.node_folder, &packages),
+                (Some(npm), _) => npm_install(npm, tools.prefix, &packages),
+                (None, Some(url)) => node_js_then_npm_install(url, tools.node_folder, tools.prefix, &packages),
                 (None, None) => return Err(format!("Node.js is not installed on this node and Mycelium could not find a Node.js build for it. Install Node.js, then install {name} again.")),
             }
         }
@@ -398,24 +400,24 @@ pub fn install_command(agent: AgentId, version: &str, tools: &Tools) -> Result<V
 }
 
 #[cfg(unix)]
-fn npm_install(npm: &Path, packages: &[&str]) -> String {
-    format!("set -e\n{} install --global {}", quoted(&npm.display().to_string()), packages.join(" "))
+fn npm_install(npm: &Path, prefix: &Path, packages: &[&str]) -> String {
+    format!("set -e\n{} install --global --prefix {} {}", quoted(&npm.display().to_string()), quoted(&prefix.display().to_string()), packages.join(" "))
 }
 
 #[cfg(windows)]
-fn npm_install(npm: &Path, packages: &[&str]) -> String {
-    format!("$ErrorActionPreference = 'Stop'\n& {} install --global {}\nexit $LASTEXITCODE", quoted(&npm.display().to_string()), quoted_words(packages))
+fn npm_install(npm: &Path, prefix: &Path, packages: &[&str]) -> String {
+    format!("$ErrorActionPreference = 'Stop'\n& {} install --global --prefix {} {}\nexit $LASTEXITCODE", quoted(&npm.display().to_string()), quoted(&prefix.display().to_string()), quoted_words(packages))
 }
 
 #[cfg(unix)]
-fn node_js_then_npm_install(url: &str, folder: &Path, packages: &[&str]) -> String {
+fn node_js_then_npm_install(url: &str, folder: &Path, prefix: &Path, packages: &[&str]) -> String {
     let folder = quoted(&folder.display().to_string());
 
-    format!("set -e\necho 'Installing Node.js'\nmkdir -p {folder}\ncurl -fsSL {} | tar -xz -C {folder} --strip-components=1\n{folder}/bin/npm install --global {}", quoted(url), packages.join(" "))
+    format!("set -e\necho 'Installing Node.js'\nmkdir -p {folder}\ncurl -fsSL {} | tar -xz -C {folder} --strip-components=1\n{folder}/bin/npm install --global --prefix {} {}", quoted(url), quoted(&prefix.display().to_string()), packages.join(" "))
 }
 
 #[cfg(windows)]
-fn node_js_then_npm_install(url: &str, folder: &Path, packages: &[&str]) -> String {
+fn node_js_then_npm_install(url: &str, folder: &Path, prefix: &Path, packages: &[&str]) -> String {
     let npm = quoted(&folder.join("npm.cmd").display().to_string());
     let folder = quoted(&folder.display().to_string());
 
@@ -429,9 +431,10 @@ fn node_js_then_npm_install(url: &str, folder: &Path, packages: &[&str]) -> Stri
          tar.exe -xf $archive -C {folder} --strip-components=1\n\
          if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n\
          Remove-Item $archive\n\
-         & {npm} install --global --prefix {folder} {}\n\
+         & {npm} install --global --prefix {} {}\n\
          exit $LASTEXITCODE",
         quoted(url),
+        quoted(&prefix.display().to_string()),
         quoted_words(packages)
     )
 }
@@ -507,7 +510,7 @@ pub fn too_old_to_sign_in(agent: AgentId, program: &Path, reported: &str, minimu
     (found < needed).then(|| format!("{} at {} is version {}, and signing in from Mycelium needs {minimum} or later. Update {} on this node, then sign in again.", agent.display_name(), program.display(), found.iter().map(u64::to_string).collect::<Vec<_>>().join("."), agent.display_name()))
 }
 
-pub fn cli_update_command(agent: AgentId, cli: &Path) -> Option<Result<Vec<String>, String>> {
+pub fn cli_update_command(agent: AgentId, cli: &Path, folder: &Path) -> Option<Result<Vec<String>, String>> {
     if agent != AgentId::Claude {
         return None;
     }
@@ -520,12 +523,7 @@ pub fn cli_update_command(agent: AgentId, cli: &Path) -> Option<Result<Vec<Strin
     }
 
     if path.contains("/node_modules/@anthropic-ai/claude-code/") {
-        let mut command = vec!["npm".to_string(), "install".to_string(), "--global".to_string()];
-        #[cfg(windows)]
-        command.extend(["--prefix".to_string(), cli.parent().unwrap_or(cli).display().to_string()]);
-        command.push("@anthropic-ai/claude-code@latest".to_string());
-
-        return Some(Ok(command));
+        return Some(Ok(npm_install_into(folder, CLAUDE_CODE_LATEST)));
     }
 
     Some(Ok(vec![cli.display().to_string(), "update".to_string()]))
@@ -665,9 +663,9 @@ mod tests {
         std::fs::create_dir_all(prefix.path().join("bin")).unwrap();
         std::os::unix::fs::symlink(&script, prefix.path().join("bin/claude-agent-acp")).unwrap();
 
-        let command = update_command(AgentId::Claude, "0.108.1", &prefix.path().join("bin/claude-agent-acp")).unwrap();
+        let command = update_command(AgentId::Claude, "0.108.1", &prefix.path().join("bin/claude-agent-acp"), Path::new("/var/lib/mycelium/tools/agents/new")).unwrap();
 
-        assert_eq!(command, ["npm", "install", "--global", "@agentclientprotocol/claude-agent-acp@0.108.1"]);
+        assert_eq!(command, ["npm", "install", "--global", "--prefix", "/var/lib/mycelium/tools/agents/new", "@agentclientprotocol/claude-agent-acp@0.108.1"]);
     }
 
     #[test]
@@ -695,10 +693,10 @@ mod tests {
         std::fs::create_dir_all(home.path().join("bin")).unwrap();
         std::os::unix::fs::symlink(&npm, home.path().join("bin/claude")).unwrap();
 
-        assert_eq!(cli_update_command(AgentId::Claude, &linked), Some(Ok(vec![linked.display().to_string(), "update".to_string()])));
-        assert_eq!(cli_update_command(AgentId::Claude, &home.path().join("bin/claude")), Some(Ok(vec!["npm".to_string(), "install".to_string(), "--global".to_string(), "@anthropic-ai/claude-code@latest".to_string()])));
-        assert!(cli_update_command(AgentId::Claude, Path::new("/nix/store/abc-claude-code/bin/claude")).unwrap().unwrap_err().contains("comes from Nix"));
-        assert_eq!(cli_update_command(AgentId::Codex, &linked), None);
+        assert_eq!(cli_update_command(AgentId::Claude, &linked, Path::new("/new")), Some(Ok(vec![linked.display().to_string(), "update".to_string()])));
+        assert_eq!(cli_update_command(AgentId::Claude, &home.path().join("bin/claude"), Path::new("/new")), Some(Ok(vec!["npm".to_string(), "install".to_string(), "--global".to_string(), "--prefix".to_string(), "/new".to_string(), "@anthropic-ai/claude-code@latest".to_string()])));
+        assert!(cli_update_command(AgentId::Claude, Path::new("/nix/store/abc-claude-code/bin/claude"), Path::new("/new")).unwrap().unwrap_err().contains("comes from Nix"));
+        assert_eq!(cli_update_command(AgentId::Codex, &linked, Path::new("/new")), None);
     }
 
     #[test]
@@ -707,7 +705,7 @@ mod tests {
         let program = home.path().join(".local/share/uv/tools/mistral-vibe/bin/vibe-acp");
         write(&program, "");
 
-        assert_eq!(update_command(AgentId::Vibe, "2.1.0", &program).unwrap(), ["uv", "tool", "upgrade", "mistral-vibe"]);
+        assert_eq!(update_command(AgentId::Vibe, "2.1.0", &program, Path::new("/new")).unwrap(), ["uv", "tool", "upgrade", "mistral-vibe"]);
     }
 
     #[test]
@@ -716,10 +714,10 @@ mod tests {
         let program = home.path().join("bin/codex-acp");
         write(&program, "");
 
-        let refused = update_command(AgentId::Codex, "2.7.0", &program).unwrap_err();
+        let refused = update_command(AgentId::Codex, "2.7.0", &program, Path::new("/new")).unwrap_err();
 
         assert!(refused.starts_with("Mycelium cannot tell how Codex was installed at "), "{refused}");
-        assert!(update_command(AgentId::Codex, "2.7.0", Path::new("/nix/store/abc-codex-acp/bin/codex-acp")).unwrap_err().contains("comes from Nix"));
+        assert!(update_command(AgentId::Codex, "2.7.0", Path::new("/nix/store/abc-codex-acp/bin/codex-acp"), Path::new("/new")).unwrap_err().contains("comes from Nix"));
     }
 
     #[test]
@@ -795,22 +793,22 @@ mod tests {
     #[test]
     fn installing_claude_code_uses_the_nodes_npm_for_the_adapter_and_the_cli() {
         let npm = std::path::PathBuf::from("/usr/local/bin/npm");
-        let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: Path::new("/var/lib/mycelium/tools/node") };
+        let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: Path::new("/var/lib/mycelium/tools/node"), prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
 
         let command = install_command(AgentId::Claude, "0.13.0", &tools).unwrap();
 
         assert_eq!(command[..2], ["sh".to_string(), "-c".to_string()]);
-        assert!(command[2].ends_with("'/usr/local/bin/npm' install --global @agentclientprotocol/claude-agent-acp@0.13.0 @anthropic-ai/claude-code"), "{}", command[2]);
+        assert!(command[2].ends_with("'/usr/local/bin/npm' install --global --prefix '/var/lib/mycelium/tools/agents/new' @agentclientprotocol/claude-agent-acp@0.13.0 @anthropic-ai/claude-code"), "{}", command[2]);
     }
 
     #[test]
     fn without_npm_codex_installs_node_js_into_mycelium_first() {
-        let tools = Tools { npm: None, uv: None, node_download: Some("https://nodejs.example.org/v24.1.0/node-v24.1.0-linux-x64.tar.gz"), node_folder: Path::new("/var/lib/mycelium/tools/node") };
+        let tools = Tools { npm: None, uv: None, node_download: Some("https://nodejs.example.org/v24.1.0/node-v24.1.0-linux-x64.tar.gz"), node_folder: Path::new("/var/lib/mycelium/tools/node"), prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
 
         let script = install_command(AgentId::Codex, "2.7.0", &tools).unwrap().remove(2);
 
         assert!(script.contains("curl -fsSL 'https://nodejs.example.org/v24.1.0/node-v24.1.0-linux-x64.tar.gz' | tar -xz -C '/var/lib/mycelium/tools/node' --strip-components=1"), "{script}");
-        assert!(script.ends_with("'/var/lib/mycelium/tools/node'/bin/npm install --global @agentclientprotocol/codex-acp@2.7.0 @openai/codex"), "{script}");
+        assert!(script.ends_with("'/var/lib/mycelium/tools/node'/bin/npm install --global --prefix '/var/lib/mycelium/tools/agents/new' @agentclientprotocol/codex-acp@2.7.0 @openai/codex"), "{script}");
     }
 
     #[test]
@@ -818,8 +816,8 @@ mod tests {
         let folder = Path::new("/var/lib/mycelium/tools/node");
         let uv = std::path::PathBuf::from("/opt/uv/bin/uv");
 
-        let without = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: None, node_download: None, node_folder: folder }).unwrap().remove(2);
-        let with = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: Some(&uv), node_download: None, node_folder: folder }).unwrap().remove(2);
+        let without = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
+        let with = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: Some(&uv), node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
 
         assert!(without.contains("https://astral.sh/uv/install.sh") && without.ends_with("uv\" tool install mistral-vibe"), "{without}");
         assert!(with.ends_with("'/opt/uv/bin/uv' tool install mistral-vibe"), "{with}");
@@ -830,8 +828,8 @@ mod tests {
         let folder = Path::new("/var/lib/mycelium/tools/node");
         let nix = std::path::PathBuf::from("/nix/store/abc-nodejs/bin/npm");
 
-        let from_nix = install_command(AgentId::Claude, "0.13.0", &Tools { npm: Some(&nix), uv: None, node_download: None, node_folder: folder }).unwrap_err();
-        let nothing = install_command(AgentId::Claude, "0.13.0", &Tools { npm: None, uv: None, node_download: None, node_folder: folder }).unwrap_err();
+        let from_nix = install_command(AgentId::Claude, "0.13.0", &Tools { npm: Some(&nix), uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
+        let nothing = install_command(AgentId::Claude, "0.13.0", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
 
         assert!(from_nix.contains("comes from Nix"), "{from_nix}");
         assert!(nothing.starts_with("Node.js is not installed on this node"), "{nothing}");

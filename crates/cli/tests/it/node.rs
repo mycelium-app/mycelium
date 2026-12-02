@@ -1467,3 +1467,320 @@ async fn a_pushed_ssh_token_is_saved_for_the_conversation_readable_only_by_its_o
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "myc_ssh_example");
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 }
+
+const FAKE_NPM: &str = r#"#!/bin/sh
+state="$FAKE_NPM_STATE"
+prefix="$FAKE_NPM_GLOBAL"
+specs=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prefix) prefix="$2"; shift ;;
+    -*|install) ;;
+    *) specs="$specs $1" ;;
+  esac
+  shift
+done
+for spec in $specs; do
+  version="${spec##*@}"
+  package="${spec%@*}"
+  [ -z "$package" ] && package="$spec" && version=latest
+  program="${package##*/}"
+  [ "$program" = claude-code ] && program=claude
+  echo "start $program $version" >> "$state/log"
+  modules="$prefix/lib/node_modules/$package"
+  if [ -e "$(dirname "$modules")/.$program-k3dV0oNs" ]; then echo "npm error code ENOTEMPTY"; exit 1; fi
+  rm -rf "$modules"
+  mkdir -p "$modules" "$prefix/bin"
+  touch "$state/installing"
+  while [ -e "$state/hold" ]; do sleep 0.05; done
+  if [ -e "$state/die" ]; then echo "npm error code EACCES"; exit 1; fi
+  if [ -e "$state/mute" ]; then run=true; else run="\"$FAKE_ACP\" \"\$@\""; fi
+  cat > "$modules/index.js" <<SCRIPT
+#!/bin/sh
+if [ "\$1" = --version ]; then echo "$version"; exit 0; fi
+$run
+exit \$?
+SCRIPT
+  chmod +x "$modules/index.js"
+  ln -sf "../lib/node_modules/$package/index.js" "$prefix/bin/$program"
+  echo "end $program $version" >> "$state/log"
+done
+"#;
+
+struct FakeNpm {
+    state: PathBuf,
+    global: PathBuf,
+}
+
+impl FakeNpm {
+    fn install(fixture: &mut Fixture) -> FakeNpm {
+        let state = fixture.root.path().join("fake-npm");
+        let global = fixture.root.path().join("global");
+        let programs = fixture.root.path().join("programs");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&programs).unwrap();
+        write_program(&programs.join("npm"), FAKE_NPM);
+
+        for program in ["claude-agent-acp", "codex-acp"] {
+            let package = global.join("lib/node_modules/@agentclientprotocol").join(program);
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::create_dir_all(global.join("bin")).unwrap();
+            write_program(&package.join("index.js"), "#!/bin/sh\necho 1.0.0\n");
+            std::os::unix::fs::symlink(package.join("index.js"), global.join("bin").join(program)).unwrap();
+        }
+
+        unsafe {
+            std::env::set_var("FAKE_ACP", fake_acp());
+            std::env::set_var("FAKE_NPM_STATE", &state);
+            std::env::set_var("FAKE_NPM_GLOBAL", &global);
+            std::env::set_var("PATH", format!("{}:{}:/usr/bin:/bin", programs.display(), global.join("bin").display()));
+        }
+
+        fixture.options.agent_commands = Arc::new(|agent| vec![if agent == AgentId::Claude { "claude-agent-acp" } else if agent == AgentId::Codex { "codex-acp" } else { "/nonexistent/vibe-acp" }.to_string()]);
+        fixture.options.login_commands = Arc::new(|_, _| None);
+
+        FakeNpm { state, global }
+    }
+
+    fn set(&self, flag: &str) {
+        std::fs::write(self.state.join(flag), "").unwrap();
+    }
+
+    fn clear(&self, flag: &str) {
+        std::fs::remove_file(self.state.join(flag)).unwrap();
+    }
+
+    fn log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.state.join("log")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    async fn installing(&self) {
+        let installing = self.state.join("installing");
+
+        tokio::time::timeout(WAIT, async {
+            while !installing.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("npm never started");
+    }
+}
+
+fn write_program(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+fn update_of(id: u128, agent: AgentId, version: &str) -> ControlToNode {
+    ControlToNode::UpdateAgent { update_id: Uuid::from_u128(id), agent, version: version.into() }
+}
+
+async fn update_finished(connection: &mut Connection) -> (u128, bool) {
+    let message = connection.next_matching(|message| matches!(message, NodeToControl::AgentUpdateFinished { .. })).await;
+    let NodeToControl::AgentUpdateFinished { update_id, ok } = message else {
+        unreachable!();
+    };
+
+    (update_id.as_u128(), ok)
+}
+
+async fn reported_version(connection: &mut Connection, agent: AgentId) -> Option<String> {
+    let message = connection.next_matching(|message| matches!(message, NodeToControl::Agents { .. })).await;
+    let NodeToControl::Agents { agents } = message else {
+        unreachable!();
+    };
+
+    agents.into_iter().find(|info| info.agent == agent).and_then(|info| info.version)
+}
+
+#[tokio::test]
+async fn two_agent_updates_at_once_run_one_after_the_other() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    npm.set("hold");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(21, AgentId::Claude, "2.0.0"));
+    connection.send(update_of(22, AgentId::Codex, "3.0.0"));
+    npm.installing().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let while_held = npm.log();
+    npm.clear("hold");
+    let finished = [update_finished(&mut connection).await, update_finished(&mut connection).await];
+
+    assert_eq!(while_held, ["start claude-agent-acp 2.0.0"]);
+    assert_eq!(std::fs::read_to_string(npm.global.join("lib/node_modules/@agentclientprotocol/claude-agent-acp/index.js")).unwrap(), "#!/bin/sh\necho 1.0.0\n");
+    assert_eq!(finished, [(21, true), (22, true)]);
+    assert_eq!(npm.log(), ["start claude-agent-acp 2.0.0", "end claude-agent-acp 2.0.0", "start codex-acp 3.0.0", "end codex-acp 3.0.0"]);
+}
+
+#[tokio::test]
+async fn an_update_interrupted_mid_install_leaves_the_previous_adapter_and_the_retry_succeeds() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    npm.set("die");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(23, AgentId::Claude, "2.0.0"));
+    let interrupted = update_finished(&mut connection).await;
+    let kept = reported_version(&mut connection, AgentId::Claude).await;
+    npm.clear("die");
+    connection.send(update_of(24, AgentId::Claude, "2.0.0"));
+    let retried = update_finished(&mut connection).await;
+    let updated = reported_version(&mut connection, AgentId::Claude).await;
+
+    assert_eq!((interrupted, kept.as_deref()), ((23, false), Some("1.0.0")));
+    assert_eq!((retried, updated.as_deref()), ((24, true), Some("2.0.0")));
+}
+
+#[tokio::test]
+async fn an_adapter_that_installs_but_does_not_answer_is_never_switched_to() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    npm.set("mute");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(25, AgentId::Claude, "2.0.0"));
+    let finished = update_finished(&mut connection).await;
+
+    assert_eq!(finished, (25, false));
+    assert_eq!(reported_version(&mut connection, AgentId::Claude).await.as_deref(), Some("1.0.0"));
+}
+
+#[tokio::test]
+async fn folders_left_by_an_interrupted_install_do_not_block_the_next_update() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    let abandoned = fixture.config.state_dir.join("tools/agents/.installing-abandoned");
+    std::fs::create_dir_all(npm.global.join("lib/node_modules/@agentclientprotocol/.claude-agent-acp-k3dV0oNs")).unwrap();
+    std::fs::create_dir_all(abandoned.join("lib/node_modules/@agentclientprotocol/.claude-agent-acp-k3dV0oNs")).unwrap();
+    std::fs::remove_file(npm.global.join("lib/node_modules/@agentclientprotocol/claude-agent-acp/index.js")).unwrap();
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(26, AgentId::Claude, "2.0.0"));
+    let finished = update_finished(&mut connection).await;
+
+    assert_eq!(finished, (26, true));
+    assert_eq!(reported_version(&mut connection, AgentId::Claude).await.as_deref(), Some("2.0.0"));
+    assert!(!abandoned.exists());
+}
+
+#[tokio::test]
+async fn a_node_update_waits_for_the_running_agent_update_and_turns_away_the_ones_behind_it() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    npm.set("hold");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(27, AgentId::Claude, "2.0.0"));
+    npm.installing().await;
+    connection.send(update_of(28, AgentId::Codex, "3.0.0"));
+    connection.send(ControlToNode::Update { releases_url: "http://127.0.0.1:9/releases".into(), version: "v999.0.0".into() });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    npm.clear("hold");
+
+    let mut order = Vec::new();
+    while order.len() < 3 {
+        match connection.next_matching(|message| matches!(message, NodeToControl::AgentUpdateFinished { .. } | NodeToControl::UpdateResult { .. })).await {
+            NodeToControl::AgentUpdateFinished { update_id, ok } => order.push(format!("agent {} {ok}", update_id.as_u128())),
+            NodeToControl::UpdateResult { ok, .. } => order.push(format!("node {ok}")),
+            _ => unreachable!(),
+        }
+    }
+
+    assert_eq!(order, ["agent 27 true", "agent 28 false", "node false"]);
+    assert_eq!(npm.log(), ["start claude-agent-acp 2.0.0", "end claude-agent-acp 2.0.0"]);
+}
+
+#[tokio::test]
+async fn the_claude_command_is_updated_even_when_the_adapters_update_fails() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    let claude = fixture.root.path().join("programs").join("claude");
+    write_program(&claude, "#!/bin/sh\nif [ \"$1\" = --version ]; then cat \"$FAKE_NPM_STATE/claude-version\"; else echo '2.1.400 (Claude Code)' > \"$FAKE_NPM_STATE/claude-version\"; fi\n");
+    std::fs::write(npm.state.join("claude-version"), "2.0.76 (Claude Code)\n").unwrap();
+    fixture.options.login_commands = Arc::new(|agent, _| (agent == AgentId::Claude).then(|| vec!["claude".to_string(), "auth".to_string(), "login".to_string()]));
+    npm.set("die");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(29, AgentId::Claude, "2.0.0"));
+    let finished = update_finished(&mut connection).await;
+
+    assert_eq!(finished, (29, false));
+    assert_eq!(std::fs::read_to_string(npm.state.join("claude-version")).unwrap(), "2.1.400 (Claude Code)\n");
+}
+
+#[tokio::test]
+async fn a_replaced_version_a_chat_still_runs_from_is_kept_and_an_unused_one_before_the_previous_is_removed() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let _npm = FakeNpm::install(&mut fixture);
+    let tools = fixture.config.state_dir.join("tools/agents");
+    let kept = || {
+        let mut versions: Vec<String> = std::fs::read_dir(&tools)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::process::Command::new(entry.path().join("bin/claude-agent-acp")).arg("--version").output().ok())
+            .map(|output| String::from_utf8(output.stdout).unwrap().trim().to_string())
+            .collect();
+        versions.sort();
+
+        versions
+    };
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(31);
+
+    connection.send(update_of(32, AgentId::Claude, "2.0.0"));
+    update_finished(&mut connection).await;
+    start_conversation(&mut connection, conversation).await;
+    for (id, version) in [(33, "3.0.0"), (34, "4.0.0"), (35, "5.0.0")] {
+        connection.send(update_of(id, AgentId::Claude, version));
+        assert_eq!(update_finished(&mut connection).await, (id, true));
+    }
+    prompt(&connection, conversation, "hello");
+    let answered = connection.next_matching(|message| update_text(message).is_some()).await;
+
+    assert_eq!(kept(), ["2.0.0", "4.0.0", "5.0.0"]);
+    assert!(update_text(&answered).is_some());
+}
+
+#[tokio::test]
+async fn an_npm_installed_claude_command_keeps_working_through_a_failed_update_and_the_retry_replaces_it() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    let package = npm.global.join("lib/node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::create_dir_all(package.parent().unwrap().join(".claude-k3dV0oNs")).unwrap();
+    write_program(&package.join("index.js"), "#!/bin/sh\necho '2.0.76 (Claude Code)'\n");
+    std::os::unix::fs::symlink(package.join("index.js"), npm.global.join("bin/claude")).unwrap();
+    fixture.options.login_commands = Arc::new(|agent, _| (agent == AgentId::Claude).then(|| vec!["claude".to_string(), "auth".to_string(), "login".to_string()]));
+    npm.set("die");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let claude = || String::from_utf8(std::process::Command::new(mycelium_node::agents::resolve_program("claude").unwrap()).arg("--version").output().unwrap().stdout).unwrap().trim().to_string();
+
+    connection.send(update_of(36, AgentId::Claude, "1.0.0"));
+    let failed = update_finished(&mut connection).await;
+    let after_failure = claude();
+    npm.clear("die");
+    connection.send(update_of(37, AgentId::Claude, "1.0.0"));
+    let retried = update_finished(&mut connection).await;
+
+    assert_eq!((failed, after_failure.as_str()), ((36, false), "2.0.76 (Claude Code)"));
+    assert_eq!((retried, claude().as_str()), ((37, true), "latest"));
+}

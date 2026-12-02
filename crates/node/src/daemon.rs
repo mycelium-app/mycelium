@@ -1,6 +1,6 @@
 use crate::acp::Command;
-use crate::agents::{cli_update_command, sign_in_cli, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
-use crate::login::run_streamed;
+use crate::agent_updates::{AgentUpdate, UpdateQueue, UpdateStep, agent_programs, agent_tools, new_install_folder, pinned};
+use crate::agents::{CLAUDE_CODE_LATEST, cli_update_command, npm_install_into, sign_in_cli, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
 use crate::config::{NodeConfig, agent_command, codex_command, agent_env, config_path, with_developer_instructions};
@@ -41,6 +41,7 @@ pub const VERSION: &str = match option_env!("MYCELIUM_VERSION") {
 
 const FILE_CHUNK_CHARS: usize = 1024 * 1024;
 const UPDATE_EXIT_DELAY: Duration = Duration::from_millis(500);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 #[cfg(unix)]
 const RESOURCE_INTERVAL: Duration = Duration::from_secs(3);
 #[cfg(unix)]
@@ -110,6 +111,7 @@ pub struct Daemon {
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
     logins: LoginManager,
     agent_updates: crate::login::Running,
+    update_queue: UpdateQueue,
     usage: Arc<UsageCache>,
     usage_wanted: Arc<tokio::sync::Notify>,
     probed: Mutex<std::collections::HashSet<AgentId>>,
@@ -125,57 +127,65 @@ pub struct Daemon {
     pods: Option<PodRuntime>,
 }
 
-#[derive(Clone)]
-struct AgentCommandRunner {
-    dir: PathBuf,
-    out: mpsc::UnboundedSender<NodeToControl>,
-    running: crate::login::Running,
-    commands: CommandSource,
-    logins: LoginCommandSource,
-    update_id: Uuid,
+async fn update_steps(options: &DaemonOptions, state_dir: &Path, tools: &Path, agent: AgentId, version: &str) -> Vec<Result<UpdateStep, String>> {
+    let program = (options.agent_commands)(agent).into_iter().next().unwrap_or_default();
+    let adapter = PathBuf::from(&program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let cli = sign_in_cli(&*options.login_commands, agent);
+    let Some(installed) = resolve_program(&program) else {
+        return vec![first_install(options, state_dir, tools, agent, version, adapter).await];
+    };
+    let mut steps = Vec::new();
+    let current = report_version(&installed).await.is_some_and(|reported| reported.split_whitespace().next_back() == Some(version));
+
+    if !current {
+        let folder = new_install_folder(tools);
+
+        steps.push(update_command(agent, version, &installed, &folder).and_then(|command| {
+            let programs = if command.contains(&"--prefix".to_string()) { vec![adapter] } else { Vec::new() };
+
+            if !programs.is_empty() && Path::new(&program).components().count() > 1 {
+                return Err(format!("{} on this node is set to run {program}, so Mycelium cannot switch it to another version. Update it there.", agent.display_name()));
+            }
+
+            Ok(UpdateStep { command, folder, programs, otherwise: None })
+        }));
+    }
+
+    if let Some(cli) = cli {
+        let folder = new_install_folder(tools);
+        let managed = |folder: PathBuf| UpdateStep { command: npm_install_into(&folder, CLAUDE_CODE_LATEST), folder, programs: vec!["claude".to_string()], otherwise: None };
+
+        steps.extend(cli_update_command(agent, &cli, &folder).map(|command| {
+            command.map(|command| match command.first().is_some_and(|program| program == "npm") {
+                true => managed(folder.clone()),
+                false => UpdateStep { command, folder: folder.clone(), programs: Vec::new(), otherwise: Some(Box::new(managed(new_install_folder(tools)))) },
+            })
+        }));
+    }
+
+    steps
 }
 
-impl AgentCommandRunner {
-    fn run(self, mut queue: std::collections::VecDeque<Vec<String>>) {
-        let Some(command) = queue.pop_front() else {
-            return;
-        };
-        let next = self.clone();
-        let AgentCommandRunner { dir, out, running, commands, logins, update_id } = self;
-        let output = out.clone();
-        let finished = out.clone();
-        let runtime = tokio::runtime::Handle::current();
-        let started = run_streamed(
-            &running,
-            update_id,
-            &command,
-            &[],
-            &dir,
-            move |data| {
-                let _ = output.send(NodeToControl::AgentUpdateOutput { update_id, data });
-            },
-            move |ok| {
-                if ok && !queue.is_empty() {
-                    let _guard = runtime.enter();
-                    next.run(queue);
+async fn first_install(options: &DaemonOptions, state_dir: &Path, tools: &Path, agent: AgentId, version: &str, adapter: String) -> Result<UpdateStep, String> {
+    let npm = resolve_program("npm");
+    let uv = resolve_program("uv");
+    let download = match (&npm, agent) {
+        (None, AgentId::Claude | AgentId::Codex) => node_download(&options.node_releases).await,
+        _ => None,
+    };
+    let folder = new_install_folder(tools);
+    let command = install_command(agent, version, &Tools { npm: npm.as_deref(), uv: uv.as_deref(), node_download: download.as_deref(), node_folder: &node_tools(state_dir), prefix: &folder })?;
+    let missing_cli = match agent {
+        AgentId::Claude => Some("claude"),
+        AgentId::Codex => Some("codex"),
+        AgentId::Vibe => None,
+    };
+    let programs = match agent {
+        AgentId::Vibe => Vec::new(),
+        _ => std::iter::once(adapter).chain(missing_cli.filter(|cli| resolve_program(cli).is_none()).map(str::to_string)).collect(),
+    };
 
-                    return;
-                }
-
-                let _ = finished.send(NodeToControl::AgentUpdateFinished { update_id, ok });
-
-                runtime.spawn(async move {
-                    let agents = detect_agents(|agent| commands(agent), |agent| sign_in_cli(&*logins, agent)).await;
-                    let _ = finished.send(NodeToControl::Agents { agents });
-                });
-            },
-        );
-
-        if let Err(error) = started {
-            let _ = out.send(NodeToControl::AgentUpdateOutput { update_id, data: format!("{error:#}\r\n") });
-            let _ = out.send(NodeToControl::AgentUpdateFinished { update_id, ok: false });
-        }
-    }
+    Ok(UpdateStep { command, folder, programs, otherwise: None })
 }
 
 pub fn node_tools(state_dir: &Path) -> PathBuf {
@@ -217,7 +227,8 @@ const NODE_RELEASES: &str = "https://nodejs.org/dist";
 
 fn with_installed_tools(state_dir: &Path, home: &Path) {
     let current = std::env::var_os("PATH").unwrap_or_default();
-    let mut folders: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let managed = agent_programs(state_dir);
+    let mut folders: Vec<PathBuf> = std::iter::once(managed.clone()).chain(std::env::split_paths(&current).filter(|folder| *folder != managed)).collect();
 
     for folder in [node_programs(state_dir), home.join(".local").join("bin")] {
         if !folders.contains(&folder) {
@@ -269,6 +280,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     let daemon = Arc::new(Daemon {
         logins: LoginManager::new(out.clone(), login_report),
         agent_updates: Default::default(),
+        update_queue: UpdateQueue::start(),
         usage,
         usage_wanted,
         probed: Mutex::default(),
@@ -426,7 +438,7 @@ impl Daemon {
         let sessions = self.session_handles().into_iter().map(|(conversation_id, handle)| SessionPosition { conversation_id, last_seq: handle.acked(), live: !handle.ended() }).collect();
         let kubernetes = self.kubernetes_report().await;
 
-        NodeToControl::Hello { version: VERSION.to_string(), hostname: hostname(), os: std::env::consts::OS.to_string(), arch: std::env::consts::ARCH.to_string(), agents, sessions, kubernetes }
+        NodeToControl::Hello { version: VERSION.to_string(), hostname: hostname(), os: std::env::consts::OS.to_string(), arch: std::env::consts::ARCH.to_string(), agents, sessions, kubernetes, queues_agent_updates: true }
     }
 
     pub async fn logins_report(&self) -> NodeToControl {
@@ -801,10 +813,15 @@ impl Daemon {
 
         #[cfg(unix)]
         let environments = self.environments.clone();
-        tokio::spawn(async move {
+        tracing::info!("updating this node to {version} once no agent update is running");
+
+        self.update_queue.add_node_update(async move {
             let asset = crate::update::asset_name(std::env::consts::OS, std::env::consts::ARCH);
             let installed = match (asset, crate::update::running_binary()) {
-                (Ok(asset), Ok(target)) => crate::update::install(&reqwest::Client::new(), &releases_url, &version, &asset, &target).await.map(|()| target),
+                (Ok(asset), Ok(target)) => match tokio::time::timeout(UPDATE_TIMEOUT, crate::update::install(&reqwest::Client::new(), &releases_url, &version, &asset, &target)).await {
+                    Ok(installed) => installed.map(|()| target),
+                    Err(_) => Err(anyhow::anyhow!("Downloading {version} took longer than {} minutes, so it was stopped.", UPDATE_TIMEOUT.as_secs() / 60)),
+                },
                 (Err(message), _) | (_, Err(message)) => Err(message),
             };
 
@@ -977,6 +994,7 @@ impl Daemon {
     fn update_agent(&self, update_id: Uuid, agent: AgentId, version: &str) {
         let out = self.out.clone();
         let refuse = move |message: String| {
+            tracing::warn!(agent = agent.as_str(), update = %update_id, "an agent update was refused: {message}");
             let _ = out.send(NodeToControl::AgentUpdateOutput { update_id, data: format!("{message}\r\n") });
             let _ = out.send(NodeToControl::AgentUpdateFinished { update_id, ok: false });
         };
@@ -986,38 +1004,28 @@ impl Daemon {
             return refuse(format!("{} runs in this node's agent image, so it updates with the image.", agent.display_name()));
         }
 
-        let installed = (self.options.agent_commands)(agent).first().and_then(|program| resolve_program(program));
-        let runner = AgentCommandRunner { dir: self.config.state_dir.clone(), out: self.out.clone(), running: self.agent_updates.clone(), commands: self.options.agent_commands.clone(), logins: self.options.login_commands.clone(), update_id };
-
-        if let Some(installed) = installed {
-            let cli = sign_in_cli(&*self.options.login_commands, agent);
-            let commands = std::iter::once(update_command(agent, version, &installed)).chain(cli.and_then(|cli| cli_update_command(agent, &cli))).collect::<Result<std::collections::VecDeque<_>, _>>();
-
-            match commands {
-                Ok(commands) => runner.run(commands),
-                Err(message) => refuse(message),
-            }
-
-            return;
-        }
-
         let version = version.to_string();
-        let node_folder = node_tools(&self.config.state_dir);
-        let releases = self.options.node_releases.clone();
+        let queue = self.update_queue.clone();
+        let options = self.options.clone();
+        let state_dir = self.config.state_dir.clone();
+        let out = self.out.clone();
+        let running = self.agent_updates.clone();
+        tracing::info!(agent = agent.as_str(), version, update = %update_id, "an agent update was asked for");
 
-        tokio::spawn(async move {
-            let npm = resolve_program("npm");
-            let uv = resolve_program("uv");
-            let download = match (&npm, agent) {
-                (None, AgentId::Claude | AgentId::Codex) => node_download(&releases).await,
-                _ => None,
-            };
-            let tools = Tools { npm: npm.as_deref(), uv: uv.as_deref(), node_download: download.as_deref(), node_folder: &node_folder };
-
-            match install_command(agent, &version, &tools) {
-                Ok(command) => runner.run([command].into()),
-                Err(message) => refuse(message),
+        self.update_queue.add(async move {
+            if queue.node_update_waits() {
+                return refuse(format!("This node is about to update itself, so {} was not updated. The control plane offers it again afterwards.", agent.display_name()));
             }
+
+            let tools = agent_tools(&state_dir);
+            let steps = update_steps(&options, &state_dir, &tools, agent, &version).await;
+            let update = AgentUpdate { update_id, agent, tools, work_dir: state_dir, running, out: out.clone() };
+            let ok = update.run(steps).await;
+
+            tracing::info!(agent = agent.as_str(), version, update = %update_id, ok, "the agent update ended");
+            let _ = out.send(NodeToControl::AgentUpdateFinished { update_id, ok });
+            let agents = detect_agents(|agent| (options.agent_commands)(agent), |agent| sign_in_cli(&*options.login_commands, agent)).await;
+            let _ = out.send(NodeToControl::Agents { agents });
         });
     }
 
@@ -1170,7 +1178,7 @@ impl Daemon {
                 return;
             }
 
-            agent_command = [crate::direnv::exec_prefix(&folder), agent_command].concat();
+            agent_command = [crate::direnv::exec_prefix(&folder), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
             (env, folder, requested_account)
         };
 

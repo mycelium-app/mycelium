@@ -250,4 +250,19 @@ class SidebarPinsTest {
         rule.waitUntil(5_000) { patches.isNotEmpty() }
         assertEquals("""{"pinned":true}""", patches.single().second)
     }
+
+    private fun titleWidth(title: String): Float = rule.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot().let { (it.right - it.left).value }
+
+    @Test
+    fun inTheNarrowestSidebarEveryRowShowsItsTitleAndATitleKeepsItsWidthWhenAResumeIsScheduled() {
+        val waiting = conversation("w2", "Nightly server upgrade", status = "failed").replace("\"archived_at\":null", "\"archived_at\":null,\"resume_at\":\"2026-10-22T18:00:00Z\"")
+        show(listOf(conversation("w1", "Weekly server upgrade"), waiting), MemoryPlatform(mutableMapOf("sidebar-width" to "200")))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Weekly server upgrade").fetchSemanticsNodes().isNotEmpty() }
+        rule.captureScreen("sidebar-rows-narrow")
+
+        assertTrue(titleWidth("Weekly server upgrade") >= 100f, "the title is ${titleWidth("Weekly server upgrade")} dp wide")
+        assertTrue(titleWidth("Nightly server upgrade") >= 100f, "the title beside Cancel is ${titleWidth("Nightly server upgrade")} dp wide")
+        rule.onNodeWithText("Cancel", useUnmergedTree = true).assertExists()
+    }
 }

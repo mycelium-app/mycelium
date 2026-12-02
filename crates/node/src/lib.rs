@@ -1,5 +1,6 @@
 pub mod acp;
 pub mod apps;
+pub mod agent_updates;
 pub mod agents;
 pub mod assistant_folder;
 pub mod attachments;

@@ -58,13 +58,7 @@ impl LoginManager {
     }
 
     pub fn stop(&self, login_id: Uuid) {
-        let Ok(mut running) = self.running.lock() else {
-            return;
-        };
-
-        if let Some(process) = running.get_mut(&login_id) {
-            let _ = process.killer.kill();
-        }
+        stop_running(&self.running, login_id);
     }
 
     fn try_start(&self, login_id: Uuid, command: &[String], env: &[(String, String)], cwd: &Path, discard_on_failure: Option<PathBuf>) -> Result<()> {
@@ -94,6 +88,16 @@ impl LoginManager {
 }
 
 pub type Running = Arc<Mutex<HashMap<Uuid, LoginProcess>>>;
+
+pub fn stop_running(running: &Running, id: Uuid) {
+    let Ok(mut running) = running.lock() else {
+        return;
+    };
+
+    if let Some(process) = running.get_mut(&id) {
+        let _ = process.killer.kill();
+    }
+}
 
 pub fn run_streamed(running: &Running, id: Uuid, command: &[String], env: &[(String, String)], cwd: &Path, on_output: impl Fn(String) + Send + 'static, on_finished: impl FnOnce(bool) + Send + 'static) -> Result<()> {
     let Some((program, args)) = command.split_first() else {

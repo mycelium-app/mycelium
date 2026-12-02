@@ -313,12 +313,12 @@ fn installing_claude_code_runs_the_nodes_npm_from_powershell() {
     let folder = tempfile::tempdir().unwrap();
     let npm = folder.path().join("npm.cmd");
     std::fs::write(&npm, RECORDING_NPM).unwrap();
-    let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: folder.path() };
+    let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: folder.path(), prefix: &folder.path().join("new") };
 
     let output = run_install(install_command(AgentId::Claude, "0.13.0", &tools).unwrap());
 
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(recorded_arguments(folder.path()), "install --global @agentclientprotocol/claude-agent-acp@0.13.0 @anthropic-ai/claude-code");
+    assert_eq!(recorded_arguments(folder.path()), format!("install --global --prefix {} @agentclientprotocol/claude-agent-acp@0.13.0 @anthropic-ai/claude-code", folder.path().join("new").display()));
 }
 
 #[test]
@@ -331,23 +331,23 @@ fn without_npm_codex_unpacks_the_node_js_zip_into_mycelium_and_installs_there() 
     assert!(packed.success());
     let url = format!("file:///{}", work.path().join("node.zip").display().to_string().replace('\\', "/"));
     let folder = work.path().join("state").join("tools").join("node");
-    let tools = Tools { npm: None, uv: None, node_download: Some(&url), node_folder: &folder };
+    let tools = Tools { npm: None, uv: None, node_download: Some(&url), node_folder: &folder, prefix: &folder.join("new") };
 
     let output = run_install(install_command(AgentId::Codex, "2.7.0", &tools).unwrap());
 
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(recorded_arguments(&folder), format!("install --global --prefix {} @agentclientprotocol/codex-acp@2.7.0 @openai/codex", folder.display()));
+    assert_eq!(recorded_arguments(&folder), format!("install --global --prefix {} @agentclientprotocol/codex-acp@2.7.0 @openai/codex", folder.join("new").display()));
 }
 
 #[test]
-fn an_agent_installed_with_npm_updates_its_package_into_the_folder_of_its_shim() {
+fn an_agent_installed_with_npm_updates_its_package_into_a_folder_of_its_own() {
     let prefix = tempfile::tempdir().unwrap();
     let shim = prefix.path().join("claude-agent-acp.cmd");
     std::fs::write(&shim, "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js\" %*\r\n").unwrap();
 
-    let command = update_command(AgentId::Claude, "0.108.1", &shim).unwrap();
+    let command = update_command(AgentId::Claude, "0.108.1", &shim, &prefix.path().join("new")).unwrap();
 
-    assert_eq!(command, ["npm", "install", "--global", "--prefix", &prefix.path().display().to_string(), "@agentclientprotocol/claude-agent-acp@0.108.1"]);
+    assert_eq!(command, ["npm", "install", "--global", "--prefix", &prefix.path().join("new").display().to_string(), "@agentclientprotocol/claude-agent-acp@0.108.1"]);
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn an_agent_installed_as_a_uv_tool_is_upgraded_with_uv_from_its_launcher() {
     let launcher = home.path().join("vibe-acp.exe");
     std::fs::write(&launcher, b"MZ\x90\x00launcher\x00C:\\Users\\alex\\AppData\\Roaming\\uv\\data\\tools\\mistral-vibe\\Scripts\\python.exe\x00UVUV").unwrap();
 
-    assert_eq!(update_command(AgentId::Vibe, "2.1.0", &launcher).unwrap(), ["uv", "tool", "upgrade", "mistral-vibe"]);
+    assert_eq!(update_command(AgentId::Vibe, "2.1.0", &launcher, home.path()).unwrap(), ["uv", "tool", "upgrade", "mistral-vibe"]);
 }
 
 #[tokio::test]

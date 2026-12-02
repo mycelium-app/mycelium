@@ -357,6 +357,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                         onOpenOutOfHours = { openRequest = OpenRequest(it) },
                         onHide = ::hideSidebar,
                         modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
+                        narrow = sidebarWidth < Tokens.Size.Sidebar,
                     )
                 }
 
@@ -395,6 +396,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                     hours = hours,
                     onOpenOutOfHours = { openRequest = OpenRequest(it) },
                     onHide = ::hideSidebar,
+                    narrow = sidebarWidth < Tokens.Size.Sidebar,
                     modifier = Modifier
                         .width(sidebarWidth)
                         .fillMaxHeight()
@@ -756,7 +758,7 @@ private const val WorkspacesMode = "Workspaces"
 private const val ChatsMode = "Chats"
 
 @Composable
-private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Route, onRoute: (Route) -> Unit, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, onHide: (() -> Unit)? = null) {
+private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Route, onRoute: (Route) -> Unit, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false, onHide: (() -> Unit)? = null) {
     val colors = MyTheme.colors
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
     var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
@@ -905,60 +907,62 @@ private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Ro
             }
         }
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
-            if (!everythingClosed) {
-                sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
-            }
-
-            if (mode == ChatsMode) {
-                if (appClosed && closedLine != null) {
-                    item(key = "closed") {
-                        Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
-                    }
+        CompositionLocalProvider(LocalNarrowSidebar provides narrow) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
+                if (!everythingClosed) {
+                    sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
                 }
 
-                conversationRows(PinnedName, pinnedChatRows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
-
-                for (section in chats) {
-                    conversationRows(section.name, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
-                }
-            } else {
-                item(key = "label") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm), verticalAlignment = Alignment.CenterVertically) {
-                        Label("Conversations", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
-                    }
-                }
-
-                if (closedLine != null) {
-                    item(key = "closed") {
-                        Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
-                    }
-                }
-
-                conversationRows(PinnedName, pinned, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
-
-                val (beforeManaged, afterManaged) = sections.partition { statusRank(it.status) <= statusRank(ConversationStatus.Working) }
-
-                for (section in beforeManaged + listOf(null) + afterManaged) {
-                    if (section == null) {
-                        managedRows(managed, managedOpen, { managedOpen = !managedOpen; platform.savePreference(ManagedOpenPreference, managedOpen.toString()) }, state, store, route, onRoute, collapsed, { collapsed = it })
-                        continue
-                    }
-
-                    val settled = section.status == ConversationStatus.Done
-
-                    item(key = "section-${section.status}") {
-                        SectionHeading(section.name, open = settledOpen.takeIf { settled }, count = (state.settledCount?.takeIf { groupChoiceOf(scope) == AllGroups } ?: section.rows.size).takeIf { settled }, onToggle = { settledOpen = !settledOpen; platform.savePreference(SettledOpenPreference, settledOpen.toString()) }) {
-                            StatusGlyph(section.status, Tokens.Size.IconMd)
+                if (mode == ChatsMode) {
+                    if (appClosed && closedLine != null) {
+                        item(key = "closed") {
+                            Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
                         }
                     }
 
-                    if (!settled || settledOpen) {
-                        conversationRows(null, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
-                    }
-                }
+                    conversationRows(PinnedName, pinnedChatRows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
 
-                conversationRows(SnoozedName, snoozed, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
+                    for (section in chats) {
+                        conversationRows(section.name, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
+                    }
+                } else {
+                    item(key = "label") {
+                        Row(Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm), verticalAlignment = Alignment.CenterVertically) {
+                            Label("Conversations", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
+                        }
+                    }
+
+                    if (closedLine != null) {
+                        item(key = "closed") {
+                            Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
+                        }
+                    }
+
+                    conversationRows(PinnedName, pinned, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
+
+                    val (beforeManaged, afterManaged) = sections.partition { statusRank(it.status) <= statusRank(ConversationStatus.Working) }
+
+                    for (section in beforeManaged + listOf(null) + afterManaged) {
+                        if (section == null) {
+                            managedRows(managed, managedOpen, { managedOpen = !managedOpen; platform.savePreference(ManagedOpenPreference, managedOpen.toString()) }, state, store, route, onRoute, collapsed, { collapsed = it })
+                            continue
+                        }
+
+                        val settled = section.status == ConversationStatus.Done
+
+                        item(key = "section-${section.status}") {
+                            SectionHeading(section.name, open = settledOpen.takeIf { settled }, count = (state.settledCount?.takeIf { groupChoiceOf(scope) == AllGroups } ?: section.rows.size).takeIf { settled }, onToggle = { settledOpen = !settledOpen; platform.savePreference(SettledOpenPreference, settledOpen.toString()) }) {
+                                StatusGlyph(section.status, Tokens.Size.IconMd)
+                            }
+                        }
+
+                        if (!settled || settledOpen) {
+                            conversationRows(null, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
+                        }
+                    }
+
+                    conversationRows(SnoozedName, snoozed, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
+                }
             }
         }
 
@@ -1250,6 +1254,51 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                 ConversationStatus.Done -> null
             }
 
+            val narrow = LocalNarrowSidebar.current && !inChatsSection && row.hasSession
+            val end: @Composable () -> Unit = {
+                Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
+                    Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
+
+                    if (row.resumeAt != null) {
+                        MyButton(onCancelResume, text = "Cancel", description = "Cancel the automatic resume of ${row.title}, due at ${clockTime(row.resumeAt) { millis -> platform?.localDateTime(millis) }}", size = ButtonSize.Sm, muted = true)
+                    } else {
+                        Label(timestamp(row.updatedAt), style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                    }
+                }
+
+                if (platform?.opensChatWindows == true) {
+                    Box(Modifier.size(Tokens.Size.IconSm)) {
+                        if (poppedOut) {
+                            Icon(MyIcon.PopOut, colors.textMuted, Tokens.Size.IconSm)
+                        }
+                    }
+                }
+
+                if (inChatsSection) {
+                    Box(Modifier.testTag("status-slot").size(Tokens.Size.IconSm), contentAlignment = Alignment.Center) {
+                        if (badge != null) {
+                            Box(Modifier.testTag("status-dot").size(Tokens.Space.S2).background(badge, CircleShape))
+                        } else if (unread) {
+                            UnreadDot()
+                        }
+                    }
+
+                    Icon(agentIcon(row.agent), colors.textMuted, Tokens.Size.IconSm, Modifier.testTag("agent-icon"))
+                } else if (unread) {
+                    Box(Modifier.size(Tokens.Size.IconSm), contentAlignment = Alignment.Center) {
+                        UnreadDot()
+                    }
+                } else {
+                    Icon(agentIcon(row.agent), colors.textMuted, Tokens.Size.IconSm)
+                }
+
+                if (node != null) {
+                    Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
+                } else if (!inChatsSection && row.hasSession) {
+                    Box(Modifier.size(Tokens.Size.IconSm))
+                }
+            }
+
             if (!inChatsSection) {
                 val iconSize = if (row.hasSession) Tokens.Size.TwoLineRowIcon else Tokens.Size.IconSm
 
@@ -1303,56 +1352,22 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                 }
 
                 if (row.hasSession) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                    Row(if (narrow) Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm) else Modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                         if (isWorktree(row, project)) {
                             Icon(MyIcon.Branch, colors.textMuted, Tokens.Size.IconSm)
                         }
 
-                        Label(place, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                        Label(place, if (narrow) Modifier.weight(1f) else Modifier, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+
+                        if (narrow) {
+                            end()
+                        }
                     }
                 }
             }
 
-            Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
-                Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
-
-                if (row.resumeAt != null) {
-                    MyButton(onCancelResume, text = "Cancel", description = "Cancel the automatic resume of ${row.title}, due at ${clockTime(row.resumeAt) { millis -> platform?.localDateTime(millis) }}", size = ButtonSize.Sm, muted = true)
-                } else {
-                    Label(timestamp(row.updatedAt), style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
-                }
-            }
-
-            if (platform?.opensChatWindows == true) {
-                Box(Modifier.size(Tokens.Size.IconSm)) {
-                    if (poppedOut) {
-                        Icon(MyIcon.PopOut, colors.textMuted, Tokens.Size.IconSm)
-                    }
-                }
-            }
-
-            if (inChatsSection) {
-                Box(Modifier.testTag("status-slot").size(Tokens.Size.IconSm), contentAlignment = Alignment.Center) {
-                    if (badge != null) {
-                        Box(Modifier.testTag("status-dot").size(Tokens.Space.S2).background(badge, CircleShape))
-                    } else if (unread) {
-                        UnreadDot()
-                    }
-                }
-
-                Icon(agentIcon(row.agent), colors.textMuted, Tokens.Size.IconSm, Modifier.testTag("agent-icon"))
-            } else if (unread) {
-                Box(Modifier.size(Tokens.Size.IconSm), contentAlignment = Alignment.Center) {
-                    UnreadDot()
-                }
-            } else {
-                Icon(agentIcon(row.agent), colors.textMuted, Tokens.Size.IconSm)
-            }
-
-            if (node != null) {
-                Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
-            } else if (!inChatsSection && row.hasSession) {
-                Box(Modifier.size(Tokens.Size.IconSm))
+            if (!narrow) {
+                end()
             }
         }
 
@@ -1422,6 +1437,8 @@ private const val ManagedOpenPreference = "managed-open"
 const val ManagedName = "Managed by assistant"
 
 val LocalGroupFilter = staticCompositionLocalOf { AllGroups }
+
+private val LocalNarrowSidebar = staticCompositionLocalOf { false }
 
 private class GroupFilterChoice(val value: String, val choose: (String) -> Unit)
 

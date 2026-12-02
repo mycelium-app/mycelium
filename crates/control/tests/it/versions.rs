@@ -296,3 +296,101 @@ async fn a_node_whose_claude_command_is_behind_is_updated_without_anyone_asking_
     assert_eq!(version, "2.2.0");
     assert!(again.is_err(), "the same update was offered twice");
 }
+
+fn old_hello(queues_agent_updates: bool) -> NodeToControl {
+    NodeToControl::Hello {
+        version: "0.0.1".into(),
+        hostname: "atlas".into(),
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        agents: vec![AgentInfo { agent: AgentId::Claude, version: Some("2.1.308".into()), available: true, update_available: None, cli_version: None }],
+        sessions: vec![],
+        kubernetes: None,
+        queues_agent_updates,
+    }
+}
+
+async fn offered_version(link: &mut crate::common::NodeLink) -> Option<String> {
+    let offer = next_matching(link, |message| match message {
+        ControlToNode::UpdateAgent { agent: AgentId::Claude, version, .. } => Some(version.clone()),
+        _ => None,
+    });
+
+    tokio::time::timeout(Duration::from_millis(700), offer).await.ok()
+}
+
+async fn newer_agent_known(server: &Server) {
+    eventually("the latest versions", || async { first_node(server).await["agents"][0]["update_available"].is_string().then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn an_agent_update_waits_until_no_node_update_is_pending() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let (id, token) = server.join("node", "atlas").await;
+    let mut link = server.connect_node(id, &token).await;
+    link.send(old_hello(true)).await;
+    newer_agent_known(&server).await;
+
+    let while_pending = offered_version(&mut link).await;
+    link.send(NodeToControl::UpdateResult { ok: false, message: "This node was installed by Nix; update it through the flake".into() }).await;
+    let afterwards = offered_version(&mut link).await;
+
+    assert_eq!((while_pending, afterwards.as_deref()), (None, Some("2.2.0")));
+}
+
+#[tokio::test]
+async fn a_node_that_does_not_queue_its_updates_gets_one_only_from_the_button_and_never_while_it_updates_itself() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let (id, token) = server.join("node", "willow").await;
+    let mut link = server.connect_node(id, &token).await;
+    link.send(old_hello(false)).await;
+    newer_agent_known(&server).await;
+    let button = || async { server.user.json(server.user.post(&format!("/api/v1/nodes/{id}/agents/claude/update"))).await };
+
+    let (status, refused) = button().await;
+    let while_pending = offered_version(&mut link).await;
+    link.send(NodeToControl::UpdateResult { ok: false, message: "No build for linux riscv64".into() }).await;
+    let unasked = offered_version(&mut link).await;
+    let (pressed, _) = button().await;
+    let asked = offered_version(&mut link).await;
+
+    assert_eq!((status, refused["error"].as_str()), (409, Some("node_updating")));
+    assert_eq!((while_pending, unasked), (None, None));
+    assert_eq!((pressed, asked.as_deref()), (200, Some("2.2.0")));
+}
+
+#[tokio::test]
+async fn a_claude_command_behind_is_updated_even_when_the_adapter_reports_no_version() {
+    let (_, base) = publisher("v0.1.16", "2.1.308").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let mut link = server.online_node("willow").await;
+
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Claude, version: None, available: true, update_available: None, cli_version: Some("2.0.76 (Claude Code)".into()) }] }).await;
+
+    assert_eq!(offered_version(&mut link).await.as_deref(), Some("2.1.308"));
+}
+
+#[tokio::test]
+async fn an_update_that_failed_is_offered_again_after_a_wait() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let address = base.clone();
+    let server = Server::start_with(move |config| {
+        config.release_url = format!("{address}/mycelium/latest");
+        config.npm_registry_url = format!("{address}/registry");
+        config.version_check_interval = Duration::from_millis(50);
+        config.agent_update_retry = Duration::from_millis(300);
+    })
+    .await;
+    let mut link = server.online_node("atlas").await;
+    let failed = next_matching(&mut link, |message| match message {
+        ControlToNode::UpdateAgent { update_id, .. } => Some(*update_id),
+        _ => None,
+    })
+    .await;
+
+    link.send(NodeToControl::AgentUpdateFinished { update_id: failed, ok: false }).await;
+
+    assert_eq!(offered_version(&mut link).await.as_deref(), Some("2.2.0"));
+}

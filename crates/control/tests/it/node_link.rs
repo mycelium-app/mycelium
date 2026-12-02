@@ -302,6 +302,7 @@ async fn an_agent_the_node_reported_as_missing_cannot_be_started() {
         agents: vec![mycelium_proto::conversation::AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None, cli_version: None }],
         sessions: vec![],
         kubernetes: None,
+        queues_agent_updates: true,
     })
     .await;
 
@@ -335,7 +336,7 @@ async fn a_node_reporting_kubernetes_facts_shows_them_in_the_node_api() {
     let (id, token) = server.join("node", "lab-cluster").await;
     let conversation_id = Uuid::from_u128(7);
     let mut link = server.connect_node(id, &token).await;
-    link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: "lab-cluster".into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(cluster(conversation_id, mycelium_proto::api::PodState::Running)) }).await;
+    link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: "lab-cluster".into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(cluster(conversation_id, mycelium_proto::api::PodState::Running)), queues_agent_updates: true }).await;
 
     let user = server.user.clone();
     let kubernetes = common::eventually("the kubernetes facts", || async {
@@ -360,7 +361,7 @@ async fn two_outposts_added_to_one_control_plane_are_two_nodes_each_with_its_own
         let (id, token) = server.join("node", name).await;
         let mut link = server.connect_node(id, &token).await;
         let facts = mycelium_proto::api::KubernetesNode { outpost: name.into(), namespace: namespace.into(), ..cluster(Uuid::from_u128(7), mycelium_proto::api::PodState::Running) };
-        link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: name.into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(facts) }).await;
+        link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: name.into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(facts), queues_agent_updates: true }).await;
         outposts.push(link);
     }
 
@@ -385,7 +386,7 @@ async fn a_session_pod_changing_state_updates_the_node_api_without_a_reconnect()
     let (id, token) = server.join("node", "lab-cluster").await;
     let conversation_id = Uuid::from_u128(7);
     let mut link = server.connect_node(id, &token).await;
-    link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: "lab-cluster".into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(cluster(conversation_id, mycelium_proto::api::PodState::Running)) }).await;
+    link.send(NodeToControl::Hello { version: "0.1.0".into(), hostname: "lab-cluster".into(), os: "linux".into(), arch: "x86_64".into(), agents: vec![], sessions: vec![], kubernetes: Some(cluster(conversation_id, mycelium_proto::api::PodState::Running)), queues_agent_updates: true }).await;
 
     link.send(NodeToControl::NodeStatus { kubernetes: Some(cluster(conversation_id, mycelium_proto::api::PodState::Exited)) }).await;
 
