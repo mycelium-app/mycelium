@@ -35,6 +35,7 @@ pub struct UpdateStep {
     pub command: Vec<String>,
     pub folder: PathBuf,
     pub programs: Vec<String>,
+    pub node: Option<PathBuf>,
     pub otherwise: Option<Box<UpdateStep>>,
 }
 
@@ -197,7 +198,7 @@ impl AgentUpdate {
 
             match program.as_str() {
                 "claude" | "codex" => report_version(&installed).await.map(drop).ok_or_else(|| anyhow!("the new {program} did not report a version"))?,
-                _ => crate::model_probe::answers(self.agent, &[installed.display().to_string()], &step.folder).await.with_context(|| format!("the new {program} did not answer"))?,
+                _ => self.check_adapter(step, &installed).await.with_context(|| format!("the new {program} did not answer"))?,
             }
 
             named.push(program.as_str());
@@ -216,9 +217,43 @@ impl AgentUpdate {
         Ok(())
     }
 
+    async fn check_adapter(&self, step: &UpdateStep, installed: &Path) -> Result<()> {
+        let command = [installed.display().to_string()];
+        let Err(error) = crate::model_probe::answers(self.agent, &command, &step.folder).await else {
+            return Ok(());
+        };
+        let Some(node) = &step.node else {
+            return Err(error);
+        };
+
+        tracing::warn!(agent = self.agent.as_str(), update = %self.update_id, "the new adapter did not answer with the node on this node's PATH, trying {}: {error:#}", node.display());
+        run_with(node, installed)?;
+
+        crate::model_probe::answers(self.agent, &command, &step.folder).await.with_context(|| format!("it did not answer with {} either, after: {error:#}", node.display()))
+    }
+
     fn say(&self, text: &str) {
         let _ = self.out.send(NodeToControl::AgentUpdateOutput { update_id: self.update_id, data: format!("{text}\r\n") });
     }
+}
+
+#[cfg(unix)]
+fn run_with(node: &Path, installed: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = std::fs::read_link(installed)?;
+    let script = script.to_str().filter(|script| !script.contains(['"', '$', '`', '\\'])).ok_or_else(|| anyhow!("its script has a name that cannot be quoted"))?;
+    let quoted_node = node.display().to_string().replace('\'', "'\\''");
+    let staged = installed.with_extension("starter");
+    std::fs::write(&staged, format!("#!/bin/sh\nexec '{quoted_node}' \"$(dirname \"$(readlink -f \"$0\")\")/{script}\" \"$@\"\n"))?;
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+
+    Ok(std::fs::rename(staged, installed)?)
+}
+
+#[cfg(windows)]
+fn run_with(_node: &Path, _installed: &Path) -> Result<()> {
+    bail!("another node cannot be chosen on Windows")
 }
 
 #[cfg(unix)]

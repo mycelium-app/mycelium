@@ -1,6 +1,6 @@
 use crate::acp::Command;
 use crate::agent_updates::{AgentUpdate, UpdateQueue, UpdateStep, agent_programs, agent_tools, new_install_folder, pinned};
-use crate::agents::{CLAUDE_CODE_LATEST, cli_update_command, npm_install_into, sign_in_cli, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
+use crate::agents::{CLAUDE_CODE_LATEST, cli_update_command, npm_install_into, sign_in_cli, wrapper_node, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
 use crate::config::{NodeConfig, agent_command, codex_command, agent_env, config_path, with_developer_instructions};
@@ -147,18 +147,18 @@ async fn update_steps(options: &DaemonOptions, state_dir: &Path, tools: &Path, a
                 return Err(format!("{} on this node is set to run {program}, so Mycelium cannot switch it to another version. Update it there.", agent.display_name()));
             }
 
-            Ok(UpdateStep { command, folder, programs, otherwise: None })
+            Ok(UpdateStep { command, folder, programs, node: wrapper_node(&installed), otherwise: None })
         }));
     }
 
     if let Some(cli) = cli {
         let folder = new_install_folder(tools);
-        let managed = |folder: PathBuf| UpdateStep { command: npm_install_into(&folder, CLAUDE_CODE_LATEST), folder, programs: vec!["claude".to_string()], otherwise: None };
+        let managed = |folder: PathBuf| UpdateStep { command: npm_install_into(&folder, CLAUDE_CODE_LATEST), folder, programs: vec!["claude".to_string()], node: None, otherwise: None };
 
         steps.extend(cli_update_command(agent, &cli, &folder).map(|command| {
             command.map(|command| match command.first().is_some_and(|program| program == "npm") {
                 true => managed(folder.clone()),
-                false => UpdateStep { command, folder: folder.clone(), programs: Vec::new(), otherwise: Some(Box::new(managed(new_install_folder(tools)))) },
+                false => UpdateStep { command, folder: folder.clone(), programs: Vec::new(), node: None, otherwise: Some(Box::new(managed(new_install_folder(tools)))) },
             })
         }));
     }
@@ -185,7 +185,7 @@ async fn first_install(options: &DaemonOptions, state_dir: &Path, tools: &Path, 
         _ => std::iter::once(adapter).chain(missing_cli.filter(|cli| resolve_program(cli).is_none()).map(str::to_string)).collect(),
     };
 
-    Ok(UpdateStep { command, folder, programs, otherwise: None })
+    Ok(UpdateStep { command, folder, programs, node: None, otherwise: None })
 }
 
 pub fn node_tools(state_dir: &Path) -> PathBuf {

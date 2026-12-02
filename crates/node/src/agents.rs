@@ -349,8 +349,36 @@ pub fn update_command(agent: AgentId, version: &str, installed: &Path, folder: &
 }
 
 #[cfg(unix)]
+const LONGEST_WRAPPER: u64 = 16 * 1024;
+
+#[cfg(unix)]
+fn wrapper_script(program: &Path) -> Option<String> {
+    let small = std::fs::metadata(program).ok()?.len() <= LONGEST_WRAPPER;
+    let text = small.then(|| std::fs::read_to_string(program).ok()).flatten()?;
+    let shell = text.lines().next().is_some_and(|line| line.starts_with("#!") && line.trim_end().ends_with("sh"));
+
+    shell.then(|| text.replace("${HOME}", "$HOME").replace("$HOME", &std::env::var("HOME").unwrap_or_default()))
+}
+
+#[cfg(unix)]
+pub fn wrapper_node(program: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(program).ok()?;
+    let text = wrapper_script(&real)?;
+
+    text.split(|character: char| character.is_whitespace() || "\"'=;".contains(character)).filter(|word| word.starts_with('/') && word.ends_with("/node")).find_map(resolve_program)
+}
+
+#[cfg(windows)]
+pub fn wrapper_node(_program: &Path) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(unix)]
 fn installed_from(real: &Path) -> String {
-    real.to_string_lossy().into_owned()
+    match wrapper_script(real) {
+        Some(text) if !real.to_string_lossy().contains("/node_modules/") => format!("{}\n{text}", real.display()),
+        _ => real.to_string_lossy().into_owned(),
+    }
 }
 
 #[cfg(windows)]

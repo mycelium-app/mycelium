@@ -7,6 +7,7 @@
 - In option menus the up and down arrow keys move between the rows.
 - In a sidebar narrower than its default, a conversation row gives its first line to the title and puts the time, Cancel and the icons on the second, so titles show at every width.
 - Agent updates on a node run one at a time, and the node's own update waits for the one running. A new adapter or claude command installs into a folder of its own, has to answer, and only then replaces the one in use, so a failed or interrupted update leaves the previous version working and a retry starts clean. npm's global folder is no longer changed.
+- An adapter started by a wrapper script is recognised by what the script runs, so it updates too, without npm's global folder. If the new adapter does not answer with the node on the PATH, the node its wrapper names is tried.
 - A replaced agent version is removed only when no process on the node can be using it, and the version before the current one is always kept.
 - Nodes log every agent update: what was asked, each command, its result and the reason it failed.
 - The control plane offers an agent update only when no update of the node itself is pending, offers a failed one again after an hour and then at doubling intervals up to a day, and no longer skips a node whose adapter reports no version.

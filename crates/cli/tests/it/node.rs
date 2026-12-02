@@ -1487,6 +1487,7 @@ for spec in $specs; do
   program="${package##*/}"
   [ "$program" = claude-code ] && program=claude
   echo "start $program $version" >> "$state/log"
+  if [ ! -w "$prefix" ] && [ -e "$prefix" ]; then echo "npm error code EACCES"; exit 1; fi
   modules="$prefix/lib/node_modules/$package"
   if [ -e "$(dirname "$modules")/.$program-k3dV0oNs" ]; then echo "npm error code ENOTEMPTY"; exit 1; fi
   rm -rf "$modules"
@@ -1497,6 +1498,7 @@ for spec in $specs; do
   if [ -e "$state/mute" ]; then run=true; else run="\"$FAKE_ACP\" \"\$@\""; fi
   cat > "$modules/index.js" <<SCRIPT
 #!/bin/sh
+if [ -e "$state/old-node" ] && [ -z "\$WRAPPER_NODE" ]; then exit 1; fi
 if [ "\$1" = --version ]; then echo "$version"; exit 0; fi
 $run
 exit \$?
@@ -1783,4 +1785,54 @@ async fn an_npm_installed_claude_command_keeps_working_through_a_failed_update_a
 
     assert_eq!((failed, after_failure.as_str()), ((36, false), "2.0.76 (Claude Code)"));
     assert_eq!((retried, claude().as_str()), ((37, true), "latest"));
+}
+
+async fn update_behind_a_wrapper(flags: &[&str]) -> ((u128, bool), Option<String>) {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let npm = FakeNpm::install(&mut fixture);
+    let programs = fixture.root.path().join("programs");
+    let node = fixture.root.path().join("versions/node/v22.14.0");
+    let package = node.join("lib/node_modules/@agentclientprotocol/claude-agent-acp/dist");
+    let wrapper = programs.join("claude-agent-acp");
+    let wrapper_text = format!("#!/bin/sh\nexec \"{}/bin/node\" \"{}/index.js\" \"$@\"\n", node.display(), package.display());
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::create_dir_all(node.join("bin")).unwrap();
+    write_program(&node.join("bin/node"), "#!/bin/sh\nWRAPPER_NODE=1 exec \"$@\"\n");
+    write_program(&package.join("index.js"), "#!/bin/sh\necho 0.94.0\n");
+    write_program(&wrapper, &wrapper_text);
+    write_program(&programs.join("claude"), "#!/bin/sh\nif [ \"$1\" = --version ]; then cat \"$FAKE_NPM_STATE/claude-version\"; else echo '2.1.400 (Claude Code)' > \"$FAKE_NPM_STATE/claude-version\"; fi\n");
+    std::fs::write(npm.state.join("claude-version"), "2.0.76 (Claude Code)\n").unwrap();
+    std::fs::remove_file(npm.global.join("bin/claude-agent-acp")).unwrap();
+    std::fs::set_permissions(&npm.global, std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+    fixture.options.login_commands = Arc::new(|agent, _| (agent == AgentId::Claude).then(|| vec!["claude".to_string(), "auth".to_string(), "login".to_string()]));
+    flags.iter().for_each(|flag| npm.set(flag));
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(update_of(38, AgentId::Claude, "2.0.0"));
+    let finished = update_finished(&mut connection).await;
+    let reported = reported_version(&mut connection, AgentId::Claude).await;
+    let old = std::process::Command::new(&wrapper).arg("--version").output().unwrap();
+    std::fs::set_permissions(&npm.global, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    assert_eq!((std::fs::read_to_string(&wrapper).unwrap(), old.stdout), (wrapper_text, b"0.94.0\n".to_vec()));
+    assert_eq!(std::fs::read_to_string(npm.state.join("claude-version")).unwrap(), "2.1.400 (Claude Code)\n");
+
+    (finished, reported)
+}
+
+#[tokio::test]
+async fn adapters_behind_wrapper_scripts_update_where_npms_global_folder_is_not_writable() {
+    assert_eq!(update_behind_a_wrapper(&[]).await, ((38, true), Some("2.0.0".to_string())));
+}
+
+#[tokio::test]
+async fn a_new_adapter_the_path_node_cannot_run_starts_with_the_node_its_wrapper_names() {
+    assert_eq!(update_behind_a_wrapper(&["old-node"]).await, ((38, true), Some("2.0.0".to_string())));
+}
+
+#[tokio::test]
+async fn a_new_adapter_neither_node_can_run_leaves_the_wrapped_one_in_use() {
+    assert_eq!(update_behind_a_wrapper(&["mute"]).await, ((38, false), Some("0.94.0".to_string())));
 }
