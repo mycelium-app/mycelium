@@ -350,16 +350,38 @@ const val SettledName = "Settled"
 
 private const val AllOpenGroups = "all-except:"
 
-fun groupScope(selected: String, closed: Set<String>): String =
-    if (selected == AllGroups && closed.isNotEmpty()) AllOpenGroups + closed.sorted().joinToString(",") else selected
+fun groupChoice(groups: Collection<String>): String = groups.joinToString(",").ifEmpty { AllGroups }
+
+fun chosenGroups(filter: String): Set<String> = if (groupChoiceOf(filter) == AllGroups) emptySet() else filter.split(',').toSet()
+
+fun toggledGroup(choice: String, id: String): String {
+    val chosen = chosenGroups(choice)
+
+    return if (id == AllGroups) AllGroups else groupChoice(if (id in chosen) chosen - id else chosen + id)
+}
+
+fun groupScope(selected: String, closed: Set<String>): String {
+    if (selected == AllGroups) {
+        return if (closed.isEmpty()) AllGroups else AllOpenGroups + closed.sorted().joinToString(",")
+    }
+
+    val open = chosenGroups(selected) - closed
+
+    return if (open.isEmpty()) selected else groupChoice(open)
+}
 
 fun groupChoiceOf(scope: String): String = if (scope.startsWith(AllOpenGroups)) AllGroups else scope
 
+fun groupNames(choice: String, groups: Map<String, Group>): String {
+    val chosen = chosenGroups(choice)
+    val named = chosen.mapNotNull { groups[it]?.name }.sortedBy { it.lowercase() }
+
+    return (if (NoGroup in chosen) named + "No group" else named).joinToString(", ").ifEmpty { "All groups" }
+}
+
 fun inGroup(groupId: String?, filter: String): Boolean = when {
-    filter == AllGroups -> true
-    filter == NoGroup -> groupId == null
     filter.startsWith(AllOpenGroups) -> groupId == null || groupId !in filter.removePrefix(AllOpenGroups).split(',')
-    else -> groupId == filter
+    else -> filter == AllGroups || (groupId ?: NoGroup) in chosenGroups(filter)
 }
 
 fun inGroupFilter(conversation: Conversation, filter: String): Boolean = inGroup(conversation.groupId, filter)

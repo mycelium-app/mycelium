@@ -131,7 +131,10 @@ import mycelium.state.chatAccountFirst
 import mycelium.state.chatSections
 import mycelium.state.clockTime
 import mycelium.state.closedNotice
+import mycelium.state.chosenGroups
+import mycelium.state.groupChoice
 import mycelium.state.groupChoiceOf
+import mycelium.state.groupNames
 import mycelium.state.groupScope
 import mycelium.state.hoursNotice
 import mycelium.state.hasSession
@@ -141,6 +144,7 @@ import mycelium.state.isLaptop
 import mycelium.state.readOnly
 import mycelium.state.isWorktree
 import mycelium.state.needsInputIn
+import mycelium.state.toggledGroup
 import mycelium.state.pinnedChats
 import mycelium.state.pinnedConversations
 import mycelium.state.snoozedConversations
@@ -757,8 +761,9 @@ private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Ro
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
     var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
     val scope = groupScope(groupFilter.value, hours.closedGroupIds)
-    val closedNotice = closedNotice(hours, groupFilter.value, 0, platform)
-    val closedLine = sidebarClosedLine(hours, groupFilter.value, platform)
+    val groupsShown = groupChoiceOf(scope)
+    val closedNotice = closedNotice(hours, groupsShown, 0, platform)
+    val closedLine = sidebarClosedLine(hours, groupsShown, platform)
     val everythingClosed = closedNotice != null && closedNotice.groupId == null
     val appClosed = !hours.appOpen
     val workspaceConversations = if (appClosed) state.conversations.values.filter { it.groupId != null } else state.conversations.values
@@ -829,9 +834,11 @@ private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Ro
 
         if (mode == WorkspacesMode && state.groups.isNotEmpty()) {
             val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds }
+            val chosen = chosenGroups(groupsShown)
+            val chosenNames = groupNames(groupsShown, state.groups)
             val choices = listOf(Choice(AllGroups, "All groups")) +
                 openGroups.sortedBy { it.name.lowercase() }.map { group ->
-                    val waiting = if (group.id == groupFilter.value) 0 else needsInputIn(state.conversations.values, group.id)
+                    val waiting = needsInputIn(state.conversations.values, group.id)
 
                     Choice(group.id, group.name, if (waiting > 0) "$waiting needs input" else null)
                 } +
@@ -842,13 +849,14 @@ private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Ro
                 OptionMenu(
                     "Group",
                     choices,
-                    groupFilter.value,
-                    groupFilter.choose,
+                    current = null,
+                    onSelect = { groupFilter.choose(toggledGroup(groupChoice(chosen - hours.closedGroupIds), it)) },
                     title = "Show",
-                    icon = groupIcon(state.groups[groupFilter.value]?.icon),
+                    icon = groupIcon(state.groups[groupsShown]?.icon),
                     fill = true,
-                    label = state.groups[groupFilter.value]?.name,
+                    buttonText = chosenNames,
                     footer = if (closedCount == 0) null else OptionFooter("Open a closed group", "$closedCount closed${untilEarliestOpening(hours, platform)?.let { " until $it" }.orEmpty()}", MyIcon.Moon) { onOpenOutOfHours(null) },
+                    chosen = chosen.ifEmpty { setOf(AllGroups) },
                 )
             }
         }
@@ -899,7 +907,7 @@ private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Ro
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
             if (!everythingClosed) {
-                sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = groupChoiceOf(scope) == AllGroups)
+                sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
             }
 
             if (mode == ChatsMode) {
@@ -1421,19 +1429,16 @@ private class GroupFilterChoice(val value: String, val choose: (String) -> Unit)
 private fun rememberGroupFilter(platform: Platform, state: AppState, hours: HoursView): GroupFilterChoice {
     var saved by remember { mutableStateOf(platform.loadPreference(GroupFilterPreference) ?: AllGroups) }
     var launched by remember { mutableStateOf(false) }
-    val known = saved == AllGroups || saved == NoGroup || saved in state.groups
+    val known = chosenGroups(saved).filter { it == NoGroup || it in state.groups }
 
     LaunchedEffect(state.groups.isNotEmpty()) {
         if (state.groups.isNotEmpty() && !launched) {
             launched = true
-
-            if (saved in hours.closedGroupIds) {
-                saved = AllGroups
-            }
+            saved = groupChoice(chosenGroups(saved) - hours.closedGroupIds)
         }
     }
 
-    return GroupFilterChoice(if (known) saved else AllGroups) { chosen -> saved = chosen; platform.savePreference(GroupFilterPreference, chosen) }
+    return GroupFilterChoice(if (state.groups.isEmpty() && saved != NoGroup) AllGroups else groupChoice(known)) { chosen -> saved = chosen; platform.savePreference(GroupFilterPreference, chosen) }
 }
 
 private fun viewedConversation(route: Route, state: AppState): String? =

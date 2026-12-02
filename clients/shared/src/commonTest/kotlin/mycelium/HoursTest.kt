@@ -170,6 +170,16 @@ class HoursTest {
     }
 
     @Test
+    fun aCombinationIsClosedOnlyWhenEveryChosenGroupIsAndNamesTheNextToOpen() {
+        val late = Weekdays.copy(days = Weekdays.days.map { it.copy(opens = "11:00") })
+        val view = hoursViewOf(DefaultWellnessSettings, listOf(group("w", "work", late), group("s", "slop", Weekdays), group("h", "homelab")), Instant.parse("${Utc}19:00:00Z"), "${Utc}19:00")
+
+        assertNull(closedNotice(view, "w,h", 0, null))
+        assertNull(closedNotice(view, "w,none", 0, null))
+        assertEquals("s", assertNotNull(closedNotice(view, "w,s", 0, null)).groupId)
+    }
+
+    @Test
     fun anOpenGroupHasNoClosedScreen() {
         val view = hoursViewOf(DefaultWellnessSettings, listOf(group("h", "homelab")), Instant.parse("${Utc}19:00:00Z"), "${Utc}19:00")
 

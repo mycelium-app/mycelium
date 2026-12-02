@@ -166,7 +166,7 @@ private fun clockAt(platform: Platform?, at: Instant): String = clockOf(localTim
 private fun minutesLeft(now: Instant, until: Instant): Int = (((until - now).inWholeSeconds + 59) / 60).toInt().coerceAtLeast(1)
 
 fun hoursNotice(view: HoursView, selected: String, platform: Platform?): HoursNotice? {
-    val inView = if (selected == AllGroups) view.groups.values.map { it.group.id } else listOf(selected)
+    val inView = if (selected == AllGroups) view.groups.values.map { it.group.id } else chosenGroups(selected).toList()
     val opened = inView.mapNotNull { view.opening(it) }.minByOrNull { it.openedUntil!! }
 
     if (opened != null) {
@@ -195,14 +195,15 @@ private fun reopens(view: HoursView, at: Instant?, platform: Platform?): String?
 }
 
 fun workingBehindClosedDoors(conversations: Collection<Conversation>, view: HoursView, selected: String): Int =
-    conversations.count { it.archivedAt == null && it.status == ConversationStatus.Working && view.closed(it.groupId) && (selected == AllGroups || selected == NoGroup || it.groupId == selected) }
+    conversations.count { it.archivedAt == null && it.status == ConversationStatus.Working && view.closed(it.groupId) && (NoGroup in chosenGroups(selected) || inGroup(it.groupId, selected)) }
 
 fun closedNotice(view: HoursView, selected: String, working: Int, platform: Platform?): ClosedNotice? {
-    val chosen = view.groups[selected]
+    val chosen = chosenGroups(selected)
+    val chosenHours = chosen.mapNotNull(view.groups::get)
+    val noneChosenOpen = chosenHours.none { it.open }
     val noneOpen = view.groups.values.none { it.open }
     val everythingClosed = when {
-        chosen != null -> !chosen.open && !view.appOpen
-        selected == NoGroup -> !view.appOpen
+        NoGroup in chosen || chosenHours.isNotEmpty() -> noneChosenOpen && !view.appOpen
         else -> noneOpen && (!view.appOpen || view.groups.isNotEmpty())
     }
 
@@ -219,7 +220,11 @@ fun closedNotice(view: HoursView, selected: String, working: Int, platform: Plat
         return ClosedNotice(title, body, null, emptyList(), "Open a group for $OpeningMinutes minutes")
     }
 
-    val closed = view.groups[selected]?.takeIf { !it.open } ?: return null
+    if (NoGroup in chosen || !noneChosenOpen) {
+        return null
+    }
+
+    val closed = chosenHours.minByOrNull { it.opensAt ?: Instant.DISTANT_FUTURE } ?: return null
     val name = displayName(closed.group.name)
     val title = closed.closedAt?.let { "$name closed at ${clockAt(platform, it)}" } ?: "$name is closed"
     val opens = reopens(view, closed.opensAt, platform)?.let { "It opens again $it." } ?: "It has no hours to open this week."

@@ -111,7 +111,7 @@ class SidebarPinsTest {
         rule.onAllNodesWithText("Office work").assertCountEquals(0)
         rule.onAllNodesWithText("Loose work").assertCountEquals(0)
 
-        rule.onNodeWithContentDescription("Group: slop").performClick()
+        rule.onNodeWithText("All groups").performClick()
         rule.onNodeWithText("No group").performClick()
 
         rule.onNodeWithText("Loose work").assertExists()

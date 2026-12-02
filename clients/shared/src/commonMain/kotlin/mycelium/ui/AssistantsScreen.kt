@@ -53,6 +53,7 @@ import mycelium.state.GroupByNone
 import mycelium.state.GroupByState
 import mycelium.state.NoGroup
 import mycelium.state.groupChoiceOf
+import mycelium.state.groupNames
 import mycelium.state.groupScope
 import mycelium.state.Store
 import mycelium.state.assistantRows
@@ -245,7 +246,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 ListSearch(query, { query = it }, "assistants")
-                OptionMenu("Group", groupChoices, group, { group = it }, title = "Show", icon = MyIcon.Group)
+                OptionMenu("Group", groupChoices, group, { group = it }, title = "Show", icon = MyIcon.Group, buttonText = groupNames(group, state.groups))
                 OptionMenu("State", StateChoices, showing, { showing = it }, title = "State")
                 OptionMenu("Group by", GroupByChoices, groupBy, { groupBy = it }, title = "Group by")
             }

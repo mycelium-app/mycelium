@@ -1,10 +1,13 @@
 package mycelium.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.focusable
 import mycelium.state.Outgoing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -71,6 +74,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -993,37 +997,70 @@ fun OptionMenu(
     maxWidth: Dp? = null,
     variant: ButtonVariant = ButtonVariant.Ghost,
     reserve: List<String> = emptyList(),
+    chosen: Set<String>? = null,
 ) {
     val buttonLabel = buttonText ?: choices.firstOrNull { it.id == current }?.name ?: label ?: name
     var open by remember { mutableStateOf(false) }
     var search by remember(open) { mutableStateOf("") }
     val searchable = choices.size > SearchableChoices
     val shown = if (search.isBlank()) choices else choices.filter { it.name.contains(search, ignoreCase = true) || it.id.contains(search, ignoreCase = true) }
+    val density = LocalDensity.current
+    var buttonWidth by remember { mutableStateOf(Tokens.Size.Menu) }
 
-    Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
+    Box((if (fill) Modifier.fillMaxWidth() else Modifier).onSizeChanged { buttonWidth = with(density) { it.width.toDp() } }) {
         MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill, maxWidth = maxWidth, reserve = reserve)
 
         if (open) {
-            MenuPopup(onDismiss = { open = false }, width = if (choices.any { it.description != null }) Tokens.Size.Popover else Tokens.Size.Menu) {
-                MenuLabel(title)
+            val width = when {
+                chosen != null -> buttonWidth
+                choices.any { it.description != null } -> Tokens.Size.Popover
+                else -> Tokens.Size.Menu
+            }
 
-                if (searchable) {
-                    TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1))
+            MenuPopup(onDismiss = { open = false }, width = width, sheetOnTouch = chosen == null) {
+                val focusManager = LocalFocusManager.current
+                val menu = remember { FocusRequester() }
+
+                LaunchedEffect(Unit) {
+                    runCatching { menu.requestFocus() }
                 }
 
-                Column(Modifier.heldHeight(Tokens.Size.MenuList).verticalScrollWithBar()) {
-                    for ((index, choice) in shown.withIndex()) {
-                        if (choice.group != null && choice.group != shown.getOrNull(index - 1)?.group) {
-                            MenuLabel(choice.group)
+                Column(
+                    Modifier.focusRequester(menu).onPreviewKeyEvent { event ->
+                        when {
+                            event.type != KeyEventType.KeyDown -> false
+                            event.key == Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Next)
+                            event.key == Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Previous)
+                            event.key == Key.Escape -> {
+                                open = false
+
+                                true
+                            }
+
+                            else -> false
                         }
+                    }.focusable(),
+                ) {
+                    MenuLabel(title)
 
-                        MenuItem(choice.name, onClick = { onSelect(choice.id); open = false }, checked = choice.id == current, hint = choice.description, meter = choice.usedPercent)
+                    if (searchable) {
+                        TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1))
                     }
-                }
 
-                if (footer != null) {
-                    Hairline(Modifier.padding(vertical = Tokens.Space.S1))
-                    MenuItem(footer.name, onClick = { footer.onClick(); open = false }, leading = footer.icon, hint = footer.hint)
+                    Column(Modifier.heldHeight(Tokens.Size.MenuList).verticalScrollWithBar()) {
+                        for ((index, choice) in shown.withIndex()) {
+                            if (choice.group != null && choice.group != shown.getOrNull(index - 1)?.group) {
+                                MenuLabel(choice.group)
+                            }
+
+                            MenuItem(choice.name, onClick = { onSelect(choice.id); open = chosen != null }, checked = if (chosen != null) choice.id in chosen else choice.id == current, hint = choice.description, meter = choice.usedPercent, multiple = chosen != null)
+                        }
+                    }
+
+                    if (footer != null) {
+                        Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+                        MenuItem(footer.name, onClick = { footer.onClick(); open = false }, leading = footer.icon, hint = footer.hint)
+                    }
                 }
             }
         }

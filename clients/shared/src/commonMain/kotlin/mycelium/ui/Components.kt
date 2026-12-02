@@ -1,5 +1,7 @@
 package mycelium.ui
 
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -358,7 +360,7 @@ fun MyButton(
                             text,
                             style = style,
                             softWrap = wraps,
-                            overflow = if (textMaxWidth != null) TextOverflow.Ellipsis else TextOverflow.Visible,
+                            overflow = if (textMaxWidth != null || fill) TextOverflow.Ellipsis else TextOverflow.Visible,
                         )
                     }
                 } else {
@@ -869,10 +871,10 @@ fun rememberAction(vararg keys: Any?, unreachable: String = ControlPlaneUnreacha
 }
 
 @Composable
-fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = Tokens.Size.Menu, content: @Composable () -> Unit) {
+fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = Tokens.Size.Menu, sheetOnTouch: Boolean = true, content: @Composable () -> Unit) {
     val colors = MyTheme.colors
 
-    if (LocalTouch.current) {
+    if (LocalTouch.current && sheetOnTouch) {
         BottomSheet(onDismiss) { content() }
 
         return
@@ -1077,15 +1079,21 @@ fun RadioRow(chosen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null) {
+fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null, multiple: Boolean = false) {
     val colors = MyTheme.colors
 
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = rowHeight())
-            .pressable(if (greyed) ({}) else onClick, role = Role.RadioButton, description = description, shape = ControlShape, stateDescription = if (greyed) "Unavailable" else if (checked) "Selected" else null)
-            .semantics { selected = checked }
+            .pressable(if (greyed) ({}) else onClick, role = if (multiple) Role.Checkbox else Role.RadioButton, description = description, shape = ControlShape, stateDescription = if (greyed) "Unavailable" else if (checked && !multiple) "Selected" else null)
+            .semantics {
+                if (multiple) {
+                    toggleableState = ToggleableState(checked)
+                } else {
+                    selected = checked
+                }
+            }
             .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
         verticalAlignment = Alignment.CenterVertically,
@@ -1096,7 +1104,7 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
             Icon(leading, leadingColour ?: colors.textMuted)
         }
 
-        Label(label, color = if (greyed) colors.textFaint else colors.text, maxLines = 1, overflow = TextOverflow.Visible)
+        Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
 
         if (meter != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -1108,17 +1116,17 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 hintContent()
             }
-        } else if (hint == null) {
+        } else if (hint == null && !multiple) {
             Box(Modifier.weight(1f))
         }
 
         if (hint != null) {
-            Label(hint, if (meter != null) Modifier else Modifier.weight(1f), Tokens.Type.Meta.copy(textAlign = TextAlign.End), colors.textMuted, maxLines = 1)
+            Label(hint, if (meter != null || multiple) Modifier else Modifier.weight(1f), Tokens.Type.Meta.copy(textAlign = TextAlign.End), colors.textMuted, maxLines = 1)
         }
 
         if (checked) {
             Icon(MyIcon.Check, colors.text)
-        } else if (checkSlot) {
+        } else if (checkSlot || multiple) {
             Spacer(Modifier.size(Tokens.Size.IconMd))
         }
 

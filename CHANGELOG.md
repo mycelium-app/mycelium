@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.95
+
+- The group selector at the top of the sidebar takes several groups. Choosing a row ticks or unticks it and the menu stays open, Workspaces lists the conversations of every ticked group, No group included, and All groups clears the rest. The closed selector lists the chosen names. A choice saved before carries over.
+- The selector's menu has the same left and right edges as the selector at every sidebar width and in the phone's drawer.
+- In option menus the up and down arrow keys move between the rows.
+
 ## v0.34.94
 
 - A forge that has used up its rate limit, such as GitHub answering a watch on a public repository, now says so: "GitHub has paused answering Mycelium because its rate limit is used up." It is no longer reported as a token that cannot read your account. A refused read without a token shows its status, and only a token the forge refuses is blamed on the token.

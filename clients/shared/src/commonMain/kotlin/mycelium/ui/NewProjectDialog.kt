@@ -27,7 +27,7 @@ import mycelium.api.Forge
 import mycelium.api.Group
 import mycelium.api.Project
 import mycelium.api.Repository
-import mycelium.state.AllGroups
+import mycelium.state.chosenGroups
 import mycelium.state.AppState
 import mycelium.state.NoGroup
 import mycelium.state.Store
@@ -78,7 +78,7 @@ fun NewProjectDialog(store: Store, state: AppState, onDismiss: () -> Unit, onCre
     var nodeId by remember { mutableStateOf<String?>(null) }
     var groups by remember { mutableStateOf<List<Group>>(emptyList()) }
     val groupFilter = LocalGroupFilter.current
-    var groupId by remember { mutableStateOf<String?>(groupFilter.takeUnless { it == AllGroups || it == NoGroup || it.startsWith("all-except:") }) }
+    var groupId by remember { mutableStateOf<String?>(chosenGroups(groupFilter).singleOrNull().takeUnless { it == NoGroup }) }
     val action = rememberAction()
 
     val cloning = source == ForgeRepository
