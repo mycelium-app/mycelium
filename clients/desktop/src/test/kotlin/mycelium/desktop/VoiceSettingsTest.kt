@@ -3,9 +3,11 @@ package mycelium.desktop
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -19,6 +21,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.AudioRecorder
 import mycelium.DictationProblem
@@ -84,7 +87,7 @@ class VoiceSettingsTest {
     private var experiments = EnabledExperiments.replace("\"voice\":true", "\"voice\":false")
     private var afterLocalChosen = privacyJson(local = localJson("downloading", 46_000_000, 113_000_000))
 
-    private fun store(): Store {
+    private fun store(voicesReady: CompletableDeferred<Unit>? = null): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -110,7 +113,10 @@ class VoiceSettingsTest {
                 path.endsWith("/experiments") -> respond(experiments, HttpStatusCode.OK, json)
                 path.endsWith("/privacy") -> respond(privacy, HttpStatusCode.OK, json)
                 path.endsWith("/model-providers") -> respond(providers, HttpStatusCode.OK, json)
-                path.endsWith("/speech/voices") -> respond("""{"voices":["alloy","verse"]}""", HttpStatusCode.OK, json)
+                path.endsWith("/speech/voices") -> {
+                    voicesReady?.await()
+                    respond("""{"voices":["alloy","verse"]}""", HttpStatusCode.OK, json)
+                }
                 path.endsWith("/assistants") -> respond("[$VoiceAssistantJson]", HttpStatusCode.OK, json)
                 path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/decision-providers") -> respond("[]", HttpStatusCode.OK, json)
                 else -> respond("{}", HttpStatusCode.OK, json)
@@ -132,6 +138,23 @@ class VoiceSettingsTest {
     }
 
     private fun present(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun lateVoicesKeepTheSelectorAndSpeakingSpeedInPlace() {
+        val voicesReady = CompletableDeferred<Unit>()
+        val store = store(voicesReady)
+        runBlocking { store.loadAssistants() }
+        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
+
+        val speed = rule.onNodeWithContentDescription("Speaking speed")
+        val speedBounds = speed.getUnclippedBoundsInRoot()
+        val voiceBounds = rule.onNodeWithContentDescription("Voice: Provider default").getUnclippedBoundsInRoot()
+        voicesReady.complete(Unit)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Voice: alloy").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(voiceBounds, rule.onNodeWithContentDescription("Voice: alloy").getUnclippedBoundsInRoot())
+        assertEquals(speedBounds, speed.getUnclippedBoundsInRoot())
+    }
 
     @Test
     fun theVoicePageShowsAllFourStepsWithTheCurrentProviders() {

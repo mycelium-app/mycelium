@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
@@ -998,6 +999,7 @@ fun OptionMenu(
     variant: ButtonVariant = ButtonVariant.Ghost,
     reserve: List<String> = emptyList(),
     chosen: Set<String>? = null,
+    width: Dp? = null,
 ) {
     val buttonLabel = buttonText ?: choices.firstOrNull { it.id == current }?.name ?: label ?: name
     var open by remember { mutableStateOf(false) }
@@ -1007,17 +1009,23 @@ fun OptionMenu(
     val density = LocalDensity.current
     var buttonWidth by remember { mutableStateOf(Tokens.Size.Menu) }
 
-    Box((if (fill) Modifier.fillMaxWidth() else Modifier).onSizeChanged { buttonWidth = with(density) { it.width.toDp() } }) {
-        MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill, maxWidth = maxWidth, reserve = reserve)
+    val triggerWidth = when {
+        width != null -> Modifier.width(width)
+        fill -> Modifier.fillMaxWidth()
+        else -> Modifier
+    }
+
+    Box(triggerWidth.onSizeChanged { buttonWidth = with(density) { it.width.toDp() } }) {
+        MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill || width != null, maxWidth = maxWidth ?: width, reserve = reserve)
 
         if (open) {
-            val width = when {
+            val popupWidth = when {
                 chosen != null -> buttonWidth
                 choices.any { it.description != null } -> Tokens.Size.Popover
                 else -> Tokens.Size.Menu
             }
 
-            MenuPopup(onDismiss = { open = false }, width = width, sheetOnTouch = chosen == null) {
+            MenuPopup(onDismiss = { open = false }, width = popupWidth, sheetOnTouch = chosen == null) {
                 val focusManager = LocalFocusManager.current
                 val menu = remember { FocusRequester() }
 
@@ -1047,7 +1055,9 @@ fun OptionMenu(
                         TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1))
                     }
 
-                    Column(Modifier.heldHeight(Tokens.Size.MenuList).verticalScrollWithBar()) {
+                    val listHeight = key(choices) { Modifier.heldHeight(Tokens.Size.MenuList) }
+
+                    Column(listHeight.verticalScrollWithBar()) {
                         for ((index, choice) in shown.withIndex()) {
                             if (choice.group != null && choice.group != shown.getOrNull(index - 1)?.group) {
                                 MenuLabel(choice.group)

@@ -131,12 +131,13 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
     var models by remember { mutableStateOf(if (draft.model.isEmpty()) emptyList() else listOf(draft.model)) }
     var model by remember { mutableStateOf(draft.model) }
     var uses by remember { mutableStateOf(draft.uses) }
-    var tested by remember { mutableStateOf<String?>(null) }
+    var tested by remember { mutableStateOf<Int?>(null) }
     var chatProvider by remember { mutableStateOf(draft.chatProvider) }
     var chatProviders by remember { mutableStateOf<List<ModelProvider>>(emptyList()) }
     val runner = rememberAction()
     val chosen = chatProviders.firstOrNull { it.id == chatProvider }
     val fromChatProvider = chatProvider != null
+    val modelChoices = (chosen?.models ?: models).map { Choice(it, it) }
 
     LaunchedEffect(Unit) {
         store.act { chatProviders = store.api.modelProviders().filter { it.kind == "openai_compatible" } }
@@ -149,7 +150,7 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
             val found = store.api.testDecisionProvider(TestDecisionProviderRequest(address.trim(), key.trim().ifEmpty { null })).models
             models = found
             model = model.takeIf { it in found } ?: found.firstOrNull().orEmpty()
-            tested = "Connected. The server offers ${found.size} ${if (found.size == 1) "model" else "models"}."
+            tested = found.size
             runner.failure = null
         }
     }
@@ -170,18 +171,21 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
         Label("Decisions provider", Modifier.semantics { heading() }, Tokens.Type.Title)
         TextInput(name, { name = it }, label = "Name", placeholder = "OpenJev")
 
-        if (draft.id == null && chatProviders.isNotEmpty()) {
-            Label("Source", style = Tokens.Type.Meta, color = colors.textMuted)
-            OptionMenu(
-                "Source",
-                listOf(Choice(JevServer, "A Jev server")) + chatProviders.map { Choice(it.id, it.name) },
-                chatProvider ?: JevServer,
-                { picked ->
-                    chatProvider = picked.takeIf { it != JevServer }
-                    uses = if (chatProvider != null) uses - "browser" else uses
-                    model = chatProviders.firstOrNull { it.id == chatProvider }?.let { held -> held.defaultModel ?: held.models.firstOrNull() }.orEmpty()
-                },
-            )
+        if (draft.id == null) {
+            Column(Modifier.keptHidden(chatProviders.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+                Label("Source", style = Tokens.Type.Meta, color = colors.textMuted)
+                OptionMenu(
+                    "Source",
+                    listOf(Choice(JevServer, "A Jev server")) + chatProviders.map { Choice(it.id, it.name) },
+                    chatProvider ?: JevServer,
+                    { picked ->
+                        chatProvider = picked.takeIf { it != JevServer }
+                        uses = if (chatProvider != null) uses - "browser" else uses
+                        model = chatProviders.firstOrNull { it.id == chatProvider }?.let { held -> held.defaultModel ?: held.models.firstOrNull() }.orEmpty()
+                    },
+                    width = Tokens.Size.AccountControl,
+                )
+            }
         }
 
         if (!fromChatProvider) {
@@ -191,18 +195,17 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
                 MyButton(::test, text = "Test", icon = MyIcon.Check, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                tested?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+                val count = tested ?: 0
+
+                Label("Connected. The server offers $count ${if (count == 1) "model" else "models"}.", Modifier.keptHidden(tested == null), style = Tokens.Type.Meta, color = colors.textMuted)
             }
         } else {
             Label("Reads the probability of each answer from the provider's token probabilities. If a model reports none, the answer says so and counts as certain.", style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
-        if (fromChatProvider && chosen != null) {
+        Column(Modifier.keptHidden(chosen == null && modelChoices.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
             Label("Model", style = Tokens.Type.Meta, color = colors.textMuted)
-            OptionMenu("Model", chosen.models.map { Choice(it, it) }, model, { model = it })
-        } else if (models.isNotEmpty()) {
-            Label("Model", style = Tokens.Type.Meta, color = colors.textMuted)
-            OptionMenu("Model", models.map { Choice(it, it) }, model, { model = it })
+            OptionMenu("Model", modelChoices, model, { model = it }, width = Tokens.Size.AccountControl)
         }
 
         Label("Use it for", Modifier.semantics { heading() }, Tokens.Type.UiStrong)

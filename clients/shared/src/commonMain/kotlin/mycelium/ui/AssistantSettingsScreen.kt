@@ -205,7 +205,7 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label("Group", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group)
+            OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group, width = Tokens.Size.AccountControl)
         }
 
         SectionActions(
@@ -565,23 +565,23 @@ private fun BackupSection(store: Store, state: AppState, assistant: Assistant) {
                 MyButton({ runner { store.api.pullAssistantBackup(assistant.id) } }, text = "Pull from repository", variant = ButtonVariant.Outline)
                 MyButton({ runner { store.api.clearAssistantBackup(assistant.id) } }, text = "Stop backing up", variant = ButtonVariant.Outline)
             }
-        } else {
+        } else Box {
             if (forges.isEmpty()) {
                 Label("Connect a forge in Settings, Forges to choose a repository.", color = colors.textMuted)
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Bottom) {
-                    OptionMenu("Forge", forges.map { Choice(it.id, "${it.account} on ${it.baseUrl}") }, forge, { forge = it }, title = "Forge")
-                    TextInput(repository, { repository = it }, label = "Repository", placeholder = "owner/name", mono = true, modifier = Modifier.widthIn(max = Tokens.Size.FormColumn))
-                    MyButton(
-                        {
-                            val chosen = forge ?: forges.first().id
+            }
 
-                            runner { store.api.setAssistantBackup(assistant.id, SetAssistantBackupRequest(chosen, repository.trim())) }
-                        },
-                        text = "Back up to this repository",
-                        variant = ButtonVariant.Outline,
-                    )
-                }
+            Row(Modifier.keptHidden(forges.isEmpty()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Bottom) {
+                OptionMenu("Forge", forges.map { Choice(it.id, "${it.account} on ${it.baseUrl}") }, forge, { forge = it }, title = "Forge")
+                TextInput(repository, { repository = it }, label = "Repository", placeholder = "owner/name", mono = true, modifier = Modifier.widthIn(max = Tokens.Size.FormColumn))
+                MyButton(
+                    {
+                        val chosen = forge ?: forges.firstOrNull()?.id ?: return@MyButton
+
+                        runner { store.api.setAssistantBackup(assistant.id, SetAssistantBackupRequest(chosen, repository.trim())) }
+                    },
+                    text = "Back up to this repository",
+                    variant = ButtonVariant.Outline,
+                )
             }
         }
     }

@@ -968,17 +968,19 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     }
 
     if (compact && conversation.hasSession && panels && panel != null) {
-        BottomSheet(onDismiss = { openPanel(null) }) {
-            when (panel) {
-                SidePanel.Subagents -> if (openedWorkflow != null) {
-                    WorkflowPanelDetail(openedWorkflow, state.conversations.values, { openedWorkflowId = null }, onOpenConversation) { workflowControl(openedWorkflow.id, it) }
-                } else {
-                    SubagentsList(subagentSections(state.conversations.values, id, state.workflows.values), id, subagentParent, { openedWorkflowId = it }, onOpenConversation, store::closeSession)
+        key(panel, openedWorkflowId) {
+            BottomSheet(onDismiss = { openPanel(null) }) {
+                when (panel) {
+                    SidePanel.Subagents -> if (openedWorkflow != null) {
+                        WorkflowPanelDetail(openedWorkflow, state.conversations.values, { openedWorkflowId = null }, onOpenConversation) { workflowControl(openedWorkflow.id, it) }
+                    } else {
+                        SubagentsList(subagentSections(state.conversations.values, id, state.workflows.values), id, subagentParent, { openedWorkflowId = it }, onOpenConversation, store::closeSession)
+                    }
+                    SidePanel.Git -> key(conversation.id) { GitPanel(store, conversation, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
+                    SidePanel.Artefacts -> platform?.let { ArtefactsPanel(store, state, it, id, viewedArtefact, { viewedArtefact = it }, { openPanel(null); onOpenArtefact(it) }, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
+                    SidePanel.PullRequest -> key(conversation.id) { ConversationPullRequestPanel(store, state, conversation, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
+                    SidePanel.Apps, SidePanel.Outline, SidePanel.Environment, null -> Unit
                 }
-                SidePanel.Git -> key(conversation.id) { GitPanel(store, conversation, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
-                SidePanel.Artefacts -> platform?.let { ArtefactsPanel(store, state, it, id, viewedArtefact, { viewedArtefact = it }, { openPanel(null); onOpenArtefact(it) }, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
-                SidePanel.PullRequest -> key(conversation.id) { ConversationPullRequestPanel(store, state, conversation, Modifier.fillMaxWidth().height(Tokens.Size.GitSheet)) }
-                SidePanel.Apps, SidePanel.Outline, SidePanel.Environment, null -> Unit
             }
         }
     }

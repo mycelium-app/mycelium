@@ -940,8 +940,9 @@ private object ScreenPopup : PopupPositionProvider {
 private fun Modifier.dismissOnTap(onDismiss: () -> Unit): Modifier = pointerInput(onDismiss) { detectTapGestures { onDismiss() } }
 
 @Composable
-fun BottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun BottomSheet(onDismiss: () -> Unit, keepHeight: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val colors = MyTheme.colors
+    val height = if (keepHeight) Modifier.heldHeight(Dp.Infinity) else Modifier
 
     Popup(popupPositionProvider = ScreenPopup, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalOpenList provides null) {
@@ -955,6 +956,7 @@ fun BottomSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Un
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .then(height)
                         .pointerInput(Unit) { detectTapGestures { } }
                         .background(colors.bgRaised, RoundedCornerShape(topStart = Tokens.Radius.Card, topEnd = Tokens.Radius.Card))
                         .navigationBarsPadding()
@@ -983,7 +985,7 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
     val colors = MyTheme.colors
 
     if (LocalTouch.current) {
-        BottomSheet(onDismiss) {
+        BottomSheet(onDismiss, keepHeight = false) {
             Column(Modifier.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4), content = content)
         }
 

@@ -1,6 +1,7 @@
 package mycelium.desktop
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +16,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.DecisionsSettings
@@ -36,12 +38,13 @@ class DecisionsSettingsTest {
     private val posted = CopyOnWriteArrayList<Pair<String, String>>()
     private var listed = "[$JevJson]"
 
-    private fun store(): Store {
+    private fun store(chatProviders: CompletableDeferred<String>? = null): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val body = String(request.body.toByteArray())
 
             when {
+                request.url.encodedPath.endsWith("/model-providers") -> respond(chatProviders?.await() ?: "[]", HttpStatusCode.OK, json)
                 request.method == HttpMethod.Post && request.url.encodedPath.endsWith("/test") -> {
                     posted += "test" to body
                     respond("""{"models":["openjev-latest","diffusiongemma-26b"]}""", HttpStatusCode.OK, json)
@@ -57,6 +60,26 @@ class DecisionsSettingsTest {
         }
 
         return Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+    }
+
+    @Test
+    fun lateSourceChoicesKeepTheAddressAndSaveControlsInPlace() {
+        val providers = CompletableDeferred<String>()
+        val store = store(providers)
+        rule.setContent { MyceliumTheme(true) { DecisionsSettings(store) } }
+
+        rule.onNodeWithText("Add a decisions provider").performClick()
+        val address = rule.onNodeWithContentDescription("Address")
+        val save = rule.onNodeWithText("Save")
+        val addressBounds = address.getUnclippedBoundsInRoot()
+        val saveBounds = save.getUnclippedBoundsInRoot()
+        providers.complete("""[{"id":"p1","kind":"openai_compatible","name":"Sam's models","base_url":"https://models.example.com","models":["alex"],"created_at":"2026-11-01T10:00:00Z"}]""")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("A Jev server").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(addressBounds, address.getUnclippedBoundsInRoot())
+        assertEquals(saveBounds, save.getUnclippedBoundsInRoot())
+        rule.onNodeWithContentDescription("Source: A Jev server").performClick()
+        rule.onNodeWithText("Sam's models").assertExists()
     }
 
     @Test
@@ -79,8 +102,10 @@ class DecisionsSettingsTest {
         rule.onNodeWithText("Add a decisions provider").performClick()
         rule.onNodeWithContentDescription("Name").performTextInput("Home")
         rule.onNodeWithContentDescription("Address").performTextInput("http://gpu-box.example:8080")
+        val saveBounds = rule.onNodeWithText("Save").getUnclippedBoundsInRoot()
         rule.onNodeWithText("Test").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Connected. The server offers 2 models.").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(saveBounds, rule.onNodeWithText("Save").getUnclippedBoundsInRoot())
         rule.onNodeWithText("Save").performClick()
 
         rule.waitUntil(5_000) { posted.any { it.first == "create" } }

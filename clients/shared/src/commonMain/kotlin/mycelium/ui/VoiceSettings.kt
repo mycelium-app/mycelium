@@ -354,15 +354,15 @@ fun VoiceSettings(store: Store, platform: Platform?) {
                         MyButton({ changing = "text_to_speech" }, text = "Change", description = "Change reading aloud", size = ButtonSize.Sm, muted = true)
                     }
 
-                    if (assistant != null) {
+                    Column(Modifier.keptHidden(assistant == null), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                         SettingRow("Voice", narrow, {
                             Row {
-                                OptionMenu("Voice", voice.voices.map { Choice(it, it) }, assistant.preferences.voiceName, { picked -> savePreferences { it.copy(voiceName = picked) } }, title = "Voice", label = "Provider default", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+                                OptionMenu("Voice", voice.voices.map { Choice(it, it) }, assistant?.preferences?.voiceName, { picked -> savePreferences { it.copy(voiceName = picked) } }, title = "Voice", label = "Provider default", size = ButtonSize.Sm, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl)
                             }
                         })
 
                         SettingRow("Speaking speed", narrow, {
-                            val speed = assistant.preferences.speechSpeed ?: SpeechSpeedNormal
+                            val speed = assistant?.preferences?.speechSpeed ?: SpeechSpeedNormal
 
                             Segmented(SpeechSpeeds.map { it.second }, SpeechSpeeds.first { it.first == speed }.second, { picked -> savePreferences { it.copy(speechSpeed = SpeechSpeeds.first { speed -> speed.second == picked }.first) } }, groupLabel = "Speaking speed")
                         })
@@ -552,37 +552,44 @@ private fun SpeechModelDialog(store: Store, use: SpeechUse, providers: List<Mode
             if (localModel != null) {
                 Row { MyButton({ runner { store.voice.removeLocalModel(); onDismiss() } }, text = "Remove the downloaded model", size = ButtonSize.Sm, muted = true) }
             }
-        } else if (providers.isEmpty()) {
-            Label("No provider is set up for ${use.name.lowercase()}.", color = colors.textMuted)
-            Row { MyButton(onAddProvider, text = "Add a provider", icon = MyIcon.Plus, description = "Add a provider for ${use.name.lowercase()}", variant = ButtonVariant.Outline) }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                Label("Provider")
-                Row {
-                    OptionMenu("Provider", providers.map { Choice(it.id, it.name) }, providerId, { picked ->
-                        providerId = picked
-                        model = providers.firstOrNull { it.id == picked }?.let(use.recognised)?.firstOrNull()
-                        runner.failure = null
-                    }, variant = ButtonVariant.Outline)
+            Box {
+                Column(Modifier.keptHidden(providers.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                        Label("Provider")
+                        Row {
+                            OptionMenu("Provider", providers.map { Choice(it.id, it.name) }, providerId, { picked ->
+                                providerId = picked
+                                model = providers.firstOrNull { it.id == picked }?.let(use.recognised)?.firstOrNull()
+                                runner.failure = null
+                            }, variant = ButtonVariant.Outline, width = Tokens.Size.AccountControl)
+                        }
+
+                        if (provider != null && provider.models.isEmpty()) {
+                            Label("${provider.name} offers no models. Select another provider, or refresh its models in Chat models.", style = Tokens.Type.Meta, color = colors.statusFailed)
+                        }
+                    }
+
+                    Column(Modifier.keptHidden(provider == null || provider.models.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                        Label("Model")
+                        Row {
+                            OptionMenu(
+                                "Model",
+                                recognised.map { Choice(it, it) } + others.map { Choice(it, it, group = OtherModels.takeIf { recognised.isNotEmpty() }) },
+                                model,
+                                { model = it; runner.failure = null },
+                                title = if (recognised.isNotEmpty()) use.recognisedTitle else OtherModels,
+                                variant = ButtonVariant.Outline,
+                                width = Tokens.Size.AccountControl,
+                            )
+                        }
+                    }
                 }
 
-                if (provider != null && provider.models.isEmpty()) {
-                    Label("${provider.name} offers no models. Select another provider, or refresh its models in Chat models.", style = Tokens.Type.Meta, color = colors.statusFailed)
-                }
-            }
-
-            if (provider != null && provider.models.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                    Label("Model")
-                    Row {
-                        OptionMenu(
-                            "Model",
-                            recognised.map { Choice(it, it) } + others.map { Choice(it, it, group = OtherModels.takeIf { recognised.isNotEmpty() }) },
-                            model,
-                            { model = it; runner.failure = null },
-                            title = if (recognised.isNotEmpty()) use.recognisedTitle else OtherModels,
-                            variant = ButtonVariant.Outline,
-                        )
+                if (providers.isEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+                        Label("No provider is set up for ${use.name.lowercase()}.", color = colors.textMuted)
+                        Row { MyButton(onAddProvider, text = "Add a provider", icon = MyIcon.Plus, description = "Add a provider for ${use.name.lowercase()}", variant = ButtonVariant.Outline) }
                     }
                 }
             }

@@ -167,7 +167,7 @@ fun MemoriesSettings(store: Store) {
             val choices = listOf(Choice(noBank, "No bank")) + live.memoryBanks.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) }
 
             Label("Move to bank", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            OptionMenu("Bank", choices, destination ?: noBank, { destination = it.takeIf { id -> id != noBank } })
+            OptionMenu("Bank", choices, destination ?: noBank, { destination = it.takeIf { id -> id != noBank } }, width = Tokens.Size.AccountControl)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 MyButton({
                     store.act {
