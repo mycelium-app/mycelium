@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.99
+
+- When GitHub has no macOS runner for a release build, the release workflow tries the build again, up to six times, and adds its files to the published release.
+
 ## v0.34.98
 
 - When a node cannot send to the control plane, its log names the type and size of the message it was sending.
