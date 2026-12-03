@@ -109,9 +109,10 @@ import mycelium.api.ModelProviderUsage
 import mycelium.state.conversationPullRequestText
 import mycelium.state.VoiceAssistantKey
 import mycelium.state.VoicePhase
+import mycelium.state.hiddenRows
+import mycelium.state.withoutConversations
 import mycelium.state.wakePhraseName
 import mycelium.api.NodeSummary
-import mycelium.api.PatchConversationRequest
 import mycelium.api.Project
 import mycelium.state.AllGroups
 import mycelium.state.AppState
@@ -349,7 +350,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                     Sidebar(
                         store = store,
                         platform = platform,
-                        state = state,
+                        shellState = state,
                         route = route,
                         onRoute = { route = it },
                         groupFilter = groupFilter,
@@ -389,7 +390,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                 Sidebar(
                     store = store,
                     platform = platform,
-                    state = state,
+                    shellState = state,
                     route = route,
                     onRoute = { route = it; overlayOpen = false },
                     groupFilter = groupFilter,
@@ -558,7 +559,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
                 Sidebar(
                     store = store,
                     platform = platform,
-                    state = state,
+                    shellState = state,
                     route = route,
                     onRoute = { route = it; drawerOpen = false },
                     groupFilter = groupFilter,
@@ -758,8 +759,10 @@ private const val WorkspacesMode = "Workspaces"
 private const val ChatsMode = "Chats"
 
 @Composable
-private fun Sidebar(store: Store, platform: Platform, state: AppState, route: Route, onRoute: (Route) -> Unit, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false, onHide: (() -> Unit)? = null) {
+private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false, onHide: (() -> Unit)? = null) {
     val colors = MyTheme.colors
+    val pending by store.rowActions.pending.collectAsState()
+    val state = shellState.withoutConversations(hiddenRows(pending))
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
     var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
     val scope = groupScope(groupFilter.value, hours.closedGroupIds)
@@ -1096,7 +1099,7 @@ private fun LazyListScope.conversationRows(
             onCloseSession = { store.closeSession(row.conversation) },
             onDismiss = { store.dismissFailure(row.conversation) },
             onArchive = {
-                store.act { store.api.patchConversation(row.conversation.id, PatchConversationRequest(archived = true)) }
+                store.setArchived(listOf(row.conversation), archived = true)
 
                 if (row.conversation.id == (route as? Route.Chat)?.id) {
                     onRoute(if (row.conversation.hasWorkspace) Route.New else Route.NewChat)

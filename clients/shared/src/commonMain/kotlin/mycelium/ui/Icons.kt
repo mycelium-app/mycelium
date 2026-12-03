@@ -79,6 +79,8 @@ enum class MyIcon(vararg val paths: String) {
     SplitDown(rect(3f, 3f, 18f, 18f, 2f), "M3 12h18"),
     Chip(rect(5f, 5f, 14f, 14f, 2f), rect(9f, 9f, 6f, 6f, 1f), "M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"),
     Archive(rect(3f, 4f, 18f, 5f, 1f), "M5 9v10h14V9M10 13h4"),
+    Restore("M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5"),
+    Trash("M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"),
     Pin("M12 17v5", "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"),
     More("M5 12h.01M12 12h.01M19 12h.01"),
     MoreVertical("M12 5h.01M12 12h.01M12 19h.01"),

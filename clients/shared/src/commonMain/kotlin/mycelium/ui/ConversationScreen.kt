@@ -675,20 +675,15 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     onCloseSession = { store.closeSession(conversation) },
                     onArchive = {
                         val archiving = conversation.archivedAt == null
+                        store.setArchived(listOf(conversation), archiving)
 
-                        store.act {
-                            api.patchConversation(id, PatchConversationRequest(archived = archiving))
-
-                            if (archiving) {
-                                onArchived()
-                            }
+                        if (archiving) {
+                            onArchived()
                         }
                     },
                     onDelete = {
-                        store.act {
-                            api.deleteConversation(id)
-                            onArchived()
-                        }
+                        store.deleteConversations(listOf(conversation))
+                        onArchived()
                     },
                     windowItem = windowItem,
                     watches = watches,

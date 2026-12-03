@@ -32,6 +32,10 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isShiftPressed as isShiftHeld
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -480,18 +484,42 @@ fun Checkbox(
     uncheckedState: String = "Not staged",
     partly: Boolean = false,
     inherited: Boolean = false,
+    partlyState: String = "Partly staged",
+    onRangeToggle: (() -> Unit)? = null,
 ) {
     val colors = MyTheme.colors
     val target = touchMin(Tokens.Size.ControlMd)
     val filled = checked || partly
     val fill = if (inherited) colors.accent.copy(alpha = InheritedAlpha) else colors.accent
+    var shiftPressed by remember { mutableStateOf(false) }
+    val watchShift = if (onRangeToggle == null) Modifier else Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+
+                if (event.type == PointerEventType.Press) {
+                    shiftPressed = event.keyboardModifiers.isShiftHeld
+                }
+            }
+        }
+    }
 
     Box(
         Modifier
             .size(target)
-            .pressable(onClick = onToggle, role = Role.Checkbox, description = description, stateDescription = when {
+            .then(watchShift)
+            .pressable(onClick = {
+                val range = shiftPressed
+                shiftPressed = false
+
+                if (range && onRangeToggle != null) {
+                    onRangeToggle()
+                } else {
+                    onToggle()
+                }
+            }, role = Role.Checkbox, description = description, stateDescription = when {
                 checked -> checkedState
-                partly -> "Partly staged"
+                partly -> partlyState
                 else -> uncheckedState
             }, shape = ControlShape),
         contentAlignment = Alignment.Center,

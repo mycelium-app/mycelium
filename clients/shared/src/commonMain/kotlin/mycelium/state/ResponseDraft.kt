@@ -67,12 +67,8 @@ data class ResponseDraft(val base: JsonElement, val dropped: Set<ResponsePath> =
         return copy(dropped = withoutHighest + siblings)
     }
 
-    fun toggleRange(from: Int, to: Int): ResponseDraft {
-        val range = minOf(from, to)..maxOf(from, to)
-        val keep = isDropped(listOf(to))
-
-        return copy(dropped = if (keep) dropped - range.map { listOf<Any>(it) }.toSet() else dropped + range.map { listOf<Any>(it) })
-    }
+    fun toggleRange(from: Int, to: Int): ResponseDraft =
+        copy(dropped = dropped.withRange(rows.indices.map { listOf<Any>(it) }, listOf(from), listOf(to), included = !isDropped(listOf(to))))
 
     fun keepAllRows(): ResponseDraft = copy(dropped = dropped.filterNot { it.size == 1 && it[0] is Int }.toSet())
 

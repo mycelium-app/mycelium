@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.104
+
+- Past conversations can select several conversations at once: a checkbox on every row, Shift-click for a range, a header box that selects or clears everything shown, and Escape to clear. A bar at the bottom restores, archives or deletes the selection, asking once before deleting.
+- Archiving, restoring and deleting a conversation, from the sidebar, the conversation menu or Past conversations, takes the row away at once. A row the server refuses comes back with its error and Retry for that row.
+- A conversation archived because its pull request was merged withdraws the messages it proposed that are still waiting for the person, as any other archive does.
+
 ## v0.34.103
 
 - An agent that proposes a message to a subagent chat is told straight away that the chat is read-only, and no card reaches the Inbox.

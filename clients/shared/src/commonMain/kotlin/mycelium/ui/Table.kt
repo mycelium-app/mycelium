@@ -8,6 +8,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -158,6 +161,7 @@ fun Table(
     rowModifier: @Composable (Int) -> Modifier = { Modifier },
     onNearEnd: (() -> Unit)? = null,
     stickyFirst: Boolean = false,
+    bottomPadding: Dp = 0.dp,
 ) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
@@ -287,13 +291,15 @@ fun Table(
                 if (lazy) {
                     val bound = if (boundedHeight) Modifier else Modifier.heightIn(max = LazyMaxHeight)
 
-                    LazyColumn(bound.width(totalWidth).scrollbar(list), list) {
+                    LazyColumn(bound.width(totalWidth).scrollbar(list), list, contentPadding = PaddingValues(bottom = bottomPadding)) {
                         items(rows, key = rowKey) { index -> renderRow(index, false) }
                     }
                 } else {
                     for (index in 0 until rows) {
                         renderRow(index, false)
                     }
+
+                    Spacer(Modifier.height(bottomPadding))
                 }
             }
         }

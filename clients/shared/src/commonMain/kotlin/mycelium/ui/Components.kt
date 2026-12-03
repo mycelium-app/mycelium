@@ -249,12 +249,17 @@ fun Modifier.pressable(
 }
 
 @Composable
-fun Modifier.hoverHighlight(): Modifier {
+fun Modifier.hoverHighlight(selected: Boolean = false): Modifier {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val colors = MyTheme.colors
 
-    return this.hoverable(source).drawBehind { if (hovered) drawRect(colors.bgHover) }
+    return this.hoverable(source).drawBehind {
+        when {
+            selected -> drawRect(colors.bgSelected)
+            hovered -> drawRect(colors.bgHover)
+        }
+    }
 }
 
 enum class ButtonVariant { Ghost, Outline, Filled, Primary, Danger }

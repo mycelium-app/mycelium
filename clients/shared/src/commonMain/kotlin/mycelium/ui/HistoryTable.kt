@@ -34,8 +34,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import mycelium.api.Conversation
 import mycelium.state.ColumnAlign
+import mycelium.state.KeepState
+import mycelium.state.RowSelection
 
 private val ActionWidth = 48.dp
+private val SelectColumn = Col("", 40.dp, preferred = 40.dp)
 
 private val MinColumnWidth = 56.dp
 
@@ -269,6 +272,9 @@ fun HistoryTable(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
     onNearEnd: (() -> Unit)? = null,
+    selection: RowSelection? = null,
+    onSelection: (RowSelection) -> Unit = {},
+    bottomPadding: Dp = 0.dp,
     rowMenu: @Composable (Conversation) -> Unit,
 ) {
     val colors = MyTheme.colors
@@ -284,7 +290,9 @@ fun HistoryTable(
         heading + if (isCollapsed) emptyList() else group.rows.map { HistoryItem.Row(it) }
     }
 
-    val columns = if (touch) {
+    val order = items.mapNotNull { (it as? HistoryItem.Row)?.entry?.conversation?.id }
+    val lead = if (selection != null) 1 else 0
+    val dataColumns = if (touch) {
         listOf(Col(HistoryColumn.Title.title, 120.dp, weight = 1f), ActionColumn)
     } else {
         shown.map { column ->
@@ -297,6 +305,7 @@ fun HistoryTable(
             }
         } + Col("", ActionWidth, preferred = ActionWidth, align = ColumnAlign.End)
     }
+    val columns = (if (selection != null) listOf(SelectColumn) else emptyList()) + dataColumns
 
     Column(modifier) {
         Table(
@@ -309,9 +318,22 @@ fun HistoryTable(
                         val entry = item.entry
                         val row = entry.conversation
 
+                        val column = position - lead
+
                         if (position == columns.lastIndex) {
                             TableCell.Slot { rowMenu(row) }
-                        } else if (position == 0) {
+                        } else if (selection != null && position == 0) {
+                            TableCell.Slot("", Tokens.Size.ControlMd) {
+                                Checkbox(
+                                    row.id in selection.ids,
+                                    "Select ${row.title}",
+                                    { onSelection(selection.toggle(row.id)) },
+                                    checkedState = "Selected",
+                                    uncheckedState = "Not selected",
+                                    onRangeToggle = { onSelection(selection.toggleRange(order, row.id)) },
+                                )
+                            }
+                        } else if (column == 0) {
                             TableCell.Slot(if (row.archivedAt != null) "${row.title} Archived" else row.title) {
                                 Column(
                                     Modifier
@@ -338,7 +360,7 @@ fun HistoryTable(
                                 }
                             }
                         } else {
-                            TableCell.Text(cellText(entry, shown[position], stamp), color = colors.textMuted)
+                            TableCell.Text(cellText(entry, shown[column], stamp), color = colors.textMuted)
                         }
                     }
                 }
@@ -355,9 +377,23 @@ fun HistoryTable(
                 }
             },
             headerCell = { position ->
-                val column = shown.getOrNull(position)
+                val column = shown.getOrNull(position - lead)
 
-                if (column == null) {
+                if (selection != null && position == 0) {
+                    val all = selection.state(order)
+
+                    TableCell.Slot("", Tokens.Size.ControlMd) {
+                        Checkbox(
+                            all == KeepState.All,
+                            "Select all shown",
+                            { onSelection(selection.toggleAll(order)) },
+                            checkedState = "Selected",
+                            uncheckedState = "Not selected",
+                            partly = all == KeepState.Some,
+                            partlyState = "Some selected",
+                        )
+                    }
+                } else if (column == null) {
                     TableCell.Text("")
                 } else {
                     TableCell.Slot(column.title, Tokens.Size.IconSm + Tokens.Space.S1 + Tokens.Space.S2) {
@@ -384,9 +420,15 @@ fun HistoryTable(
                     null
                 }
             },
-            rowModifier = { index -> if (items[index] is HistoryItem.Row) Modifier.hoverHighlight() else Modifier },
+            rowModifier = { index ->
+                when (val item = items[index]) {
+                    is HistoryItem.Row -> Modifier.hoverHighlight(selected = selection != null && item.entry.conversation.id in selection.ids)
+                    else -> Modifier
+                }
+            },
             narrowBreakpoint = NarrowWidth,
             onNearEnd = onNearEnd,
+            bottomPadding = bottomPadding,
         )
 
         if (items.isEmpty()) {

@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.state.Store
+import mycelium.state.rowFailureMessage
 
 private val ComposerClearance = 96.dp
 
@@ -107,6 +108,7 @@ fun ErrorToast(message: String, onDismiss: () -> Unit, modifier: Modifier = Modi
 fun ToastHost(store: Store, phone: Boolean, raised: Boolean) {
     val problem by store.problem.collectAsState()
     val retryable by store.retryable.collectAsState()
+    val rowFailure by store.rowActions.failure.collectAsState()
     val inset = if (phone) Tokens.Space.S2 else Tokens.Space.S4
     val clearance = if (raised) ComposerClearance else 0.dp
     val width = if (phone) Modifier.fillMaxWidth() else Modifier.widthIn(max = Tokens.Size.Menu * 1.4f)
@@ -115,6 +117,10 @@ fun ToastHost(store: Store, phone: Boolean, raised: Boolean) {
         Column(width, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.Bottom)) {
             problem?.let { message ->
                 ErrorToast(message, onDismiss = store::dismissProblem, onRetry = if (retryable != null) store::retryProblem else null)
+            }
+
+            rowFailure?.let { failure ->
+                ErrorToast(rowFailureMessage(failure), onDismiss = store.rowActions::dismiss, onRetry = store.rowActions::tryAgain)
             }
         }
     }

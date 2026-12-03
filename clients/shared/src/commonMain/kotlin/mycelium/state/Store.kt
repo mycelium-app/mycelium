@@ -139,6 +139,7 @@ class Store(
     val composerDrafts = ComposerDrafts()
     val heldState = HeldState()
     val pinDismissals = PinDismissals()
+    val rowActions = RowActions(scope)
 
     var viewing: String? = null
 
@@ -1699,6 +1700,22 @@ class Store(
         act {
             val updated = api.patchConversation(conversation.id, PatchConversationRequest(pinned = pinned))
             mutableState.update { it.copy(conversations = it.conversations + (updated.id to updated)) }
+        }
+    }
+
+    fun setArchived(conversations: Collection<Conversation>, archived: Boolean, onChanged: (Conversation) -> Unit = {}) {
+        rowActions.run(if (archived) RowVerb.Archive else RowVerb.Restore, conversations.associate { it.id to it.title }) { id ->
+            val updated = api.patchConversation(id, PatchConversationRequest(archived = archived))
+            mutableState.update { it.copy(conversations = it.conversations + (updated.id to updated)) }
+            onChanged(updated)
+        }
+    }
+
+    fun deleteConversations(conversations: Collection<Conversation>, onDeleted: (String) -> Unit = {}) {
+        rowActions.run(RowVerb.Delete, conversations.associate { it.id to it.title }) { id ->
+            api.deleteConversation(id)
+            mutableState.update { it.copy(conversations = it.conversations - id) }
+            onDeleted(id)
         }
     }
 

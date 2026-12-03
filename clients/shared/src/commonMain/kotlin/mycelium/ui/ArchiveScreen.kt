@@ -1,6 +1,9 @@
 package mycelium.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +23,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.BasicText
 import kotlinx.coroutines.delay
@@ -28,13 +43,16 @@ import kotlinx.serialization.Serializable
 import mycelium.api.ActivityRow
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
-import mycelium.api.PatchConversationRequest
 import mycelium.api.SearchHit
 import mycelium.state.AppState
 import mycelium.state.Store
 import mycelium.state.formatCost
 import mycelium.state.formatTokens
 import mycelium.state.readOnly
+import mycelium.state.RowAction
+import mycelium.state.RowSelection
+import mycelium.state.hiddenRows
+import mycelium.state.withoutConversations
 
 private const val DoneConversationsShown = 200
 private const val ArchivedMatchesShown = 200
@@ -92,7 +110,10 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
     var filter by remember { mutableStateOf(PastFilter.All) }
     var query by remember { mutableStateOf("") }
     var usage by remember { mutableStateOf<Map<String, ActivityRow>?>(null) }
-    var deleting by remember { mutableStateOf<Conversation?>(null) }
+    var deleting by remember { mutableStateOf<List<Conversation>>(emptyList()) }
+    var selection by remember { mutableStateOf(RowSelection()) }
+    val pending by store.rowActions.pending.collectAsState()
+    val hidden = hiddenRows(pending)
     val platform = LocalPlatform.current
     var layout by remember { mutableStateOf(HistoryLayout(columns = decodeHistoryColumns(platform?.loadPreference(HistoryColumnsPreference)))) }
     var widths by remember { mutableStateOf(decodeHistoryWidths(platform?.loadPreference(HistoryWidthsPreference))) }
@@ -162,29 +183,48 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
     }
 
     val filters = layout.filters
-    val entries = pastConversations(state.conversations.values, archived, filters.state, query, LocalGroupFilter.current)
+    val entries = pastConversations(state.withoutConversations(hidden).conversations.values, archived.filter { it.id !in hidden }, filters.state, query, LocalGroupFilter.current)
         .filter { hasTurns(it, usage) }
         .map { HistoryEntry(it, projectName(it.cwd), state.nodes[it.nodeId]?.name.orEmpty(), usage?.get(it.id)) }
     val groups = groupHistory(sortHistory(filterHistory(entries, filters), layout.sort), layout.grouping)
+    val selected = (archived + state.conversations.values).distinctBy { it.id }.filter { it.id in selection.ids && it.id !in hidden }
 
     val touch = LocalTouch.current
     val stamp = timestamper()
 
-    deleting?.let { doomed ->
-        DeleteConversationDialog(
-            doomed.title,
-            onDismiss = { deleting = null },
-            onConfirm = {
-                deleting = null
-                store.act {
-                    store.api.deleteConversation(doomed.id)
-                    archived = archived.filter { it.id != doomed.id }
-                }
-            },
-        )
+    val setArchived = { rows: List<Conversation>, archiving: Boolean ->
+        selection = RowSelection()
+        store.setArchived(rows, archiving) { updated ->
+            archived = if (archiving) archived + updated else archived.filter { it.id != updated.id }
+        }
+    }
+    val delete = { rows: List<Conversation> ->
+        selection = RowSelection()
+        store.deleteConversations(rows) { id -> archived = archived.filter { it.id != id } }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    if (deleting.isNotEmpty()) {
+        val doomed = deleting
+        val confirm = { deleting = emptyList(); delete(doomed) }
+
+        if (doomed.size == 1) {
+            DeleteConversationDialog(doomed.single().title, onDismiss = { deleting = emptyList() }, onConfirm = confirm)
+        } else {
+            DeleteConversationsDialog(doomed.size, onDismiss = { deleting = emptyList() }, onConfirm = confirm)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            val clears = event.type == KeyEventType.KeyDown && event.key == Key.Escape && selection.ids.isNotEmpty()
+
+            if (clears) {
+                selection = RowSelection()
+            }
+
+            clears
+        },
+    ) {
         Bar {
             OpenListButton()
             BarTitle("Past conversations")
@@ -249,27 +289,86 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
             return@Column
         }
 
-        HistoryTable(groups, layout, { layout = it }, widths, { widths = it }, stamp, onOpen, Modifier.weight(1f), onNearEnd = loadMoreArchived) { row ->
-            val isArchived = row.archivedAt != null
+        val barShown = selected.isNotEmpty() || pending.isNotEmpty()
 
-            RowMenu(row.title) { close ->
-                MenuItem(
-                    if (isArchived) "Restore" else "Archive",
-                    onClick = {
-                        close()
-                        store.act {
-                            val updated = store.api.patchConversation(row.id, PatchConversationRequest(archived = !isArchived))
-                            archived = if (isArchived) archived.filter { it.id != row.id } else archived + updated
-                            store.refresh()
-                        }
-                    },
-                    leading = MyIcon.Archive,
-                )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            HistoryTable(
+                groups, layout, { layout = it }, widths, { widths = it }, stamp, onOpen, Modifier.fillMaxSize(),
+                onNearEnd = loadMoreArchived,
+                selection = selection,
+                onSelection = { selection = it },
+                bottomPadding = if (barShown) SelectionBarClearance else 0.dp,
+            ) { row ->
+                val isArchived = row.archivedAt != null
 
-                if (isArchived) {
-                    MenuItem("Delete", onClick = { close(); deleting = row })
+                RowMenu(row.title) { close ->
+                    MenuItem(
+                        if (isArchived) "Restore" else "Archive",
+                        onClick = {
+                            close()
+                            setArchived(listOf(row), !isArchived)
+                        },
+                        leading = MyIcon.Archive,
+                    )
+
+                    if (isArchived) {
+                        MenuItem("Delete", onClick = { close(); deleting = listOf(row) })
+                    }
                 }
             }
+
+            if (barShown) {
+                SelectionBar(
+                    selected,
+                    pending,
+                    filters.state,
+                    onArchive = { rows, archiving -> setArchived(rows, archiving) },
+                    onDelete = { deleting = selected },
+                    onClear = { selection = RowSelection() },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.S4),
+                )
+            }
         }
+    }
+}
+
+private val SelectionBarClearance = 72.dp
+
+@Composable
+private fun SelectionBar(selected: List<Conversation>, pending: List<RowAction>, filter: PastFilter, onArchive: (List<Conversation>, Boolean) -> Unit, onDelete: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MyTheme.colors
+    val restorable = selected.filter { it.archivedAt != null }
+    val archivable = selected.filter { it.archivedAt == null }
+
+    Row(
+        modifier
+            .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
+            .background(colors.bgRaised, FloatShape)
+            .border(Tokens.Size.Hairline, colors.borderControl, FloatShape)
+            .padding(start = Tokens.Space.S3, top = Tokens.Space.S1_5, end = Tokens.Space.S2, bottom = Tokens.Space.S1_5)
+            .semantics { contentDescription = "Selected conversations" },
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected.isEmpty()) {
+            val running = pending.last()
+
+            Label("${running.verb.running} ${running.ids.size}", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.UiStrong)
+
+            return@Row
+        }
+
+        Label("${selected.size} selected", style = Tokens.Type.UiStrong)
+
+        if (archivable.isNotEmpty() && filter != PastFilter.Archived) {
+            MyButton({ onArchive(archivable, true) }, text = "Archive", icon = MyIcon.Archive, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        }
+
+        if (restorable.isNotEmpty()) {
+            MyButton({ onArchive(restorable, false) }, text = "Restore", icon = MyIcon.Restore, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        }
+
+        MyButton(onDelete, text = "Delete", icon = MyIcon.Trash, variant = ButtonVariant.Danger, size = ButtonSize.Sm)
+        MyButton(onClear, icon = MyIcon.Close, description = "Clear selection", size = ButtonSize.Sm, muted = true)
     }
 }

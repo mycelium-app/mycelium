@@ -2284,6 +2284,30 @@ async fn a_conversation_whose_pull_request_was_merged_is_archived_with_the_state
 }
 
 #[tokio::test]
+async fn archiving_a_conversation_whose_pull_request_was_merged_withdraws_its_pending_proposals() {
+    let server = Server::start().await;
+    let github = fake_github_with_merged_pull_request().await;
+    let mut link = server.online_node_as("laptop", "v0.10.0").await;
+    let (_, forge) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": "github", "base_url": github, "token": "ghp_0123456789abcdefghijklmnopqrstuvwxyz"}))).await;
+    let owner = sqlx::query_scalar::<_, Uuid>("select id from users limit 1").fetch_one(&server.pool).await.unwrap();
+    let forge_id: Uuid = forge["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("insert into projects (owner, node_id, name, path, forge_id, repository) values ($1, $2, 'backups', '/work/app', $3, 'acme-org/acme-backups')").bind(owner).bind(link.id).bind(forge_id).execute(&server.pool).await.unwrap();
+    let id = started_conversation(&server, &mut link, None).await;
+    let target = sqlx::query_scalar::<_, Uuid>("insert into conversations (owner, node_id, agent, cwd, title, status) select owner, node_id, agent, cwd, 'Fix billing export', 'done' from conversations where id = $1 returning id").bind(id).fetch_one(&server.pool).await.unwrap();
+    let proposal = sqlx::query_scalar::<_, Uuid>("insert into message_proposals (owner, conversation_id, target_id, message, reason) values ($1, $2, $3, 'The schema is ready', 'You asked for the schema') returning id").bind(owner).bind(id).bind(target).fetch_one(&server.pool).await.unwrap();
+
+    answer_head(&mut link, Some("topic")).await;
+    branch_of(&server, id, Some("topic")).await;
+
+    common::eventually("the pending proposal to be withdrawn", || async {
+        let state: String = sqlx::query_scalar("select state from message_proposals where id = $1").bind(proposal).fetch_one(&server.pool).await.unwrap();
+
+        (state == "withdrawn").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn initial_settings_are_sent_before_the_first_prompt() {
     let server = Server::start().await;
     let mut link = server.online_node("atlas").await;

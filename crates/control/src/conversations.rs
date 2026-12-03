@@ -867,6 +867,10 @@ async fn refresh_branch(state: &AppState, conversation_id: Uuid) -> ApiResult<()
 
     if let Some(changed) = changed {
         state.publish(Some(changed.owner), StreamMessage::Conversation(changed.to_proto()?));
+
+        if changed.archived_at.is_some() && row.archived_at.is_none() {
+            put_away(state, &row).await?;
+        }
     }
 
     Ok(())
