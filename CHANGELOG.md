@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.102
+
+- An assistant can switch a conversation it manages to another signed-in runner on the same node, or change the provider of a model chat. It can explicitly resume pending work while keeping the conversation, workspace, history and watches.
+- A conversation on Any model that is waiting at a limit moves to another account as soon as a usage report shows that account is free, instead of waiting for the scheduled resume, and a resume picks the account before it restarts the session, so it never retries the exhausted one.
+- A Codex workspace that is out of credits stays unavailable, with no timed retry, until its usage shows credits again, and it no longer keeps a free Claude account from being chosen.
+
 ## v0.34.101
 
 - A message a usage limit cut off before the agent answered is sent again on its own after a move, a scheduled resume or Retry, without a needless "Continue from where you stopped" turn after it.

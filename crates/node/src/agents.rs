@@ -258,9 +258,9 @@ pub fn login_state(home: &Path, accounts_dir: &Path, available: &[AgentInfo], us
         for AccountLogin { home: account, label, method, state } in account_logins(home, accounts_dir, info.agent) {
             let reading = usage.reading(&account.dir).filter(|_| state != LoginState::SignedOut);
             let usage_left = reading.as_ref().and_then(|reading| usage_left(&reading.windows));
-            let (windows, usage_read_at, reset_credits, plan, usage_note) = reading.map_or((Vec::new(), None, None, None, None), |reading| (reading.windows, Some(reading.read_at), reading.reset_credits, reading.plan, reading.usage_note));
+            let (windows, usage_read_at, reset_credits, plan, usage_note, out_of_credits) = reading.map_or((Vec::new(), None, None, None, None, None), |reading| (reading.windows, Some(reading.read_at), reading.reset_credits, reading.plan, reading.usage_note, reading.out_of_credits));
 
-            logins.push(LoginInfo { agent: info.agent, account: label, method: method.to_string(), state, usage_left, windows, usage_read_at, reset_credits, managed: account.profile.is_some(), plan, usage_note });
+            logins.push(LoginInfo { agent: info.agent, account: label, method: method.to_string(), state, usage_left, windows, usage_read_at, reset_credits, managed: account.profile.is_some(), plan, usage_note, out_of_credits });
         }
     }
 

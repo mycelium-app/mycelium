@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub const RESUME_DELAY_SECONDS: i64 = 60;
-const AUTOMATIC_RESUME_CAP: i32 = 3;
+pub const AUTOMATIC_RESUME_CAP: i32 = 3;
 const UNKNOWN_RESET_SECONDS: i64 = 60 * 60;
 const DUE_BATCH: i64 = 20;
 const LIMIT_REPLY_LENGTH: usize = 400;
@@ -482,6 +482,7 @@ async fn resume_one(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
         return Err(node_offline());
     }
 
+    crate::routing::rebalance(state, owner, id, None).await?;
     let messages_waiting = retry_failed(state, owner, id).await?;
 
     if crate::goals::resumed(state, owner, id).await? || messages_waiting {

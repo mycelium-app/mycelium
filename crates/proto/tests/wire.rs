@@ -126,7 +126,7 @@ fn every_node_message_round_trips_under_its_tag() {
         (NodeToControl::SessionNotice { conversation_id: id(), seq: 5, setting: "model".into(), requested: "m".into(), current: Some("c".into()), message: "x".into() }, "session_notice"),
         (NodeToControl::TranscriptsDiverged { conversation_id: id() }, "transcripts_diverged"),
         (NodeToControl::SessionEvicted { conversation_id: id() }, "session_evicted"),
-        (NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: None, method: "token".into(), state: LoginState::SignedOut, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None }] }, "logins"),
+        (NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: None, method: "token".into(), state: LoginState::SignedOut, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None, out_of_credits: None }] }, "logins"),
         (NodeToControl::NodeStatus { kubernetes: None }, "node_status"),
         (NodeToControl::LoginOutput { login_id: id(), data: "hi".into() }, "login_output"),
         (NodeToControl::LoginFinished { login_id: id(), ok: true }, "login_finished"),

@@ -217,7 +217,7 @@ async fn a_node_cannot_write_into_another_nodes_conversation() {
     intruder.send(NodeToControl::SessionStarted { conversation_id: conversation.id, acp_session_id: "forged".into(), modes: None, models: None, config_options: None }).await;
 
     let mut stream = server.user.stream().await;
-    intruder.send(NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: None, method: "token".into(), state: LoginState::SignedOut, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None }] }).await;
+    intruder.send(NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: None, method: "token".into(), state: LoginState::SignedOut, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None, out_of_credits: None }] }).await;
     stream.until(|message| matches!(message, StreamMessage::Node(node) if node.id == intruder.id && !node.logins.is_empty()).then_some(())).await;
 
     assert!(server.events(conversation.id).await.is_empty());
@@ -436,7 +436,7 @@ async fn an_agent_sign_in_is_started_on_the_node_and_its_output_streams_to_clien
     assert_eq!(status, 204);
     assert_eq!(link.next().await, ControlToNode::LoginInput { login_id, text: "abc123\n".into() });
 
-    link.send(NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some("me@example.com".into()), method: "token".into(), state: LoginState::SignedIn, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None }] }).await;
+    link.send(NodeToControl::Logins { logins: vec![LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some("me@example.com".into()), method: "token".into(), state: LoginState::SignedIn, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None, out_of_credits: None }] }).await;
     link.send(NodeToControl::LoginFinished { login_id, ok: true }).await;
     stream.until(|message| matches!(message, StreamMessage::LoginFinished { ok: true, .. }).then_some(())).await;
 
@@ -785,7 +785,7 @@ async fn a_vibe_login_keeps_its_plan_its_monthly_window_and_why_usage_is_missing
     let server = Server::start().await;
     let mut link = server.online_node("atlas").await;
     let window = mycelium_proto::conversation::UsageWindow { name: "monthly".into(), used_percent: 37.5, resets_at: Some("2099-02-01T00:00:00Z".parse().unwrap()), rate_per_hour: None, runs_out_at: None };
-    let signed_in = |account: &str, plan: &str, note: Option<&str>, windows: Vec<mycelium_proto::conversation::UsageWindow>| LoginInfo { managed: account != "default", plan: Some(plan.into()), usage_note: note.map(str::to_string), agent: AgentId::Vibe, account: Some(account.into()), method: "browser".into(), state: LoginState::SignedIn, usage_left: None, windows, usage_read_at: Some(chrono::Utc::now()), reset_credits: None };
+    let signed_in = |account: &str, plan: &str, note: Option<&str>, windows: Vec<mycelium_proto::conversation::UsageWindow>| LoginInfo { managed: account != "default", plan: Some(plan.into()), usage_note: note.map(str::to_string), agent: AgentId::Vibe, account: Some(account.into()), method: "browser".into(), state: LoginState::SignedIn, usage_left: None, windows, usage_read_at: Some(chrono::Utc::now()), reset_credits: None, out_of_credits: None };
 
     link.send(NodeToControl::Logins { logins: vec![signed_in("default", "Pro, pay-as-you-go on", None, vec![window]), signed_in("team", "Team", Some("This Mistral account cannot see its usage."), vec![])] }).await;
 

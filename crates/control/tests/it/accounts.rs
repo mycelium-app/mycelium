@@ -5,7 +5,7 @@ use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde_json::json;
 
 fn login(account: &str, state: LoginState) -> LoginInfo {
-    LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some(account.into()), method: "oauth_token".into(), state, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None }
+    LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some(account.into()), method: "oauth_token".into(), state, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None, out_of_credits: None }
 }
 
 async fn node_with_accounts(server: &Server, accounts: Vec<LoginInfo>) -> common::NodeLink {

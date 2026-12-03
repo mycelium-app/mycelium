@@ -7,7 +7,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::model_providers;
 use crate::nodes::{node_has, node_offline};
 use crate::state::AppState;
-use crate::store::{CONVERSATION_COLUMNS, ConversationRow, append_event, lock_owned, parse_enum};
+use crate::store::{CONVERSATION_COLUMNS, ConversationRow, append_event, lock_owned, parse_enum, publish_queue};
 use axum::Json;
 use axum::extract::{Path, State};
 use mycelium_proto::api::ContinueRequest;
@@ -15,6 +15,7 @@ use mycelium_proto::conversation::{AgentId, Conversation, EventKind};
 use mycelium_proto::link::ControlToNode;
 use mycelium_proto::routing::Routing;
 use mycelium_proto::stream::StreamMessage;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -30,6 +31,19 @@ pub struct Target {
     pub model: Option<String>,
     pub node_id: Option<Uuid>,
     pub cwd: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedSwitch {
+    #[serde(rename = "conversation")]
+    _conversation: String,
+    agent: Option<AgentId>,
+    account: Option<String>,
+    provider_id: Option<Uuid>,
+    model: Option<String>,
+    #[serde(default)]
+    resume: bool,
 }
 
 pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ContinueRequest>) -> ApiResult<Json<Conversation>> {
@@ -70,15 +84,105 @@ pub async fn continue_on(state: &AppState, owner: Uuid, id: Uuid, target: Target
 }
 
 pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>) -> ApiResult<ConversationRow> {
+    let (row, _) = continue_target(state, owner, id, target, reason, detail, routing, None).await?;
+
+    Ok(row)
+}
+
+pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uuid, request: ManagedSwitch) -> ApiResult<Value> {
+    if request.provider_id.is_some() && (request.agent.is_some() || request.account.is_some()) {
+        return Err(ApiError::bad_request("runner_required", "Choose either a model provider or an agent account."));
+    }
+
+    let nonempty = |value: Option<String>| value.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    let target = Target {
+        agent: match (request.provider_id, request.agent) {
+            (Some(_), _) => CHAT_AGENT.to_string(),
+            (None, Some(agent)) => agent.as_str().to_string(),
+            (None, None) => String::new(),
+        },
+        account: nonempty(request.account),
+        provider_id: request.provider_id,
+        model: nonempty(request.model),
+        node_id: None,
+        cwd: None,
+    };
+    let (row, switched) = continue_target(state, owner, id, target, Some("managed_switch"), json!({}), None, Some((manager, request.resume))).await?;
+    let mut result = json!({
+        "conversation": id, "node_id": row.node_id, "agent": row.agent, "account": row.account,
+        "provider_id": row.provider_id, "model": row.model, "switched": switched, "resume": "not_requested",
+    });
+
+    if request.resume {
+        let attempt: ApiResult<bool> = async {
+            if chats::is_chat(&row) {
+                return chats::pump_queue(state, owner, id).await;
+            }
+
+            if !crate::prompts::has_queued(&state.pool, id).await? {
+                return Ok(false);
+            }
+
+            publish_queue(state, owner, id).await?;
+            crate::prompts::pump(state, id, false).await?;
+
+            Ok(true)
+        }.await;
+
+        result["resume"] = json!(match attempt {
+            Ok(true) => "accepted",
+            Ok(false) => "no_pending_work",
+            Err(error) => {
+                result["resume_error"] = json!(error.message());
+                "failed"
+            }
+        });
+    }
+
+    Ok(result)
+}
+
+async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>, managed: Option<(Uuid, bool)>) -> ApiResult<(ConversationRow, bool)> {
     let mut tx = state.pool.begin().await?;
     let before = lock_owned(&mut tx, id, owner).await?;
     let scratch_folder = before.scratch.then(|| before.cwd.clone());
+    let from_chat = chats::is_chat(&before);
+    let retry = managed.is_some_and(|(_, resume)| resume) && !from_chat && before.status == "failed";
+    let mut switched = true;
 
-    if reason.is_none() || routing.is_some() {
+    if let Some((manager, _)) = managed {
+        if before.managed_by != Some(manager) || before.archived_at.is_some() || before.side_kind.as_deref() == Some("subagent") {
+            return Err(ApiError::conflict("managed_required", "Only an active, writable conversation you manage can switch runners."));
+        }
+
+        if !matches!(before.status.as_str(), "review" | "done" | "failed") || before.agent_active || state.hub.is_moving(id) {
+            return Err(ApiError::conflict("conversation_busy", "The conversation is busy. Wait for its turn, approval or move to finish."));
+        }
+
+        if from_chat != target.provider_id.is_some() {
+            return Err(ApiError::bad_request("runner_kind", "Choose a provider for a model chat or an agent account for a workspace conversation."));
+        }
+
+        if let Some(provider_id) = target.provider_id {
+            let provider = model_providers::find_owned(state, provider_id, owner).await?;
+            let model = target.model.or(provider.default_model).ok_or_else(|| ApiError::bad_request("model_required", "Choose a model for this chat."))?;
+            target.model = Some(model);
+        } else {
+            target = crate::routing::same_node_target(state, &before, target).await?;
+        }
+
+        switched = before.agent != target.agent || before.account != target.account || before.provider_id != target.provider_id
+            || target.model.as_ref().is_some_and(|model| before.model.as_ref() != Some(model)) || before.routing.is_some();
+
+        if !switched && !retry {
+            return Ok((before, false));
+        }
+    }
+
+    if managed.is_some() || reason.is_none() || routing.is_some() {
         sqlx::query("update conversations set routing = $2 where id = $1").bind(id).bind(routing.map(Routing::as_str)).execute(&mut *tx).await?;
     }
 
-    let from_chat = chats::is_chat(&before);
     let to_chat = target.agent == CHAT_AGENT;
 
     if from_chat && to_chat && reason.is_none() {
@@ -90,7 +194,7 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
     let changing_account = before.account != target.account;
     let changing_model = target.model.as_ref().is_some_and(|model| before.model.as_ref() != Some(model));
 
-    if by_account && !changing_account && !changing_model {
+    if managed.is_none() && by_account && !changing_account && !changing_model {
         return Err(ApiError::conflict("same_target", "This conversation already runs there. Choose another account or model."));
     }
 
@@ -101,7 +205,7 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
         "node_id": before.node_id, "node_name": before_node_name, "cwd": before.cwd, "project_id": before.project_id, "scratch": before.scratch,
     });
 
-    let row;
+    let mut row;
     let payload;
 
     if by_account {
@@ -135,10 +239,11 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
         let Some(model) = target.model.clone().or(provider.default_model.clone()) else {
             return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
         };
-        let chat_node = chats::chat_node(state, owner).await?;
+        let chat_node = if managed.is_some() { before.node_id } else { chats::chat_node(state, owner).await? };
 
         row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
-            "update conversations set agent = $2, account = null, provider_id = $3, model = $4, node_id = $5, cwd = '', project_id = null, scratch = false, options = null, mode = null,
+            "update conversations set agent = $2, account = null, provider_id = $3, model = $4, node_id = $5,
+                 cwd = case when $6 then cwd else '' end, project_id = case when $6 then project_id end, scratch = $6 and scratch, options = null, mode = null,
                  previous_session_ids = case when acp_session_id is null then previous_session_ids else array_append(previous_session_ids, acp_session_id) end, acp_session_id = null
              where id = $1 returning {CONVERSATION_COLUMNS}"
         )))
@@ -147,6 +252,7 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
         .bind(provider.id)
         .bind(&model)
         .bind(chat_node)
+        .bind(managed.is_some())
         .fetch_one(&mut *tx)
         .await?;
         payload = json!({"kind": if from_chat { "model" } else { "handoff" }, "agent": CHAT_AGENT, "provider_id": provider.id, "provider_name": provider.name, "model": model, "from": from, "reason": reason});
@@ -225,14 +331,23 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
     }
 
     let event = append_event(&mut tx, id, EventKind::Continued, &payload, None).await?;
-    tx.commit().await?;
+    if retry {
+        row = crate::prompts::prepare_retry(&mut tx, id, true).await?.0;
+    }
 
-    if !from_chat {
+    if managed.is_some() && !from_chat && state.hub.has_session(before.node_id, id) {
         state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: id });
         state.remove_session(before.node_id, id).await?;
     }
 
-    if let Some(folder) = scratch_folder && (to_chat || row.node_id != before.node_id) && !conversations::scratch_folder_in_use(state, before.node_id, &folder).await? {
+    tx.commit().await?;
+
+    if managed.is_none() && !from_chat {
+        state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: id });
+        state.remove_session(before.node_id, id).await?;
+    }
+
+    if let Some(folder) = scratch_folder && (!from_chat && to_chat || row.node_id != before.node_id) && !conversations::scratch_folder_in_use(state, before.node_id, &folder).await? {
         state.hub.send(before.node_id, ControlToNode::DeleteFolder { root: folder });
     }
 
@@ -242,7 +357,7 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
 
     state.publish(Some(owner), StreamMessage::Conversation(row.to_proto()?));
 
-    Ok(row)
+    Ok((row, switched))
 }
 
 async fn earlier_workspace(tx: &mut crate::store::Tx<'_>, id: Uuid) -> ApiResult<Option<Value>> {

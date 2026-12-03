@@ -62,6 +62,23 @@ pub fn definitions() -> Value {
             },
         },
         {
+            "name": "switch_conversation_runner",
+            "description": "Switch a conversation you manage to an eligible runner on its existing node. It must be between turns and reachable through the same permissions as send_to_conversation. For a model chat, choose a configured provider. Set resume to true to resume pending work. The conversation, workspace, history, queue and watches stay in place.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "conversation": {"type": "string", "description": "The conversation id or exact title."},
+                    "agent": {"type": "string", "enum": ["claude", "codex", "vibe"], "description": "The agent to use. Omit to use the current agent."},
+                    "account": {"type": "string", "description": "A signed-in account on the conversation's node. Omit to let Mycelium pick an eligible account for the agent."},
+                    "provider_id": {"type": "string", "format": "uuid", "description": "The provider id from list_places, for an existing model chat."},
+                    "model": {"type": "string", "description": "The model to use. A provider's default model is used when omitted."},
+                    "resume": {"type": "boolean", "description": "Resume queued or interrupted work. Defaults to false."},
+                },
+                "required": ["conversation"],
+                "additionalProperties": false,
+            },
+        },
+        {
             "name": "flag_for_person",
             "description": "Bring a conversation this one manages to the person, when it needs them: it leaves Managed by assistant, shows in its normal place with your reason and notifies them. A managed conversation can also flag itself. The flag clears when the person writes in it.",
             "inputSchema": {
@@ -502,6 +519,22 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
 
             ToolReply::text(&format!("Now managing {label} ({target_id}). It is under Managed by assistant with no notifications, and this conversation watches it. Bring it to the person with flag_for_person."), false)
+        }
+        "switch_conversation_runner" => {
+            let target = match readable_target(&caller, &arguments, tool, "switched").await? {
+                Ok(target) => target,
+                Err(reply) => return Ok(reply),
+            };
+            let ReadableTarget { owner, conversation_id, target_id, .. } = target;
+            let request = match serde_json::from_value(arguments) {
+                Ok(request) => request,
+                Err(error) => return Ok(ToolReply::invalid(&error.to_string())),
+            };
+
+            match crate::continuation::switch_managed(state, owner, conversation_id, target_id, request).await {
+                Ok(result) => ToolReply::text(&result.to_string(), false),
+                Err(error) => ToolReply::text(error.message(), true),
+            }
         }
         "flag_for_person" => {
             let Some(reason) = arguments.get("reason").and_then(Value::as_str).map(str::trim).filter(|reason| !reason.is_empty()) else {

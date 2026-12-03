@@ -440,3 +440,68 @@ async fn a_schedule_on_any_account_starts_each_run_on_the_best_account() {
 
     assert_eq!(started_on(&mut link).await.as_deref(), Some("work@example.org"));
 }
+
+fn reading(agent: AgentId, account: &str, five_hour_used: f64, resets_in: chrono::Duration, out_of_credits: Option<bool>) -> LoginInfo {
+    let five_hour = mycelium_proto::conversation::UsageWindow { name: "five_hour".into(), used_percent: five_hour_used, resets_at: Some(chrono::Utc::now() + resets_in), rate_per_hour: None, runs_out_at: None };
+    let left = (100.0 - five_hour_used) as u8;
+
+    LoginInfo { agent, windows: vec![five_hour], usage_read_at: Some(chrono::Utc::now()), out_of_credits, ..with_usage(account, left) }
+}
+
+async fn fail_for_credits(server: &Server, link: &mut NodeLink, id: Uuid) {
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.".into() }).await;
+    common::eventually("the limit notice", || async { server.events(id).await.into_iter().any(|event| event["kind"] == "session_notice").then_some(()) }).await;
+}
+
+async fn next_start(link: &mut NodeLink) -> Option<String> {
+    common::next_matching(link, |message| match message {
+        ControlToNode::StartSession { account, .. } => Some(account.clone()),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_waiting_any_model_conversation_moves_to_claude_as_soon_as_its_window_resets_while_codex_is_out_of_credits() {
+    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
+    let resets = chrono::Duration::hours(2);
+    let (mut link, id) = running_on_codex_before_claude(&server, reading(AgentId::Claude, "work@example.org", 100.0, resets, None)).await;
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'work@example.org', now() + interval '2 hours 1 minute')").bind(link.id).execute(&server.pool).await.unwrap();
+
+    fail_for_credits(&server, &mut link, id).await;
+    common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(str::to_string) }).await;
+
+    let codex = reading(AgentId::Codex, "alex@example.com", 3.0, chrono::Duration::hours(4), Some(true));
+    report(&server, &mut link, vec![codex, reading(AgentId::Claude, "work@example.org", 0.0, chrono::Duration::hours(5), None)], "work@example.org", 100).await;
+
+    assert_eq!(next_start(&mut link).await.as_deref(), Some("work@example.org"));
+    link.start_session(id, "acp-2").await;
+    assert!(expect_prompt(&mut link).await.ends_with("Build it"));
+}
+
+#[tokio::test]
+async fn an_out_of_credits_codex_account_gets_no_timed_retry_and_carries_on_once_its_usage_shows_credits() {
+    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
+    save_any_model(&server, json!([{"agent": "codex"}])).await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![reading(AgentId::Codex, "alex@example.com", 3.0, chrono::Duration::hours(4), None)]).await;
+    let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "codex", "cwd": "/work/app", "prompt": "Build it", "routing": "any_model"}))).await;
+    assert_eq!(status, 201, "{created}");
+    let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+    assert_eq!(started_on(&mut link).await.as_deref(), Some("alex@example.com"));
+    link.start_session(id, "codex-1").await;
+    expect_prompt(&mut link).await;
+
+    fail_for_credits(&server, &mut link, id).await;
+    let notice = server.events(id).await.into_iter().find(|event| event["kind"] == "session_notice").unwrap();
+    assert_eq!(notice["payload"]["message"], "Every signed-in account for Codex is at its limit.");
+    sqlx::query("update account_limits set recorded_at = now() - interval '2 hours'").execute(&server.pool).await.unwrap();
+    report(&server, &mut link, vec![reading(AgentId::Codex, "alex@example.com", 4.0, chrono::Duration::hours(4), Some(true))], "alex@example.com", 96).await;
+    assert_eq!(server.conversation(id).await["resume_at"], Value::Null);
+    assert_eq!(server.conversation(id).await["status"], "failed");
+
+    report(&server, &mut link, vec![reading(AgentId::Codex, "alex@example.com", 5.0, chrono::Duration::hours(4), Some(false))], "alex@example.com", 95).await;
+
+    assert_eq!(next_start(&mut link).await.as_deref(), Some("alex@example.com"));
+    link.start_session(id, "codex-2").await;
+    assert!(expect_prompt(&mut link).await.ends_with("Build it"));
+}

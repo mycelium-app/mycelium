@@ -27,6 +27,7 @@ pub struct Reading {
     pub reset_credits: Option<ResetCredits>,
     pub plan: Option<String>,
     pub usage_note: Option<String>,
+    pub out_of_credits: Option<bool>,
 }
 
 pub struct UsageCache {
@@ -94,12 +95,12 @@ impl UsageCache {
             return self.fetch_vibe(&key).await;
         }
 
-        let (windows, reset_credits) = match read_json(&config_dir.join(".credentials.json")) {
-            Some(credentials) => (self.fetch_claude(&credentials).await?, None),
+        let (windows, reset_credits, out_of_credits) = match read_json(&config_dir.join(".credentials.json")) {
+            Some(credentials) => (self.fetch_claude(&credentials).await?, None, None),
             None => {
-                let windows = self.fetch_codex(&read_json(&config_dir.join("auth.json"))?).await?;
+                let body = self.fetch_codex(&read_json(&config_dir.join("auth.json"))?).await?;
 
-                (windows, read_reset_credits(&self.codex_command, config_dir).await)
+                (codex_usage_windows(&body), read_reset_credits(&self.codex_command, config_dir).await, codex_out_of_credits(&body))
             }
         };
 
@@ -107,7 +108,7 @@ impl UsageCache {
             return None;
         }
 
-        Some(Reading { windows, read_at: Utc::now(), reset_credits, plan: None, usage_note: None })
+        Some(Reading { windows, read_at: Utc::now(), reset_credits, plan: None, usage_note: None, out_of_credits })
     }
 
     async fn fetch_vibe(&self, key: &str) -> Option<Reading> {
@@ -136,7 +137,7 @@ impl UsageCache {
             return None;
         }
 
-        Some(Reading { windows, read_at: Utc::now(), reset_credits: None, plan, usage_note })
+        Some(Reading { windows, read_at: Utc::now(), reset_credits: None, plan, usage_note, out_of_credits: None })
     }
 
     async fn fetch_claude(&self, credentials: &serde_json::Value) -> Option<Vec<UsageWindow>> {
@@ -150,7 +151,7 @@ impl UsageCache {
         Some(usage_windows(&response.json().await.ok()?))
     }
 
-    async fn fetch_codex(&self, auth: &serde_json::Value) -> Option<Vec<UsageWindow>> {
+    async fn fetch_codex(&self, auth: &serde_json::Value) -> Option<serde_json::Value> {
         let token = auth["tokens"]["access_token"].as_str().filter(|token| !token.is_empty())?;
         let mut request = self.http.get(&self.codex_endpoint).timeout(USAGE_TIMEOUT).bearer_auth(token).header("user-agent", "codex_cli_rs");
 
@@ -164,7 +165,7 @@ impl UsageCache {
             return None;
         }
 
-        Some(codex_usage_windows(&response.json().await.ok()?))
+        response.json().await.ok()
     }
 }
 
@@ -206,6 +207,14 @@ fn codex_usage_windows(body: &serde_json::Value) -> Vec<UsageWindow> {
             Some(UsageWindow { name: name.to_string(), used_percent, resets_at, rate_per_hour: None, runs_out_at: None })
         })
         .collect()
+}
+
+fn codex_out_of_credits(body: &serde_json::Value) -> Option<bool> {
+    let credits = body["credits"].as_object()?;
+    let has_credits = credits.get("has_credits").and_then(serde_json::Value::as_bool)?;
+    let unlimited = credits.get("unlimited").and_then(serde_json::Value::as_bool).unwrap_or(false);
+
+    Some(!has_credits && !unlimited)
 }
 
 pub fn usage_left(windows: &[UsageWindow]) -> Option<u8> {
@@ -380,6 +389,24 @@ mod tests {
         assert_eq!(windows[0].resets_at, DateTime::from_timestamp(1_792_900_000, 0));
         assert_eq!(cache.left(account.path()), Some(25));
         assert_eq!(seen.lock().unwrap()[0].0, "Bearer chatgpt-token");
+        assert_eq!(cache.reading(account.path()).unwrap().out_of_credits, None);
+    }
+
+    #[tokio::test]
+    async fn a_codex_workspace_without_credits_reads_as_out_of_credits_and_unlimited_credits_never_do() {
+        let five_hour = json!({"used_percent": 3, "limit_window_seconds": 18000, "reset_at": 1_792_900_000});
+        let account = tempfile::tempdir().unwrap();
+        std::fs::write(account.path().join("auth.json"), json!({"tokens": {"access_token": "chatgpt-token"}}).to_string()).unwrap();
+        let mut seen = Vec::new();
+
+        for credits in [json!({"has_credits": false, "unlimited": false, "balance": "0"}), json!({"has_credits": true, "unlimited": false, "balance": "12"}), json!({"has_credits": false, "unlimited": true})] {
+            let endpoint = serve(200, json!({"rate_limit": {"primary_window": five_hour}, "credits": credits}), Seen::default()).await;
+            let cache = UsageCache::new(USAGE_ENDPOINT, &endpoint, "codex", USAGE_MIN_AGE);
+            cache.refresh(&[account.path().to_path_buf()]).await;
+            seen.push(cache.reading(account.path()).unwrap().out_of_credits);
+        }
+
+        assert_eq!(seen, vec![Some(true), Some(false), Some(false)]);
     }
 
     async fn codex_account(codex: &str) -> (tempfile::TempDir, UsageCache) {

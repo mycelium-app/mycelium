@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
-fn fake_openai() -> (Router, Requests) {
+pub(super) fn fake_openai() -> (Router, Requests) {
     async fn models() -> Json<Value> {
         Json(json!({"object": "list", "data": [{"id": "llama3.2"}]}))
     }
@@ -37,7 +37,7 @@ fn fake_openai() -> (Router, Requests) {
     (router, requests)
 }
 
-async fn add_provider(server: &Server, base: &str) -> Value {
+pub(super) async fn add_provider(server: &Server, base: &str) -> Value {
     let (status, provider) = server.user.json(server.user.post("/api/v1/model-providers").json(&json!({"kind": "openai_compatible", "name": "Ollama", "base_url": format!("{base}/v1")}))).await;
     assert_eq!(status, 201, "{provider}");
 
@@ -49,7 +49,7 @@ async fn finished_turns(server: &Server, id: Uuid, turns: usize) {
 }
 
 pub fn login(account: &str, state: LoginState) -> LoginInfo {
-    LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some(account.into()), method: "oauth_token".into(), state, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None }
+    LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some(account.into()), method: "oauth_token".into(), state, usage_left: None, windows: vec![], usage_read_at: None, reset_credits: None, out_of_credits: None }
 }
 
 pub async fn next_command(link: &mut NodeLink) -> ControlToNode {

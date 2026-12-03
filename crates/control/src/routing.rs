@@ -73,10 +73,44 @@ pub fn best(candidates: &[Candidate]) -> Option<&Candidate> {
     most_left(candidates.iter().filter(|candidate| !candidate.usage.limited))
 }
 
+#[derive(sqlx::FromRow)]
+struct LoginReading {
+    node_id: Uuid,
+    account: String,
+    usage_windows: Json<Vec<UsageWindow>>,
+    usage_left: Option<i16>,
+    usage_read_at: Option<DateTime<Utc>>,
+    out_of_credits: Option<bool>,
+    limit_recorded_at: Option<DateTime<Utc>>,
+    limited_until: Option<DateTime<Utc>>,
+}
+
+fn usage_of_login(login: &LoginReading, now: DateTime<Utc>) -> Usage {
+    let mut usage = usage_with_fallback(&login.usage_windows.0, login.usage_left, now);
+    let windows = &login.usage_windows.0;
+    let resets_by = |until: DateTime<Utc>| windows.iter().any(|window| [FIVE_HOUR, SEVEN_DAY].contains(&window.name.as_str()) && window.resets_at.is_some_and(|reset| reset > now && reset <= until));
+    let recorded_limit_holds = match (login.limit_recorded_at, login.limited_until) {
+        (None, _) => false,
+        (Some(recorded), None) => !(login.out_of_credits == Some(false) && login.usage_read_at.is_some_and(|read| read > recorded)),
+        (Some(_), Some(until)) => usage.limited || windows.is_empty() || resets_by(until),
+    };
+
+    if recorded_limit_holds {
+        usage.limited = true;
+        usage.frees_at = usage.frees_at.into_iter().chain(login.limited_until).max();
+    }
+
+    if login.out_of_credits == Some(true) {
+        usage.limited = true;
+    }
+
+    usage
+}
+
 pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: Option<Uuid>) -> ApiResult<Vec<Candidate>> {
-    let rows = sqlx::query_as::<_, (Uuid, String, Json<Vec<UsageWindow>>, Option<i16>, Option<DateTime<Utc>>)>(
-        "select l.node_id, l.account, l.usage_windows, l.usage_left, a.limited_until from logins l join nodes n on n.id = l.node_id
-         left join account_limits a on a.node_id = l.node_id and a.agent = l.agent and a.account = l.account and a.limited_until > now()
+    let logins = sqlx::query_as::<_, LoginReading>(
+        "select l.node_id, l.account, l.usage_windows, l.usage_left, l.usage_read_at, l.out_of_credits, a.recorded_at as limit_recorded_at, a.limited_until from logins l join nodes n on n.id = l.node_id
+         left join account_limits a on a.node_id = l.node_id and a.agent = l.agent and a.account = l.account and (a.limited_until is null or a.limited_until > now())
          where n.created_by = $1 and n.revoked_at is null and l.agent = $2 and l.state = 'signed_in' and l.account is not null and ($3::uuid is null or l.node_id = $3)
          order by l.account",
     )
@@ -87,20 +121,58 @@ pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: 
     .await?;
     let now = Utc::now();
 
-    Ok(rows
+    Ok(logins
         .into_iter()
-        .filter(|(node_id, _, _, _, _)| state.hub.is_online(*node_id))
-        .map(|(node_id, account, windows, left, limited_until)| {
-            let mut usage = usage_with_fallback(&windows.0, left, now);
-
-            if let Some(until) = limited_until {
-                usage.limited = true;
-                usage.frees_at = usage.frees_at.into_iter().chain([until]).max();
-            }
-
-            Candidate { node_id, account, usage }
-        })
+        .filter(|login| state.hub.is_online(login.node_id))
+        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), account: login.account })
         .collect())
+}
+
+pub async fn same_node_target(state: &AppState, row: &ConversationRow, mut target: Target) -> ApiResult<Target> {
+    if !state.hub.is_online(row.node_id) {
+        return Err(crate::nodes::node_offline());
+    }
+
+    if target.agent.is_empty() {
+        target.agent.clone_from(&row.agent);
+    }
+
+    let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex or Mistral Vibe."))?;
+    let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(row.node_id).bind(agent.as_str()).fetch_optional(&state.pool).await?;
+
+    if available != Some(true) {
+        return Err(ApiError::conflict("agent_unavailable", format!("{} is unavailable on this conversation's node.", agent.display_name())));
+    }
+
+    let mut found = candidates(state, row.owner, agent, Some(row.node_id)).await?;
+
+    if let Some(account) = &target.account {
+        found.retain(|candidate| &candidate.account == account);
+    }
+
+    let Some(chosen) = best(&found) else {
+        let message = match (found.is_empty(), &target.account) {
+            (true, Some(account)) => format!("{account} is not signed in to {} on this conversation's node.", agent.display_name()),
+            (true, None) => format!("No {} account is signed in on this conversation's node.", agent.display_name()),
+            (false, Some(account)) => format!("{account} has reached its usage limit."),
+            (false, None) => format!("Every signed-in {} account on this conversation's node has reached its usage limit.", agent.display_name()),
+        };
+
+        return Err(ApiError::conflict("no_routing_choice", message));
+    };
+    let current = found.iter().find(|candidate| !candidate.usage.limited && row.agent == target.agent && row.account.as_ref() == Some(&candidate.account));
+    target.account = Some(current.unwrap_or(chosen).account.clone());
+    target.node_id = Some(row.node_id);
+
+    if let Some(model) = target.model.as_mut() {
+        let offered = crate::prompts::offered_models(state, row.owner, row.node_id, agent.as_str()).await?;
+
+        if !offered.is_empty() {
+            *model = crate::prompts::resolve_model(&offered, model).map_err(|message| ApiError::bad_request("model_unknown", message))?;
+        }
+    }
+
+    Ok(target)
 }
 
 fn any_account(agent: AgentId) -> ModelChoice {
@@ -338,11 +410,12 @@ async fn record_limit(state: &AppState, owner: Uuid, id: Uuid, window: &str, unt
     let row = find_owned(&state.pool, id, owner).await?;
 
     if let Some(account) = &row.account {
-        sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, $2, $3, coalesce($4, now() + interval '1 hour')) on conflict (node_id, agent, account) do update set limited_until = excluded.limited_until")
+        sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, $2, $3, case when $5 = 'credits' then null else coalesce($4, now() + interval '1 hour') end) on conflict (node_id, agent, account) do update set limited_until = excluded.limited_until, recorded_at = now()")
             .bind(row.node_id)
             .bind(&row.agent)
             .bind(account)
             .bind(until)
+            .bind(window)
             .execute(&state.pool)
             .await?;
     }
@@ -397,6 +470,38 @@ pub async fn next_free_at(state: &AppState, owner: Uuid, conversation_id: Uuid) 
     }
 
     Ok(earliest)
+}
+
+pub async fn wake_waiting(state: &AppState, node_id: Uuid) -> ApiResult<()> {
+    let waiting = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "select c.id, c.owner from conversations c join nodes n on n.id = $1 and c.owner = n.created_by where c.routing is not null and c.archived_at is null
+           and (c.resume_at > now() or (c.status = 'failed' and c.resume_at is null and c.parent_id is null and c.limit_resumes < $2
+                and coalesce((select s.on_usage_limit from user_settings s where s.owner = c.owner), 'resume') = 'resume' and exists (select 1 from events e where e.conversation_id = c.id and e.kind = 'error' and e.payload ? 'usage_limit'
+                and e.seq > coalesce((select max(u.seq) from events u where u.conversation_id = c.id and u.kind = 'user_message'), 0))))",
+    )
+    .bind(node_id)
+    .bind(crate::usage_limits::AUTOMATIC_RESUME_CAP)
+    .fetch_all(&state.pool)
+    .await?;
+
+    for (id, owner) in waiting {
+        let row = find_owned(&state.pool, id, owner).await?;
+        let Some(routing) = row.routing.as_deref().and_then(Routing::parse) else {
+            continue;
+        };
+        let entries = entries_of(state, owner, routing).await?;
+
+        let current_free = match parse_enum::<AgentId>(&row.agent) {
+            Ok(agent) => candidates(state, owner, agent, Some(row.node_id)).await?.iter().any(|candidate| row.account.as_ref() == Some(&candidate.account) && !candidate.usage.limited),
+            Err(_) => false,
+        };
+
+        if current_free || plan(state, owner, &row, &entries, None, false).await?.is_some() {
+            sqlx::query("update conversations set resume_at = now() where id = $1 and (resume_at is null or resume_at > now())").bind(id).execute(&state.pool).await?;
+        }
+    }
+
+    Ok(())
 }
 
 pub async fn exhausted(state: &AppState, owner: Uuid, conversation_id: Uuid, resume_at: Option<DateTime<Utc>>) -> ApiResult<Option<String>> {

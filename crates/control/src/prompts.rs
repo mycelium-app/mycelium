@@ -25,8 +25,9 @@ use uuid::Uuid;
 const NODE_NOT_CONNECTED: &str = "The node is not connected. Your message is queued and goes as soon as it reconnects.";
 const LATE_STEER_WINDOW: Duration = Duration::from_secs(120);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(10);
+const RETRY_TEXT: &str = "Continue from where you stopped.";
 
-#[derive(sqlx::FromRow)]
+#[derive(PartialEq, sqlx::FromRow)]
 struct LockedTurn {
     owner: Uuid,
     node_id: Uuid,
@@ -37,6 +38,7 @@ struct LockedTurn {
     acp_session_id: Option<String>,
     account: Option<String>,
     model: Option<String>,
+    continuation: Option<i64>,
 }
 
 pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) -> ApiResult<()> {
@@ -48,20 +50,25 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         crate::routing::before_turn(state, conversation_id).await;
     }
 
-    let mut tx = state.pool.begin().await?;
-    let locked = sqlx::query_as::<_, LockedTurn>(sqlx::AssertSqlSafe(format!(
+    let lock_turn = format!(
         "select owner, node_id, archived_at is not null as archived,
-                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued')) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle, agent, cwd, acp_session_id, account, model from conversations where id = $1 for update",
-    )))
+                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued')) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle,
+                agent, cwd, acp_session_id, account, model, (select max(seq) from events where conversation_id = $1 and kind = 'continued') as continuation
+         from conversations where id = $1 for update",
+    );
+    let mut tx = state.pool.begin().await?;
+    let locked = sqlx::query_as::<_, LockedTurn>(sqlx::AssertSqlSafe(lock_turn.as_str()))
     .bind(conversation_id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(LockedTurn { owner, node_id, archived, idle, agent, cwd, acp_session_id, account, model }) = locked else {
+    let Some(locked) = locked else {
         return Ok(());
     };
+    let LockedTurn { owner, node_id, archived, idle, agent, .. } = &locked;
+    let (owner, node_id) = (*owner, *node_id);
 
-    if archived || !(idle || first_start) {
+    if *archived || !(*idle || first_start) || agent == chats::CHAT_AGENT {
         return Ok(());
     }
 
@@ -108,12 +115,17 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     let reloads = state.hub.has_session(node_id, conversation_id) && instructions::on_older_revision(state, conversation_id).await?;
     let starts_session = !state.hub.has_session(node_id, conversation_id) || state.hub.secrets_stale(conversation_id) || reloads;
     let session = match starts_session {
-        true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(&agent)?)),
+        true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),
         false => None,
     };
 
     let mut tx = state.pool.begin().await?;
-    sqlx::query("select 1 from conversations where id = $1 for update").bind(conversation_id).execute(&mut *tx).await?;
+    let current = sqlx::query_as::<_, LockedTurn>(sqlx::AssertSqlSafe(lock_turn.as_str())).bind(conversation_id).fetch_optional(&mut *tx).await?;
+
+    if current.as_ref() != Some(&locked) || state.hub.is_moving(conversation_id) {
+        return Ok(());
+    }
+
     let taken = sqlx::query("delete from queued_prompts where id = $1").bind(prompt_id).execute(&mut *tx).await?;
 
     if taken.rows_affected() == 0 {
@@ -155,6 +167,8 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     crate::virtual_chats::delivered(state, owner, prompt_id).await;
 
     if let Some((instructions, env, agent)) = session {
+        let LockedTurn { cwd, acp_session_id, account, model, .. } = locked;
+
         if let Err(error) = state.add_session(node_id, conversation_id).await {
             tracing::warn!("could not publish the new session of {conversation_id}: {}", error.message());
         }
@@ -367,7 +381,7 @@ pub async fn retry(State(state): State<AppState>, user: AuthUser, Path(id): Path
     let messages_waiting = retry_failed(&state, user.id, id).await?;
 
     if row.acp_session_id.is_some() && !messages_waiting {
-        continue_unless_queued(&state, user.id, id, "Continue from where you stopped.").await?;
+        continue_unless_queued(&state, user.id, id, RETRY_TEXT).await?;
     }
 
     Ok(StatusCode::NO_CONTENT)
@@ -391,7 +405,7 @@ pub async fn dismiss(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 }
 
 pub async fn continue_unless_queued(state: &AppState, owner: Uuid, id: Uuid, text: &str) -> ApiResult<()> {
-    let waiting = sqlx::query_scalar::<_, bool>("select exists (select 1 from queued_prompts where conversation_id = $1)").bind(id).fetch_one(&state.pool).await?;
+    let waiting = has_queued(&state.pool, id).await?;
 
     if waiting {
         return pump(state, id, false).await;
@@ -421,9 +435,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
         return Err(node_offline());
     }
 
-    let messages_waiting = sqlx::query_scalar::<_, bool>("select exists (select 1 from queued_prompts where conversation_id = $1)").bind(id).fetch_one(&mut *tx).await?;
-    sqlx::query("update conversations set resume_at = null where id = $1").bind(id).execute(&mut *tx).await?;
-    let updated = set_status(&mut tx, id, ConversationStatus::Done).await?;
+    let (updated, messages_waiting) = prepare_retry(&mut tx, id, false).await?;
     tx.commit().await?;
 
     state.remove_session(row.node_id, id).await?;
@@ -436,6 +448,22 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     pump(state, id, true).await?;
 
     Ok(messages_waiting)
+}
+
+pub async fn has_queued(executor: impl sqlx::PgExecutor<'_>, id: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar("select exists (select 1 from queued_prompts where conversation_id = $1)").bind(id).fetch_one(executor).await?)
+}
+
+pub async fn prepare_retry(tx: &mut crate::store::Tx<'_>, id: Uuid, continue_if_empty: bool) -> ApiResult<(ConversationRow, bool)> {
+    let messages_waiting = has_queued(&mut **tx, id).await?;
+
+    if continue_if_empty && !messages_waiting {
+        enqueue(tx, id, RETRY_TEXT, &[], None).await?;
+    }
+
+    sqlx::query("update conversations set resume_at = null where id = $1").bind(id).execute(&mut **tx).await?;
+
+    Ok((set_status(tx, id, ConversationStatus::Done).await?, messages_waiting))
 }
 
 pub async fn queue(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<QueuedPrompt>>> {

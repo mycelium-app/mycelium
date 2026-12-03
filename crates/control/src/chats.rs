@@ -218,8 +218,31 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
         return Ok(find_owned(&state.pool, id, owner).await?.to_proto()?);
     }
 
+    send_prompt(state, owner, id, Some((text, attachments)), manager).await?.ok_or_else(|| ApiError::not_found("Chat"))
+}
+
+pub async fn pump_queue(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<bool> {
+    if !crate::prompts::has_queued(&state.pool, id).await? {
+        return Ok(false);
+    }
+
+    if crate::routing::before_chat_turn(state, owner, id).await? {
+        crate::prompts::pump(state, id, false).await?;
+
+        return Ok(true);
+    }
+
+    Ok(send_prompt(state, owner, id, None, None).await?.is_some())
+}
+
+async fn send_prompt(state: &AppState, owner: Uuid, id: Uuid, prompt: Option<(&str, Vec<Attachment>)>, manager: Option<Uuid>) -> ApiResult<Option<Conversation>> {
     let mut tx = state.pool.begin().await?;
     let row = lock_owned(&mut tx, id, owner).await?;
+    let from_queue = prompt.is_none();
+
+    if from_queue && (!is_chat(&row) || row.archived_at.is_some() || !matches!(row.status.as_str(), "review" | "done" | "failed")) {
+        return Ok(None);
+    }
 
     if row.status == enum_text(&ConversationStatus::Working) {
         return Err(ApiError::conflict("chat_busy", "This chat is still replying. Wait for it to finish, or stop it, then send your message."));
@@ -228,6 +251,20 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
     let Some(provider_id) = row.provider_id else {
         return Err(ApiError::conflict("provider_removed", "This chat's model provider was removed. Choose another model in the message box to carry on."));
     };
+    let (text, attachments) = match prompt {
+        Some((text, attachments)) => (text.to_string(), attachments),
+        None => {
+            let queued = sqlx::query_as::<_, (String, sqlx::types::Json<Vec<Attachment>>)>("delete from queued_prompts where id = (select id from queued_prompts where conversation_id = $1 and not editing order by position limit 1 for update) returning text, attachments")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            let Some((text, sqlx::types::Json(attachments))) = queued else {
+                return Ok(None);
+            };
+
+            (text, attachments)
+        }
+    };
     let model = row.model.clone().unwrap_or_default();
     let event = append_event(&mut tx, id, EventKind::UserMessage, &json!({"text": text, "attachments": attachments}), None).await?;
     let title = sqlx::query_scalar::<_, String>(
@@ -235,7 +272,7 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
              title = case when title_user_set then title else coalesce(predicted_title, $2) end where id = $1 returning title",
     )
     .bind(id)
-    .bind(derived_title(text, &attachments))
+    .bind(derived_title(&text, &attachments))
     .fetch_one(&mut *tx)
     .await?;
     let reopening_manager = manager.filter(|_| row.archived_at.is_some());
@@ -258,7 +295,11 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
 
     spawn_turn(state, owner, id, provider_id, model).await?;
 
-    Ok(conversation)
+    if from_queue {
+        publish_queue(state, owner, id).await?;
+    }
+
+    Ok(Some(conversation))
 }
 
 async fn spawn_turn(state: &AppState, owner: Uuid, id: Uuid, provider_id: Uuid, model: String) -> ApiResult<()> {
@@ -617,17 +658,7 @@ async fn finish(state: &AppState, owner: Uuid, id: Uuid, stop_reason: &str, usag
         return Ok(());
     }
 
-    let queued = sqlx::query_as::<_, (String, sqlx::types::Json<Vec<Attachment>>)>("delete from queued_prompts where id = (select id from queued_prompts where conversation_id = $1 and not editing order by position limit 1 for update) returning text, attachments")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?;
-
-    let Some((text, sqlx::types::Json(attachments))) = queued else {
-        return Ok(());
-    };
-
-    publish_queue(state, owner, id).await?;
-    send(state, owner, id, &text, attachments).await?;
+    pump_queue(state, owner, id).await?;
 
     Ok(())
 }

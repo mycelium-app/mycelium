@@ -307,6 +307,8 @@ pub struct LoginInfo {
     pub plan: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_credits: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

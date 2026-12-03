@@ -1375,8 +1375,8 @@ async fn store_logins(state: &AppState, node_id: Uuid, logins: Vec<LoginInfo>) -
     for mut login in selected {
         crate::account_usage::cache(&mut tx, node_id, &mut login).await?;
         sqlx::query(
-            "insert into logins (node_id, agent, account, method, state, usage_left, usage_windows, usage_read_at, reset_credits, managed, plan, usage_note) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-             on conflict (node_id, agent, coalesce(account, '')) do update set method = excluded.method, state = excluded.state, usage_left = excluded.usage_left, usage_windows = excluded.usage_windows, usage_read_at = excluded.usage_read_at, reset_credits = excluded.reset_credits, managed = excluded.managed, plan = excluded.plan, usage_note = excluded.usage_note, updated_at = now()",
+            "insert into logins (node_id, agent, account, method, state, usage_left, usage_windows, usage_read_at, reset_credits, managed, plan, usage_note, out_of_credits) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             on conflict (node_id, agent, coalesce(account, '')) do update set method = excluded.method, state = excluded.state, usage_left = excluded.usage_left, usage_windows = excluded.usage_windows, usage_read_at = excluded.usage_read_at, reset_credits = excluded.reset_credits, managed = excluded.managed, plan = excluded.plan, usage_note = excluded.usage_note, out_of_credits = excluded.out_of_credits, updated_at = now()",
         )
         .bind(node_id)
         .bind(enum_text(&login.agent))
@@ -1390,11 +1390,17 @@ async fn store_logins(state: &AppState, node_id: Uuid, logins: Vec<LoginInfo>) -
         .bind(login.managed)
         .bind(&login.plan)
         .bind(&login.usage_note)
+        .bind(login.out_of_credits)
         .execute(&mut *tx)
         .await?;
     }
 
     tx.commit().await?;
+
+    if let Err(error) = crate::routing::wake_waiting(state, node_id).await {
+        tracing::warn!("could not wake the conversations waiting for an account after node {node_id} reported usage: {}", error.message());
+    }
+
     let goals: Vec<Uuid> = sqlx::query_scalar("select g.conversation_id from goals g join conversations c on c.id = g.conversation_id where c.node_id = $1").bind(node_id).fetch_all(&state.pool).await?;
 
     for conversation in goals {
