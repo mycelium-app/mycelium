@@ -61,6 +61,7 @@ pub struct StartPlan {
     pub resume: Option<String>,
     pub fork: bool,
     pub model: Option<String>,
+    pub first_note: Option<String>,
     pub mcp_server: Value,
     pub mcp_in_claude_options: bool,
     pub instructions: Option<String>,
@@ -128,6 +129,8 @@ pub struct SessionState {
     steering: bool,
     current_model: Option<String>,
     wanted_model: Option<String>,
+    first_note: Option<String>,
+    tool_calls: HashMap<String, Value>,
     current_mode: Option<String>,
 }
 
@@ -186,6 +189,8 @@ impl SessionState {
         SessionState {
             conversation_id,
             cwd: plan.as_ref().map(|plan| plan.cwd.clone()),
+            first_note: plan.as_ref().and_then(|plan| plan.first_note.clone()),
+            tool_calls: HashMap::new(),
             plan,
             acked,
             head: 0,
@@ -494,6 +499,10 @@ impl SessionState {
             }
 
             while !self.pending.values().any(|pending| matches!(pending, Pending::SetModel(_))) && let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
+                let text = match self.first_note.take() {
+                    Some(note) => format!("{note}\n\n{text}"),
+                    None => text,
+                };
                 let (prompt, files) = self.render_prompt(prompt_id, &text, &attachments);
                 let params = json!({"sessionId": session_id, "prompt": prompt});
 
@@ -628,6 +637,12 @@ impl SessionState {
                 if method == "session/update" && !self.history_loading {
                     let update = frame.get("params").cloned().unwrap_or(Value::Null);
 
+                    if update["update"]["sessionUpdate"] == "tool_call"
+                        && let Some(call_id) = update["update"]["toolCallId"].as_str()
+                    {
+                        self.tool_calls.insert(call_id.to_string(), update["update"].clone());
+                    }
+
                     return self.emit(seq, NodeToControl::AcpUpdate { conversation_id: self.conversation_id, seq, update });
                 }
 
@@ -638,9 +653,20 @@ impl SessionState {
         }
     }
 
-    fn handle_agent_request(&mut self, seq: i64, method: &str, id: Value, params: Value) -> Vec<Action> {
+    fn handle_agent_request(&mut self, seq: i64, method: &str, id: Value, mut params: Value) -> Vec<Action> {
         let key = id.to_string();
         self.unanswered_requests.insert(key, id.clone());
+
+        if method == "session/request_permission"
+            && params["toolCall"]["title"].is_null()
+            && let Some(started) = params["toolCall"]["toolCallId"].as_str().and_then(|call_id| self.tool_calls.get(call_id))
+        {
+            for field in ["title", "kind", "rawInput"] {
+                if params["toolCall"][field].is_null() && !started[field].is_null() {
+                    params["toolCall"][field] = started[field].clone();
+                }
+            }
+        }
 
         if method == "session/request_permission" && self.live {
             let allowed = environment_tool_allowance(&params);
@@ -653,7 +679,7 @@ impl SessionState {
         }
 
         if method == "session/request_permission" {
-            let request_id = permission_request_id(&id);
+            let request_id = format!("{}:{}", self.session_id.as_deref().unwrap_or_default(), permission_request_id(&id));
             self.permissions.insert(request_id.clone(), id);
 
             return self.emit(seq, NodeToControl::PermissionRequest { conversation_id: self.conversation_id, seq, request_id, request: params });
@@ -812,7 +838,7 @@ mod tests {
     }
 
     fn plan(resume: Option<&str>) -> Option<StartPlan> {
-        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None })
+        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, first_note: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None })
     }
 
     fn sent_frames(actions: &[Action]) -> Vec<Value> {
@@ -981,7 +1007,7 @@ mod tests {
 
     #[test]
     fn a_fork_asks_the_agent_to_fork_the_session_and_adopts_the_session_it_returns() {
-        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None });
+        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, first_note: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None });
         let mut state = SessionState::new(conversation(), forking, 0);
         state.on_live();
 
@@ -1053,6 +1079,19 @@ mod tests {
     }
 
     #[test]
+    fn a_note_for_the_session_goes_with_its_first_prompt_only() {
+        let start = plan(Some("abc")).map(|plan| StartPlan { first_note: Some("Read the earlier turns.".into()), ..plan });
+        let mut state = SessionState::new(conversation(), start, 0);
+        started(&mut state, json!({"sessionId": "abc"}));
+
+        let first = sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] }));
+        let second = sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(2), text: "and then".into(), attachments: vec![] }));
+
+        assert_eq!(first[0]["params"]["prompt"][0]["text"], "Read the earlier turns.\n\ngo");
+        assert_eq!(second[0]["params"]["prompt"][0]["text"], "and then");
+    }
+
+    #[test]
     fn prompts_wait_for_the_session_then_go_out_in_order() {
         let mut state = SessionState::new(conversation(), plan(None), 0);
         state.on_live();
@@ -1092,6 +1131,35 @@ mod tests {
     }
 
     #[test]
+    fn a_permission_request_without_a_title_takes_the_title_of_the_tool_call_it_is_for() {
+        let mut state = SessionState::new(conversation(), plan(None), 0);
+        started(&mut state, json!({"sessionId": "s1"}));
+        state.on_entry(4, Direction::In, json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {"sessionUpdate": "tool_call", "toolCallId": "effect-1", "title": "bash: cargo build", "kind": "execute", "rawInput": {"command": "cargo build"}}}}));
+
+        let actions = state.on_entry(5, Direction::In, json!({"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": {"toolCall": {"toolCallId": "effect-1"}, "options": []}}));
+
+        let Some(Action::Emit(5, NodeToControl::PermissionRequest { request, .. })) = actions.first() else {
+            panic!("expected a permission request, got {actions:?}");
+        };
+        assert_eq!(request["toolCall"], json!({"toolCallId": "effect-1", "title": "bash: cargo build", "kind": "execute", "rawInput": {"command": "cargo build"}}));
+    }
+
+    #[test]
+    fn an_agent_that_numbers_its_requests_from_zero_again_in_a_new_session_gets_new_request_ids() {
+        let request_in = |session: &str| {
+            let mut state = SessionState::new(conversation(), plan(None), 0);
+            started(&mut state, json!({"sessionId": session}));
+
+            match state.on_entry(4, Direction::In, json!({"jsonrpc": "2.0", "id": 0, "method": "session/request_permission", "params": {"options": []}})).first() {
+                Some(Action::Emit(_, NodeToControl::PermissionRequest { request_id, .. })) => request_id.clone(),
+                other => panic!("expected a permission request, got {other:?}"),
+            }
+        };
+
+        assert_ne!(request_in("s1"), request_in("s2"));
+    }
+
+    #[test]
     fn a_permission_request_is_forwarded_and_answered_with_the_outcome() {
         let mut state = SessionState::new(conversation(), plan(None), 0);
         started(&mut state, json!({"sessionId": "s1"}));
@@ -1101,10 +1169,10 @@ mod tests {
         let Action::Emit(4, NodeToControl::PermissionRequest { request_id, .. }) = &actions[0] else {
             panic!("expected a permission request, got {actions:?}");
         };
-        assert_eq!(request_id, "9001");
+        assert_eq!(request_id, "s1:9001");
 
         let outcome = json!({"outcome": "selected", "optionId": "allow"});
-        let answer = state.on_command(Command::PermissionResponse { request_id: "9001".into(), outcome: outcome.clone() });
+        let answer = state.on_command(Command::PermissionResponse { request_id: "s1:9001".into(), outcome: outcome.clone() });
 
         assert_eq!(sent_frames(&answer), [json!({"jsonrpc": "2.0", "id": 9001, "result": {"outcome": outcome}})]);
     }

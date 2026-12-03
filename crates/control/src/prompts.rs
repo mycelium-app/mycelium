@@ -300,6 +300,21 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
     let held = sqlx::query_scalar::<_, bool>("select exists (select 1 from queued_prompts where conversation_id = $1 and not editing)").bind(id).fetch_one(&state.pool).await?;
 
     if held {
+        let waiting_on = sqlx::query_scalar::<_, String>(
+            "select r.payload->>'request_id' from events r where r.conversation_id = $1 and r.kind = 'permission_request'
+               and not exists (select 1 from events s where s.conversation_id = $1 and s.kind = 'permission_resolved' and s.payload->>'request_id' = r.payload->>'request_id' and s.seq > r.seq)
+               and not exists (select 1 from events n where n.conversation_id = $1 and n.kind = 'session_notice' and n.payload->>'request_id' = r.payload->>'request_id' and n.seq > r.seq)
+             order by r.seq desc limit 1",
+        )
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        if let Some(request_id) = waiting_on {
+            let notice = json!({"setting": "permission", "request_id": request_id, "message": "The agent is waiting for an answer to its permission request above. Messages sent now wait in the queue until it is answered."});
+            crate::link::record(state, row.node_id, id, None, EventKind::SessionNotice, notice, None).await?;
+        }
+
         return Ok(Sent::QueuedWhileBusy);
     }
 

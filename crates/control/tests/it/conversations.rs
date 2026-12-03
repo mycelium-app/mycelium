@@ -2542,7 +2542,7 @@ async fn a_model_the_agent_refuses_leaves_a_notice_and_puts_the_real_model_back(
 }
 
 #[tokio::test]
-async fn diverged_session_copies_leave_a_notice_and_the_agent_hears_of_it_with_the_next_message() {
+async fn diverged_session_copies_leave_a_notice() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
     let id = started_conversation(&server, &mut link, Some("first")).await;
@@ -2551,14 +2551,6 @@ async fn diverged_session_copies_leave_a_notice_and_the_agent_hears_of_it_with_t
     link.send(NodeToControl::TranscriptsDiverged { conversation_id: id }).await;
 
     common::eventually("the notice to be stored", || async { server.events(id).await.iter().any(|event| event["kind"] == "session_notice" && event["payload"]["message"].as_str().is_some_and(|message| message.contains("two copies of its session"))).then_some(()) }).await;
-    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 4, stop_reason: "end_turn".into(), usage: None }).await;
-    common::eventually("the turn to end", || async { (status_of(&server, id).await != "working").then_some(()) }).await;
-    let (status, sent) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "second"}))).await;
-    assert!((200..300).contains(&status), "{sent}");
-
-    let prompt = link.expect_prompt().await;
-    let text = format!("{prompt:?}");
-    assert!(text.contains("read_earlier_turns") && text.contains("second"), "{text}");
 }
 
 #[tokio::test]
@@ -2608,4 +2600,22 @@ async fn a_chat_closed_to_make_room_is_told_only_when_background_work_stopped_wi
 
     common::eventually("the notice to be stored", || async { server.events(building).await.iter().any(|event| event["kind"] == "session_notice" && event["payload"]["message"].as_str().is_some_and(|message| message.contains("to make room"))).then_some(()) }).await;
     assert!(server.events(idle).await.iter().all(|event| event["kind"] != "session_notice"));
+}
+
+#[tokio::test]
+async fn messages_sent_while_a_permission_request_waits_say_so_once_in_the_thread() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("Delete the build folder")).await;
+    link.expect_prompt().await;
+    link.send(NodeToControl::PermissionRequest { conversation_id: id, seq: 5, request_id: "s1:0".into(), request: json!({"toolCall": {"title": "rm -rf build"}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}) }).await;
+    common::eventually("the request to wait", || async { (status_of(&server, id).await == "input").then_some(()) }).await;
+
+    assert_eq!(prompt(&server, id, "also clean the cache").await, 204);
+    assert_eq!(prompt(&server, id, "and the logs").await, 204);
+
+    let notices: Vec<String> = server.events(id).await.iter().filter(|event| event["kind"] == "session_notice").map(|event| event["payload"]["message"].as_str().unwrap_or_default().to_string()).collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("waiting for an answer to its permission request"), "{notices:?}");
+    assert_eq!(queue(&server, id).await.len(), 2);
 }
