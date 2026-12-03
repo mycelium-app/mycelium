@@ -151,7 +151,21 @@ fn find_jsonl_files(root: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn locate(home: &Path, roots: &[PathBuf], session_id: &str) -> Option<(String, u64)> {
+const TAIL_BYTES: u64 = 8 * 1024 * 1024;
+
+fn last_turn_at(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+
+    String::from_utf8_lossy(&tail).lines().rev().find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()?["timestamp"].as_str().map(str::to_string))
+}
+
+fn copies_of(roots: &[PathBuf], session_id: &str) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
     for root in roots {
@@ -159,47 +173,105 @@ pub fn locate(home: &Path, roots: &[PathBuf], session_id: &str) -> Option<(Strin
     }
 
     files.sort();
+    files.dedup();
+    files.retain(|path| path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == session_id || stem.ends_with(&format!("-{session_id}"))));
 
-    files.into_iter().find_map(|path| {
-        let stem = path.file_stem()?.to_str()?;
-
-        if stem != session_id && !stem.ends_with(&format!("-{session_id}")) {
-            return None;
-        }
-
-        let relative = path.strip_prefix(home).ok()?.display().to_string();
-
-        Some((relative, std::fs::metadata(&path).ok()?.len()))
-    })
+    files
 }
 
-pub fn adopt(home: &Path, roots: &[PathBuf], target_root: &Path, session_id: &str) -> Result<bool> {
-    let Some((relative, _)) = locate(home, roots, session_id) else {
-        return Ok(false);
+fn length_of(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0)
+}
+
+fn newest_of(copies: &[PathBuf]) -> Option<&PathBuf> {
+    copies.iter().rev().max_by_key(|path| (last_turn_at(path), length_of(path)))
+}
+
+pub fn locate(home: &Path, roots: &[PathBuf], session_id: &str) -> Option<(String, u64)> {
+    let copies = copies_of(roots, session_id);
+    let newest = newest_of(&copies)?;
+    let relative = newest.strip_prefix(home).ok()?.display().to_string();
+
+    Some((relative, length_of(newest)))
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Adopted {
+    pub copied: bool,
+    pub diverged: bool,
+}
+
+pub fn adopt(roots: &[PathBuf], target_root: &Path, session_id: &str) -> Result<Adopted> {
+    let copies = copies_of(roots, session_id);
+    let Some(source) = newest_of(&copies) else {
+        return Ok(Adopted { copied: false, diverged: false });
     };
-    let source = home.join(&relative);
-
-    if source.starts_with(target_root) {
-        return Ok(false);
-    }
-
     let Some(root) = roots.iter().find(|root| source.starts_with(root)) else {
-        return Ok(false);
+        return Ok(Adopted { copied: false, diverged: false });
     };
-    let inside_root = source.strip_prefix(root)?;
-    let destination = target_root.join(inside_root);
-    let source_length = std::fs::metadata(&source)?.len();
-    let existing_length = std::fs::metadata(&destination).map(|metadata| metadata.len()).unwrap_or(0);
+    let newest = std::fs::read(source)?;
+    let destination = target_root.join(source.strip_prefix(root)?);
+    let others: Vec<(&PathBuf, Vec<Vec<u8>>)> = copies.iter().filter(|copy| *copy != source).map(|copy| (copy, lines_missing_from(&newest, copy))).filter(|(_, missing)| !missing.is_empty()).collect();
+    let with_turns: Vec<&PathBuf> = others.iter().filter(|(_, missing)| missing.iter().any(|line| is_turn(line))).map(|(copy, _)| *copy).collect();
+    let diverged = !with_turns.is_empty() && newly_diverged(&destination, &with_turns)?;
+    let replaced = std::fs::read(&destination).unwrap_or_default();
 
-    if existing_length >= source_length {
-        return Ok(false);
+    if replaced == newest {
+        return Ok(Adopted { copied: false, diverged });
     }
 
     let parent = destination.parent().ok_or_else(|| anyhow!("The transcript has no parent folder."))?;
     std::fs::create_dir_all(parent)?;
-    std::fs::copy(&source, &destination)?;
+
+    if others.iter().any(|(copy, _)| **copy == destination) {
+        std::fs::rename(&destination, with_suffix(&destination, &format!(".replaced-{}", uuid::Uuid::new_v4().simple())))?;
+    }
+
+    let staged = with_suffix(&destination, ".adopting");
+    std::fs::write(&staged, newest)?;
+    std::fs::rename(staged, &destination)?;
+
+    Ok(Adopted { copied: true, diverged })
+}
+
+fn lines_missing_from(newest: &[u8], copy: &Path) -> Vec<Vec<u8>> {
+    let Ok(copy) = std::fs::read(copy) else {
+        return vec![Vec::new()];
+    };
+
+    if newest.starts_with(&copy) {
+        return Vec::new();
+    }
+
+    let held: std::collections::HashSet<&[u8]> = newest.split(|byte| *byte == b'\n').collect();
+
+    copy.split(|byte| *byte == b'\n').filter(|line| !held.contains(line)).map(<[u8]>::to_vec).collect()
+}
+
+fn is_turn(line: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|line| line["timestamp"].is_string())
+}
+
+fn newly_diverged(destination: &Path, others: &[&PathBuf]) -> Result<bool> {
+    let parent = destination.parent().ok_or_else(|| anyhow!("The transcript has no parent folder."))?;
+    let noted = with_suffix(destination, ".diverged");
+    let seen: String = others.iter().map(|other| format!("{} {}\n", last_turn_at(other).unwrap_or_default(), length_of(other))).collect();
+
+    if std::fs::read_to_string(&noted).is_ok_and(|known| seen.lines().all(|line| known.lines().any(|held| held == line))) {
+        return Ok(false);
+    }
+
+    std::fs::create_dir_all(parent)?;
+    std::fs::write(noted, seen)?;
 
     Ok(true)
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut named = path.as_os_str().to_owned();
+    named.push(suffix);
+
+    PathBuf::from(named)
 }
 
 const MOST_RESTORED_OFFSET: i64 = 4 * 1024 * 1024 * 1024;
@@ -549,7 +621,7 @@ mod tests {
         append(&first.join("-work-app").join("abc-123.jsonl"), "one\n");
         let roots = [first, second.clone()];
 
-        assert_eq!(adopt(dir.path(), &roots, &second, "abc-123").unwrap(), true);
+        assert!(adopt(&roots, &second, "abc-123").unwrap().copied);
         assert_eq!(std::fs::read_to_string(second.join("-work-app/abc-123.jsonl")).unwrap(), "one\n");
     }
 
@@ -561,8 +633,64 @@ mod tests {
         append(&first.join("2026/10/23").join("rollout-2026-10-23T10-00-00-def-456.jsonl"), "four\n");
         let roots = [first, second.clone()];
 
-        assert_eq!(adopt(dir.path(), &roots, &second, "def-456").unwrap(), true);
+        assert!(adopt(&roots, &second, "def-456").unwrap().copied);
         assert!(second.join("2026/10/23/rollout-2026-10-23T10-00-00-def-456.jsonl").is_file());
+    }
+
+    fn turn(at: &str, text: &str) -> String {
+        format!("{{\"timestamp\":\"2026-10-23T{at}:00.000Z\",\"text\":\"{text}\"}}\n")
+    }
+
+    #[test]
+    fn a_chat_moving_back_to_an_account_takes_the_turns_it_had_on_the_other_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join(".claude/projects");
+        let second = dir.path().join(".local/accounts/claude/work/projects");
+        let began = turn("10:00", "began here");
+        let full = format!("{began}{}", turn("11:00", "went on there"));
+        append(&second.join("-work-app").join("abc-123.jsonl"), &full);
+        append(&first.join("-work-app").join("abc-123.jsonl"), &began);
+        let roots = [first.clone(), second.clone()];
+
+        assert_eq!(locate(dir.path(), &roots, "abc-123").unwrap().0, ".local/accounts/claude/work/projects/-work-app/abc-123.jsonl");
+        assert!(adopt(&roots, &first, "abc-123").unwrap().copied);
+        assert_eq!(std::fs::read_to_string(first.join("-work-app/abc-123.jsonl")).unwrap(), full);
+    }
+
+    #[test]
+    fn a_stale_copy_that_was_resumed_is_used_and_the_turns_it_lacks_are_kept_and_reported_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join(".claude/projects");
+        let second = dir.path().join(".local/accounts/claude/work/projects");
+        let resumed = format!("{}{}", turn("10:00", "shared"), turn("12:00", "after the resume"));
+        let missed = format!("{}{}", turn("10:00", "shared"), turn("11:00", "the hour it lacks"));
+        append(&first.join("-work-app").join("abc-123.jsonl"), &resumed);
+        append(&second.join("-work-app").join("abc-123.jsonl"), &missed);
+        let roots = [first.clone(), second.clone()];
+
+        assert_eq!(adopt(&roots, &first, "abc-123").unwrap(), Adopted { copied: false, diverged: true });
+        assert_eq!(adopt(&roots, &first, "abc-123").unwrap(), Adopted { copied: false, diverged: false });
+        assert_eq!(std::fs::read_to_string(first.join("-work-app/abc-123.jsonl")).unwrap(), resumed);
+        assert_eq!(std::fs::read_to_string(second.join("-work-app/abc-123.jsonl")).unwrap(), missed);
+    }
+
+    #[test]
+    fn turns_only_the_replaced_copy_had_are_kept_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join(".claude/projects");
+        let second = dir.path().join(".local/accounts/claude/work/projects");
+        let stale = format!("{}{}", turn("10:00", "shared"), turn("10:30", "only here, and longer than the other copy"));
+        let newest = format!("{}{}", turn("10:00", "shared"), turn("11:00", "there"));
+        append(&first.join("-work-app").join("abc-123.jsonl"), &stale);
+        append(&second.join("-work-app").join("abc-123.jsonl"), &newest);
+        let roots = [first.clone(), second.clone()];
+
+        assert!(adopt(&roots, &first, "abc-123").unwrap().copied);
+
+        let folder = first.join("-work-app");
+        let kept = std::fs::read_dir(&folder).unwrap().flatten().find(|entry| entry.file_name().to_string_lossy().starts_with("abc-123.jsonl.replaced-")).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("abc-123.jsonl")).unwrap(), newest);
+        assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), stale);
     }
 
     #[test]
@@ -574,7 +702,7 @@ mod tests {
         append(&second.join("-work-app").join("abc-123.jsonl"), "one\ntwo\n");
         let roots = [first, second.clone()];
 
-        assert_eq!(adopt(dir.path(), &roots, &second, "abc-123").unwrap(), false);
+        assert!(!adopt(&roots, &second, "abc-123").unwrap().copied);
         assert_eq!(std::fs::read_to_string(second.join("-work-app/abc-123.jsonl")).unwrap(), "one\ntwo\n");
     }
 

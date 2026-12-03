@@ -186,6 +186,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
     match message {
         NodeToControl::Hello { version, hostname, os, arch, agents, sessions, kubernetes, queues_agent_updates } => {
             crate::agent_updates::set_queueing(node_id, queues_agent_updates);
+            crate::node_updates::note_version(node_id, &version);
 
             hello(state, node_id, version, hostname, os, arch, agents, sessions, kubernetes).await
         }
@@ -261,6 +262,31 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             }
 
             stop_for_failure(state, node_id, conversation_id, owner, Some(seq), &message, limit).await
+        }
+        NodeToControl::SessionEvicted { conversation_id } => {
+            let outside_a_turn = sqlx::query_scalar::<_, bool>("select agent_active from conversations where id = $1 and node_id = $2").bind(conversation_id).bind(node_id).fetch_optional(&state.pool).await?;
+            let working = match outside_a_turn {
+                Some(active) => active || waiting_on_background_task(state, conversation_id).await? || has_agents_out(state, conversation_id).await?,
+                None => false,
+            };
+
+            if working {
+                let message = "The node closed this chat's session to make room for another, and its background work stopped with it. Send a message to carry on.";
+                record(state, node_id, conversation_id, None, EventKind::SessionNotice, json!({"setting": "session", "message": message}), None).await?;
+                state.hub.note_for_agent(conversation_id, "The node closed your session to make room for another, so any background command or agent you had running has stopped. Check what it finished and start it again if it is still needed.".to_string());
+            }
+
+            Ok(())
+        }
+        NodeToControl::TranscriptsDiverged { conversation_id } => {
+            let message = "This chat has two copies of its session on this node, and each has turns the other lacks. It carries on from the copy with the latest turn. Both copies are kept. Check the turns before this one, because the agent may not remember all of them.";
+            let recorded = record(state, node_id, conversation_id, None, EventKind::SessionNotice, json!({"setting": "session", "message": message}), None).await?;
+
+            if recorded {
+                state.hub.note_for_agent(conversation_id, "Your session was moved, and its earlier copy had turns that yours lacks. You may not remember everything said in this chat. Read the earlier messages with read_earlier_turns before relying on what you remember.".to_string());
+            }
+
+            Ok(())
         }
         NodeToControl::SessionNotice { conversation_id, seq, setting, requested, current, message } => {
             let payload = json!({"setting": setting, "requested": requested, "message": message});
@@ -603,6 +629,12 @@ async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid
         tracing::warn!("could not tell the watchers of {conversation_id} that it failed: {}", error.message());
     }
 
+    if let Some(owner) = owner.filter(|_| recorded)
+        && let Err(error) = crate::usage_limits::return_unanswered(state, owner, conversation_id).await
+    {
+        tracing::warn!("could not put the unanswered messages of {conversation_id} back in its queue: {}", error.message());
+    }
+
     let mut switched = false;
 
     if let Some(owner) = owner.filter(|_| recorded && hit_limit) {
@@ -703,7 +735,7 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     }
 
     crate::instructions::push_to(state, node_id, false).await?;
-    crate::node_updates::offer_to_an_older_node(state, node_id, &version);
+    crate::node_updates::offer_to_an_older_node(state, node_id);
     crate::agent_updates::offer(state, node_id).await?;
     publish_node(state, node_id).await?;
 
@@ -742,6 +774,7 @@ async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, l
         }
 
         state.publish(Some(row.owner), StreamMessage::Conversation(updated.to_proto()?));
+        crate::usage_limits::return_unanswered(state, row.owner, conversation_id).await?;
     }
 
     Ok(())

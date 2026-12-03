@@ -393,7 +393,7 @@ pub async fn enqueue(tx: &mut sqlx::PgConnection, conversation_id: Uuid, text: &
 }
 
 pub async fn merge_queue(tx: &mut sqlx::PgConnection, conversation_id: Uuid) -> sqlx::Result<Option<Uuid>> {
-    let rows = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>)>("select id, text, attachments from queued_prompts where conversation_id = $1 and not editing and origin is distinct from 'virtual_chat' order by position for update")
+    let rows = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>)>("select id, text, attachments from queued_prompts where conversation_id = $1 and not editing and returned_event is null and origin is distinct from 'virtual_chat' order by position for update")
         .bind(conversation_id)
         .fetch_all(&mut *tx)
         .await?;
@@ -413,7 +413,7 @@ pub async fn merge_queue(tx: &mut sqlx::PgConnection, conversation_id: Uuid) -> 
             .bind(conversation_id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("delete from queued_prompts where conversation_id = $1 and id <> $2 and not editing and origin is distinct from 'virtual_chat'").bind(conversation_id).bind(first_id).execute(&mut *tx).await?;
+        sqlx::query("delete from queued_prompts where conversation_id = $1 and id <> $2 and not editing and returned_event is null and origin is distinct from 'virtual_chat'").bind(conversation_id).bind(first_id).execute(&mut *tx).await?;
     }
 
     Ok(Some(*first_id))

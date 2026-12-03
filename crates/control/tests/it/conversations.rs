@@ -933,6 +933,35 @@ async fn send_now_pressed_repeatedly_steers_the_message_into_the_turn_once() {
 }
 
 #[tokio::test]
+async fn pressing_send_now_again_while_the_steered_message_is_recorded_does_not_lose_the_record() {
+    let server = Server::start().await;
+    let mut link = server.online_node_as("laptop", STEERING_NODE).await;
+    let id = started_conversation(&server, &mut link, Some("long task")).await;
+    next_but_git(&mut link).await;
+    prompt(&server, id, "add a test").await;
+    let queued = queue(&server, id).await[0]["id"].as_str().unwrap().to_string();
+    let url = format!("/api/v1/conversations/{id}/queue/{queued}/send-now");
+    let mut pressed_again = server.pool.begin().await.unwrap();
+
+    let press = async { server.user.json(server.user.post(&url)).await.0 };
+    let meanwhile = async {
+        let ControlToNode::Steer { request_id, .. } = next_but_git(&mut link).await else { panic!("expected a steer") };
+        sqlx::query("select 1 from conversations where id = $1 for update").bind(id).execute(&mut *pressed_again).await.unwrap();
+        link.send(NodeToControl::Steered { request_id, outcome: "injected".into(), error: None }).await;
+        common::eventually("the record to wait for the conversation", || async { sqlx::query_scalar::<_, bool>("select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock')").fetch_one(&server.pool).await.unwrap().then_some(()) }).await;
+        let moved = sqlx::query("update queued_prompts set position = position - 1 where conversation_id = $1").bind(id).execute(&mut *pressed_again).await;
+        let released = pressed_again.commit().await;
+
+        moved.is_ok() && released.is_ok()
+    };
+    let (status, kept) = tokio::join!(press, meanwhile);
+
+    assert_eq!((status, kept), (204, true));
+    assert_eq!(user_message_texts(&server, id).await, vec!["long task", "add a test"]);
+    assert!(queue(&server, id).await.is_empty());
+}
+
+#[tokio::test]
 async fn send_all_now_on_a_steering_node_injects_the_combined_message() {
     let server = Server::start().await;
     let mut link = server.online_node_as("laptop", STEERING_NODE).await;
@@ -1143,6 +1172,8 @@ async fn a_failed_session_marks_the_conversation_failed_and_a_message_to_it_retr
         ControlToNode::StartSession { conversation_id, resume, .. } => assert_eq!((conversation_id, resume.as_deref()), (id, Some("acp-1"))),
         other => panic!("expected start_session, got {other:?}"),
     }
+    assert_eq!(link.expect_prompt().await.1, "go");
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 4, stop_reason: "end_turn".into(), usage: None }).await;
     assert_eq!(link.expect_prompt().await.1, "again");
     assert_eq!(status_of(&server, id).await, "working");
 }
@@ -2508,4 +2539,73 @@ async fn a_model_the_agent_refuses_leaves_a_notice_and_puts_the_real_model_back(
     common::eventually("the notice to be stored", || async { server.events(id).await.iter().any(|event| event["kind"] == "session_notice" && event["payload"]["message"] == message).then_some(()) }).await;
     common::eventually("the model to go back", || async { (server.conversation(id).await["model"] == "sonnet").then_some(()) }).await;
     assert_ne!(status_of(&server, id).await, "failed");
+}
+
+#[tokio::test]
+async fn diverged_session_copies_leave_a_notice_and_the_agent_hears_of_it_with_the_next_message() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("first")).await;
+    link.expect_prompt().await;
+
+    link.send(NodeToControl::TranscriptsDiverged { conversation_id: id }).await;
+
+    common::eventually("the notice to be stored", || async { server.events(id).await.iter().any(|event| event["kind"] == "session_notice" && event["payload"]["message"].as_str().is_some_and(|message| message.contains("two copies of its session"))).then_some(()) }).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 4, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the turn to end", || async { (status_of(&server, id).await != "working").then_some(()) }).await;
+    let (status, sent) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "second"}))).await;
+    assert!((200..300).contains(&status), "{sent}");
+
+    let prompt = link.expect_prompt().await;
+    let text = format!("{prompt:?}");
+    assert!(text.contains("read_earlier_turns") && text.contains("second"), "{text}");
+}
+
+#[tokio::test]
+async fn a_resumed_session_on_another_model_is_changed_back_without_stopping_the_message_it_was_resumed_for() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("first")).await;
+    link.expect_prompt().await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 3, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the turn to end", || async { (status_of(&server, id).await != "working").then_some(()) }).await;
+    sqlx::query("update conversations set model = 'fable' where id = $1").bind(id).execute(&server.pool).await.unwrap();
+    link.send(NodeToControl::SessionClosed { conversation_id: id }).await;
+    common::eventually("the session to close", || async {
+        let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+
+        nodes.as_array().unwrap().iter().all(|node| node["sessions"].as_array().is_none_or(|sessions| !sessions.contains(&json!(id)))).then_some(())
+    }).await;
+
+    assert_eq!(prompt(&server, id, "second").await, 204);
+    match link.next().await {
+        ControlToNode::StartSession { model, .. } => assert_eq!(model.as_deref(), Some("fable")),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    link.expect_prompt().await;
+    let models = json!({"currentModelId": "sonnet", "availableModels": [{"modelId": "sonnet", "name": "Sonnet"}, {"modelId": "fable", "name": "Fable"}]});
+    link.send(NodeToControl::SessionStarted { conversation_id: id, acp_session_id: "acp-1".into(), modes: None, models: Some(models), config_options: None }).await;
+
+    match link.next().await {
+        ControlToNode::SetConfig { model, .. } => assert_eq!(model.as_deref(), Some("fable")),
+        other => panic!("expected set_config, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_chat_closed_to_make_room_is_told_only_when_background_work_stopped_with_it() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let building = started_conversation(&server, &mut link, Some("build it")).await;
+    link.expect_prompt().await;
+    let launched = json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "bash-1", "title": "cargo build", "kind": "execute", "status": "in_progress", "rawInput": {"command": "cargo build", "run_in_background": true}}});
+    link.send(NodeToControl::AcpUpdate { conversation_id: building, seq: 1, update: launched }).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: building, seq: 2, stop_reason: "end_turn".into(), usage: None }).await;
+    let idle = started_conversation(&server, &mut link, None).await;
+
+    link.send(NodeToControl::SessionEvicted { conversation_id: idle }).await;
+    link.send(NodeToControl::SessionEvicted { conversation_id: building }).await;
+
+    common::eventually("the notice to be stored", || async { server.events(building).await.iter().any(|event| event["kind"] == "session_notice" && event["payload"]["message"].as_str().is_some_and(|message| message.contains("to make room"))).then_some(()) }).await;
+    assert!(server.events(idle).await.iter().all(|event| event["kind"] != "session_notice"));
 }

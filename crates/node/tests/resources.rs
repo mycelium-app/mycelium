@@ -285,3 +285,25 @@ fn stopping_a_process_that_another_user_owns_is_refused() {
 
     assert_eq!(stopped.unwrap_err().to_string(), "postgres belongs to another user, so Mycelium cannot stop it.");
 }
+
+#[test]
+fn a_shell_the_agent_started_is_a_running_command_and_its_servers_are_not() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("proc");
+    let (building, quiet) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let process = |pid: u32, parent: u32, command: &[&str]| {
+        let folder = root.join(pid.to_string());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("stat"), format!("{pid} (x) S {parent} {pid} {pid} 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 1 1 1 0")).unwrap();
+        std::fs::write(folder.join("cmdline"), command.join("\0")).unwrap();
+    };
+    process(10, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{building}")]);
+    process(11, 10, &["node", "/opt/claude-agent-acp"]);
+    process(12, 11, &["/bin/bash", "-c", "cargo build"]);
+    process(20, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{quiet}")]);
+    process(21, 20, &["node", "/opt/claude-agent-acp"]);
+    process(22, 21, &["npm", "exec", "some-server"]);
+    process(23, 22, &["sh", "-c", "some-server"]);
+
+    assert_eq!(Sampler::new(root, vec![]).conversations_running_commands(), std::collections::HashSet::from([building]));
+}

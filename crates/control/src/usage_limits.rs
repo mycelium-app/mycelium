@@ -12,12 +12,14 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use mycelium_proto::api::{OnUsageLimit, ResumeRequest, UsageLimitSetting};
+use mycelium_proto::conversation::AgentId;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub const RESUME_DELAY_SECONDS: i64 = 60;
 const AUTOMATIC_RESUME_CAP: i32 = 3;
+const UNKNOWN_RESET_SECONDS: i64 = 60 * 60;
 const DUE_BATCH: i64 = 20;
 const LIMIT_REPLY_LENGTH: usize = 400;
 const CONTINUE_TEXT: &str = "The usage limit has reset. Continue from where you stopped.";
@@ -323,6 +325,105 @@ pub async fn cancel_resume(State(state): State<AppState>, user: AuthUser, Path(i
     Ok(StatusCode::NO_CONTENT)
 }
 
+const CONTINUE_WORDS: &str = "Continue from where you stopped.";
+
+pub async fn held_until(state: &AppState, row: &ConversationRow, origin: Option<&str>) -> ApiResult<Option<Option<DateTime<Utc>>>> {
+    let Ok(agent) = parse_enum::<AgentId>(&row.agent) else {
+        return Ok(None);
+    };
+    let now = Utc::now();
+    let current = crate::routing::candidates(state, row.owner, agent, Some(row.node_id)).await?.into_iter().find(|candidate| row.account.as_ref() == Some(&candidate.account));
+
+    if let Some(current) = current.filter(|current| current.usage.limited) {
+        return Ok(Some(current.usage.frees_at));
+    }
+
+    if row.status != "failed" {
+        return Ok(None);
+    }
+
+    let failure = sqlx::query_scalar::<_, Value>("select payload from events where conversation_id = $1 and kind = 'error' order by seq desc limit 1").bind(row.id).fetch_optional(&state.pool).await?;
+    let Some(limit) = failure.as_ref().and_then(|failure| failure.get("usage_limit")) else {
+        return Ok(None);
+    };
+    let resets_at = limit["resets_at"].as_str().and_then(|at| at.parse::<DateTime<Utc>>().ok());
+
+    Ok(match resets_at {
+        Some(at) => (at > now).then_some(Some(at)),
+        None => (origin == Some(crate::watches::EVENT_ORIGIN)).then_some(None),
+    })
+}
+
+pub async fn resume_once_free(state: &AppState, row: &ConversationRow, until: Option<DateTime<Utc>>) -> ApiResult<()> {
+    if row.resume_at.is_none() {
+        let at = until.unwrap_or_else(|| Utc::now() + Duration::seconds(UNKNOWN_RESET_SECONDS));
+
+        schedule(state, row.id, at + Duration::seconds(RESUME_DELAY_SECONDS)).await?;
+    }
+
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct SentMessage {
+    event: i64,
+    payload: Value,
+}
+
+pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
+    let mut tx = state.pool.begin().await?;
+    crate::store::lock_owned(&mut tx, id, owner).await?;
+    let (worked, said) = sqlx::query_as::<_, (bool, Option<String>)>(
+        "with last_message as (select coalesce(max(seq), 0) as seq from events where conversation_id = $1 and kind = 'user_message')
+         select coalesce(bool_or(payload->'update'->>'sessionUpdate' = 'tool_call'), false),
+                string_agg(payload->'update'->'content'->>'text', '' order by events.seq) filter (where payload->'update'->>'sessionUpdate' = 'agent_message_chunk')
+         from events, last_message where conversation_id = $1 and kind = 'acp_update' and events.seq > last_message.seq",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let answered = said.unwrap_or_default().lines().map(str::trim).any(|line| !line.is_empty() && detect(line, Utc::now(), Tz::UTC).is_none());
+
+    if worked || answered {
+        return Ok(());
+    }
+
+    let unanswered = sqlx::query_as::<_, SentMessage>(
+        "with last_message as (select coalesce(max(seq), 0) as seq from events where conversation_id = $1 and kind = 'user_message'),
+              answered as (select coalesce(max(events.seq), 0) as seq from events, last_message where conversation_id = $1 and events.seq < last_message.seq
+                  and (kind in ('turn_end', 'error') or (kind = 'acp_update' and payload->'update'->>'sessionUpdate' in ('tool_call', 'agent_message_chunk'))))
+         select id as event, payload from events, answered where conversation_id = $1 and kind = 'user_message' and events.seq > answered.seq order by events.seq",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let returned: Vec<SentMessage> = unanswered.into_iter().filter(|message| message.payload["origin"] != crate::goals::GOAL_ORIGIN && !message.payload["text"].as_str().is_some_and(|text| text.ends_with(CONTINUE_WORDS))).collect();
+    let first = sqlx::query_scalar::<_, i32>("select coalesce(min(position), 1) from queued_prompts where conversation_id = $1").bind(id).fetch_one(&mut *tx).await? - returned.len() as i32;
+
+    for (position, message) in (first..).zip(&returned) {
+        let shown = message.payload["redelivery_of"].as_i64().unwrap_or(message.event);
+
+        sqlx::query("insert into queued_prompts (conversation_id, position, text, attachments, origin, returned_event) values ($1, $2, $3, $4, $5, $6)")
+            .bind(id)
+            .bind(position)
+            .bind(message.payload["text"].as_str().unwrap_or_default())
+            .bind(message.payload.get("attachments").cloned().unwrap_or_else(|| json!([])))
+            .bind(message.payload["origin"].as_str())
+            .bind(shown)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    tx.commit().await?;
+
+    if !returned.is_empty() {
+        tracing::info!("{} unanswered messages of {id} went back to its queue", returned.len());
+        crate::store::publish_queue(state, owner, id).await?;
+    }
+
+    Ok(())
+}
+
 async fn latest_limit(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<Option<DateTime<Utc>>>> {
     let payload = sqlx::query_scalar::<_, Value>("select payload from events where conversation_id = $1 and kind in ('error', 'workflow') and payload ? 'usage_limit' order by seq desc limit 1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
@@ -385,6 +486,13 @@ async fn resume_one(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
 
     if crate::goals::resumed(state, owner, id).await? {
         return Ok(());
+    }
+
+    let stopped_at_limit = row.status == "failed"
+        || sqlx::query_scalar::<_, bool>("select exists (select 1 from events where conversation_id = $1 and kind in ('error', 'workflow') and payload ? 'usage_limit' and seq > coalesce((select max(seq) from events where conversation_id = $1 and kind = 'user_message'), 0))").bind(id).fetch_one(&state.pool).await?;
+
+    if !stopped_at_limit {
+        return crate::prompts::pump(state, id, false).await;
     }
 
     continue_unless_queued(state, owner, id, CONTINUE_TEXT).await

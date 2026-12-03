@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.34.96
+
+- While a chat is paused for a usage limit, or its account is known to be at one, messages wait in its queue and go when the limit resets or the chat moves to another account. Reports, watches and wake-ups wait too. Nothing is sent only to fail.
+- A message that met a limit, an adapter failure or a closed session before the agent answered goes back to the front of the queue, in order and with its images. It shows once in the thread. On continue the agent gets every message it had not seen, not only the words to continue.
+- Pressing Send now again while a steered message was being recorded could lose that record. It no longer can.
+- A session that came back on another model than the chat's own was changed back by stopping the message it had just been given. The node now applies the chosen model before the first message, and no message is stopped for it.
+- A chat that moves between accounts resumes from the copy of its session with the latest turn, not the first copy found. Turns that only an older copy has are kept beside it, and the thread and the agent are told once when two copies have diverged.
+- Choosing a specific model keeps that model and its agent when continuing on another account. Mycelium explains when no eligible account can run the model.
+- A session with a command running in the background is not closed to make room at a node's session limit. If other background work stops with a closed session, the chat says so and the agent hears of it. Nodes log each session they close for this.
+- A node counts as online only after its own pending update is noted, so an agent update is never offered just before it.
+- In Settings, menus whose choices load late keep their size and place, and on touch screens a bottom sheet keeps its opening height while its content loads.
+
 ## v0.34.95
 
 - The group selector at the top of the sidebar takes several groups. Choosing a row ticks or unticks it and the menu stays open, Workspaces lists the conversations of every ticked group, No group included, and All groups clears the rest. The closed selector lists the chosen names. A choice saved before carries over.

@@ -36,6 +36,7 @@ struct LockedTurn {
     cwd: String,
     acp_session_id: Option<String>,
     account: Option<String>,
+    model: Option<String>,
 }
 
 pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) -> ApiResult<()> {
@@ -50,13 +51,13 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     let mut tx = state.pool.begin().await?;
     let locked = sqlx::query_as::<_, LockedTurn>(sqlx::AssertSqlSafe(format!(
         "select owner, node_id, archived_at is not null as archived,
-                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued')) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle, agent, cwd, acp_session_id, account from conversations where id = $1 for update",
+                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued')) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle, agent, cwd, acp_session_id, account, model from conversations where id = $1 for update",
     )))
     .bind(conversation_id)
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(LockedTurn { owner, node_id, archived, idle, agent, cwd, acp_session_id, account }) = locked else {
+    let Some(LockedTurn { owner, node_id, archived, idle, agent, cwd, acp_session_id, account, model }) = locked else {
         return Ok(());
     };
 
@@ -74,15 +75,23 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         return Ok(());
     }
 
-    let next = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>, Option<String>)>("select id, text, attachments, origin from queued_prompts where conversation_id = $1 and not editing order by position limit 1 for update")
+    let next = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>, Option<String>, Option<i64>)>("select id, text, attachments, origin, returned_event from queued_prompts where conversation_id = $1 and not editing order by position limit 1 for update")
         .bind(conversation_id)
         .fetch_optional(&mut *tx)
         .await?;
     tx.rollback().await?;
 
-    let Some((prompt_id, text, sqlx::types::Json(attachments), origin)) = next else {
+    let Some((prompt_id, text, sqlx::types::Json(attachments), origin, returned_event)) = next else {
         return Ok(());
     };
+
+    if !first_start {
+        let row = find_owned(&state.pool, conversation_id, owner).await?;
+
+        if let Some(until) = crate::usage_limits::held_until(state, &row, origin.as_deref()).await? {
+            return crate::usage_limits::resume_once_free(state, &row, until).await;
+        }
+    }
 
     let handoff_marker = continuation::pending_handoff(state, conversation_id).await?;
     let carried = match handoff_marker {
@@ -113,6 +122,10 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
 
     let from_goal = origin.as_deref() == Some(crate::goals::GOAL_ORIGIN);
     let mut message = json!({"text": text, "prompt_id": prompt_id, "attachments": attachments});
+
+    if let Some(shown) = returned_event {
+        message["redelivery_of"] = json!(shown);
+    }
 
     if let Some(marked) = origin.as_deref() {
         message["origin"] = json!(marked);
@@ -148,7 +161,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
 
         state.hub.secrets_fresh(conversation_id);
         let mcp_token = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
-        state.hub.send(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, mcp_token });
+        state.hub.send(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token });
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
@@ -234,7 +247,12 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
         return Err(ApiError::bad_request("read_only", "A subagent chat is read-only. Message the conversation it belongs to instead."));
     }
 
-    if row.status == "failed" && !chats::is_chat(&row) {
+    let held = match row.status == "failed" && !chats::is_chat(&row) {
+        true => crate::usage_limits::held_until(state, &row, origin).await?,
+        false => None,
+    };
+
+    if row.status == "failed" && held.is_none() && !chats::is_chat(&row) {
         tx.commit().await?;
         retry_failed(state, owner, id).await?;
         tx = state.pool.begin().await?;
@@ -258,6 +276,13 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
 
     if let Some(reopened) = reopened {
         publish_reopened(state, owner, reopened, manager);
+    }
+
+    if let Some(until) = held {
+        crate::usage_limits::resume_once_free(state, &row, until).await?;
+        publish_queue(state, owner, id).await?;
+
+        return Ok(Sent::QueuedWhileBusy);
     }
 
     if let Err(error) = pump(state, id, false).await {
@@ -354,7 +379,7 @@ pub async fn continue_unless_queued(state: &AppState, owner: Uuid, id: Uuid, tex
     let waiting = sqlx::query_scalar::<_, bool>("select exists (select 1 from queued_prompts where conversation_id = $1)").bind(id).fetch_one(&state.pool).await?;
 
     if waiting {
-        return Ok(());
+        return pump(state, id, false).await;
     }
 
     let mut connection = state.pool.acquire().await?;
@@ -390,7 +415,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     let instructions = instructions::session_layer(state, id).await?;
     let env = crate::assistants::secret_env(state, id).await?;
     let mcp_token = crate::mcp_tokens::mint(state, row.node_id, id).await?;
-    state.hub.send(row.node_id, ControlToNode::StartSession { conversation_id: id, agent: parse_enum(&row.agent)?, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, mcp_token });
+    state.hub.send(row.node_id, ControlToNode::StartSession { conversation_id: id, agent: parse_enum(&row.agent)?, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 
@@ -583,6 +608,7 @@ pub(crate) async fn send_queued_now(state: &AppState, owner: Uuid, id: Uuid, que
 
 async fn record_injected(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid, text: &str, attachments: &[Attachment]) -> ApiResult<()> {
     let mut tx = state.pool.begin().await?;
+    lock_owned(&mut tx, id, owner).await?;
     let taken = sqlx::query_as::<_, (Uuid, Option<String>)>("delete from queued_prompts where id = $1 and conversation_id = $2 returning id, origin").bind(queue_id).bind(id).fetch_optional(&mut *tx).await?;
     let prompt_id = taken.as_ref().map(|(prompt_id, _)| *prompt_id).unwrap_or_else(Uuid::new_v4);
     let origin = taken.and_then(|(_, origin)| origin);
@@ -627,7 +653,7 @@ pub async fn stop(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
         return chats::stop(state, owner, id).await;
     }
 
-    let idle = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("select exists (select 1 from events where conversation_id = $1 and kind in ('turn_end', 'error')) and {TURN_HAS_ENDED} and not exists (select 1 from queued_prompts where conversation_id = $1)"))).bind(id).fetch_one(&state.pool).await?;
+    let idle = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("select exists (select 1 from events where conversation_id = $1 and kind in ('turn_end', 'error')) and {TURN_HAS_ENDED} and not exists (select 1 from queued_prompts where conversation_id = $1 and returned_event is null)"))).bind(id).fetch_one(&state.pool).await?;
 
     if idle {
         let cleared = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set agent_active = false where id = $1 and agent_active returning {CONVERSATION_COLUMNS}")))
@@ -781,9 +807,17 @@ pub async fn config(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 
 pub async fn set_config(state: &AppState, owner: Uuid, id: Uuid, request: ConfigRequest) -> ApiResult<()> {
     let interrupted = request.model.is_some() && interrupt(state, owner, id).await?;
-    let row = find_owned(&state.pool, id, owner).await?;
+    configure(state, owner, id, request).await?;
 
-    let mut row = row;
+    if interrupted {
+        pump(state, id, false).await?;
+    }
+
+    Ok(())
+}
+
+async fn configure(state: &AppState, owner: Uuid, id: Uuid, request: ConfigRequest) -> ApiResult<()> {
+    let mut row = find_owned(&state.pool, id, owner).await?;
 
     if row.acp_session_id.is_none() && request.model.is_none() && request.config.is_none() && let Some(mode) = &request.mode {
         let chosen = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set mode = $2 where id = $1 and acp_session_id is null returning {CONVERSATION_COLUMNS}")))
@@ -841,10 +875,6 @@ pub async fn set_config(state: &AppState, owner: Uuid, id: Uuid, request: Config
     .await?;
 
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
-
-    if interrupted {
-        pump(state, id, false).await?;
-    }
 
     Ok(())
 }
@@ -944,7 +974,7 @@ pub async fn apply_model(state: &AppState, owner: Uuid, conversation: Uuid, mode
     let config = difficulty.zip(effort).map(|(difficulty, key)| std::collections::BTreeMap::from([(key.to_string(), json!(difficulty))]));
 
     if model.is_some() || config.is_some() {
-        set_config(state, owner, conversation, ConfigRequest { model: model.map(str::to_string), config, mode: None }).await?;
+        configure(state, owner, conversation, ConfigRequest { model: model.map(str::to_string), config, mode: None }).await?;
     }
 
     Ok(())

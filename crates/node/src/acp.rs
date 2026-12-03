@@ -60,6 +60,7 @@ pub struct StartPlan {
     pub cwd: String,
     pub resume: Option<String>,
     pub fork: bool,
+    pub model: Option<String>,
     pub mcp_server: Value,
     pub mcp_in_claude_options: bool,
     pub instructions: Option<String>,
@@ -126,6 +127,7 @@ pub struct SessionState {
     cwd: Option<String>,
     steering: bool,
     current_model: Option<String>,
+    wanted_model: Option<String>,
     current_mode: Option<String>,
 }
 
@@ -208,6 +210,7 @@ impl SessionState {
             prompt_capabilities: PromptCapabilities::default(),
             steering: false,
             current_model: None,
+            wanted_model: None,
             current_mode: None,
         }
     }
@@ -486,7 +489,11 @@ impl SessionState {
         }
 
         if let Some(session_id) = self.session_id.clone() {
-            while let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
+            if let Some(model) = self.wanted_model.take() {
+                actions.push(self.outgoing_request("session/set_model", json!({"sessionId": session_id, "modelId": model})));
+            }
+
+            while !self.pending.values().any(|pending| matches!(pending, Pending::SetModel(_))) && let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
                 let (prompt, files) = self.render_prompt(prompt_id, &text, &attachments);
                 let params = json!({"sessionId": session_id, "prompt": prompt});
 
@@ -756,7 +763,7 @@ impl SessionState {
 
     fn session_ready(&mut self, session_id: String, result: &Value) -> Vec<Action> {
         let modes = result.get("modes").and_then(non_empty);
-        let models = result.get("models").and_then(non_empty);
+        let mut models = result.get("models").and_then(non_empty);
         let config_options = result.get("configOptions").and_then(non_empty);
 
         self.modes_advertised = modes.is_some();
@@ -765,6 +772,14 @@ impl SessionState {
         self.session_id = Some(session_id.clone());
         self.current_model = models.as_ref().and_then(|models| models.get("currentModelId")).and_then(Value::as_str).map(str::to_string);
         self.current_mode = modes.as_ref().and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).map(str::to_string);
+
+        if let (Some(models), Some(wanted)) = (models.as_mut(), self.plan.as_ref().and_then(|plan| plan.model.clone()))
+            && self.current_model.as_ref() != Some(&wanted)
+            && models["availableModels"].as_array().is_some_and(|offered| offered.iter().any(|model| model["modelId"] == wanted))
+        {
+            models["currentModelId"] = json!(wanted);
+            self.wanted_model = Some(wanted);
+        }
 
         vec![Action::Started(NodeToControl::SessionStarted { conversation_id: self.conversation_id, acp_session_id: session_id, modes, models, config_options })]
     }
@@ -797,7 +812,7 @@ mod tests {
     }
 
     fn plan(resume: Option<&str>) -> Option<StartPlan> {
-        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None })
+        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None })
     }
 
     fn sent_frames(actions: &[Action]) -> Vec<Value> {
@@ -966,7 +981,7 @@ mod tests {
 
     #[test]
     fn a_fork_asks_the_agent_to_fork_the_session_and_adopts_the_session_it_returns() {
-        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None });
+        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None });
         let mut state = SessionState::new(conversation(), forking, 0);
         state.on_live();
 
@@ -1003,6 +1018,38 @@ mod tests {
 
         assert!(history.is_empty());
         assert_eq!(fresh.len(), 1);
+    }
+
+    #[test]
+    fn the_first_prompt_waits_until_the_agent_runs_the_model_the_chat_was_started_with() {
+        let start = plan(None).map(|plan| StartPlan { model: Some("fable".into()), ..plan });
+        let mut state = SessionState::new(conversation(), start, 0);
+        state.on_live();
+        state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] });
+        state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {}}));
+
+        let ready = state.on_entry(2, Direction::In, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "models": {"currentModelId": "sonnet", "availableModels": [{"modelId": "sonnet"}, {"modelId": "fable"}]}}}));
+        let chosen = sent_frames(&ready);
+        let answered = sent_frames(&state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "result": {}})));
+
+        assert!(ready.iter().any(|action| matches!(action, Action::Started(NodeToControl::SessionStarted { models: Some(models), .. }) if models["currentModelId"] == "fable")));
+        assert_eq!((chosen.len(), &chosen[0]["method"], &chosen[0]["params"]["modelId"]), (1, &json!("session/set_model"), &json!("fable")));
+        assert_eq!((answered.len(), &answered[0]["method"]), (1, &json!("session/prompt")));
+    }
+
+    #[test]
+    fn a_refused_model_is_reported_and_the_prompt_still_goes_out() {
+        let start = plan(None).map(|plan| StartPlan { model: Some("fable".into()), ..plan });
+        let mut state = SessionState::new(conversation(), start, 0);
+        state.on_live();
+        state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] });
+        state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {}}));
+        state.on_entry(2, Direction::In, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "models": {"currentModelId": "sonnet", "availableModels": [{"modelId": "sonnet"}, {"modelId": "fable"}]}}}));
+
+        let refused = state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32000, "message": "Not on this plan"}}));
+
+        assert!(refused.iter().any(|action| matches!(action, Action::Emit(_, NodeToControl::SessionNotice { current: Some(current), .. }) if current == "sonnet")));
+        assert_eq!(sent_frames(&refused)[0]["method"], "session/prompt");
     }
 
     #[test]

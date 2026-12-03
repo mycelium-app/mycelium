@@ -112,6 +112,20 @@ class ThreadTest {
     }
 
     @Test
+    fun aMessageSentAgainAfterALimitShowsOnce() {
+        val thread = buildThread(
+            listOf(
+                event(1, EventKinds.UserMessage, """{"text":"Hello"}"""),
+                event(2, EventKinds.Error, """{"message":"You have reached your usage limit."}"""),
+                event(3, EventKinds.UserMessage, """{"text":"Hello","redelivery_of":1}"""),
+                event(4, EventKinds.UserMessage, """{"text":"And this","redelivery_of":null}"""),
+            ),
+        )
+
+        assertEquals(listOf("Hello", "And this"), thread.filterIsInstance<ThreadItem.UserMessage>().map { it.text })
+    }
+
+    @Test
     fun startingOnAnyNodeSaysWhichNodeWasPicked() {
         val thread = buildThread(listOf(event(1, EventKinds.Continued, """{"kind":"any_node","node_name":"orion"}""")))
 

@@ -184,6 +184,7 @@ async fn a_due_resume_retries_the_session_and_sends_continue() {
     let server = ticking_server().await;
     let mut link = server.online_node("laptop").await;
     let id = working_conversation(&server, &mut link).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     hit_limit(&server, &mut link, id, &limit_message(2)).await;
     common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
     schedule(&server, id).await;
@@ -206,6 +207,7 @@ async fn a_due_resume_sends_what_was_queued_instead_of_continue() {
     let mut link = server.online_node("laptop").await;
     let id = working_conversation(&server, &mut link).await;
     sqlx::query("insert into queued_prompts (conversation_id, position, text) values ($1, 1, 'waiting')").bind(id).execute(&server.pool).await.unwrap();
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     hit_limit(&server, &mut link, id, &limit_message(2)).await;
     common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
     schedule(&server, id).await;
@@ -441,12 +443,12 @@ async fn a_long_answer_that_mentions_a_limit_is_not_a_usage_limit() {
 
 #[tokio::test]
 async fn a_second_limit_reply_before_the_reset_keeps_one_automatic_resume() {
-    let server = Server::start().await;
+    let server = ticking_server().await;
     let mut link = server.online_node("laptop").await;
     let id = working_conversation(&server, &mut link).await;
     reply_with_limit(&server, &mut link, id, 3, &limit_message(2)).await;
     common::eventually("the resume to be scheduled", || async { resume_at(&server, id).await }).await;
-    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "cont."}))).await;
+    make_due(&server, id).await;
     link.expect_start_session().await;
     link.start_session(id, "s2").await;
     link.expect_prompt().await;
@@ -576,6 +578,7 @@ async fn a_held_goal_carries_on_when_the_limit_resets_and_keeps_its_counts() {
     let mut link = server.online_node("laptop").await;
     let id = working_conversation(&server, &mut link).await;
     server.user.json(server.user.put(&format!("/api/v1/conversations/{id}/goal")).json(&json!({"text": "Every test passes", "token_budget": 100000, "time_limit_seconds": 7200}))).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     hit_limit(&server, &mut link, id, &limit_message(2)).await;
     common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
     common::eventually("the resume to be scheduled", || async { resume_at(&server, id).await }).await;
@@ -671,4 +674,197 @@ async fn an_ordinary_failure_does_not_ask_for_a_sign_in() {
     hit_limit(&server, &mut link, id, "The agent crashed").await;
 
     assert!(last_error(&server, id).await["sign_in_required"].is_null());
+}
+
+async fn send(server: &Server, id: Uuid, text: &str) -> u16 {
+    server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": text})).send().await.unwrap().status().as_u16()
+}
+
+async fn queued(server: &Server, id: Uuid) -> Vec<String> {
+    let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/queue"))).await;
+
+    queue.as_array().unwrap().iter().map(|entry| entry["text"].as_str().unwrap().to_string()).collect()
+}
+
+async fn sent_to_the_agent_within(link: &mut NodeLink, wait: std::time::Duration) -> Option<String> {
+    let sent = common::next_matching(link, |message| match message {
+        ControlToNode::StartSession { .. } => Some("a session start".to_string()),
+        ControlToNode::Prompt { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+
+    tokio::time::timeout(wait, sent).await.ok()
+}
+
+async fn messages_in(server: &Server, id: Uuid, text: &str) -> usize {
+    server.events(id).await.iter().filter(|event| event["kind"] == "user_message" && event["payload"]["text"] == text && event["payload"]["redelivery_of"].is_null()).count()
+}
+
+#[tokio::test]
+async fn a_message_sent_while_a_chat_is_paused_for_its_limit_waits_in_the_queue_and_keeps_the_resume() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    let planned = common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
+
+    assert_eq!(send(&server, id, "undo does not work").await, 204);
+    assert_eq!(sent_to_the_agent_within(&mut link, std::time::Duration::from_millis(500)).await, None);
+    assert_eq!(queued(&server, id).await, ["undo does not work"]);
+    assert_eq!(resume_at(&server, id).await, Some(planned));
+
+    make_due(&server, id).await;
+
+    link.expect_start_session().await;
+    assert!(link.expect_prompt().await.1.contains("undo does not work"));
+}
+
+#[tokio::test]
+async fn a_message_that_met_the_limit_before_the_agent_answered_is_delivered_again_and_shown_once() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
+
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+    make_due(&server, id).await;
+
+    link.expect_start_session().await;
+    assert!(link.expect_prompt().await.1.contains("Build it"));
+    assert_eq!(messages_in(&server, id, "Build it").await, 1);
+}
+
+#[tokio::test]
+async fn after_a_limit_the_model_gets_every_message_it_has_not_processed_in_order() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
+    send(&server, id, "second").await;
+    send(&server, id, "third").await;
+
+    assert_eq!(queued(&server, id).await.join("\n\n"), "Build it\n\nsecond\n\nthird");
+    make_due(&server, id).await;
+    link.expect_start_session().await;
+
+    let mut delivered = String::new();
+    while !delivered.contains("third") {
+        delivered.push_str(&link.expect_prompt().await.1);
+        delivered.push('\n');
+        let seq = 10 + delivered.lines().count() as i64;
+        link.send(NodeToControl::TurnEnd { conversation_id: id, seq, stop_reason: "end_turn".into(), usage: None }).await;
+    }
+    let places: Vec<usize> = ["Build it", "second", "third"].iter().map(|text| delivered.find(text).unwrap()).collect();
+
+    assert!(places.is_sorted(), "{delivered}");
+}
+
+#[tokio::test]
+async fn a_message_the_adapter_failed_on_before_answering_goes_back_to_the_queue() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+
+    hit_limit(&server, &mut link, id, "Internal error: the agent process exited").await;
+
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+    assert_eq!(messages_in(&server, id, "Build it").await, 1);
+}
+
+#[tokio::test]
+async fn a_message_the_agent_had_started_on_is_not_sent_twice() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
+
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+
+    assert_eq!(queued(&server, id).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_returned_message_keeps_its_images() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let (_, attachment) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/attachments")).query(&[("name", "list.png")]).header("content-type", "image/png").body(png)).await;
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "this looks wrong", "attachments": [attachment]}))).await;
+    assert_eq!(status, 204);
+    link.expect_prompt().await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
+
+    make_due(&server, id).await;
+    link.expect_start_session().await;
+
+    match link.next().await {
+        ControlToNode::Prompt { text, attachments, .. } => assert_eq!((text.contains("this looks wrong"), attachments.len()), (true, 1)),
+        other => panic!("expected prompt, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_message_is_put_back_when_the_agent_stopped_before_answering_it() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+
+    link.hello_as(env!("CARGO_PKG_VERSION"), vec![]).await;
+
+    common::eventually("the conversation to fail", || async { (server.conversation(id).await["status"] == "failed").then_some(()) }).await;
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_report_from_another_chat_waits_while_the_limit_has_no_known_reset() {
+    use crate::watches::{begun, connect, end_turn, tool};
+
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    let other = begun(&server, &mut link, "Check the calendar").await;
+    connect(&server, id, other).await;
+    tool(&server, &link, id, "watch_conversation", json!({"conversation": other.to_string()})).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
+    hit_limit(&server, &mut link, id, "You've hit your usage limit. Upgrade to Pro or try again later.").await;
+
+    end_turn(&mut link, other, 1).await;
+
+    let waiting = common::eventually("the report to wait in the queue", || async { queued(&server, id).await.pop() }).await;
+    assert!(waiting.contains("finished its turn"), "{waiting}");
+    assert_eq!(sent_to_the_agent_within(&mut link, std::time::Duration::from_millis(500)).await, None);
+    assert!(resume_at(&server, id).await.is_some());
+}
+
+#[tokio::test]
+async fn an_idle_chat_whose_account_is_at_its_limit_keeps_a_message_until_usage_returns() {
+    use crate::continue_elsewhere::{expect_prompt, node_with_accounts, with_usage};
+
+    let server = ticking_server().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 40)]).await;
+    let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "prompt": "Build it", "account": "sam@example.com"}))).await;
+    let id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    link.expect_start_session().await;
+    link.start_session(id, "acp-1").await;
+    expect_prompt(&mut link).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    link.send(NodeToControl::Logins { logins: vec![with_usage("sam@example.com", 0)] }).await;
+    common::eventually("the turn to end", || async { (server.conversation(id).await["status"] == "review").then_some(()) }).await;
+    common::eventually("the account to be at its limit", || async { sqlx::query_scalar::<_, bool>("select exists (select 1 from logins where usage_left = 0 or usage_windows::text like '%100%')").fetch_one(&server.pool).await.unwrap().then_some(()) }).await;
+
+    assert_eq!(send(&server, id, "one more thing").await, 204);
+    assert_eq!(sent_to_the_agent_within(&mut link, std::time::Duration::from_millis(500)).await, None);
+    assert_eq!(queued(&server, id).await, ["one more thing"]);
+
+    link.send(NodeToControl::Logins { logins: vec![with_usage("sam@example.com", 100)] }).await;
+    common::eventually("usage to return", || async { sqlx::query_scalar::<_, bool>("select not exists (select 1 from logins where usage_left = 0)").fetch_one(&server.pool).await.unwrap().then_some(()) }).await;
+    make_due(&server, id).await;
+
+    assert_eq!(expect_prompt(&mut link).await, "one more thing");
 }

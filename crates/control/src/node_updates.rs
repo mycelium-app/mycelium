@@ -56,15 +56,16 @@ pub async fn update(State(state): State<AppState>, _user: AuthUser, Path(id): Pa
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub fn offer_to_an_older_node(state: &AppState, node_id: Uuid, node_version: &str) {
+pub fn note_version(node_id: Uuid, node_version: &str) {
+    set_pending(node_id, newer(node_version, Some(control_version())).is_some());
+}
+
+pub fn offer_to_an_older_node(state: &AppState, node_id: Uuid) {
     if let Ok(mut messages) = MESSAGES.lock() {
         messages.remove(&node_id);
     }
 
-    let older = newer(node_version, Some(control_version())).is_some();
-    set_pending(node_id, older);
-
-    if older {
+    if is_pending(node_id) {
         state.hub.send(node_id, order(state));
     }
 }

@@ -71,6 +71,12 @@ pub enum NodeToControl {
         seq: i64,
         message: String,
     },
+    SessionEvicted {
+        conversation_id: Uuid,
+    },
+    TranscriptsDiverged {
+        conversation_id: Uuid,
+    },
     SessionNotice {
         conversation_id: Uuid,
         seq: i64,
@@ -505,6 +511,8 @@ pub enum ControlToNode {
         fork: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -385,7 +385,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             let instructions = instructions::session_layer(state, forked.id).await.map_err(|error| reason(error.message()))?;
             let env = assistants::secret_env(state, forked.id).await.map_err(|error| reason(error.message()))?;
             let mcp_token = crate::mcp_tokens::mint(state, target_node_id, forked.id).await.map_err(|error| reason(error.message()))?;
-            state.hub.send(target_node_id, ControlToNode::StartSession { conversation_id: forked.id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: natively, account: source.account.clone(), instructions, reload: false, env, mcp_token });
+            state.hub.send(target_node_id, ControlToNode::StartSession { conversation_id: forked.id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: natively, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token });
 
             match wait_for_session(state, target_node_id, forked.id, &target_name).await {
                 Ok(()) => {
@@ -410,7 +410,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             let instructions = instructions::session_layer(state, conversation_id).await.map_err(|error| reason(error.message()))?;
             let env = assistants::secret_env(state, conversation_id).await.map_err(|error| reason(error.message()))?;
             let mcp_token = crate::mcp_tokens::mint(state, target_node_id, conversation_id).await.map_err(|error| reason(error.message()))?;
-            state.hub.send(target_node_id, ControlToNode::StartSession { conversation_id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: false, account: source.account.clone(), instructions, reload: false, env, mcp_token });
+            state.hub.send(target_node_id, ControlToNode::StartSession { conversation_id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: false, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token });
 
             match wait_for_session(state, target_node_id, conversation_id, &target_name).await {
                 Ok(()) => {

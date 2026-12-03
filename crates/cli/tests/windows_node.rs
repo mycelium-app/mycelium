@@ -125,7 +125,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
     let NodeToControl::Hello { agents, .. } = receive(&mut socket, |message| matches!(message, NodeToControl::Hello { .. })).await else { unreachable!() };
     assert!(agents.iter().any(|agent| agent.agent == AgentId::Claude && agent.available && agent.version.as_deref() == Some("example-acp 1.0.0")));
     let conversation_id = Uuid::from_u128(43);
-    send(&mut socket, ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: "demo workspace".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], mcp_token: "fixture-session-token".into() }).await;
+    send(&mut socket, ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: "demo workspace".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: "fixture-session-token".into() }).await;
     let started = receive(&mut socket, |message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     assert!(matches!(started, NodeToControl::SessionStarted { conversation_id: id, acp_session_id, .. } if id == conversation_id && acp_session_id == "fixture-session"));
 

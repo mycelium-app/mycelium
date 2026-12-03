@@ -17,6 +17,7 @@ use uuid::Uuid;
 const CLOCK_TICKS_PER_SECOND: f32 = 100.0;
 const BUSIEST_PROCESSES: usize = 8;
 const AGENT_PROGRAMS: &[&str] = &["claude-agent-acp", "codex-acp", "vibe-acp", "claude", "codex", "vibe"];
+const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish"];
 const LISTEN_STATE: &str = "0A";
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -174,10 +175,17 @@ fn is_agent(arguments: &[&str]) -> bool {
     AGENT_PROGRAMS.contains(&program) || arguments.iter().any(|argument| argument.contains("claude-agent-acp") || argument.contains("codex-acp") || argument.contains("vibe-acp"))
 }
 
+fn runs_command(arguments: &[&str]) -> bool {
+    let program = arguments.first().and_then(|first| Path::new(first).file_name()).and_then(|name| name.to_str()).unwrap_or_default();
+
+    SHELLS.contains(&program) && arguments.get(1).is_some_and(|flag| flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c'))
+}
+
 struct Seen {
     stat: ProcessStat,
     program: String,
     agent: bool,
+    runs_command: bool,
     keeper_of: Option<Uuid>,
     cwd: Option<String>,
     uid: Option<u32>,
@@ -315,6 +323,12 @@ impl Sampler {
         }
     }
 
+    pub fn conversations_running_commands(&self) -> HashSet<Uuid> {
+        let seen = self.read_processes();
+
+        seen.iter().filter(|(_, process)| process.runs_command && seen.get(&process.stat.parent).is_some_and(|parent| parent.agent)).filter_map(|(pid, _)| conversation_of(&seen, *pid)).collect()
+    }
+
     pub fn stop(&self, pid: u32, name: &str) -> Result<()> {
         let seen = self.read_processes();
         let Some(process) = seen.get(&pid) else {
@@ -381,7 +395,7 @@ impl Sampler {
 
             let uid = parse_status_uid(&self.read(&format!("{pid}/status")));
 
-            seen.insert(pid, Seen { agent: is_agent(&arguments), keeper_of: keeper_conversation(&arguments), program, cwd, uid, stat });
+            seen.insert(pid, Seen { agent: is_agent(&arguments), runs_command: runs_command(&arguments), keeper_of: keeper_conversation(&arguments), program, cwd, uid, stat });
         }
 
         seen

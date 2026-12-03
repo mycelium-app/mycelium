@@ -587,7 +587,7 @@ impl Daemon {
     pub fn handle(&self, message: ControlToNode) {
         match message {
             ControlToNode::Ack { conversation_id, seq } => self.with_session(conversation_id, |session| session.ack(seq)),
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, instructions, reload, env, mcp_token } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, instructions, reload, env, mcp_token),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::Prompt { conversation_id, prompt_id, text, attachments } => self.prompt(conversation_id, prompt_id, text, attachments),
@@ -1060,7 +1060,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String) {
         let existing = self.session_handles();
         let running_here = existing.iter().find(|(id, handle)| *id == conversation_id && handle.running());
         if let Some((_, handle)) = running_here {
@@ -1073,14 +1073,20 @@ impl Daemon {
 
         let running = existing.iter().filter(|(_, handle)| handle.running()).count();
         if running >= self.config.max_sessions {
-            let least_recently_used = existing.iter().filter(|(_, handle)| handle.idle()).min_by_key(|(_, handle)| handle.last_active());
+            #[cfg(unix)]
+            let working = crate::resources::Sampler::new(self.watcher.proc_root().to_path_buf(), Vec::new()).conversations_running_commands();
+            #[cfg(windows)]
+            let working = std::collections::HashSet::<Uuid>::new();
+            let least_recently_used = existing.iter().filter(|(id, handle)| handle.idle() && !working.contains(id)).min_by_key(|(_, handle)| handle.last_active());
 
-            let Some((_, idle)) = least_recently_used else {
+            let Some((closed, idle)) = least_recently_used else {
                 self.refuse(conversation_id, format!("This node is already running {running} conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in {} on this node and restart it.", self.config_file.display()));
 
                 return;
             };
 
+            tracing::info!(conversation = %closed, started = %conversation_id, "closing the least recently used session, because the node is at its limit of {} sessions", self.config.max_sessions);
+            let _ = self.out.send(NodeToControl::SessionEvicted { conversation_id: *closed });
             idle.close();
         }
 
@@ -1152,10 +1158,17 @@ impl Daemon {
                 let roots = crate::agents::transcript_roots(&self.options.home, &accounts, &self.options.transcript_roots);
                 let target = crate::agents::transcript_root(agent, &home);
 
-                if let Err(error) = crate::transcripts::adopt(&self.options.home, &roots, &target, session_id) {
-                    self.refuse(conversation_id, format!("The conversation's transcript could not be copied to {label}: {error}"));
+                match crate::transcripts::adopt(&roots, &target, session_id) {
+                    Ok(adopted) => {
+                        if adopted.diverged {
+                            let _ = self.out.send(NodeToControl::TranscriptsDiverged { conversation_id });
+                        }
+                    }
+                    Err(error) => {
+                        self.refuse(conversation_id, format!("The conversation's transcript could not be copied to {label}: {error}"));
 
-                    return;
+                        return;
+                    }
                 }
             }
 
@@ -1215,6 +1228,7 @@ impl Daemon {
             cwd: folder,
             resume,
             fork,
+            model,
         };
         let spec = SessionSpec { conversation_id, dir: self.session_dir(conversation_id), launch: Some(launch), #[cfg(unix)] pods: self.pods.clone() };
         let handle = spawn_session(spec, self.out.clone());

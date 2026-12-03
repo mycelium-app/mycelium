@@ -311,7 +311,7 @@ class ThreadBuilder {
         val key = "e${event.seq}"
 
         when (event.kind) {
-            EventKinds.UserMessage -> if (payload.string("origin") != VirtualChatOrigin) items += userMessageFrom(key, payload)
+            EventKinds.UserMessage -> if (payload.string("origin") != VirtualChatOrigin && payload.string("redelivery_of") == null) items += userMessageFrom(key, payload)
             EventKinds.AcpUpdate -> applyUpdate(items, key, payload, event.createdAt)
             EventKinds.PermissionRequest -> requestPermission(items, permissionFrom(key, payload))
             EventKinds.PermissionResolved -> resolvePermission(items, payload.string("request_id"))
