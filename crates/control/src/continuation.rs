@@ -13,6 +13,7 @@ use axum::extract::{Path, State};
 use mycelium_proto::api::ContinueRequest;
 use mycelium_proto::conversation::{AgentId, Conversation, EventKind};
 use mycelium_proto::link::ControlToNode;
+use mycelium_proto::routing::Routing;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -39,10 +40,14 @@ pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty()).map(str::to_string);
     let target = Target { agent: request.agent, account, provider_id: request.provider_id, model: request.model, node_id: request.node_id, cwd: request.cwd };
 
-    let interrupted = crate::prompts::interrupt(&state, user.id, id).await?;
-    let row = match request.routing {
-        Some(routing) => crate::routing::choose(&state, user.id, id, routing).await?,
-        None => continue_on(&state, user.id, id, target, None).await?,
+    let (row, interrupted) = match request.routing {
+        Some(routing) => crate::routing::choose(&state, user.id, id, routing, target).await?,
+        None => {
+            let interrupted = crate::prompts::interrupt(&state, user.id, id).await?;
+            let row = continue_on(&state, user.id, id, target, None).await?;
+
+            (row, interrupted)
+        }
     };
 
     if interrupted {
@@ -61,16 +66,16 @@ async fn provider_name(state: &AppState, provider_id: Option<Uuid>) -> ApiResult
 }
 
 pub async fn continue_on(state: &AppState, owner: Uuid, id: Uuid, target: Target, reason: Option<&str>) -> ApiResult<ConversationRow> {
-    continue_with(state, owner, id, target, reason, json!({})).await
+    continue_with(state, owner, id, target, reason, json!({}), None).await
 }
 
-pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Target, reason: Option<&str>, detail: Value) -> ApiResult<ConversationRow> {
+pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>) -> ApiResult<ConversationRow> {
     let mut tx = state.pool.begin().await?;
     let before = lock_owned(&mut tx, id, owner).await?;
     let scratch_folder = before.scratch.then(|| before.cwd.clone());
 
-    if reason.is_none() {
-        sqlx::query("update conversations set routing = null where id = $1").bind(id).execute(&mut *tx).await?;
+    if reason.is_none() || routing.is_some() {
+        sqlx::query("update conversations set routing = $2 where id = $1").bind(id).bind(routing.map(Routing::as_str)).execute(&mut *tx).await?;
     }
 
     let from_chat = chats::is_chat(&before);
@@ -82,7 +87,10 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
 
     let by_account = !from_chat && before.agent == target.agent && target.node_id.is_none_or(|node_id| node_id == before.node_id);
 
-    if by_account && before.account == target.account {
+    let changing_account = before.account != target.account;
+    let changing_model = target.model.as_ref().is_some_and(|model| before.model.as_ref() != Some(model));
+
+    if by_account && !changing_account && !changing_model {
         return Err(ApiError::conflict("same_target", "This conversation already runs there. Choose another account or model."));
     }
 
@@ -103,18 +111,22 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
             require_signed_in_account(state, before.node_id, agent, account).await?;
         }
 
-        let version = sqlx::query_scalar::<_, String>("select version from nodes where id = $1").bind(before.node_id).fetch_one(&mut *tx).await?;
+        if changing_account {
+            let version = sqlx::query_scalar::<_, String>("select version from nodes where id = $1").bind(before.node_id).fetch_one(&mut *tx).await?;
 
-        if !node_has(&version, ADOPT_SINCE) {
-            return Err(ApiError::conflict("node_outdated", format!("Update {before_node_name} to continue on another account.")));
+            if !node_has(&version, ADOPT_SINCE) {
+                return Err(ApiError::conflict("node_outdated", format!("Update {before_node_name} to continue on another account.")));
+            }
         }
 
-        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set account = $2 where id = $1 returning {CONVERSATION_COLUMNS}")))
+        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set account = $2, model = coalesce($3, model) where id = $1 returning {CONVERSATION_COLUMNS}")))
             .bind(id)
             .bind(&target.account)
+            .bind(&target.model)
             .fetch_one(&mut *tx)
             .await?;
-        payload = json!({"kind": "account", "agent": target.agent, "account": target.account, "model": before.model, "from": from, "reason": reason});
+        let kind = if changing_account { "account" } else { "model" };
+        payload = json!({"kind": kind, "agent": target.agent, "account": target.account, "model": row.model, "from": from, "reason": reason});
     } else if to_chat {
         let Some(provider_id) = target.provider_id else {
             return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));

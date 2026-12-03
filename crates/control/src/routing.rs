@@ -2,7 +2,7 @@ use crate::agent_settings;
 use crate::continuation::{self, Target};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-use crate::store::{ConversationRow, TURN_HAS_ENDED, find_owned, parse_enum};
+use crate::store::{CONVERSATION_COLUMNS, ConversationRow, TURN_HAS_ENDED, find_owned, parse_enum};
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::ModelChoice;
 use mycelium_proto::conversation::{AgentId, UsageWindow};
@@ -199,7 +199,9 @@ async fn target_for(state: &AppState, owner: Uuid, entry: &ModelChoice, row: &Co
             found = reachable;
         }
 
-        return Ok(best(&found).map(|chosen| Target { agent: agent.as_str().to_string(), account: Some(chosen.account.clone()), provider_id: None, model: entry.model.clone(), node_id: Some(chosen.node_id), cwd: None }));
+        let model = if agent.as_str() == row.agent { entry.model.clone().or_else(|| row.model.clone()) } else { entry.model.clone() };
+
+        return Ok(best(&found).map(|chosen| Target { agent: agent.as_str().to_string(), account: Some(chosen.account.clone()), provider_id: None, model, node_id: Some(chosen.node_id), cwd: None }));
     }
 
     let Some(provider_id) = entry.provider_id else {
@@ -278,7 +280,7 @@ pub async fn rebalance(state: &AppState, owner: Uuid, id: Uuid, limit: Option<&s
         return Ok(false);
     };
 
-    continuation::continue_with(state, owner, id, chosen.target, Some(chosen.reason), chosen.detail).await?;
+    continuation::continue_with(state, owner, id, chosen.target, Some(chosen.reason), chosen.detail, None).await?;
 
     Ok(true)
 }
@@ -443,25 +445,51 @@ pub async fn carry_on(state: &AppState, owner: Uuid, id: Uuid, text: &str) -> Ap
     crate::prompts::continue_unless_queued(state, owner, id, text).await
 }
 
-pub async fn choose(state: &AppState, owner: Uuid, id: Uuid, routing: Routing) -> ApiResult<ConversationRow> {
+pub async fn choose(state: &AppState, owner: Uuid, id: Uuid, routing: Routing, request: Target) -> ApiResult<(ConversationRow, bool)> {
     let entries = entries_of(state, owner, routing).await?;
 
     if entries.is_empty() {
         return Err(ApiError::conflict("any_model_empty", "Your Any model list is empty. Add models to it in Settings, Agents."));
     }
 
-    sqlx::query("update conversations set routing = $2 where id = $1").bind(id).bind(routing.as_str()).execute(&state.pool).await?;
+    let current = find_owned(&state.pool, id, owner).await?;
+    let explicit = if let Some(model) = request.model {
+        let Some(agent) = routing.agent().filter(|agent| agent.as_str() == request.agent) else {
+            return Err(ApiError::bad_request("model_routing_mismatch", "Choose routing for the agent that offers this model."));
+        };
+        let entry = ModelChoice { model: Some(model), account: request.account, ..any_account(agent) };
+        let Some(target) = target_for(state, owner, &entry, &current, false).await? else {
+            return Err(ApiError::conflict("no_routing_choice", format!("No available {} account can run this model here. Sign in to another account or wait for usage to reset.", agent.display_name())));
+        };
 
-    let routed = find_owned(&state.pool, id, owner).await?;
+        Some(target)
+    } else {
+        None
+    };
 
-    match plan(state, owner, &routed, &entries, None, true).await? {
-        Some(chosen) => continuation::continue_with(state, owner, id, chosen.target, Some("chosen"), chosen.detail).await,
+    let interrupted = crate::prompts::interrupt(state, owner, id).await?;
+    let chosen = match explicit {
+        Some(target) if target.agent == current.agent && target.account == current.account && target.model == current.model && target.node_id == Some(current.node_id) => None,
+        Some(target) => Some((target, json!({}))),
+        None => plan(state, owner, &current, &entries, None, true).await?.map(|chosen| (chosen.target, chosen.detail)),
+    };
+
+    let row = match chosen {
+        Some((target, detail)) => continuation::continue_with(state, owner, id, target, Some("chosen"), detail, Some(routing)).await?,
         None => {
-            state.publish(Some(owner), StreamMessage::Conversation(routed.to_proto()?));
+            let row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set routing = $3 where id = $1 and owner = $2 returning {CONVERSATION_COLUMNS}")))
+                .bind(id)
+                .bind(owner)
+                .bind(routing.as_str())
+                .fetch_one(&state.pool)
+                .await?;
+            state.publish(Some(owner), StreamMessage::Conversation(row.to_proto()?));
 
-            Ok(routed)
+            row
         }
-    }
+    };
+
+    Ok((row, interrupted))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use crate::common;
 use crate::common::{NodeLink, Server};
 use crate::continue_elsewhere::{expect_prompt, limit_message, next_command, node_with_accounts, with_usage};
+use mycelium_proto::conversation::{AgentId, LoginInfo, LoginState};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -82,6 +83,7 @@ async fn a_usage_limit_moves_a_routed_conversation_to_the_next_best_account_and_
     let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), with_usage("work@example.org", 40), with_usage("spare@example.org", 10)]).await;
     let id = running(&server, &mut link, "claude_any").await;
 
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
 
     assert!(matches!(next_command(&mut link).await, ControlToNode::CloseSession { .. }));
@@ -238,6 +240,7 @@ async fn any_model_carries_on_the_interrupted_turn_on_claude_when_the_codex_work
     let server = Server::start().await;
     let (mut link, id) = running_on_codex_before_claude(&server, with_usage("work@example.org", 60)).await;
 
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "Your workspace is out of credits. Add credits to keep going.".into() }).await;
 
     expect_carried_on_with_claude(&server, &mut link, id).await;
@@ -251,6 +254,7 @@ async fn exhausted_credits_with_every_other_account_at_its_limit_resume_when_one
     let claude = mycelium_proto::conversation::LoginInfo { windows: vec![spent], ..with_usage("work@example.org", 0) };
     let (mut link, id) = running_on_codex_before_claude(&server, claude).await;
 
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 1, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Building."}}}) }).await;
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "Your workspace is out of credits. Add credits to keep going.".into() }).await;
 
     let resume_at = common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(|at| at.parse::<chrono::DateTime<chrono::Utc>>().unwrap()) }).await;
@@ -334,6 +338,91 @@ async fn choosing_a_routing_account_on_a_started_conversation_moves_it_and_keeps
 
     assert_eq!(status, 200, "{body}");
     assert_eq!((body["routing"].clone(), body["account"].clone()), (json!("claude_any"), json!("work@example.org")));
+}
+
+#[tokio::test]
+async fn an_explicit_claude_model_survives_account_fallback() {
+    let server = Server::start().await;
+    let primary = "sam@example.com";
+    let backup = "alex@example.org";
+    let (mut link, id) = running_on_codex_before_claude(&server, with_usage(primary, 80)).await;
+    finish_turn(&server, &mut link, id, 2).await;
+    let limited_codex = LoginInfo { agent: AgentId::Codex, ..with_usage("alex@example.com", 0) };
+    let spare_codex = LoginInfo { agent: AgentId::Codex, ..with_usage("willow@example.com", 90) };
+    report(&server, &mut link, vec![limited_codex, spare_codex, with_usage(primary, 80), with_usage(backup, 40)], backup, 40).await;
+
+    let path = format!("/api/v1/conversations/{id}");
+    let (status, selected) = server.user.json(server.user.post(&format!("{path}/continue")).json(&json!({"agent": "claude", "model": "fable", "routing": "claude_any"}))).await;
+    assert_eq!((status, &selected["agent"], &selected["model"], &selected["routing"]), (200, &json!("claude"), &json!("fable"), &json!("claude_any")));
+    assert!(selected["account"] == primary);
+
+    let (status, _) = server.user.json(server.user.post(&format!("{path}/prompt")).json(&json!({"text": "Continue the check"}))).await;
+    assert_eq!(status, 204);
+    let model_started_with = |message: &ControlToNode| match message {
+        ControlToNode::StartSession { agent, account, model, .. } => Some((*agent, account.clone(), model.clone())),
+        _ => None,
+    };
+    let started = common::next_matching(&mut link, model_started_with).await;
+    assert_eq!(started, (AgentId::Claude, Some(primary.to_string()), Some("fable".to_string())));
+    expect_prompt(&mut link).await;
+    let models = json!({"currentModelId": "fable", "availableModels": [{"modelId": "sonnet", "name": "Sonnet"}, {"modelId": "fable", "name": "Fable"}]});
+    link.send(NodeToControl::SessionClosed { conversation_id: id }).await;
+    link.send(NodeToControl::SessionStarted { conversation_id: id, acp_session_id: "claude-1".into(), modes: None, models: Some(models), config_options: None }).await;
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 5, message: limit_message() }).await;
+
+    let fallback = common::eventually("the other Claude profile", || async {
+        let conversation = server.conversation(id).await;
+
+        (conversation["account"] == backup).then_some(conversation)
+    }).await;
+    assert_eq!((&fallback["agent"], &fallback["model"], &fallback["routing"]), (&json!("claude"), &json!("fable"), &json!("claude_any")));
+
+    let started_on_backup = common::next_matching(&mut link, model_started_with).await;
+    assert_eq!(started_on_backup, (AgentId::Claude, Some(backup.to_string()), Some("fable".to_string())));
+    expect_prompt(&mut link).await;
+}
+
+#[tokio::test]
+async fn an_explicit_claude_model_uses_the_signed_in_duplicate() {
+    let server = Server::start().await;
+    let profile = "sam@example.com";
+    let (mut link, id) = running_on_codex_before_claude(&server, with_usage(profile, 80)).await;
+    finish_turn(&server, &mut link, id, 2).await;
+    let valid = LoginInfo { managed: true, ..with_usage(profile, 70) };
+    let expired = LoginInfo { state: LoginState::Expired, managed: true, ..with_usage(profile, 0) };
+    report(&server, &mut link, vec![valid, expired, with_usage("willow@example.org", 30)], "willow@example.org", 30).await;
+
+    let (status, selected) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/continue")).json(&json!({"agent": "claude", "model": "opus", "routing": "claude_any"}))).await;
+    assert_eq!((status, &selected["agent"], &selected["model"]), (200, &json!("claude"), &json!("opus")));
+    assert!(selected["account"] == profile);
+}
+
+#[tokio::test]
+async fn an_explicit_claude_model_can_change_the_model_on_its_current_account() {
+    let server = Server::start().await;
+    let profile = "sam@example.com";
+    let link = node_with_accounts(&server, "v0.11.0", vec![with_usage(profile, 80)]).await;
+    let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "account": profile, "cwd": "/work/app", "model": "sonnet"}))).await;
+    assert_eq!((status, &created["model"]), (201, &json!("sonnet")));
+    let id = created["id"].as_str().unwrap();
+
+    let (status, selected) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/continue")).json(&json!({"agent": "claude", "model": "fable", "routing": "claude_any"}))).await;
+    assert_eq!((status, &selected["agent"], &selected["model"], &selected["routing"]), (200, &json!("claude"), &json!("fable"), &json!("claude_any")));
+    assert!(selected["account"] == profile);
+}
+
+#[tokio::test]
+async fn an_explicit_claude_model_without_eligible_accounts_leaves_codex_in_place() {
+    let server = Server::start().await;
+    let expired = LoginInfo { state: LoginState::Expired, managed: true, ..with_usage("sam@example.com", 80) };
+    let (mut link, id) = running_on_codex_before_claude(&server, expired).await;
+    finish_turn(&server, &mut link, id, 2).await;
+
+    let (status, refusal) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/continue")).json(&json!({"agent": "claude", "model": "fable", "routing": "claude_any"}))).await;
+    assert_eq!((status, &refusal["error"]), (409, &json!("no_routing_choice")));
+    assert!(refusal["message"].as_str().unwrap().contains("Claude"));
+    let current = server.conversation(id).await;
+    assert_eq!((&current["agent"], &current["routing"]), (&json!("codex"), &json!("any_model")));
 }
 
 #[tokio::test]
