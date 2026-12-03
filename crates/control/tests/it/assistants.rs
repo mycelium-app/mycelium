@@ -446,6 +446,36 @@ async fn a_workspace_turn_copies_storage_down_and_changes_back() {
 }
 
 #[tokio::test]
+async fn a_folder_larger_than_sixteen_mebibytes_copies_back_over_the_node_link() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let assistant = harness_assistant(&server, &mut link).await;
+    let id = assistant["id"].as_str().unwrap();
+    let started = prompt_on_node(&server.user, id, "Open the war room", link.id).await;
+    let conversation: Uuid = started["id"].as_str().unwrap().parse().unwrap();
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    link.start_session(conversation, "acp-1").await;
+    link.expect_prompt().await;
+
+    link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq: 3, stop_reason: "end_turn".into(), usage: None }).await;
+    let request_id = next_matching(&mut link, |message| match message {
+        ControlToNode::ReadFolder { request_id, .. } => Some(*request_id),
+        _ => None,
+    })
+    .await;
+    let mut files = vec![FolderFile { path: "AGENTS.md".into(), data_base64: encoded("Run the war room.") }];
+    files.extend((0..18).map(|part| FolderFile { path: format!("trace/{part:02}.jsonl"), data_base64: encoded(&"x".repeat(768 * 1024)) }));
+    link.send(NodeToControl::FolderFiles { request_id, files, truncated: false, error: None }).await;
+
+    common::eventually("storage to follow the large folder", || async {
+        let (_, listed) = server.user.json(server.user.get(&format!("/api/v1/assistants/{id}/files"))).await;
+
+        (listed.as_array().unwrap().len() == 19).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn instructions_changed_during_a_workspace_turn_survive_the_copy_back_and_reach_the_folder() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

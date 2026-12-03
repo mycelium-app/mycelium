@@ -20,7 +20,7 @@ use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use mycelium_proto::api::{HarnessModel, KubernetesNode};
 use mycelium_proto::conversation::{AgentId, AgentInfo, ConversationStatus, EventKind, LoginInfo, SessionPosition};
-use mycelium_proto::link::{ControlToNode, NodeToControl, REPLACED_CLOSE_CODE};
+use mycelium_proto::link::{ControlToNode, MAX_MESSAGE_BYTES, NodeToControl, REPLACED_CLOSE_CODE};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -55,7 +55,7 @@ pub async fn connect(State(state): State<AppState>, node: AuthNode, ConnectInfo(
     state.finish_logins_of_node(node.id);
     let connection_id = state.hub.register(node.id, sender);
 
-    upgrade.on_upgrade(move |socket| run_link(state, node.id, connection_id, outgoing, socket))
+    upgrade.max_message_size(MAX_MESSAGE_BYTES).max_frame_size(MAX_MESSAGE_BYTES).on_upgrade(move |socket| run_link(state, node.id, connection_id, outgoing, socket))
 }
 
 async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgoing: mpsc::UnboundedReceiver<ControlToNode>, socket: WebSocket) {

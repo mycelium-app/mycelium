@@ -1,7 +1,7 @@
 use crate::daemon::Daemon;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use mycelium_proto::link::{ControlToNode, NodeToControl, REPLACED_CLOSE_CODE};
+use mycelium_proto::link::{ControlToNode, MAX_MESSAGE_BYTES, NodeToControl, REPLACED_CLOSE_CODE};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -12,7 +12,6 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Backoff {

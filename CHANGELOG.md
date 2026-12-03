@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.100
+
+- A node link no longer drops when an assistant's workspace turn copies back a storage folder larger than 16 MiB: the control plane now accepts node messages up to the same 64 MiB the node sends.
+
 ## v0.34.99
 
 - When GitHub has no macOS runner for a release build, the release workflow tries the build again, up to six times, and adds its files to the published release.

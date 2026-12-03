@@ -6,6 +6,7 @@ use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, Enviro
 use crate::conversation::{AgentId, AgentInfo, LoginInfo, SessionPosition};
 
 pub const REPLACED_CLOSE_CODE: u16 = 4000;
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeTerminal {
