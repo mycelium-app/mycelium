@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.97
+
+- A permission request that names only its tool call, as Mistral Vibe sends them, now shows the command it asks about, and approvals that go by the tool's name cover it.
+- Permission requests are told apart per agent session, so an agent that numbers its requests from zero again in a new session can no longer hide a new request behind an old answered one.
+- A message sent while the agent waits for an answer to a permission request says once in the thread that it waits in the queue until the request is answered.
+- When a moved chat finds two diverged copies of its session, the agent now hears of it with the first message after the move, not the one after.
+- The control plane and nodes log why each node link ended, after how long, and which side or step failed, so repeated disconnects can be traced.
+
 ## v0.34.96
 
 - While a chat is paused for a usage limit, or its account is known to be at one, messages wait in its queue and go when the limit resets or the chat moves to another account. Reports, watches and wake-ups wait too. Nothing is sent only to fail.

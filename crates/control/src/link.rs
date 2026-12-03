@@ -69,7 +69,8 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
     let mut window_started = Instant::now();
     let mut frames_in_window = 0u32;
 
-    loop {
+    let connected = Instant::now();
+    let ended: String = loop {
         let flush_at = batch.deadline;
         let flush_due = async move {
             match flush_at {
@@ -87,14 +88,14 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                         let _ = sink.send(Message::Close(Some(close))).await;
                     }
 
-                    break;
+                    break "the control plane dropped its side of the link".to_string();
                 };
                 let Ok(text) = serde_json::to_string(&message) else {
                     continue;
                 };
 
-                if sink.send(Message::Text(text.into())).await.is_err() {
-                    break;
+                if let Err(cause) = sink.send(Message::Text(text.into())).await {
+                    break format!("sending to it failed: {cause}");
                 }
             }
             incoming = source.next() => match incoming {
@@ -111,7 +112,7 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                     if frames_in_window > FRAMES_PER_WINDOW {
                         tracing::warn!("node {node_id} sent more than {FRAMES_PER_WINDOW} messages in {} seconds, so its link is closed", FRAME_WINDOW.as_secs());
 
-                        break;
+                        break "it sent too many messages".to_string();
                     }
 
                     match serde_json::from_str::<NodeToControl>(&text) {
@@ -155,24 +156,28 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                         Err(cause) => tracing::warn!("node {node_id} sent an unreadable frame: {cause}"),
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(frame))) => break format!("it closed the link{}", frame.map(|frame| format!(" with code {}", frame.code)).unwrap_or_default()),
+                Some(Err(cause)) => break format!("reading from it failed: {cause}"),
+                None => break "the connection ended".to_string(),
                 Some(Ok(_)) => last_frame = Instant::now(),
             },
             _ = ping.tick() => {
                 if last_frame.elapsed() > SILENCE_LIMIT {
-                    break;
+                    break format!("it sent nothing for {} seconds", SILENCE_LIMIT.as_secs());
                 }
 
                 let Ok(text) = serde_json::to_string(&ControlToNode::Ping) else {
                     continue;
                 };
 
-                if sink.send(Message::Text(text.into())).await.is_err() {
-                    break;
+                if let Err(cause) = sink.send(Message::Text(text.into())).await {
+                    break format!("sending a ping failed: {cause}");
                 }
             }
         }
-    }
+    };
+
+    tracing::warn!("the link to node {node_id} ended after {} seconds: {ended}. Its last frame came {} ms before.", connected.elapsed().as_secs(), last_frame.elapsed().as_millis());
 
     batch.flush(&state, node_id).await;
 
@@ -280,11 +285,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
         }
         NodeToControl::TranscriptsDiverged { conversation_id } => {
             let message = "This chat has two copies of its session on this node, and each has turns the other lacks. It carries on from the copy with the latest turn. Both copies are kept. Check the turns before this one, because the agent may not remember all of them.";
-            let recorded = record(state, node_id, conversation_id, None, EventKind::SessionNotice, json!({"setting": "session", "message": message}), None).await?;
-
-            if recorded {
-                state.hub.note_for_agent(conversation_id, "Your session was moved, and its earlier copy had turns that yours lacks. You may not remember everything said in this chat. Read the earlier messages with read_earlier_turns before relying on what you remember.".to_string());
-            }
+            record(state, node_id, conversation_id, None, EventKind::SessionNotice, json!({"setting": "session", "message": message}), None).await?;
 
             Ok(())
         }

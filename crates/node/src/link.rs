@@ -64,6 +64,7 @@ pub async fn run_link(daemon: Arc<Daemon>, mut outgoing: mpsc::UnboundedReceiver
 
     loop {
         let mut established = false;
+        let began = std::time::Instant::now();
         let result = connect_once(&daemon, &mut outgoing, &mut established).await;
         daemon.on_disconnected();
 
@@ -78,6 +79,7 @@ pub async fn run_link(daemon: Arc<Daemon>, mut outgoing: mpsc::UnboundedReceiver
                 established = false;
             }
             Ok(Ended::Dropped) => tracing::warn!("the control plane closed the connection"),
+            Err(error) if established => tracing::warn!("the link to the control plane ended after {} seconds: {error:#}", began.elapsed().as_secs()),
             Err(error) => tracing::warn!("cannot reach the control plane: {error:#}"),
         }
 
@@ -122,7 +124,7 @@ async fn connect_once(daemon: &Daemon, outgoing: &mut mpsc::UnboundedReceiver<No
     loop {
         tokio::select! {
             _ = pings.tick() => {
-                socket.send(Message::Ping(Vec::new().into())).await?;
+                socket.send(Message::Ping(Vec::new().into())).await.context("sending a ping")?;
             }
             _ = tokio::time::sleep_until(deadline) => {
                 anyhow::bail!("The control plane has sent nothing for {} seconds.", liveness.dead_after.as_secs());
@@ -133,7 +135,7 @@ async fn connect_once(daemon: &Daemon, outgoing: &mut mpsc::UnboundedReceiver<No
                 };
                 deadline = tokio::time::Instant::now() + liveness.dead_after;
 
-                match frame? {
+                match frame.context("reading from the control plane")? {
                     Message::Text(text) => {
                         let Ok(message) = serde_json::from_str::<ControlToNode>(&text) else {
                             tracing::warn!("ignoring a message from the control plane that this node does not understand");
@@ -156,7 +158,7 @@ async fn connect_once(daemon: &Daemon, outgoing: &mut mpsc::UnboundedReceiver<No
                     return Ok(Ended::Dropped);
                 };
 
-                send(&mut socket, &message).await?;
+                send(&mut socket, &message).await.context("sending a message")?;
             }
         }
     }

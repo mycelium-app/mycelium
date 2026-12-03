@@ -39,6 +39,7 @@ pub const VERSION: &str = match option_env!("MYCELIUM_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+const DIVERGED_NOTE: &str = "Your session was moved, and its earlier copy had turns that yours lacks. You may not remember everything said in this chat. Read the earlier messages with read_earlier_turns before relying on what you remember.";
 const FILE_CHUNK_CHARS: usize = 1024 * 1024;
 const UPDATE_EXIT_DELAY: Duration = Duration::from_millis(500);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -1097,6 +1098,7 @@ impl Daemon {
         #[cfg(windows)]
         let pod_folder: Option<PathBuf> = None;
         let uses_pods = pod_folder.is_some();
+        let mut first_note = None;
         let (env, folder, requested_account) = if let Some(folder) = pod_folder {
             let mut env = agent_env(agent);
 
@@ -1162,6 +1164,7 @@ impl Daemon {
                     Ok(adopted) => {
                         if adopted.diverged {
                             let _ = self.out.send(NodeToControl::TranscriptsDiverged { conversation_id });
+                            first_note = Some(DIVERGED_NOTE.to_string());
                         }
                     }
                     Err(error) => {
@@ -1229,6 +1232,7 @@ impl Daemon {
             resume,
             fork,
             model,
+            first_note,
         };
         let spec = SessionSpec { conversation_id, dir: self.session_dir(conversation_id), launch: Some(launch), #[cfg(unix)] pods: self.pods.clone() };
         let handle = spawn_session(spec, self.out.clone());
