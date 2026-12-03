@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.103
+
+- An agent that proposes a message to a subagent chat is told straight away that the chat is read-only, and no card reaches the Inbox.
+- Messages a conversation proposed and the person has not answered are withdrawn when that conversation is archived or fails for a reason other than a usage limit, so their cards leave the Inbox. A conversation that will resume after a usage limit keeps them.
+
 ## v0.34.102
 
 - An assistant can switch a conversation it manages to another signed-in runner on the same node, or change the provider of a model chat. It can explicitly resume pending work while keeping the conversation, workspace, history and watches.

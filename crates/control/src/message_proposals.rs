@@ -161,6 +161,12 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
         return Ok(Err("Nothing was proposed. That is this conversation. Choose another one.".to_string()));
     }
 
+    let side_kind = sqlx::query_scalar::<_, Option<String>>("select side_kind from conversations where id = $1").bind(target_id).fetch_one(&state.pool).await?;
+
+    if side_kind.as_deref() == Some("subagent") {
+        return Ok(Err("Nothing was proposed. A subagent chat is read-only. Message the conversation it belongs to instead.".to_string()));
+    }
+
     let superseded = sqlx::query("update message_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and target_id = $2 and state = 'proposed'").bind(conversation_id).bind(target_id).execute(&state.pool).await?.rows_affected();
     let id = sqlx::query_scalar::<_, Uuid>("insert into message_proposals (owner, conversation_id, target_id, message, reason) values ($1, $2, $3, $4, $5) returning id")
         .bind(owner)
@@ -308,6 +314,16 @@ pub async fn withdraw_for(state: &AppState, conversation_id: Uuid, id: Uuid) -> 
     }
 
     Ok(Ok(publish(state, owner, find_owned(state, id, owner).await?)))
+}
+
+pub async fn withdraw_all_from(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
+    let withdrawn = sqlx::query_as::<_, (Uuid, Uuid)>("update message_proposals set state = 'withdrawn', decided_at = now() where conversation_id = $1 and state = 'proposed' returning id, owner").bind(conversation_id).fetch_all(&state.pool).await?;
+
+    for (id, owner) in withdrawn {
+        publish(state, owner, find_owned(state, id, owner).await?);
+    }
+
+    Ok(())
 }
 
 pub async fn approve_and_connect(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<MessageProposal>> {

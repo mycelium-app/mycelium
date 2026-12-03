@@ -774,6 +774,7 @@ pub async fn archive_for(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<C
 
 pub async fn put_away(state: &AppState, before: &ConversationRow) -> ApiResult<()> {
     state.stop_terminals_of_conversation(before.id);
+    crate::message_proposals::withdraw_all_from(state, before.id).await?;
 
     if before.is_idle() {
         state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: before.id });

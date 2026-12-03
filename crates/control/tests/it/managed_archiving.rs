@@ -320,7 +320,8 @@ async fn a_manager_send_that_fails_leaves_the_conversation_archived_and_unwatche
 
     let (status, body) = send_over_http(&setup, setup.manager, chat).await;
 
-    assert_eq!((status, body["error"].clone()), (400, json!("read_only")), "{body}");
+    assert_eq!((status, body["result"]["isError"].clone()), (200, json!(true)), "{body}");
+    assert!(body["result"]["content"][0]["text"].as_str().unwrap().contains("A subagent chat is read-only"), "{body}");
     assert!(archived(&setup.server, chat).await);
     assert!(!received(&setup.server, chat).await);
     assert!(watchers(&setup.server, chat).await.is_empty());

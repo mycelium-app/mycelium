@@ -1,4 +1,5 @@
 use crate::common::{NodeLink, Server};
+use mycelium_proto::link::NodeToControl;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -222,6 +223,21 @@ async fn a_message_to_itself_an_archived_conversation_or_someone_elses_is_refuse
 }
 
 #[tokio::test]
+async fn a_message_to_a_subagent_chat_is_refused_before_it_reaches_the_person() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let source = working_conversation(&server, &mut link, "Plan the release").await;
+    let subagent = working_conversation(&server, &mut link, "Write code only").await;
+    sqlx::query("update conversations set side_kind = 'subagent' where id = $1").bind(subagent).execute(&server.pool).await.unwrap();
+
+    let result = propose(&server, &link, source, &subagent.to_string()).await;
+
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(text(&result).contains("A subagent chat is read-only. Message the conversation it belongs to instead."), "{result}");
+    assert_eq!(proposals(&server).await.len(), 0);
+}
+
+#[tokio::test]
 async fn another_person_cannot_decide_a_proposal() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
@@ -370,6 +386,47 @@ async fn the_proposing_conversation_withdraws_its_pending_proposal() {
     let again = call(&server, &link, source, "withdraw_message", json!({"proposal": id})).await;
 
     assert_eq!(again["isError"], true, "{again}");
+}
+
+#[tokio::test]
+async fn archiving_the_proposing_conversation_withdraws_its_pending_proposals() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let source = working_conversation(&server, &mut link, "Plan the release").await;
+    working_conversation(&server, &mut link, "Fix billing export").await;
+    propose(&server, &link, source, "Fix billing export").await;
+
+    let (status, body) = server.user.json(server.user.patch(&format!("/api/v1/conversations/{source}")).json(&json!({"archived": true}))).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(proposals(&server).await[0]["state"], "withdrawn");
+}
+
+#[tokio::test]
+async fn a_failing_proposing_conversation_withdraws_its_pending_proposals() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let source = working_conversation(&server, &mut link, "Plan the release").await;
+    working_conversation(&server, &mut link, "Fix billing export").await;
+    propose(&server, &link, source, "Fix billing export").await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: source, seq: 9, message: "The agent process exited".into() }).await;
+
+    crate::common::eventually("the proposal to be withdrawn", || async { (proposals(&server).await[0]["state"] == "withdrawn").then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_usage_limit_failure_keeps_the_proposing_conversations_pending_proposals() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let source = working_conversation(&server, &mut link, "Plan the release").await;
+    working_conversation(&server, &mut link, "Fix billing export").await;
+    propose(&server, &link, source, "Fix billing export").await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: source, seq: 9, message: crate::continue_elsewhere::limit_message() }).await;
+
+    crate::common::eventually("the usage limit to stop the conversation", || async { (server.conversation(source).await["status"] == "failed").then_some(()) }).await;
+    assert_eq!(proposals(&server).await[0]["state"], "proposed");
 }
 
 #[tokio::test]

@@ -630,6 +630,10 @@ async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid
         tracing::warn!("could not tell the watchers of {conversation_id} that it failed: {}", error.message());
     }
 
+    if recorded && !hit_limit && let Err(error) = crate::message_proposals::withdraw_all_from(state, conversation_id).await {
+        tracing::warn!("could not withdraw the pending messages of {conversation_id} after it failed: {}", error.message());
+    }
+
     if let Some(owner) = owner.filter(|_| recorded)
         && let Err(error) = crate::usage_limits::return_unanswered(state, owner, conversation_id).await
     {
