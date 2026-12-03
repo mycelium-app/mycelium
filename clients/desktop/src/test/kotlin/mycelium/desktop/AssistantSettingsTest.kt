@@ -246,7 +246,7 @@ class AssistantSettingsTest {
         val section = rule.onNodeWithText("Backup")
         page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
         val before = section.getUnclippedBoundsInRoot()
-        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Sam","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
+        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Sam","token_hint":"ab12","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: Forge").fetchSemanticsNodes().isNotEmpty() }
         page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
 

@@ -113,7 +113,7 @@ class InstructionsTest {
         rule.onNodeWithText("Connect GitHub or GitLab in Settings, Forges, first.").assertExists()
         val save = rule.onNodeWithText("Save and commit")
         val before = save.getUnclippedBoundsInRoot()
-        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Alex","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
+        forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Alex","token_hint":"ab12","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: GitLab Alex").fetchSemanticsNodes().isNotEmpty() }
 
         assertEquals(before, save.getUnclippedBoundsInRoot())
