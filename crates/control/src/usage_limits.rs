@@ -482,9 +482,9 @@ async fn resume_one(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
         return Err(node_offline());
     }
 
-    retry_failed(state, owner, id).await?;
+    let messages_waiting = retry_failed(state, owner, id).await?;
 
-    if crate::goals::resumed(state, owner, id).await? {
+    if crate::goals::resumed(state, owner, id).await? || messages_waiting {
         return Ok(());
     }
 

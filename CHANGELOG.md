@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.101
+
+- A message a usage limit cut off before the agent answered is sent again on its own after a move, a scheduled resume or Retry, without a needless "Continue from where you stopped" turn after it.
+
 ## v0.34.100
 
 - A node link no longer drops when an assistant's workspace turn copies back a storage folder larger than 16 MiB: the control plane now accepts node messages up to the same 64 MiB the node sends.

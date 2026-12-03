@@ -436,9 +436,9 @@ pub async fn carry_on(state: &AppState, owner: Uuid, id: Uuid, text: &str) -> Ap
         return Ok(());
     }
 
-    crate::prompts::retry_failed(state, owner, id).await?;
+    let messages_waiting = crate::prompts::retry_failed(state, owner, id).await?;
 
-    if crate::goals::resumed(state, owner, id).await? {
+    if crate::goals::resumed(state, owner, id).await? || messages_waiting {
         return Ok(());
     }
 

@@ -364,9 +364,9 @@ pub async fn tell_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, te
 
 pub async fn retry(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let row = find_owned(&state.pool, id, user.id).await?;
-    retry_failed(&state, user.id, id).await?;
+    let messages_waiting = retry_failed(&state, user.id, id).await?;
 
-    if row.acp_session_id.is_some() {
+    if row.acp_session_id.is_some() && !messages_waiting {
         continue_unless_queued(&state, user.id, id, "Continue from where you stopped.").await?;
     }
 
@@ -403,12 +403,12 @@ pub async fn continue_unless_queued(state: &AppState, owner: Uuid, id: Uuid, tex
     publish_queue(state, owner, id).await
 }
 
-pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
+pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<bool> {
     let mut tx = state.pool.begin().await?;
     let row = lock_owned(&mut tx, id, owner).await?;
 
     if row.status != "failed" {
-        return Ok(());
+        return Ok(false);
     }
 
     let node_usable = sqlx::query_scalar::<_, bool>("select exists (select 1 from nodes where id = $1 and revoked_at is null)").bind(row.node_id).fetch_one(&mut *tx).await?;
@@ -421,6 +421,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
         return Err(node_offline());
     }
 
+    let messages_waiting = sqlx::query_scalar::<_, bool>("select exists (select 1 from queued_prompts where conversation_id = $1)").bind(id).fetch_one(&mut *tx).await?;
     sqlx::query("update conversations set resume_at = null where id = $1").bind(id).execute(&mut *tx).await?;
     let updated = set_status(&mut tx, id, ConversationStatus::Done).await?;
     tx.commit().await?;
@@ -434,7 +435,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 
-    Ok(())
+    Ok(messages_waiting)
 }
 
 pub async fn queue(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<QueuedPrompt>>> {
