@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.98
+
+- When a node cannot send to the control plane, its log names the type and size of the message it was sending.
+
 ## v0.34.97
 
 - A permission request that names only its tool call, as Mistral Vibe sends them, now shows the command it asks about, and approvals that go by the tool's name cover it.

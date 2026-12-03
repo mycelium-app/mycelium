@@ -169,7 +169,8 @@ where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
     let text = serde_json::to_string(message)?;
-    socket.send(Message::text(text)).await?;
+    let described = format!("sending {} of {} bytes", text.split('"').nth(3).unwrap_or("a message"), text.len());
+    socket.send(Message::text(text)).await.context(described)?;
 
     Ok(())
 }
@@ -190,6 +191,15 @@ mod tests {
     #[test]
     fn a_huge_attempt_count_does_not_overflow() {
         assert_eq!(Backoff::default().ceiling_for(500), Duration::from_secs(60));
+    }
+
+    #[tokio::test]
+    async fn a_failed_send_names_the_message_type_and_its_size() {
+        let mut socket = std::pin::pin!(futures_util::sink::unfold((), |_, _: Message| async { Err::<(), Error>(Error::ConnectionClosed) }));
+
+        let error = send(&mut socket, &NodeToControl::Pong).await.unwrap_err();
+
+        assert_eq!(error.to_string(), "sending pong of 15 bytes");
     }
 
     #[test]
