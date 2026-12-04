@@ -637,9 +637,13 @@ async fn a_wake_up_due_on_a_cleared_session_starts_the_assistants_next_session_i
     let reopened = server.events(first).await.iter().filter(|event| event["kind"] == "user_message").count();
     assert_ne!(second, first);
     assert_eq!(reopened, 1);
-    let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{second}/queue"))).await;
-    let delivered = format!("{}{queue}", events_text(&server.events(second).await));
-    assert!(delivered.contains("Check the rollout"), "{delivered}");
+    common::eventually("the wake-up note to reach the next session", || async {
+        let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{second}/queue"))).await;
+        let delivered = format!("{}{queue}", events_text(&server.events(second).await));
+
+        delivered.contains("Check the rollout").then_some(())
+    })
+    .await;
 }
 
 fn events_text(events: &[Value]) -> String {
