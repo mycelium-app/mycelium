@@ -95,7 +95,7 @@ tasks.test {
     systemProperty("mycelium.wakeModel", wakeDirectory.get().dir("resources/common/kws").asFile.path)
     useJUnit()
     jvmArgs(jcefOpens)
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
 }
 
 compose.desktop {
