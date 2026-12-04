@@ -31,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
@@ -86,6 +87,7 @@ class HistorySelectionTest {
     private val patched = CopyOnWriteArrayList<String>()
     private val deleted = CopyOnWriteArrayList<String>()
     private val refused = CopyOnWriteArraySet<String>()
+    private var answers = CompletableDeferred(Unit)
 
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -96,6 +98,7 @@ class HistorySelectionTest {
             if (path.startsWith("/api/v1/conversations/") && (request.method == HttpMethod.Patch || request.method == HttpMethod.Delete)) {
                 val calls = if (request.method == HttpMethod.Patch) patched else deleted
                 calls += id
+                answers.await()
 
                 if (id in refused) {
                     return@MockEngine respond("""{"error":"busy","message":"This conversation is busy."}""", HttpStatusCode.Conflict, json)
@@ -217,6 +220,25 @@ class HistorySelectionTest {
     }
 
     @Test
+    fun whileTheCallsAreOpenTheRowsAreGoneAndTheBarSaysWhatIsRunning() {
+        answers = CompletableDeferred()
+        showHistory()
+        showArchivedOnly()
+        rule.onNodeWithContentDescription("Select all shown").performClick()
+
+        rule.onNodeWithText("Restore").performClick()
+
+        rule.waitUntil(5_000) { shows("Restoring 3") }
+        assertEquals(false, opens("Plan the rollout"))
+        assertEquals(false, opens("Scratch notes"))
+
+        answers.complete(Unit)
+
+        rule.waitUntil(5_000) { !shows("Restoring 3") }
+        assertEquals(setOf("c1", "c2", "c3"), patched.toSet())
+    }
+
+    @Test
     fun aBulkDeleteAsksOnceNamingHowManyAndARefusedRowComesBack() {
         refused += "c2"
         showHistory()
@@ -248,6 +270,12 @@ class HistorySelectionTest {
         onNodeWithContentDescription("Select Plan the rollout").performClick()
         onNodeWithContentDescription("Select Tidy the docs").performClick()
         save("selecting-$width")
+
+        answers = CompletableDeferred()
+        onNodeWithText("Restore").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Restoring 2").fetchSemanticsNodes().isNotEmpty() }
+        save("restoring-$width")
+        answers.complete(Unit)
     }
 
     private fun ComposeUiTest.save(name: String) {

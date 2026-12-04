@@ -353,6 +353,7 @@ private fun SelectionBar(selected: List<Conversation>, pending: List<RowAction>,
         if (selected.isEmpty()) {
             val running = pending.last()
 
+            Icon(MyIcon.Working, colors.statusWorking, Tokens.Size.IconSm)
             Label("${running.verb.running} ${running.ids.size}", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.UiStrong)
 
             return@Row
