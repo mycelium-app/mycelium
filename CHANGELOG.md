@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.105
+
+- While Past conversations restores, archives or deletes, the bar shows a working mark beside "Restoring 3".
+
 ## v0.34.104
 
 - Past conversations can select several conversations at once: a checkbox on every row, Shift-click for a range, a header box that selects or clears everything shown, and Escape to clear. A bar at the bottom restores, archives or deletes the selection, asking once before deleting.
