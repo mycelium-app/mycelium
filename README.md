@@ -190,7 +190,8 @@ choose a model you trust.
 | `docs/` | [`DESIGN.md`](docs/DESIGN.md) for the architecture, [`STAGE1.md`](docs/STAGE1.md) for the API and config contract |
 
 `mise.toml` pins the toolchains. `mise run test-rust` runs the Rust tests against a throwaway Postgres
-on port 55499, and `mise run test-clients` runs the client tests.
+on port 55499, and `mise run test-clients` runs the client tests. It compiles before it tests, so the
+whole client suite fits a build limited to 5 GB, such as `heavy mise run test-clients`.
 
 ## Licence
 

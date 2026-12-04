@@ -34,9 +34,13 @@ done
 """
 
 [tasks.test-clients]
-description = "Client tests across JVM forks, plus the web and Android compiles"
+description = "Client tests across JVM forks, plus the web and Android compiles; compiles first so the run fits a 5 GB build limit"
 dir = "clients"
-run = "./gradlew :shared:jvmTest :desktop:test :web:compileKotlinWasmJs :androidApp:compileDebugKotlin --continue"
+run = [
+    "./gradlew --max-workers=1 :shared:compileTestKotlinJvm :desktop:compileTestKotlin",
+    "./gradlew --stop",
+    "./gradlew :shared:jvmTest :desktop:test :web:compileKotlinWasmJs :androidApp:compileDebugKotlin --continue",
+]
 
 [tasks.test-editor]
 description = "Design editor unit tests"
