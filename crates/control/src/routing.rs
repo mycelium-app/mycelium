@@ -89,7 +89,7 @@ struct LoginReading {
 fn usage_of_login(login: &LoginReading, now: DateTime<Utc>) -> Usage {
     let mut usage = usage_with_fallback(&login.usage_windows.0, login.usage_left, now);
 
-    if recorded_limit_holds(login, usage.limited) {
+    if recorded_limit_holds(login, usage.limited, now) {
         usage.limited = true;
         usage.frees_at = usage.frees_at.into_iter().chain(login.limited_until).max();
     }
@@ -97,27 +97,35 @@ fn usage_of_login(login: &LoginReading, now: DateTime<Utc>) -> Usage {
     usage
 }
 
-fn out_of_credits(login: &LoginReading) -> bool {
-    login.limited_until.is_none() && recorded_limit_holds(login, false)
+fn out_of_credits(login: &LoginReading, now: DateTime<Utc>) -> bool {
+    login.limited_until.is_none() && recorded_limit_holds(login, false, now)
 }
 
-fn recorded_limit_holds(login: &LoginReading, spent: bool) -> bool {
+fn recorded_limit_holds(login: &LoginReading, spent: bool, now: DateTime<Utc>) -> bool {
     let Some(recorded) = login.limit_recorded_at else {
         return false;
     };
 
     match login.limited_until {
-        Some(_) => !login.usage_read_at.is_some_and(|read| read > recorded) || spent || login.usage_windows.0.is_empty(),
-        None => credits_refusal_holds(recorded, login.usage_read_at, login.out_of_credits, &login.usage_windows.0),
+        Some(_) => spent || (login.usage_windows.0.is_empty() && login.usage_left.is_none()),
+        None => credits_refusal_holds(recorded, login.usage_read_at, login.out_of_credits, &login.usage_windows.0, now),
     }
 }
 
-pub fn credits_refusal_holds(recorded: DateTime<Utc>, read_at: Option<DateTime<Utc>>, balance_empty: Option<bool>, windows: &[UsageWindow]) -> bool {
-    if !read_at.is_some_and(|read| read > recorded) {
+pub fn credits_refusal_holds(recorded: DateTime<Utc>, read_at: Option<DateTime<Utc>>, balance_empty: Option<bool>, windows: &[UsageWindow], now: DateTime<Utc>) -> bool {
+    if usage_of(windows, now).limited {
         return true;
     }
 
-    balance_empty != Some(false) && !windows.iter().any(|window| period_start(window).is_some_and(|start| start > recorded))
+    if windows.is_empty() {
+        return !read_at.is_some_and(|read| read > recorded) || balance_empty != Some(false);
+    }
+
+    if read_at.is_some_and(|read| read > recorded) {
+        return balance_empty != Some(false) && !windows.iter().any(|window| period_start(window).is_some_and(|start| start > recorded));
+    }
+
+    false
 }
 
 fn period_start(window: &UsageWindow) -> Option<DateTime<Utc>> {
@@ -147,7 +155,7 @@ pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: 
     Ok(logins
         .into_iter()
         .filter(|login| state.hub.is_online(login.node_id))
-        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), out_of_credits: out_of_credits(&login), account: login.account })
+        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), out_of_credits: out_of_credits(&login, now), account: login.account })
         .collect())
 }
 
@@ -517,7 +525,7 @@ pub async fn wake_waiting(state: &AppState, node_id: Uuid) -> ApiResult<()> {
             Some(routing) if !current_free => {
                 let entries = entries_of(state, owner, routing).await?;
 
-                plan(state, owner, &row, &entries, None, false).await?.is_some()
+                plan(state, owner, &row, &entries, None, true).await?.is_some()
             }
             _ => false,
         };
@@ -728,13 +736,15 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_limit_holds_until_a_reading_taken_after_it_or_while_a_window_is_spent() {
+    fn a_recorded_limit_gives_way_to_any_reading_with_room_and_holds_while_a_window_is_spent_or_usage_is_unknown() {
         let now = at("2026-12-07T19:45:00Z");
         let room = vec![window(FIVE_HOUR, 10.0, Some("2026-12-07T22:20:00Z"))];
         let spent = vec![window(FIVE_HOUR, 100.0, Some("2026-12-07T22:20:00Z"))];
 
-        assert!(usage_of_login(&reading(room, "2026-12-07T19:30:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+        assert!(!usage_of_login(&reading(room.clone(), "2026-12-07T19:30:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+        assert!(!usage_of_login(&reading(room, "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
         assert!(usage_of_login(&reading(spent, "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+        assert!(usage_of_login(&reading(vec![], "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
     }
 
     #[test]
@@ -746,11 +756,16 @@ mod tests {
     }
 
     #[test]
-    fn a_credits_refusal_holds_within_its_window_period_and_gives_way_once_a_new_period_starts() {
+    fn a_credits_refusal_gives_way_to_a_contradictory_reading_and_holds_while_a_window_is_spent_or_the_balance_is_still_empty() {
         let now = at("2026-12-07T19:45:00Z");
-        let windows = vec![window(FIVE_HOUR, 0.0, Some("2026-12-07T23:45:00Z"))];
+        let room = vec![window(FIVE_HOUR, 0.0, Some("2026-12-07T23:45:00Z")), window(SEVEN_DAY, 0.0, Some("2026-12-11T09:00:00Z"))];
+        let spent = vec![window(FIVE_HOUR, 100.0, Some("2026-12-07T23:45:00Z"))];
 
-        assert!(usage_of_login(&reading(windows.clone(), "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T19:00:00Z"), None), now).limited);
-        assert!(!usage_of_login(&reading(windows, "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T17:00:00Z"), None), now).limited);
+        assert!(!usage_of_login(&reading(room.clone(), "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T21:49:00Z"), None), now).limited);
+        assert!(!usage_of_login(&reading(room.clone(), "2026-12-07T19:44:00Z", Some(false), Some("2026-12-07T19:00:00Z"), None), now).limited);
+        assert!(usage_of_login(&reading(room, "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T19:00:00Z"), None), now).limited);
+        assert!(usage_of_login(&reading(spent, "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T19:00:00Z"), None), now).limited);
+        assert!(usage_of_login(&reading(vec![], "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T19:00:00Z"), None), now).limited);
+        assert!(!usage_of_login(&reading(vec![], "2026-12-07T19:44:00Z", Some(false), Some("2026-12-07T19:00:00Z"), None), now).limited);
     }
 }

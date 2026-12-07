@@ -126,7 +126,7 @@ async fn an_account_at_its_limit_is_not_chosen_again_while_the_limit_lasts_and_t
     assert_eq!(started_on(&mut link).await.as_deref(), Some("work@example.org"));
     link.start_session(id, "acp-2").await;
     expect_prompt(&mut link).await;
-    report(&server, &mut link, vec![with_usage("sam@example.com", 90), with_usage("work@example.org", 80)], "sam@example.com", 90).await;
+    report(&server, &mut link, vec![with_usage("sam@example.com", 0), with_usage("work@example.org", 80)], "sam@example.com", 0).await;
 
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 5, message: limit_message() }).await;
 
@@ -532,6 +532,8 @@ async fn a_limit_notice_names_the_accounts_out_of_credits_and_the_accounts_to_si
     elsewhere.send(NodeToControl::Logins { logins: vec![with_usage("alex@example.net", 60)] }).await;
     let codex = reading(AgentId::Codex, "work@example.org", 0.0, chrono::Duration::hours(4), Some(true));
     let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'codex', 'work@example.org', null)").bind(link.id).execute(&server.pool).await.unwrap();
+    sqlx::query("update account_limits set recorded_at = now() - interval '30 minutes'").execute(&server.pool).await.unwrap();
     let id = running(&server, &mut link, "any_model").await;
 
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
@@ -568,6 +570,7 @@ async fn a_reply_held_by_an_account_limit_says_which_account_and_until_when() {
     let id = running(&server, &mut link, "claude_any").await;
     finish_turn(&server, &mut link, id, 3).await;
     sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'sam@example.com', now() + interval '2 hours')").bind(link.id).execute(&server.pool).await.unwrap();
+    sqlx::query("update logins set usage_left = 0 where node_id = $1 and agent = 'claude' and account = 'sam@example.com'").bind(link.id).execute(&server.pool).await.unwrap();
 
     server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "and the tests"})).send().await.unwrap();
 
@@ -589,4 +592,51 @@ async fn a_codex_account_with_an_empty_credit_balance_but_room_in_its_windows_is
     let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
     let codex = nodes[0]["logins"].as_array().unwrap().iter().find(|login| login["account"] == "alex@example.com").unwrap().clone();
     assert_eq!(codex["out_of_credits"], json!(false));
+}
+
+#[tokio::test]
+async fn an_any_model_chat_paused_at_its_limit_moves_to_a_backup_account_whose_fresh_reading_shows_room_even_when_a_refusal_was_recorded_after_it() {
+    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
+    save_any_model(&server, json!([{"agent": "claude"}])).await;
+    let now = chrono::Utc::now();
+    let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
+    let sam = mycelium_proto::conversation::LoginInfo { windows: vec![window("five_hour", 100.0, now + chrono::Duration::hours(2))], usage_read_at: Some(now - chrono::Duration::minutes(1)), ..with_usage("sam@example.com", 0) };
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![sam]).await;
+    let id = running(&server, &mut link, "any_model").await;
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
+    common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(str::to_string) }).await;
+
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'backup@example.com', now() + interval '5 hours')").bind(link.id).execute(&server.pool).await.unwrap();
+    let backup = mycelium_proto::conversation::LoginInfo { windows: vec![window("five_hour", 2.0, now + chrono::Duration::hours(5)), window("seven_day", 12.0, now + chrono::Duration::days(7))], usage_read_at: Some(now - chrono::Duration::minutes(2)), ..with_usage("backup@example.com", 98) };
+    report(&server, &mut link, vec![with_usage("sam@example.com", 0), backup], "backup@example.com", 98).await;
+
+    assert_eq!(next_start(&mut link).await.as_deref(), Some("backup@example.com"));
+    link.start_session(id, "acp-2").await;
+    assert!(expect_prompt(&mut link).await.ends_with("Build it"));
+}
+
+#[tokio::test]
+async fn a_credits_refusal_recorded_after_a_fresh_reading_clears_once_that_reading_shows_room() {
+    let server = Server::start().await;
+    let now = chrono::Utc::now();
+    let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
+    let codex = mycelium_proto::conversation::LoginInfo { agent: AgentId::Codex, windows: vec![window("five_hour", 0.0, now + chrono::Duration::hours(5)), window("seven_day", 0.0, now + chrono::Duration::days(7))], usage_read_at: Some(now - chrono::Duration::minutes(2)), out_of_credits: Some(true), ..with_usage("alex@example.com", 100) };
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'codex', 'alex@example.com', null)").bind(link.id).execute(&server.pool).await.unwrap();
+
+    let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+    let login = nodes[0]["logins"].as_array().unwrap().iter().find(|login| login["account"] == "alex@example.com").unwrap().clone();
+    assert_eq!(login["out_of_credits"], json!(false), "a refusal recorded after the latest reading must not outlive a reading with room in every window");
+}
+
+#[tokio::test]
+async fn a_credits_refusal_still_shows_out_of_credits_while_a_window_is_spent() {
+    let server = Server::start().await;
+    let codex = reading(AgentId::Codex, "alex@example.com", 100.0, chrono::Duration::hours(4), Some(true));
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'codex', 'alex@example.com', null)").bind(link.id).execute(&server.pool).await.unwrap();
+
+    let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+    let login = nodes[0]["logins"].as_array().unwrap().iter().find(|login| login["account"] == "alex@example.com").unwrap().clone();
+    assert_eq!(login["out_of_credits"], json!(true), "a spent window keeps the credits refusal");
 }

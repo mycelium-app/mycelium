@@ -224,6 +224,79 @@ async fn continuing_on_the_account_it_already_uses_is_refused() {
 }
 
 #[tokio::test]
+async fn picking_the_account_a_routed_conversation_already_runs_on_pins_it_instead_of_refusing() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn), login("work@example.org", LoginState::SignedIn)]).await;
+    let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "prompt": "Fix the flaky test", "routing": "claude_any"}))).await;
+    assert_eq!(status, 201, "{created}");
+    let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+
+    match next_command(&mut link).await {
+        ControlToNode::StartSession { account, .. } => assert_eq!(account.as_deref(), Some("sam@example.com")),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    link.start_session(id, "acp-1").await;
+    expect_prompt(&mut link).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 3, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the turn to end", || async { (server.conversation(id).await["status"] == "review").then_some(()) }).await;
+
+    let (status, body) = continue_on(&server, id, json!({"agent": "claude", "account": "sam@example.com"})).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!((body["routing"].clone(), body["account"].clone()), (Value::Null, json!("sam@example.com")), "{body}");
+    assert_eq!(server.conversation(id).await["routing"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_turn_error_after_an_account_switch_starts_a_fresh_session_and_redelivers_the_queue_once() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn), login("work@example.org", LoginState::SignedIn)]).await;
+    let id = idle_conversation(&server, &mut link, "sam@example.com").await;
+    let events_before = server.events(id).await;
+
+    let (status, body) = continue_on(&server, id, json!({"agent": "claude", "account": "work@example.org"})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["acp_session_id"], "acp-1");
+
+    match next_command(&mut link).await {
+        ControlToNode::CloseSession { conversation_id } => assert_eq!(conversation_id, id),
+        other => panic!("expected close_session, got {other:?}"),
+    }
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Carry on"}))).await;
+    assert_eq!(status, 204);
+    match next_command(&mut link).await {
+        ControlToNode::StartSession { resume, account, .. } => assert_eq!((resume.as_deref(), account.as_deref()), (Some("acp-1"), Some("work@example.org"))),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    link.start_session(id, "acp-2").await;
+    assert_eq!(expect_prompt(&mut link).await, "Carry on");
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 5, message: "A turn is already running".into() }).await;
+    common::eventually("the failure to retire the stale session id", || async {
+        let row = server.conversation(id).await;
+        (row["status"] == "failed" && row["acp_session_id"].is_null()).then_some(())
+    })
+    .await;
+    let history: Option<Vec<String>> = sqlx::query_scalar("select previous_session_ids from conversations where id = $1").bind(id).fetch_one(&server.pool).await.unwrap();
+    assert_eq!(history, Some(vec!["acp-2".to_string()]), "the stale session id must be kept in the history");
+
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Try again"}))).await;
+    assert_eq!(status, 204);
+    match next_command(&mut link).await {
+        ControlToNode::StartSession { resume, account, .. } => assert_eq!((resume, account.as_deref()), (None, Some("work@example.org"))),
+        other => panic!("expected a fresh start_session, got {other:?}"),
+    }
+    link.start_session(id, "acp-3").await;
+    assert_eq!(expect_prompt(&mut link).await, "Carry on");
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 6, stop_reason: "end_turn".into(), usage: None }).await;
+    assert_eq!(expect_prompt(&mut link).await, "Try again");
+
+    let events = server.events(id).await;
+    assert!(events.starts_with(&events_before), "history must be preserved");
+    assert_eq!(events.iter().filter(|event| event["kind"] == "user_message" && !event["payload"]["redelivery_of"].is_null()).count(), 1, "each queued message is redelivered exactly once");
+}
+
+#[tokio::test]
 async fn continuing_while_the_agent_is_working_interrupts_it_and_then_continues() {
     let server = Server::start().await;
     let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn), login("work@example.org", LoginState::SignedIn)]).await;

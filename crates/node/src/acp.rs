@@ -498,7 +498,7 @@ impl SessionState {
                 actions.push(self.outgoing_request("session/set_model", json!({"sessionId": session_id, "modelId": model})));
             }
 
-            while !self.pending.values().any(|pending| matches!(pending, Pending::SetModel(_))) && let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
+            while !self.has_open_turn() && !self.pending.values().any(|pending| matches!(pending, Pending::SetModel(_))) && let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
                 let text = match self.first_note.take() {
                     Some(note) => format!("{note}\n\n{text}"),
                     None => text,
@@ -1033,6 +1033,30 @@ mod tests {
     }
 
     #[test]
+    fn a_session_the_agent_cannot_resume_fails_with_the_agents_reason() {
+        let mut state = SessionState::new(conversation(), plan(Some("abc")), 0);
+        state.on_live();
+        state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {"loadSession": true}}}));
+
+        let actions = state.on_entry(2, Direction::In, json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32602, "message": "Session not found"}}));
+
+        assert!(actions.iter().any(|action| matches!(action, Action::Emit(_, NodeToControl::SessionFailed { message, .. }) if message == "The agent could not resume the session: Session not found")));
+        assert!(actions.iter().any(|action| matches!(action, Action::CloseKeeper)));
+    }
+
+    #[test]
+    fn a_prompt_the_agent_refuses_because_a_turn_is_running_fails_the_session_with_the_agents_reason() {
+        let mut state = SessionState::new(conversation(), plan(None), 0);
+        started(&mut state, json!({"sessionId": "s1"}));
+        let actions = state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] });
+        assert_eq!(sent_frames(&actions)[0]["method"], "session/prompt");
+
+        let refused = state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32000, "message": "A turn is already running"}}));
+
+        assert!(refused.iter().any(|action| matches!(action, Action::Emit(_, NodeToControl::SessionFailed { message, .. }) if message == "A turn is already running")));
+    }
+
+    #[test]
     fn history_replayed_by_session_load_is_not_forwarded() {
         let mut state = SessionState::new(conversation(), plan(Some("abc")), 0);
         state.on_live();
@@ -1085,14 +1109,15 @@ mod tests {
         started(&mut state, json!({"sessionId": "abc"}));
 
         let first = sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] }));
-        let second = sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(2), text: "and then".into(), attachments: vec![] }));
-
         assert_eq!(first[0]["params"]["prompt"][0]["text"], "Read the earlier turns.\n\ngo");
+
+        state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}}));
+        let second = sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(2), text: "and then".into(), attachments: vec![] }));
         assert_eq!(second[0]["params"]["prompt"][0]["text"], "and then");
     }
 
     #[test]
-    fn prompts_wait_for_the_session_then_go_out_in_order() {
+    fn queued_prompts_go_out_one_at_a_time_behind_the_open_turn() {
         let mut state = SessionState::new(conversation(), plan(None), 0);
         state.on_live();
         assert!(sent_frames(&state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "one".into(), attachments: vec![] })).is_empty());
@@ -1101,8 +1126,12 @@ mod tests {
         state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {}}));
         let actions = state.on_entry(2, Direction::In, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1"}}));
 
-        let prompts: Vec<String> = sent_frames(&actions).iter().map(|frame| frame["params"]["prompt"][0]["text"].as_str().unwrap().to_string()).collect();
-        assert_eq!(prompts, ["one", "two"]);
+        let prompts: Vec<String> = sent_frames(&actions).iter().filter(|frame| frame["method"] == "session/prompt").map(|frame| frame["params"]["prompt"][0]["text"].as_str().unwrap().to_string()).collect();
+        assert_eq!(prompts, ["one"]);
+
+        let answered = state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}}));
+        let prompts: Vec<String> = sent_frames(&answered).iter().filter(|frame| frame["method"] == "session/prompt").map(|frame| frame["params"]["prompt"][0]["text"].as_str().unwrap().to_string()).collect();
+        assert_eq!(prompts, ["two"]);
     }
 
     #[test]

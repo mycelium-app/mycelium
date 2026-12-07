@@ -656,6 +656,22 @@ async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid
         tracing::warn!("could not put the unanswered messages of {conversation_id} back in its queue: {}", error.message());
     }
 
+    let session_unusable = !hit_limit && ["could not resume the session", "turn is already running", "session not found"].iter().any(|needle| message.to_lowercase().contains(needle));
+
+    if let Some(owner) = owner.filter(|_| recorded && session_unusable) {
+        let retired = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
+            "update conversations set previous_session_ids = case when acp_session_id is null then previous_session_ids else array_append(coalesce(previous_session_ids, '{{}}'), acp_session_id) end, acp_session_id = null
+             where id = $1 and acp_session_id is not null returning {CONVERSATION_COLUMNS}"
+        )))
+        .bind(conversation_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        if let Some(row) = retired {
+            state.publish(Some(owner), StreamMessage::Conversation(row.to_proto()?));
+        }
+    }
+
     let mut switched = false;
 
     if let Some(owner) = owner.filter(|_| recorded && hit_limit) {

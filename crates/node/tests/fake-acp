@@ -132,11 +132,18 @@ def handle(frame):
             },
         })
     elif method == "session/load":
-        update(frame["params"]["sessionId"], "history")
+        session_id = frame["params"].get("sessionId")
+        if session_id == "ghost-session":
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32602, "message": "Session not found"}})
+            return
+        update(session_id, "history")
         respond(request_id, {"modes": {"currentModeId": "default", "availableModes": []}})
     elif method == "session/set_mode":
         respond(request_id, {})
     elif method == "session/prompt":
+        if turn_running.is_set():
+            send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": "A turn is already running"}})
+            return
         threading.Thread(target=run_prompt, args=(request_id, frame.get("params", {})), daemon=True).start()
     elif method == "_session/steering" and steering:
         params = frame.get("params", {})

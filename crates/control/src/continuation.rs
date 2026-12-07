@@ -200,7 +200,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
     let changing_account = before.account != target.account;
     let changing_model = target.model.as_ref().is_some_and(|model| before.model.as_ref() != Some(model));
 
-    if managed.is_none() && by_account && !changing_account && !changing_model {
+    if managed.is_none() && by_account && !changing_account && !changing_model && before.routing.is_none() {
         return Err(ApiError::conflict("same_target", "This conversation already runs there. Choose another account or model."));
     }
 
