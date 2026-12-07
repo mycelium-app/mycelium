@@ -65,7 +65,7 @@ internal const val ActivityTodayJson = """{"date":"2026-10-28","on_screen_minute
 
 internal fun activityEmptyDayJson(date: String) = """{"date":"$date","on_screen_minutes":0,"spans":[],"breaks":[],"recorded_since":"2026-10-24"}"""
 
-internal class WellnessRequests {
+internal class WellnessRequests(private val overview: String = WellnessOverviewJson) {
     val seen = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String, String>>()
     val queries = java.util.concurrent.CopyOnWriteArrayList<String>()
 
@@ -87,7 +87,7 @@ internal class WellnessRequests {
                 path.endsWith("/wellness/puzzles") -> respond(WellnessPuzzlesJson, HttpStatusCode.OK, json)
                 path.endsWith("/wellness/activity/day") -> respond(request.url.parameters["date"]?.let { date -> activityEmptyDayJson(date) } ?: ActivityTodayJson, HttpStatusCode.OK, json)
                 path.endsWith("/wellness/activity/hours") -> respond(ActivityHoursJson, HttpStatusCode.OK, json)
-                path.endsWith("/wellness/overview") -> respond(WellnessOverviewJson, HttpStatusCode.OK, json)
+                path.endsWith("/wellness/overview") -> respond(overview, HttpStatusCode.OK, json)
                 else -> respond("{}", HttpStatusCode.OK, json)
             }
         }

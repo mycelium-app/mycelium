@@ -52,8 +52,9 @@ private val ChartHeight = 120.dp
 
 fun durationText(minutes: Long): String = when {
     minutes <= 0 -> "None"
-    minutes < 60 -> "$minutes min"
-    else -> "${minutes / 60} h ${minutes % 60} min"
+    minutes < 60 -> "${minutes}m"
+    minutes % 60 == 0L -> "${minutes / 60}h"
+    else -> "${minutes / 60}h${minutes % 60}m"
 }
 
 private const val ClockStepMillis = 1_000L
@@ -275,7 +276,7 @@ private fun WeekChart(days: List<WellnessDay>) {
 private fun Bars(minutes: Long, peak: Long, colour: androidx.compose.ui.graphics.Color, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
         if (minutes > 0) {
-            Label(minutes.toString(), Modifier.wrapContentWidth(unbounded = true), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
+            Label(durationText(minutes), Modifier.wrapContentWidth(unbounded = true), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
         }
 
         Box(Modifier.fillMaxWidth().height(maxOf(2.dp, (ChartHeight - Tokens.Space.S4) * (minutes.toFloat() / peak))).background(colour, ControlShape))

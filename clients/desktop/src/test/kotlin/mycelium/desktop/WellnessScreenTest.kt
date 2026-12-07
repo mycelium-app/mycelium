@@ -1,5 +1,6 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -59,8 +60,8 @@ class WellnessScreenTest {
     fun todayShowsTimeWithAgentsTimeLookingAtSessionsAndBreaks() {
         show()
 
-        rule.onNodeWithText("3 h 10 min").assertIsDisplayed()
-        rule.onNodeWithText("2 h 15 min").assertIsDisplayed()
+        rule.onAllNodesWithText("3h10m").onFirst().assertIsDisplayed()
+        rule.onAllNodesWithText("2h15m").onFirst().assertIsDisplayed()
     }
 
     @Test

@@ -63,7 +63,7 @@ class ActivityTabTest {
     fun todayShowsTheTotalAndHidesNextDay() {
         show()
 
-        rule.onNodeWithText("3 h 45 min on screen").assertExists()
+        rule.onNodeWithText("3h45m on screen").assertExists()
         rule.onAllNodesWithContentDescription("Next day", substring = true).assertCountEquals(0)
         rule.onNodeWithContentDescription("Previous day, Tuesday 27 October").assertExists()
     }
@@ -80,7 +80,7 @@ class ActivityTabTest {
         rule.onNodeWithText("Today").assertExists()
 
         rule.onNodeWithContentDescription("Next day, Wednesday 28 October").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("3 h 45 min on screen").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("3h45m on screen").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -90,7 +90,7 @@ class ActivityTabTest {
         rule.onNodeWithContentDescription("Previous day, Tuesday 27 October").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Today").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Today").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("3 h 45 min on screen").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("3h45m on screen").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -118,24 +118,24 @@ class ActivityTabTest {
     fun everyStretchIsAButtonNamedWithWhatKindGroupAndTimes() {
         show()
 
-        rule.onNode(buttonNamed("harbour Bump the UI kit to 0.31.2. Conversation in homelab. 10:05 to 11:30, 1 h 25 min")).assertExists()
-        rule.onNode(buttonNamed("Weekend ferry times. Chat in personal. 09:40 to 10:05, 25 min")).assertExists()
-        rule.onNode(buttonNamed("Archivist. Assistant in homelab. 11:36 to 12:01, 25 min")).assertExists()
-        rule.onNode(buttonNamed("History. Elsewhere in Mycelium. 08:52 to 09:05, 13 min")).assertExists()
-        rule.onNode(buttonNamed("Break, 11:30 to 11:34, 4 min")).assertExists()
+        rule.onNode(buttonNamed("harbour Bump the UI kit to 0.31.2. Conversation in homelab. 10:05 to 11:30, 1h25m")).assertExists()
+        rule.onNode(buttonNamed("Weekend ferry times. Chat in personal. 09:40 to 10:05, 25m")).assertExists()
+        rule.onNode(buttonNamed("Archivist. Assistant in homelab. 11:36 to 12:01, 25m")).assertExists()
+        rule.onNode(buttonNamed("History. Elsewhere in Mycelium. 08:52 to 09:05, 13m")).assertExists()
+        rule.onNode(buttonNamed("Break, 11:30 to 11:34, 4m")).assertExists()
     }
 
     @Test
     fun rightArrowMovesFocusToTheNextStretch() {
         show()
 
-        val first = "atlas Release v0.3.7 checklist. Conversation in work. 08:14 to 08:52, 38 min"
+        val first = "atlas Release v0.3.7 checklist. Conversation in work. 08:14 to 08:52, 38m"
 
         rule.onNodeWithContentDescription(first).performSemanticsAction(SemanticsActions.RequestFocus)
         rule.onNodeWithContentDescription(first).performKeyInput { pressKey(Key.DirectionRight) }
         rule.waitForIdle()
 
-        rule.onNodeWithContentDescription("History. Elsewhere in Mycelium. 08:52 to 09:05, 13 min").assertIsFocused()
+        rule.onNodeWithContentDescription("History. Elsewhere in Mycelium. 08:52 to 09:05, 13m").assertIsFocused()
     }
 
     @Test
@@ -174,8 +174,8 @@ class ActivityTabTest {
     fun onAPhoneTappingAStretchFillsTheDetailsAndTappingACellOffersToShowItsDay() {
         show(touch = true)
 
-        rule.onNodeWithContentDescription("harbour Bump the UI kit to 0.31.2. Conversation in homelab. 10:05 to 11:30, 1 h 25 min").performClick()
-        rule.onNodeWithText("10:05 to 11:30, 1 h 25 min").assertExists()
+        rule.onNodeWithContentDescription("harbour Bump the UI kit to 0.31.2. Conversation in homelab. 10:05 to 11:30, 1h25m").performClick()
+        rule.onNodeWithText("10:05 to 11:30, 1h25m").assertExists()
 
         rule.onNodeWithContentDescription("Wednesday 10:00 to 11:00, 42 minutes").performClick()
         rule.onNodeWithText("Mostly harbour Bump the UI kit to 0.31.2").assertExists()
