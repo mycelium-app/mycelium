@@ -798,3 +798,18 @@ async fn a_vibe_login_keeps_its_plan_its_monthly_window_and_why_usage_is_missing
     assert_eq!((logins[0]["plan"].clone(), logins[0]["windows"][0]["name"].clone(), logins[0]["windows"][0]["used_percent"].clone()), (json!("Pro, pay-as-you-go on"), json!("monthly"), json!(37.5)));
     assert_eq!((logins[1]["plan"].clone(), logins[1]["usage_note"].clone(), logins[1]["windows"].clone()), (json!("Team"), json!("This Mistral account cannot see its usage."), serde_json::Value::Null));
 }
+
+#[tokio::test]
+async fn a_returning_node_gets_its_instructions_before_any_prompt_is_sent_again() {
+    let server = Server::start().await;
+    let (status, saved) = server.user.json(server.user.put("/api/v1/instructions/global").json(&serde_json::json!({"text": "# Rules\nOne\n"}))).await;
+    assert!(status < 300, "{saved}");
+    let (link, conversation_id, _) = conversation_awaiting_prompt_acknowledgement(&server).await;
+
+    let mut returned = reconnect_reporting_live(&server, link, conversation_id).await;
+    let first = returned.next().await;
+    let second = returned.next().await;
+
+    assert!(matches!(first, ControlToNode::Instructions { .. }), "the node got {first:?} before its instructions");
+    assert!(matches!(second, ControlToNode::Prompt { .. }), "{second:?}");
+}
