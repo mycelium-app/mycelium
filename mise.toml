@@ -39,7 +39,9 @@ dir = "clients"
 run = [
     "./gradlew --max-workers=1 :shared:compileTestKotlinJvm :desktop:compileTestKotlin",
     "./gradlew --stop",
-    "./gradlew :shared:jvmTest :desktop:test :web:compileKotlinWasmJs :androidApp:compileDebugKotlin --continue",
+    "./gradlew --max-workers=2 :shared:jvmTest :desktop:test --continue",
+    "./gradlew --stop",
+    "./gradlew :web:compileKotlinWasmJs :androidApp:compileDebugKotlin",
 ]
 
 [tasks.test-editor]

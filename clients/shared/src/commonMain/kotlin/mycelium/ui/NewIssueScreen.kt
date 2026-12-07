@@ -77,11 +77,13 @@ fun NewIssueScreen(store: Store, state: AppState, onCancel: () -> Unit, onOpened
                         Label("Description", style = Tokens.Type.MetaStrong, color = colors.textMuted)
                         MarkdownEditor(body, { body = it }, label = "Description", upload = store::uploadIssueImage, placeholder = "What happens, and what should happen instead", minHeight = 160.dp)
                     }
+                }
+            }
 
-                    Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                        MyButton(onCancel, text = "Cancel", variant = ButtonVariant.Outline)
-                        MyButton(create, text = "Create issue", variant = ButtonVariant.Primary)
-                    }
+            val actions: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End)) {
+                    MyButton(onCancel, text = "Cancel", variant = ButtonVariant.Outline)
+                    MyButton(create, text = "Create issue", variant = ButtonVariant.Primary)
                 }
             }
 
@@ -124,9 +126,15 @@ fun NewIssueScreen(store: Store, state: AppState, onCancel: () -> Unit, onOpened
             if (touch) {
                 form(Modifier.fillMaxWidth())
                 side(Modifier.fillMaxWidth())
+                actions()
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                    form(Modifier.weight(1f).widthIn(max = Tokens.Size.Measure))
+                    Column(Modifier.weight(1f).widthIn(max = Tokens.Size.Measure), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+                        form(Modifier.fillMaxWidth())
+                        actions()
+                    }
+
+
                     side(Modifier.width(NewIssueSide))
                 }
             }
