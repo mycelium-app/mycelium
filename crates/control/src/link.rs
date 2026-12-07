@@ -257,6 +257,10 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
                 crate::moves::session_failed(state, owner, conversation_id);
             }
 
+            if message.starts_with(mycelium_proto::link::NODE_AT_SESSION_LIMIT) {
+                return wait_for_a_free_session(state, node_id, conversation_id, owner, seq, &message).await;
+            }
+
             let mut limit = crate::usage_limits::inspect(state, node_id, conversation_id, &message).await?;
 
             if limit.is_none() && message.eq_ignore_ascii_case("Internal error") {
@@ -601,6 +605,18 @@ async fn reject_login(state: &AppState, node_id: Uuid, conversation_id: Uuid) ->
     Ok(())
 }
 
+async fn wait_for_a_free_session(state: &AppState, node_id: Uuid, conversation_id: Uuid, owner: Option<Uuid>, seq: i64, message: &str) -> ApiResult<()> {
+    let notice = json!({"setting": "session", "message": format!("{message} This conversation starts on its own as soon as one finishes.")});
+    let recorded = record(state, node_id, conversation_id, Some(seq), EventKind::SessionNotice, notice, Some(ConversationStatus::Failed)).await?;
+
+    if let Some(owner) = owner.filter(|_| recorded) {
+        crate::usage_limits::return_unanswered(state, owner, conversation_id).await?;
+        crate::usage_limits::schedule(state, conversation_id, chrono::Utc::now() + chrono::Duration::seconds(crate::usage_limits::RESUME_DELAY_SECONDS)).await?;
+    }
+
+    Ok(())
+}
+
 async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid, owner: Option<Uuid>, seq: Option<i64>, message: &str, limit: Option<crate::usage_limits::Detected>) -> ApiResult<()> {
     let resume_at = limit.as_ref().and_then(|limit| limit.resume_at);
     let resumes_on_another_account = limit.as_ref().is_some_and(|limit| limit.resumes_on_another_account);
@@ -723,6 +739,15 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     let live: HashSet<Uuid> = sessions.iter().filter(|session| session.live).map(|session| session.conversation_id).collect();
     fail_conversations_without_a_session(state, node_id, &live).await?;
     state.hub.set_sessions(node_id, live.clone());
+
+    let put_away = sqlx::query_as::<_, crate::store::ConversationRow>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_COLUMNS} from conversations where id = any($1) and archived_at is not null")))
+        .bind(live.iter().copied().collect::<Vec<_>>())
+        .fetch_all(&state.pool)
+        .await?;
+
+    for row in put_away {
+        crate::conversations::put_away(state, &row).await?;
+    }
 
     let conversations = sqlx::query_scalar::<_, Uuid>("select id from conversations where node_id = $1").bind(node_id).fetch_all(&state.pool).await?;
 

@@ -528,8 +528,29 @@ pub async fn exhausted(state: &AppState, owner: Uuid, conversation_id: Uuid, res
     };
     let zone = crate::wellness::zone_of(state, owner, None).await?;
     let next = earliest.map(|at| format!(" The next resets at {}.", at.with_timezone(&zone).format("%H:%M"))).unwrap_or_default();
+    let agent_names: Vec<&str> = agents.iter().map(|agent| agent.as_str()).collect();
+    let out_of_credits = sqlx::query_as::<_, (String, String)>("select agent, account from logins where node_id = $1 and agent = any($2) and state = 'signed_in' and account is not null and out_of_credits order by agent, account")
+        .bind(row.node_id)
+        .bind(&agent_names)
+        .fetch_all(&state.pool)
+        .await?;
+    let elsewhere = sqlx::query_as::<_, (String, String)>(
+        "select distinct l.agent, l.account from logins l join nodes n on n.id = l.node_id
+         where n.created_by = $1 and n.revoked_at is null and l.node_id <> $2 and l.agent = any($3) and l.state = 'signed_in' and l.account is not null
+           and not exists (select 1 from logins h where h.node_id = $2 and h.agent = l.agent and h.account = l.account and h.state = 'signed_in')
+         order by l.agent, l.account",
+    )
+    .bind(owner)
+    .bind(row.node_id)
+    .bind(&agent_names)
+    .fetch_all(&state.pool)
+    .await?;
+    let node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(row.node_id).fetch_one(&state.pool).await?;
+    let display = |agent: &str| parse_enum::<AgentId>(agent).map_or_else(|_| agent.to_string(), |agent| agent.display_name().to_string());
+    let credits: String = out_of_credits.iter().map(|(agent, account)| format!(" {} {account} is out of credits.", display(agent))).collect();
+    let sign_ins: String = elsewhere.iter().map(|(agent, account)| format!(" Sign in {} {account} on the {node_name} node to use it here.", display(agent))).collect();
 
-    Ok(Some(format!("Every signed-in account for {listed} is at its limit.{next}")))
+    Ok(Some(format!("Every signed-in account for {listed} is at its limit.{next}{credits}{sign_ins}")))
 }
 
 pub async fn carry_on(state: &AppState, owner: Uuid, id: Uuid, text: &str) -> ApiResult<()> {

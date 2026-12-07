@@ -505,3 +505,41 @@ async fn an_out_of_credits_codex_account_gets_no_timed_retry_and_carries_on_once
     link.start_session(id, "codex-2").await;
     assert!(expect_prompt(&mut link).await.ends_with("Build it"));
 }
+
+#[tokio::test]
+async fn send_all_now_moves_a_chat_paused_at_its_limit_to_an_account_with_usage_and_sends_its_messages() {
+    let server = Server::start().await;
+    server.user.json(server.user.put("/api/v1/usage-limit").json(&json!({"on_usage_limit": "ask"}))).await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), with_usage("work@example.org", 0)]).await;
+    let id = running(&server, &mut link, "claude_any").await;
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
+    common::eventually("the limit notice", || async { server.events(id).await.into_iter().any(|event| event["kind"] == "session_notice").then_some(()) }).await;
+    sqlx::query("update logins set usage_left = 60 where account = 'work@example.org'").execute(&server.pool).await.unwrap();
+    server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "and the tests"})).send().await.unwrap();
+
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
+
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(next_start(&mut link).await.as_deref(), Some("work@example.org"));
+}
+
+#[tokio::test]
+async fn a_limit_notice_names_the_accounts_out_of_credits_and_the_accounts_to_sign_in_on_this_node() {
+    let server = Server::start().await;
+    server.user.json(server.user.put("/api/v1/usage-limit").json(&json!({"on_usage_limit": "ask"}))).await;
+    save_any_model(&server, json!([{"agent": "claude"}, {"agent": "codex"}])).await;
+    let mut elsewhere = server.online_node("orion").await;
+    elsewhere.send(NodeToControl::Logins { logins: vec![with_usage("alex@example.net", 60)] }).await;
+    let codex = reading(AgentId::Codex, "work@example.org", 0.0, chrono::Duration::hours(4), Some(true));
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    let id = running(&server, &mut link, "any_model").await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
+
+    let notice = common::eventually("the notice", || async {
+        server.events(id).await.into_iter().find(|event| event["kind"] == "session_notice" && event["payload"]["setting"] == "usage_limit").map(|event| event["payload"]["message"].as_str().unwrap_or_default().to_string())
+    })
+    .await;
+    assert!(notice.starts_with("Every signed-in account for Claude Code and Codex is at its limit."), "{notice}");
+    assert!(notice.ends_with(" Codex work@example.org is out of credits. Sign in Claude Code alex@example.net on the laptop node to use it here."), "{notice}");
+}

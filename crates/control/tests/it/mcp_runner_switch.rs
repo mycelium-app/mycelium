@@ -193,3 +193,27 @@ async fn a_managed_model_chat_can_resume_pending_work_on_a_configured_provider()
     let messages = requests[0]["messages"].to_string();
     assert!(messages.contains("Earlier message") && messages.contains("Queued follow-up"), "{messages}");
 }
+
+#[tokio::test]
+async fn a_manager_can_switch_a_conversation_still_running_on_an_account_at_its_limit() {
+    let server = Server::start().await;
+    let caller = manager(&server).await;
+    let mut link = with_runners(&server).await;
+    let (status, conversation) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "account": "sam@example.com", "cwd": "/work/app", "prompt": "Fix the app"}))).await;
+    assert_eq!(status, 201, "{conversation}");
+    let id: Uuid = serde_json::from_value(conversation["id"].clone()).unwrap();
+    link.expect_start_session().await;
+    link.start_session(id, "claude-session").await;
+    next_prompt(&mut link).await;
+    connect(&server, caller.0, id).await;
+    managed_by(&server, Some(caller.0), id).await;
+
+    let switching = switch(&server, &caller, id, json!({"agent": "codex"}));
+    let node = async {
+        crate::common::next_matching(&mut link, |message| matches!(message, ControlToNode::Cancel { conversation_id } if *conversation_id == id).then_some(())).await;
+        link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 2, stop_reason: "cancelled".into(), usage: None }).await;
+    };
+    let (switched, ()) = tokio::join!(switching, node);
+
+    assert_eq!(switched.unwrap()["account"], "alex@example.org");
+}

@@ -674,10 +674,29 @@ async fn record_injected(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid
 }
 
 pub async fn send_all_now(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    let row = find_owned(&state.pool, id, user.id).await?;
+    let paused = row.status == "failed" && !chats::is_chat(&row);
+    let held = match paused {
+        true => crate::usage_limits::held_until(&state, &row, None).await?.is_some(),
+        false => false,
+    };
+
+    if held && !crate::routing::rebalance(&state, user.id, id, Some("usage")).await? {
+        let why = crate::routing::exhausted(&state, user.id, id, row.resume_at).await?.unwrap_or_else(|| "This conversation's account is at its usage limit.".to_string());
+
+        return Err(ApiError::conflict("usage_limit", format!("{why} Your messages stay in the queue and go when an account has usage again.")));
+    }
+
     let mut tx = state.pool.begin().await?;
     lock_owned(&mut tx, id, user.id).await?;
     let first = merge_queue(&mut tx, id).await?.ok_or_else(|| ApiError::not_found("A queued message"))?;
     tx.commit().await?;
+
+    if paused {
+        retry_failed(&state, user.id, id).await?;
+
+        return Ok(StatusCode::NO_CONTENT);
+    }
 
     send_queued_now(&state, user.id, id, first).await?;
 

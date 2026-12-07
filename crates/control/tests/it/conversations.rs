@@ -2643,3 +2643,44 @@ async fn messages_sent_while_a_permission_request_waits_say_so_once_in_the_threa
     assert!(notices[0].contains("waiting for an answer to its permission request"), "{notices:?}");
     assert_eq!(queue(&server, id).await.len(), 2);
 }
+
+async fn waiting_on_a_permission(server: &Server, link: &mut NodeLink) -> Uuid {
+    let id = started_conversation(server, link, Some("Delete the build folder")).await;
+    link.expect_prompt().await;
+    link.send(NodeToControl::PermissionRequest {
+        conversation_id: id,
+        seq: 5,
+        request_id: "req-1".into(),
+        request: json!({"toolCall": {"title": "rm -rf build"}, "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}),
+    })
+    .await;
+    common::eventually("the conversation to wait on the person", || async { (server.conversation(id).await["status"] == "input").then_some(()) }).await;
+
+    id
+}
+
+#[tokio::test]
+async fn archiving_a_conversation_that_waits_on_a_permission_frees_its_session_on_the_node() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = waiting_on_a_permission(&server, &mut link).await;
+
+    server.user.json(server.user.patch(&format!("/api/v1/conversations/{id}")).json(&json!({"archived": true}))).await;
+
+    common::next_matching(&mut link, |message| matches!(message, ControlToNode::CloseSession { conversation_id } if *conversation_id == id).then_some(())).await;
+}
+
+#[tokio::test]
+async fn a_node_that_still_runs_an_archived_conversation_is_told_to_close_it_when_it_connects() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = waiting_on_a_permission(&server, &mut link).await;
+    sqlx::query("update conversations set archived_at = now() where id = $1").bind(id).execute(&server.pool).await.unwrap();
+    let (node, token) = (link.id, link.token.clone());
+    drop(link);
+
+    let mut returned = server.connect_node(node, &token).await;
+    returned.hello(vec![(id, 5)]).await;
+
+    common::next_matching(&mut returned, |message| matches!(message, ControlToNode::CloseSession { conversation_id } if *conversation_id == id).then_some(())).await;
+}

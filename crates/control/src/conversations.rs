@@ -776,7 +776,7 @@ pub async fn put_away(state: &AppState, before: &ConversationRow) -> ApiResult<(
     state.stop_terminals_of_conversation(before.id);
     crate::message_proposals::withdraw_all_from(state, before.id).await?;
 
-    if before.is_idle() {
+    if before.acp_session_id.is_some() && before.status != "working" {
         state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: before.id });
         state.remove_session(before.node_id, before.id).await?;
         crate::environments::stop_with_conversation(state, before.id, false).await;

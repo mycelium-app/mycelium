@@ -7,7 +7,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::model_providers;
 use crate::nodes::{node_has, node_offline};
 use crate::state::AppState;
-use crate::store::{CONVERSATION_COLUMNS, ConversationRow, append_event, lock_owned, parse_enum, publish_queue};
+use crate::store::{CONVERSATION_COLUMNS, ConversationRow, append_event, find_owned, lock_owned, parse_enum, publish_queue};
 use axum::Json;
 use axum::extract::{Path, State};
 use mycelium_proto::api::ContinueRequest;
@@ -92,6 +92,12 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
 pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uuid, request: ManagedSwitch) -> ApiResult<Value> {
     if request.provider_id.is_some() && (request.agent.is_some() || request.account.is_some()) {
         return Err(ApiError::bad_request("runner_required", "Choose either a model provider or an agent account."));
+    }
+
+    let current = find_owned(&state.pool, id, owner).await?;
+
+    if current.managed_by == Some(manager) && matches!(current.status.as_str(), "working" | "input") && crate::usage_limits::held_until(state, &current, None).await?.is_some() {
+        crate::prompts::interrupt(state, owner, id).await?;
     }
 
     let nonempty = |value: Option<String>| value.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());

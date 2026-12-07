@@ -1303,6 +1303,22 @@ async fn repeated_refusals_for_one_conversation_use_increasing_seqs() {
 }
 
 #[tokio::test]
+async fn a_refused_start_is_reported_once_and_not_again_for_the_prompt_sent_with_it() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(15);
+
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    prompt(&connection, conversation, "Build it");
+
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
+    let more = connection.nothing_more().await;
+    assert!(!matches!(more, Some(NodeToControl::SessionFailed { .. })), "{more:?}");
+}
+
+#[tokio::test]
 async fn a_session_started_after_a_refusal_continues_above_the_refusal_seq() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

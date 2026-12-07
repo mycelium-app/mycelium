@@ -870,26 +870,7 @@ async fn an_idle_chat_whose_account_is_at_its_limit_keeps_a_message_until_usage_
 }
 
 #[tokio::test]
-async fn send_all_now_keeps_a_message_returned_after_a_limit_and_sends_it_when_it_can() {
-    let server = ticking_server().await;
-    let mut link = server.online_node("laptop").await;
-    let id = working_conversation(&server, &mut link).await;
-    hit_limit(&server, &mut link, id, &limit_message(2)).await;
-    common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
-    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
-
-    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
-
-    assert_eq!(status, 204, "{body}");
-    assert_eq!(queued(&server, id).await, ["Build it"]);
-    make_due(&server, id).await;
-    link.expect_start_session().await;
-    assert!(link.expect_prompt().await.1.contains("Build it"));
-    assert_eq!(messages_in(&server, id, "Build it").await, 1);
-}
-
-#[tokio::test]
-async fn send_all_now_combines_new_messages_without_folding_them_into_a_returned_one() {
+async fn send_all_now_on_a_chat_paused_at_its_limit_keeps_every_message_queued_and_says_why() {
     let server = ticking_server().await;
     let mut link = server.online_node("laptop").await;
     let id = working_conversation(&server, &mut link).await;
@@ -898,9 +879,14 @@ async fn send_all_now_combines_new_messages_without_folding_them_into_a_returned
     send(&server, id, "second").await;
     send(&server, id, "third").await;
 
-    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
 
-    assert_eq!(queued(&server, id).await, ["Build it", "second\n\nthird"]);
+    assert_eq!(status, 409, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("Your messages stay in the queue"), "{body}");
+    assert_eq!(queued(&server, id).await, ["Build it", "second", "third"]);
+    make_due(&server, id).await;
+    link.expect_start_session().await;
+    assert!(link.expect_prompt().await.1.contains("Build it"));
 }
 
 #[tokio::test]
@@ -915,4 +901,34 @@ async fn a_message_back_in_the_queue_names_the_message_it_was_in_the_thread() {
     let original = server.events(id).await.iter().find(|event| event["kind"] == "user_message" && event["payload"]["text"] == "Build it").unwrap()["seq"].clone();
 
     assert_eq!(queue[0]["returned_seq"], original);
+}
+
+#[tokio::test]
+async fn a_second_failure_before_a_returned_message_is_answered_keeps_it_in_the_queue_once() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 4, message: "The agent for this conversation is not running on this node.".into() }).await;
+    common::eventually("the second failure to be recorded", || async { (server.events(id).await.iter().filter(|event| event["kind"] == "error").count() == 2).then_some(()) }).await;
+
+    assert_eq!(queued(&server, id).await, ["Build it"]);
+}
+
+#[tokio::test]
+async fn a_conversation_the_node_has_no_free_session_for_waits_and_starts_on_its_own() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "This node is already running 12 conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in /etc/mycelium/node.toml on this node and restart it.".into() }).await;
+
+    common::eventually("a retry to be scheduled", || async { resume_at(&server, id).await }).await;
+    assert_eq!(queued(&server, id).await, ["Build it"]);
+    assert!(server.events(id).await.iter().all(|event| event["kind"] != "error"));
+    make_due(&server, id).await;
+    link.expect_start_session().await;
+    assert!(link.expect_prompt().await.1.contains("Build it"));
 }

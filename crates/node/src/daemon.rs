@@ -110,6 +110,7 @@ pub struct Daemon {
     out: mpsc::UnboundedSender<NodeToControl>,
     sessions: Mutex<HashMap<Uuid, SessionHandle>>,
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
+    refused_starts: Mutex<std::collections::HashSet<Uuid>>,
     logins: LoginManager,
     agent_updates: crate::login::Running,
     update_queue: UpdateQueue,
@@ -294,6 +295,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         transcripts: Mutex::new(transcripts),
         sessions: Mutex::new(HashMap::new()),
         launched_secrets: Mutex::new(HashMap::new()),
+        refused_starts: Mutex::new(std::collections::HashSet::new()),
         connected: AtomicBool::new(false),
         #[cfg(unix)]
         pods,
@@ -890,7 +892,13 @@ impl Daemon {
 
         match handle {
             Some(handle) if !handle.ended() => handle.command(Command::Prompt { prompt_id, text, attachments }),
-            _ => self.refuse(conversation_id, "The agent for this conversation is not running on this node.".to_string()),
+            _ => {
+                let start_refused = self.refused_starts.lock().is_ok_and(|mut refused| refused.remove(&conversation_id));
+
+                if !start_refused {
+                    self.fail_session(conversation_id, "The agent for this conversation is not running on this node.".to_string());
+                }
+            }
         }
     }
 
@@ -1062,6 +1070,10 @@ impl Daemon {
     }
 
     fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String) {
+        if let Ok(mut refused) = self.refused_starts.lock() {
+            refused.remove(&conversation_id);
+        }
+
         let existing = self.session_handles();
         let running_here = existing.iter().find(|(id, handle)| *id == conversation_id && handle.running());
         if let Some((_, handle)) = running_here {
@@ -1081,7 +1093,7 @@ impl Daemon {
             let least_recently_used = existing.iter().filter(|(id, handle)| handle.idle() && !working.contains(id)).min_by_key(|(_, handle)| handle.last_active());
 
             let Some((closed, idle)) = least_recently_used else {
-                self.refuse(conversation_id, format!("This node is already running {running} conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in {} on this node and restart it.", self.config_file.display()));
+                self.refuse(conversation_id, format!("{} {running} conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in {} on this node and restart it.", mycelium_proto::link::NODE_AT_SESSION_LIMIT, self.config_file.display()));
 
                 return;
             };
@@ -1252,6 +1264,14 @@ impl Daemon {
     }
 
     fn refuse(&self, conversation_id: Uuid, message: String) {
+        if let Ok(mut refused) = self.refused_starts.lock() {
+            refused.insert(conversation_id);
+        }
+
+        self.fail_session(conversation_id, message);
+    }
+
+    fn fail_session(&self, conversation_id: Uuid, message: String) {
         let seq = next_failure_seq(&self.session_dir(conversation_id));
         let _ = self.out.send(NodeToControl::SessionFailed { conversation_id, seq, message });
     }

@@ -392,7 +392,9 @@ pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiRe
         "with last_message as (select coalesce(max(seq), 0) as seq from events where conversation_id = $1 and kind = 'user_message'),
               answered as (select coalesce(max(events.seq), 0) as seq from events, last_message where conversation_id = $1 and events.seq < last_message.seq
                   and (kind in ('turn_end', 'error') or (kind = 'acp_update' and payload->'update'->>'sessionUpdate' in ('tool_call', 'agent_message_chunk'))))
-         select id as event, payload from events, answered where conversation_id = $1 and kind = 'user_message' and events.seq > answered.seq order by events.seq",
+         select id as event, payload from events, answered where conversation_id = $1 and kind = 'user_message' and events.seq > answered.seq
+           and not exists (select 1 from queued_prompts q where q.conversation_id = $1 and q.returned_event = coalesce((events.payload->>'redelivery_of')::bigint, events.id))
+         order by events.seq",
     )
     .bind(id)
     .fetch_all(&mut *tx)
