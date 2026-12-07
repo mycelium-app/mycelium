@@ -134,10 +134,18 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "PATCH /api/v1/artifacts/{id}/comments/{comment_id}",
     "POST /api/v1/usage/manual-resets",
     "DELETE /api/v1/usage/manual-resets/{id}",
+    "POST /api/v1/group-issues",
+    "PATCH /api/v1/group-issues/{id}",
+    "DELETE /api/v1/group-issues/{id}",
+    "POST /api/v1/group-issues/{id}/read",
+    "POST /api/v1/group-issues/{id}/comments",
+    "PATCH /api/v1/group-issues/{id}/comments/{entry_id}",
+    "DELETE /api/v1/group-issues/{id}/comments/{entry_id}",
 ];
 
 const SILENT_ROUTES: &[&str] = &[
     "POST /api/v1/client-events",
+    "POST /api/v1/group-issues/images",
     "POST /api/v1/mention-triggers",
     "DELETE /api/v1/mention-triggers/{id}",
     "PUT /api/v1/mention-triggers/{id}",
@@ -1902,4 +1910,57 @@ async fn re_running_a_workflow_streams_the_new_workflow() {
     .await;
 
     assert_eq!((status, streamed.id.to_string()), (200, rerun["id"].as_str().unwrap().to_string()), "{rerun}");
+}
+
+#[tokio::test]
+async fn every_change_to_an_issue_is_streamed_to_its_owner() {
+    let server = Server::start().await;
+    let mut stream = server.user.stream().await;
+    let (_, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": "slop"}))).await;
+    let (_, issue) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": group["id"], "title": "Composer has no edge"}))).await;
+    let id: Uuid = issue["id"].as_str().unwrap().parse().unwrap();
+    let opened = stream.until(|message| match message {
+        StreamMessage::GroupIssue(found) if found.id == id => Some(found),
+        _ => None,
+    })
+    .await;
+
+    let (_, comment) = server.user.json(server.user.post(&format!("/api/v1/group-issues/{id}/comments")).json(&json!({"body": "Check the 360 too."}))).await;
+    let commented = stream.until(|message| match message {
+        StreamMessage::IssueEntry(entry) if entry.issue_id == id => Some(entry),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}/comments/{}", comment["id"].as_str().unwrap())).json(&json!({"body": "Check the 360 and 1280."}))).await;
+    let edited = stream.until(|message| match message {
+        StreamMessage::IssueEntry(entry) if entry.issue_id == id && entry.edited_at.is_some() => Some(entry),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.delete(&format!("/api/v1/group-issues/{id}/comments/{}", comment["id"].as_str().unwrap()))).await;
+    let uncommented = stream.until(|message| match message {
+        StreamMessage::GroupIssue(found) if found.id == id && found.comments == 0 => Some(found),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}")).json(&json!({"open": false}))).await;
+    let closed = stream.until(|message| match message {
+        StreamMessage::GroupIssue(found) if found.id == id && !found.open => Some(found),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.post(&format!("/api/v1/group-issues/{id}/read"))).await;
+    stream.until(|message| match message {
+        StreamMessage::GroupIssue(found) if found.id == id && !found.unread => Some(()),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.delete(&format!("/api/v1/group-issues/{id}"))).await;
+    let removed = stream.until(|message| match message {
+        StreamMessage::GroupIssueRemoved { issue_id } if issue_id == id => Some(issue_id),
+        _ => None,
+    })
+    .await;
+
+    assert_eq!((opened.number, commented.body.as_str(), edited.body.as_str(), uncommented.comments, closed.open, removed), (1, "Check the 360 too.", "Check the 360 and 1280.", 0, false, id));
 }
