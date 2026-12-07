@@ -463,6 +463,7 @@ struct LoginRow {
     plan: Option<String>,
     usage_note: Option<String>,
     out_of_credits: Option<bool>,
+    credits_refused_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -492,7 +493,7 @@ pub async fn node_summaries(state: &AppState, only: Option<Uuid>) -> ApiResult<V
         .fetch_all(&state.pool)
         .await?;
     let logins = sqlx::query_as::<_, LoginRow>(
-        "select node_id, agent, account, method, state, usage_left, usage_windows, usage_read_at, reset_credits, managed, plan, usage_note, out_of_credits from logins where node_id = any($1) order by agent",
+        "select l.node_id, l.agent, l.account, l.method, l.state, l.usage_left, l.usage_windows, l.usage_read_at, l.reset_credits, l.managed, l.plan, l.usage_note, l.out_of_credits, a.recorded_at as credits_refused_at from logins l left join account_limits a on a.node_id = l.node_id and a.agent = l.agent and a.account = l.account and a.limited_until is null where l.node_id = any($1) order by l.agent",
     )
     .bind(&ids)
     .fetch_all(&state.pool)
@@ -528,7 +529,7 @@ pub async fn node_summaries(state: &AppState, only: Option<Uuid>) -> ApiResult<V
         for login in logins.iter().filter(|row| row.node_id == node.id) {
             let history = usage_history.iter().find(|group| group.0 == node.id && group.1 == login.agent && group.2 == login.account.clone().unwrap_or_default()).map(|group| group.3.as_slice()).unwrap_or_default();
             let windows = crate::account_usage::with_projections(login.usage_windows.0.clone(), history);
-            node_logins.push(LoginInfo { agent: parse_enum(&login.agent)?, account: login.account.clone(), method: login.method.clone(), state: parse_enum(&login.state)?, usage_left: login.usage_left.and_then(|left| u8::try_from(left).ok()), windows, usage_read_at: login.usage_read_at, reset_credits: login.reset_credits.as_ref().map(|credits| credits.0.clone()), managed: login.managed, plan: login.plan.clone(), usage_note: login.usage_note.clone(), out_of_credits: login.out_of_credits });
+            node_logins.push(LoginInfo { agent: parse_enum(&login.agent)?, account: login.account.clone(), method: login.method.clone(), state: parse_enum(&login.state)?, usage_left: login.usage_left.and_then(|left| u8::try_from(left).ok()), windows, usage_read_at: login.usage_read_at, reset_credits: login.reset_credits.as_ref().map(|credits| credits.0.clone()), managed: login.managed, plan: login.plan.clone(), usage_note: login.usage_note.clone(), out_of_credits: Some(login.credits_refused_at.is_some_and(|refused| crate::routing::credits_refusal_holds(refused, login.usage_read_at, login.out_of_credits, &login.usage_windows.0))) });
         }
 
         let mut harness_models = Vec::new();

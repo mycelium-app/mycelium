@@ -494,7 +494,7 @@ async fn an_out_of_credits_codex_account_gets_no_timed_retry_and_carries_on_once
     fail_for_credits(&server, &mut link, id).await;
     let notice = server.events(id).await.into_iter().find(|event| event["kind"] == "session_notice").unwrap();
     assert_eq!(notice["payload"]["message"], "Every signed-in account for Codex is at its limit.");
-    sqlx::query("update account_limits set recorded_at = now() - interval '2 hours'").execute(&server.pool).await.unwrap();
+    sqlx::query("update account_limits set recorded_at = now() - interval '30 minutes'").execute(&server.pool).await.unwrap();
     report(&server, &mut link, vec![reading(AgentId::Codex, "alex@example.com", 4.0, chrono::Duration::hours(4), Some(true))], "alex@example.com", 96).await;
     assert_eq!(server.conversation(id).await["resume_at"], Value::Null);
     assert_eq!(server.conversation(id).await["status"], "failed");
@@ -577,4 +577,16 @@ async fn a_reply_held_by_an_account_limit_says_which_account_and_until_when() {
     .await;
     assert!(notice.starts_with("sam@example.com is at its usage limit until "), "{notice}");
     assert!(notice.ends_with(". Messages in the queue go then."), "{notice}");
+}
+
+#[tokio::test]
+async fn a_codex_account_with_an_empty_credit_balance_but_room_in_its_windows_is_not_out_of_credits() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90)]).await;
+
+    report(&server, &mut link, vec![reading(AgentId::Codex, "alex@example.com", 0.0, chrono::Duration::hours(5), Some(true))], "alex@example.com", 100).await;
+
+    let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+    let codex = nodes[0]["logins"].as_array().unwrap().iter().find(|login| login["account"] == "alex@example.com").unwrap().clone();
+    assert_eq!(codex["out_of_credits"], json!(false));
 }

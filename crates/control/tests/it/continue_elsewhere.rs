@@ -515,6 +515,26 @@ async fn a_pinned_account_waits_for_reset_even_when_another_account_has_usage_le
 }
 
 #[tokio::test]
+async fn a_used_reset_resumes_the_chat_paused_on_that_account_at_once() {
+    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 0), with_usage("work@example.org", 80)]).await;
+    let id = working_on(&server, &mut link, "sam@example.com").await;
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
+    let user = server.user.clone();
+    common::eventually("the resume to be scheduled", || async { (!user.json(user.get(&format!("/api/v1/conversations/{id}"))).await.1["resume_at"].is_null()).then_some(()) }).await;
+
+    let five_hour = mycelium_proto::conversation::UsageWindow { name: "five_hour".into(), used_percent: 0.0, resets_at: Some(chrono::Utc::now() + chrono::Duration::hours(5)), rate_per_hour: None, runs_out_at: None };
+    link.send(NodeToControl::Logins { logins: vec![LoginInfo { windows: vec![five_hour], usage_read_at: Some(chrono::Utc::now()), ..with_usage("sam@example.com", 100) }, with_usage("work@example.org", 80)] }).await;
+
+    let started = common::next_matching(&mut link, |message| match message {
+        ControlToNode::StartSession { account, .. } => Some(account.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(started.flatten().as_deref(), Some("sam@example.com"));
+}
+
+#[tokio::test]
 async fn a_goal_is_held_when_a_pinned_account_reaches_a_limit_without_a_known_reset() {
     let server = Server::start().await;
     let mut link = node_with_accounts(&server, "v0.9.0", vec![with_usage("sam@example.com", 0), with_usage("work@example.org", 80)]).await;

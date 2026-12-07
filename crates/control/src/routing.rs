@@ -31,6 +31,7 @@ pub struct Candidate {
     pub node_id: Uuid,
     pub account: String,
     pub usage: Usage,
+    pub out_of_credits: bool,
 }
 
 struct Move {
@@ -87,24 +88,46 @@ struct LoginReading {
 
 fn usage_of_login(login: &LoginReading, now: DateTime<Utc>) -> Usage {
     let mut usage = usage_with_fallback(&login.usage_windows.0, login.usage_left, now);
-    let windows = &login.usage_windows.0;
-    let resets_by = |until: DateTime<Utc>| windows.iter().any(|window| [FIVE_HOUR, SEVEN_DAY].contains(&window.name.as_str()) && window.resets_at.is_some_and(|reset| reset > now && reset <= until));
-    let recorded_limit_holds = match (login.limit_recorded_at, login.limited_until) {
-        (None, _) => false,
-        (Some(recorded), None) => !(login.out_of_credits == Some(false) && login.usage_read_at.is_some_and(|read| read > recorded)),
-        (Some(_), Some(until)) => usage.limited || windows.is_empty() || resets_by(until),
-    };
 
-    if recorded_limit_holds {
+    if recorded_limit_holds(login, usage.limited) {
         usage.limited = true;
         usage.frees_at = usage.frees_at.into_iter().chain(login.limited_until).max();
     }
 
-    if login.out_of_credits == Some(true) {
-        usage.limited = true;
+    usage
+}
+
+fn out_of_credits(login: &LoginReading) -> bool {
+    login.limited_until.is_none() && recorded_limit_holds(login, false)
+}
+
+fn recorded_limit_holds(login: &LoginReading, spent: bool) -> bool {
+    let Some(recorded) = login.limit_recorded_at else {
+        return false;
+    };
+
+    match login.limited_until {
+        Some(_) => !login.usage_read_at.is_some_and(|read| read > recorded) || spent || login.usage_windows.0.is_empty(),
+        None => credits_refusal_holds(recorded, login.usage_read_at, login.out_of_credits, &login.usage_windows.0),
+    }
+}
+
+pub fn credits_refusal_holds(recorded: DateTime<Utc>, read_at: Option<DateTime<Utc>>, balance_empty: Option<bool>, windows: &[UsageWindow]) -> bool {
+    if !read_at.is_some_and(|read| read > recorded) {
+        return true;
     }
 
-    usage
+    balance_empty != Some(false) && !windows.iter().any(|window| period_start(window).is_some_and(|start| start > recorded))
+}
+
+fn period_start(window: &UsageWindow) -> Option<DateTime<Utc>> {
+    let length = match window.name.as_str() {
+        FIVE_HOUR => chrono::Duration::hours(5),
+        SEVEN_DAY => chrono::Duration::days(7),
+        _ => return None,
+    };
+
+    window.resets_at.map(|reset| reset - length)
 }
 
 pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: Option<Uuid>) -> ApiResult<Vec<Candidate>> {
@@ -124,7 +147,7 @@ pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: 
     Ok(logins
         .into_iter()
         .filter(|login| state.hub.is_online(login.node_id))
-        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), account: login.account })
+        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), out_of_credits: out_of_credits(&login), account: login.account })
         .collect())
 }
 
@@ -474,10 +497,10 @@ pub async fn next_free_at(state: &AppState, owner: Uuid, conversation_id: Uuid) 
 
 pub async fn wake_waiting(state: &AppState, node_id: Uuid) -> ApiResult<()> {
     let waiting = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "select c.id, c.owner from conversations c join nodes n on n.id = $1 and c.owner = n.created_by where c.routing is not null and c.archived_at is null
+        "select c.id, c.owner from conversations c join nodes n on n.id = $1 and c.owner = n.created_by where c.archived_at is null and ((c.routing is null and c.node_id = $1 and c.resume_at > now()) or c.routing is not null
            and (c.resume_at > now() or (c.status = 'failed' and c.resume_at is null and c.parent_id is null and c.limit_resumes < $2
                 and coalesce((select s.on_usage_limit from user_settings s where s.owner = c.owner), 'resume') = 'resume' and exists (select 1 from events e where e.conversation_id = c.id and e.kind = 'error' and e.payload ? 'usage_limit'
-                and e.seq > coalesce((select max(u.seq) from events u where u.conversation_id = c.id and u.kind = 'user_message'), 0))))",
+                and e.seq > coalesce((select max(u.seq) from events u where u.conversation_id = c.id and u.kind = 'user_message'), 0)))))",
     )
     .bind(node_id)
     .bind(crate::usage_limits::AUTOMATIC_RESUME_CAP)
@@ -486,17 +509,20 @@ pub async fn wake_waiting(state: &AppState, node_id: Uuid) -> ApiResult<()> {
 
     for (id, owner) in waiting {
         let row = find_owned(&state.pool, id, owner).await?;
-        let Some(routing) = row.routing.as_deref().and_then(Routing::parse) else {
-            continue;
-        };
-        let entries = entries_of(state, owner, routing).await?;
-
         let current_free = match parse_enum::<AgentId>(&row.agent) {
             Ok(agent) => candidates(state, owner, agent, Some(row.node_id)).await?.iter().any(|candidate| row.account.as_ref() == Some(&candidate.account) && !candidate.usage.limited),
             Err(_) => false,
         };
+        let moves_elsewhere = match row.routing.as_deref().and_then(Routing::parse) {
+            Some(routing) if !current_free => {
+                let entries = entries_of(state, owner, routing).await?;
 
-        if current_free || plan(state, owner, &row, &entries, None, false).await?.is_some() {
+                plan(state, owner, &row, &entries, None, false).await?.is_some()
+            }
+            _ => false,
+        };
+
+        if current_free || moves_elsewhere {
             sqlx::query("update conversations set resume_at = now() where id = $1 and (resume_at is null or resume_at > now())").bind(id).execute(&state.pool).await?;
         }
     }
@@ -529,11 +555,12 @@ pub async fn exhausted(state: &AppState, owner: Uuid, conversation_id: Uuid, res
     let zone = crate::wellness::zone_of(state, owner, None).await?;
     let next = earliest.map(|at| format!(" The next resets at {}.", at.with_timezone(&zone).format("%H:%M"))).unwrap_or_default();
     let agent_names: Vec<&str> = agents.iter().map(|agent| agent.as_str()).collect();
-    let out_of_credits = sqlx::query_as::<_, (String, String)>("select agent, account from logins where node_id = $1 and agent = any($2) and state = 'signed_in' and account is not null and out_of_credits order by agent, account")
-        .bind(row.node_id)
-        .bind(&agent_names)
-        .fetch_all(&state.pool)
-        .await?;
+    let mut out_of_credits: Vec<(String, String)> = Vec::new();
+
+    for agent in &agents {
+        let spent = candidates(state, owner, *agent, Some(row.node_id)).await?.into_iter().filter(|candidate| candidate.out_of_credits);
+        out_of_credits.extend(spent.map(|candidate| (agent.as_str().to_string(), candidate.account)));
+    }
     let elsewhere = sqlx::query_as::<_, (String, String)>(
         "select distinct l.agent, l.account from logins l join nodes n on n.id = l.node_id
          where n.created_by = $1 and n.revoked_at is null and l.node_id <> $2 and l.agent = any($3) and l.state = 'signed_in' and l.account is not null
@@ -634,7 +661,7 @@ mod tests {
         let now = at("2026-10-27T12:00:00Z");
         let windows: Vec<UsageWindow> = [five_used.map(|used| window(FIVE_HOUR, used, None)), week_used.map(|used| window(SEVEN_DAY, used, None))].into_iter().flatten().collect();
 
-        Candidate { node_id: Uuid::nil(), account: account.into(), usage: usage_of(&windows, now) }
+        Candidate { node_id: Uuid::nil(), account: account.into(), usage: usage_of(&windows, now), out_of_credits: false }
     }
 
     #[test]
@@ -686,5 +713,44 @@ mod tests {
         let accounts = [candidate("b", Some(10.0), Some(10.0)), candidate("a", Some(10.0), Some(10.0))];
 
         assert_eq!(best(&accounts).map(|chosen| chosen.account.as_str()), Some("a"));
+    }
+
+    fn reading(windows: Vec<UsageWindow>, read_at: &str, out_of_credits: Option<bool>, recorded_at: Option<&str>, limited_until: Option<&str>) -> LoginReading {
+        LoginReading { node_id: Uuid::nil(), account: "sam@example.com".into(), usage_windows: Json(windows), usage_left: None, usage_read_at: Some(at(read_at)), out_of_credits, limit_recorded_at: recorded_at.map(at), limited_until: limited_until.map(at) }
+    }
+
+    #[test]
+    fn a_recorded_limit_gives_way_to_a_later_reading_with_room_in_every_window() {
+        let now = at("2026-12-07T19:45:00Z");
+        let windows = vec![window(FIVE_HOUR, 80.0, Some("2026-12-07T20:40:00Z")), window(SEVEN_DAY, 12.0, Some("2026-12-12T15:00:00Z"))];
+
+        assert!(!usage_of_login(&reading(windows, "2026-12-07T19:44:00Z", None, Some("2026-12-07T14:34:00Z"), Some("2026-12-12T15:01:00Z")), now).limited);
+    }
+
+    #[test]
+    fn a_recorded_limit_holds_until_a_reading_taken_after_it_or_while_a_window_is_spent() {
+        let now = at("2026-12-07T19:45:00Z");
+        let room = vec![window(FIVE_HOUR, 10.0, Some("2026-12-07T22:20:00Z"))];
+        let spent = vec![window(FIVE_HOUR, 100.0, Some("2026-12-07T22:20:00Z"))];
+
+        assert!(usage_of_login(&reading(room, "2026-12-07T19:30:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+        assert!(usage_of_login(&reading(spent, "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+    }
+
+    #[test]
+    fn an_empty_credit_balance_alone_leaves_a_codex_account_usable() {
+        let now = at("2026-12-07T19:45:00Z");
+        let windows = vec![window(FIVE_HOUR, 0.0, Some("2026-12-08T00:45:00Z")), window(SEVEN_DAY, 16.0, Some("2026-12-11T09:00:00Z"))];
+
+        assert!(!usage_of_login(&reading(windows, "2026-12-07T19:44:00Z", Some(true), None, None), now).limited);
+    }
+
+    #[test]
+    fn a_credits_refusal_holds_within_its_window_period_and_gives_way_once_a_new_period_starts() {
+        let now = at("2026-12-07T19:45:00Z");
+        let windows = vec![window(FIVE_HOUR, 0.0, Some("2026-12-07T23:45:00Z"))];
+
+        assert!(usage_of_login(&reading(windows.clone(), "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T19:00:00Z"), None), now).limited);
+        assert!(!usage_of_login(&reading(windows, "2026-12-07T19:44:00Z", Some(true), Some("2026-12-07T17:00:00Z"), None), now).limited);
     }
 }
