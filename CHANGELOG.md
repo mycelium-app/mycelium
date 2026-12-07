@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.107
+
+- Images you paste or drop into a message stay where you put them. The queued message, the sent message and what the agent receives all keep text and images in the order you wrote them, for Claude Code, Codex and Vibe.
+- A node that connects gets its instructions before any session starts or any waiting message is sent again.
+
 ## v0.34.106
 
 - Issues sit below Inbox for each group, numbered per group. Search, filter and sort them. Each issue has a Markdown timeline of comments, status moves, labels and linked branches, and a comment box that takes pasted, dropped or chosen images. Agents read and comment on issues and move them along, but only you create, edit, close or delete them. Opening or commenting tells the group's assistants.
