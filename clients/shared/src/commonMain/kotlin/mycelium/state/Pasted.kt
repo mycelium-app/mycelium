@@ -110,8 +110,8 @@ fun wordEndAfter(text: String, offset: Int): Int {
 fun expandedPastes(text: String, pastes: Map<Char, String>, citations: Map<Char, String> = emptyMap(), references: Map<Char, ForgeReference> = emptyMap()): String =
     text.map { char -> if (isPasteMarker(char)) pastes[char] ?: citations[char] ?: references[char]?.let(::referenceText) ?: char.toString() else char.toString() }.joinToString("")
 
-fun serialisedPastes(text: String, pastes: Map<Char, String>, citations: Map<Char, String> = emptyMap(), references: Map<Char, ForgeReference> = emptyMap()): String =
-    text.map { char -> if (isPasteMarker(char)) pastes[char]?.let(::pastedBlock) ?: citations[char]?.let(::citationBlock) ?: references[char]?.let(::referenceText).orEmpty() else char.toString() }.joinToString("")
+fun serialisedPastes(text: String, pastes: Map<Char, String>, citations: Map<Char, String> = emptyMap(), references: Map<Char, ForgeReference> = emptyMap(), images: Map<Char, String> = emptyMap()): String =
+    text.map { char -> if (isPasteMarker(char)) pastes[char]?.let(::pastedBlock) ?: citations[char]?.let(::citationBlock) ?: references[char]?.let(::referenceText) ?: images[char]?.let { "\n$it\n" }.orEmpty() else char.toString() }.joinToString("")
 
 fun referenceText(reference: ForgeReference): String = "${reference.label} ${reference.url}"
 

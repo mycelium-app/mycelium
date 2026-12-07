@@ -157,7 +157,7 @@ pub async fn for_node(state: &AppState, attachments: &[Attachment]) -> ApiResult
 
     for attachment in attachments {
         let bytes = read(state, attachment).await?;
-        loaded.push(PromptAttachment { name: attachment.name.clone(), media_type: attachment.media_type.clone(), data: base64::engine::general_purpose::STANDARD.encode(bytes) });
+        loaded.push(PromptAttachment { name: attachment.name.clone(), media_type: attachment.media_type.clone(), data: base64::engine::general_purpose::STANDARD.encode(bytes), sha256: Some(attachment.sha256.clone()) });
     }
 
     Ok(loaded)

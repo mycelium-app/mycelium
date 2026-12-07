@@ -493,6 +493,8 @@ pub struct PromptAttachment {
     pub name: String,
     pub media_type: String,
     pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

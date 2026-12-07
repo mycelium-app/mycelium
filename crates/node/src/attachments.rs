@@ -43,18 +43,68 @@ fn safe_file_name(name: &str) -> String {
     if trimmed.is_empty() { "attachment".to_string() } else { trimmed.to_string() }
 }
 
+const INLINE_IMAGE_PREFIX: &str = "](/api/v1/attachments/";
+const SHA_LENGTH: usize = 64;
+
+enum Piece<'a> {
+    Text(&'a str),
+    Attachment(usize),
+}
+
+fn in_order<'a>(text: &'a str, attachments: &[PromptAttachment]) -> (Vec<Piece<'a>>, Vec<usize>) {
+    let mut pieces = Vec::new();
+    let mut placed = Vec::new();
+    let mut copied = 0;
+    let mut searched = 0;
+
+    while let Some(found) = text[searched..].find(INLINE_IMAGE_PREFIX) {
+        let link = searched + found;
+        let sha_start = link + INLINE_IMAGE_PREFIX.len();
+        let sha = text.get(sha_start..sha_start + SHA_LENGTH);
+        let closes = text.get(sha_start + SHA_LENGTH..sha_start + SHA_LENGTH + 1) == Some(")");
+        let opening = text[copied..link].rfind("![").map(|at| copied + at).filter(|at| !text[*at..link].contains(['\n', ']']));
+        let index = sha.filter(|_| closes).and_then(|sha| attachments.iter().position(|attachment| attachment.sha256.as_deref() == Some(sha)));
+
+        match (opening, index) {
+            (Some(opening), Some(index)) if !placed.contains(&index) => {
+                pieces.push(Piece::Text(&text[copied..opening]));
+                pieces.push(Piece::Attachment(index));
+                placed.push(index);
+                copied = sha_start + SHA_LENGTH + 1;
+                searched = copied;
+            }
+            _ => searched = sha_start,
+        }
+    }
+
+    pieces.push(Piece::Text(&text[copied..]));
+
+    (pieces, placed)
+}
+
 pub fn render(cwd: &Path, prompt_id: Uuid, text: &str, attachments: &[PromptAttachment], capabilities: PromptCapabilities) -> RenderedPrompt {
     use base64::Engine;
 
     let mut blocks = Vec::new();
     let mut files = Vec::new();
     let mut notes = Vec::new();
+    let (pieces, placed) = in_order(text, attachments);
+    let trailing = (0..attachments.len()).filter(|index| !placed.contains(index)).map(Piece::Attachment);
 
-    if !text.is_empty() {
-        blocks.push(json!({"type": "text", "text": text}));
-    }
+    for piece in pieces.into_iter().chain(trailing) {
+        let index = match piece {
+            Piece::Text(part) => {
+                let part = if placed.is_empty() { part } else { part.trim_matches('\n') };
 
-    for (index, attachment) in attachments.iter().enumerate() {
+                if !part.is_empty() {
+                    blocks.push(json!({"type": "text", "text": part}));
+                }
+
+                continue;
+            }
+            Piece::Attachment(index) => index,
+        };
+        let attachment = &attachments[index];
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&attachment.data) else {
             continue;
         };
@@ -67,7 +117,14 @@ pub fn render(cwd: &Path, prompt_id: Uuid, text: &str, attachments: &[PromptAtta
             blocks.push(json!({"type": "resource", "resource": {"uri": format!("attachment:///{}", encoded_for_uri(&attachment.name)), "mimeType": attachment.media_type, "text": file_text}}));
         } else {
             let path = cwd.join(ATTACHMENTS_FOLDER).join(prompt_id.to_string()).join(format!("{}-{}", index + 1, safe_file_name(&attachment.name)));
-            notes.push(format!("The person attached {} ({}). It is saved at {}.", attachment.name, attachment.media_type, path.display()));
+            let note = format!("The person attached {} ({}). It is saved at {}.", attachment.name, attachment.media_type, path.display());
+
+            if placed.contains(&index) {
+                blocks.push(json!({"type": "text", "text": note}));
+            } else {
+                notes.push(note);
+            }
+
             files.push(SavedFile { path, bytes });
         }
     }
@@ -105,10 +162,63 @@ mod tests {
     use base64::Engine;
 
     fn attachment(name: &str, media_type: &str, bytes: &[u8]) -> PromptAttachment {
-        PromptAttachment { name: name.into(), media_type: media_type.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes) }
+        PromptAttachment { name: name.into(), media_type: media_type.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes), sha256: None }
     }
 
     const BOTH: PromptCapabilities = PromptCapabilities { image: true, embedded_context: true };
+
+    fn placed(name: &str, byte: u8) -> PromptAttachment {
+        PromptAttachment { sha256: Some(format!("{byte:02x}").repeat(32)), ..attachment(name, "image/png", &[137, 80, 78, 71, byte]) }
+    }
+
+    fn link(attachment: &PromptAttachment) -> String {
+        format!("![{}](/api/v1/attachments/{})", attachment.name, attachment.sha256.as_deref().unwrap_or_default())
+    }
+
+    #[test]
+    fn images_placed_in_the_text_reach_the_agent_between_the_sentences_around_them() {
+        let sheet = placed("sheet.png", 1);
+        let phone = placed("phone.png", 2);
+        let text = format!("The sheet has no edge:\n{}\nand on the phone the chips clip:\n{}", link(&sheet), link(&phone));
+
+        let rendered = render(Path::new("/work"), Uuid::from_u128(1), &text, &[phone.clone(), sheet.clone()], BOTH);
+
+        assert_eq!(
+            rendered.blocks,
+            [
+                json!({"type": "text", "text": "The sheet has no edge:"}),
+                json!({"type": "image", "data": sheet.data, "mimeType": "image/png"}),
+                json!({"type": "text", "text": "and on the phone the chips clip:"}),
+                json!({"type": "image", "data": phone.data, "mimeType": "image/png"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_attachment_the_text_does_not_place_follows_the_text() {
+        let sheet = placed("sheet.png", 1);
+        let notes = attachment("notes.md", "text/markdown", b"# Notes");
+        let text = format!("See {}", link(&sheet));
+
+        let rendered = render(Path::new("/work"), Uuid::from_u128(1), &text, &[notes, sheet.clone()], BOTH);
+
+        assert_eq!(rendered.blocks[0], json!({"type": "text", "text": "See "}));
+        assert_eq!(rendered.blocks[1], json!({"type": "image", "data": sheet.data, "mimeType": "image/png"}));
+        assert_eq!(rendered.blocks[2]["type"], json!("resource"));
+    }
+
+    #[test]
+    fn a_placed_image_the_agent_cannot_see_is_named_where_it_was_placed() {
+        let sheet = placed("sheet.png", 1);
+        let text = format!("Before\n{}\nAfter", link(&sheet));
+
+        let rendered = render(Path::new("/work"), Uuid::from_u128(1), &text, &[sheet], PromptCapabilities::default());
+        let texts: Vec<&str> = rendered.blocks.iter().filter_map(|block| block["text"].as_str()).collect();
+
+        assert_eq!(texts.len(), 3);
+        assert_eq!((texts[0], texts[2]), ("Before", "After"));
+        assert!(texts[1].starts_with("The person attached sheet.png"), "{}", texts[1]);
+    }
 
     fn render_with(attachments: &[PromptAttachment], capabilities: PromptCapabilities) -> RenderedPrompt {
         render(Path::new("/work"), Uuid::from_u128(1), "look", attachments, capabilities)

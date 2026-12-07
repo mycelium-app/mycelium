@@ -188,14 +188,13 @@ class QueuedMessagesTest {
     }
 
     @Test
-    fun aQueuedMessageWithAnImageShowsItsNameInlineAndItsThumbnailWholeAtFortyEightDp() {
+    fun aQueuedMessageWithAnImageShowsItsThumbnailWholeAtFortyEightDp() {
         val shot = Attachment("a".repeat(64), "shot.png", "image/png", 10)
         show(queued = listOf(QueuedPrompt("q1", "c1", 1, "The header overlaps the clock", "2026-10-22T10:00:00Z", listOf(shot))))
 
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("queued-thumbnail").fetchSemanticsNodes().isNotEmpty() }
         val thumbnail = rule.onNodeWithTag("queued-thumbnail").getBoundsInRoot()
 
-        rule.onNodeWithText("Image · shot.png", substring = true).assertIsDisplayed()
         rule.onNodeWithContentDescription("shot.png").assertIsDisplayed()
         assertEquals(48f, thumbnail.height.value, 0.5f)
         assertTrue(abs(thumbnail.width.value - 48f * 96f / 64f) <= 1f)

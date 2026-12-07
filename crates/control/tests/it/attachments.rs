@@ -178,3 +178,28 @@ async fn editing_a_queued_message_keeps_its_image_and_can_swap_it() {
     assert_eq!((reworded[0]["text"].as_str(), &reworded[0]["attachments"]), (Some("later, reworded"), &json!([shot])));
     assert_eq!((swapped[0]["text"].as_str(), &swapped[0]["attachments"]), (Some("later, reworded"), &json!([other])));
 }
+
+#[tokio::test]
+async fn images_placed_between_sentences_keep_that_order_in_the_message_and_on_the_way_to_the_node() {
+    let server = Server::start().await;
+    let (mut link, id) = started(&server).await;
+    let (_, sheet) = upload(&server.user, id, "sheet.png", "image/png", PNG.to_vec()).await;
+    let (_, phone) = upload(&server.user, id, "phone.png", "image/png", [PNG.to_vec(), vec![1]].concat()).await;
+    let text = format!(
+        "The sheet has no edge:\n![sheet.png](/api/v1/attachments/{})\nand on the phone the chips clip:\n![phone.png](/api/v1/attachments/{})",
+        sheet["sha256"].as_str().unwrap(),
+        phone["sha256"].as_str().unwrap()
+    );
+
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": text, "attachments": [phone, sheet]}))).await;
+    let (sent, attachments) = match link.next().await {
+        ControlToNode::Prompt { attachments, text, .. } => (text, attachments),
+        other => panic!("expected a prompt, got {other:?}"),
+    };
+    let events = server.events(id).await;
+    let message = events.iter().rev().find(|event| event["kind"] == "user_message").unwrap();
+    let shas: Vec<Option<String>> = attachments.iter().map(|attachment| attachment.sha256.clone()).collect();
+
+    assert_eq!((sent.as_str(), message["payload"]["text"].as_str().unwrap()), (text.as_str(), text.as_str()));
+    assert_eq!(shas, [phone["sha256"].as_str().map(String::from), sheet["sha256"].as_str().map(String::from)]);
+}

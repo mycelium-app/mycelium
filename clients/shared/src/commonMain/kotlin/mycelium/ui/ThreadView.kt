@@ -96,6 +96,7 @@ import mycelium.state.myceliumTool
 import mycelium.state.MarkdownBlock
 import mycelium.state.PastedSegment
 import mycelium.state.parsePasted
+import mycelium.state.inlineAttachmentShas
 import mycelium.state.MarkdownListItem
 import mycelium.state.parseUiBlock
 import mycelium.state.pinnedCards
@@ -476,8 +477,12 @@ internal fun UserMessage(text: String, files: List<Attachment>, images: List<Thr
                     }
                 }
 
-                if (files.isNotEmpty() || images.isNotEmpty()) {
-                    MessageAttachments(files, images)
+                val inline = remember(text) { inlineAttachmentShas(text) }
+                val trailingFiles = files.filterNot { it.sha256 in inline }
+                val trailingImages = images.filterNot { it.sha256 in inline }
+
+                if (trailingFiles.isNotEmpty() || trailingImages.isNotEmpty()) {
+                    MessageAttachments(trailingFiles, trailingImages)
                 }
 
                 if (goalSentAt != null && !goalWhy.isNullOrBlank()) {

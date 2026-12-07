@@ -1,5 +1,6 @@
 package mycelium.state
 
+import mycelium.api.Attachment
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -146,4 +147,36 @@ fun sha256Hex(data: ByteArray): String {
     }
 
     return state.joinToString("") { it.toString(16).padStart(8, '0') }
+}
+
+private val InlineAttachment = Regex("!\\[([^\\]]*)]\\(${Regex.escape(AttachmentImagePrefix)}([0-9a-f]{64})\\)")
+
+sealed interface MessageSegment {
+    data class Text(val text: String) : MessageSegment
+
+    data class Image(val image: ThreadImage) : MessageSegment
+}
+
+fun inlineAttachmentShas(text: String): Set<String> = InlineAttachment.findAll(text).map { it.groupValues[2] }.toSet()
+
+fun messageSegments(text: String, attachments: List<Attachment>): List<MessageSegment> {
+    val segments = mutableListOf<MessageSegment>()
+    var at = 0
+
+    for (match in InlineAttachment.findAll(text)) {
+        text.substring(at, match.range.first).trim().takeIf { it.isNotEmpty() }?.let { segments += MessageSegment.Text(it) }
+        val sha = match.groupValues[2]
+        val attachment = attachments.firstOrNull { it.sha256 == sha }
+        segments += MessageSegment.Image(ThreadImage(sha, attachment?.name ?: match.groupValues[1], attachment?.mediaType.orEmpty()))
+        at = match.range.last + 1
+    }
+
+    text.substring(at).trim().takeIf { it.isNotEmpty() }?.let { segments += MessageSegment.Text(it) }
+    val inline = inlineAttachmentShas(text)
+
+    for (attachment in attachments.filter { isImage(it.mediaType) && it.sha256 !in inline }) {
+        segments += MessageSegment.Image(ThreadImage(attachment.sha256, attachment.name, attachment.mediaType))
+    }
+
+    return segments
 }

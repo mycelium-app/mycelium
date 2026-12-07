@@ -1609,6 +1609,7 @@ class Store(
 
     suspend fun attachmentBytes(sha256: String): ByteArray? {
         attachmentCache[sha256]?.let { return it }
+        state.value.outbox.values.flatten().flatMap { it.files }.firstOrNull { sha256Hex(it.bytes) == sha256 }?.let { return it.bytes }
 
         val bytes = orNull { api.attachmentBytes(sha256) } ?: return null
 

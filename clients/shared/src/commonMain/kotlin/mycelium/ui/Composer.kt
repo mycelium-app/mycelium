@@ -124,6 +124,8 @@ import mycelium.state.PasteDisplay
 import mycelium.state.pastedSummary
 import mycelium.state.pasteInsertion
 import mycelium.state.serialisedPastes
+import mycelium.state.imageMarkdown
+import mycelium.state.sha256Hex
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.widthIn
@@ -264,7 +266,8 @@ fun Composer(
     }
 
     fun submit() {
-        val trimmed = serialisedPastes(text.text, pastes, citations, chipReferences).trim()
+        val imageTokens = images.mapNotNull { (marker, id) -> drafts.firstOrNull { it.id == id }?.let { draft -> marker to imageMarkdown(draft.file.name, sha256Hex(draft.file.bytes)) } }.toMap()
+        val trimmed = serialisedPastes(text.text, pastes, citations, chipReferences, imageTokens).trim()
 
         if (queueEdit != null) {
             queueEdit.onSave(trimmed)

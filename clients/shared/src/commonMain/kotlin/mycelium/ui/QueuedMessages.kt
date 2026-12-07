@@ -4,7 +4,6 @@ import mycelium.state.Delivery
 import mycelium.state.Outgoing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,16 +33,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
 import mycelium.api.QueuedPrompt
-import mycelium.state.BadgeGap
-import mycelium.state.ThreadImage
-import mycelium.state.imageLabel
-import mycelium.state.isImage
+import mycelium.state.MessageSegment
+import mycelium.state.messageSegments
 import mycelium.state.pastedSummary
 
 class QueueEdit(val number: Int, val onSave: (String) -> Unit, val onCancel: () -> Unit)
@@ -131,7 +124,6 @@ fun QueuedMessages(
         val target = if (from >= 0) dropIndex(from) else -1
 
         for ((index, item) in queue.withIndex()) {
-            val images = item.attachments.filter { isImage(it.mediaType) }.map { ThreadImage(it.sha256, it.name, it.mediaType) }
             val currentIndex by rememberUpdatedState(index)
             var menuOpen by remember { mutableStateOf(false) }
             val shift = when {
@@ -191,34 +183,12 @@ fun QueuedMessages(
                 }
 
                 Column(Modifier.weight(1f).alpha(if (item.editing) 0.6f else 1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
-                    val preview = inlineText(pastedSummary(item.text).replace('\n', ' ').trim(), colors.text)
-                    val line = buildAnnotatedString {
-                        append(preview)
-
-                        for (image in images) {
-                            if (length > 0) {
-                                append(" ")
+                    for (segment in messageSegments(item.text, item.attachments)) {
+                        when (segment) {
+                            is MessageSegment.Text -> Box(Modifier.heightIn(min = Tokens.Size.ControlSm), contentAlignment = Alignment.CenterStart) {
+                                BasicText(inlineText(pastedSummary(segment.text).replace('\n', ' ').trim(), colors.text), Modifier, Tokens.Type.Ui.themed().copy(color = colors.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-
-                            append(BadgeGap)
-
-                            withStyle(SpanStyle(fontSize = Tokens.Type.Meta.fontSize, color = colors.textMuted, background = colors.bgPanel)) {
-                                append(imageLabel(image.name))
-                            }
-
-                            append(BadgeGap)
-                        }
-                    }
-
-                    Box(Modifier.heightIn(min = Tokens.Size.ControlSm), contentAlignment = Alignment.CenterStart) {
-                        BasicText(line, Modifier, Tokens.Type.Ui.themed().copy(color = colors.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    if (images.isNotEmpty()) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
-                            for (image in images) {
-                                ThreadImageView(image, image.name, tileHeight = Tokens.Size.QueueThumbnail)
-                            }
+                            is MessageSegment.Image -> ThreadImageView(segment.image, segment.image.name, tileHeight = Tokens.Size.QueueThumbnail)
                         }
                     }
                 }

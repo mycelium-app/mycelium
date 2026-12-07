@@ -1380,7 +1380,7 @@ mod tests {
     }
 
     fn png() -> PromptAttachment {
-        PromptAttachment { name: "shot.png".into(), media_type: "image/png".into(), data: "iVBORw==".into() }
+        PromptAttachment { name: "shot.png".into(), media_type: "image/png".into(), data: "iVBORw==".into(), sha256: None }
     }
 
     #[test]

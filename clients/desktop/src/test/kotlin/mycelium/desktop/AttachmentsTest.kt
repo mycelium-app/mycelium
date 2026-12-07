@@ -209,7 +209,7 @@ class AttachmentsTest {
         val prompt = posts.first { it.first.url.encodedPath.endsWith("/prompt") }
 
         assertEquals("shot.png", upload.first.url.parameters["name"])
-        assertTrue(prompt.second.contains(""""text":"what is this""""))
+        assertTrue(prompt.second.contains("what is this"))
         assertTrue(prompt.second.contains(sha256Hex(png)))
     }
 
