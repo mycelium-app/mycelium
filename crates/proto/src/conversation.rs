@@ -272,6 +272,8 @@ pub struct QueuedPrompt {
     pub editing: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_seq: Option<i64>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 

@@ -868,3 +868,51 @@ async fn an_idle_chat_whose_account_is_at_its_limit_keeps_a_message_until_usage_
 
     assert_eq!(expect_prompt(&mut link).await, "one more thing");
 }
+
+#[tokio::test]
+async fn send_all_now_keeps_a_message_returned_after_a_limit_and_sends_it_when_it_can() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the automatic resume to be scheduled", || async { resume_at(&server, id).await }).await;
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
+
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(queued(&server, id).await, ["Build it"]);
+    make_due(&server, id).await;
+    link.expect_start_session().await;
+    assert!(link.expect_prompt().await.1.contains("Build it"));
+    assert_eq!(messages_in(&server, id, "Build it").await, 1);
+}
+
+#[tokio::test]
+async fn send_all_now_combines_new_messages_without_folding_them_into_a_returned_one() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+    send(&server, id, "second").await;
+    send(&server, id, "third").await;
+
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/send-all-now"))).await;
+
+    assert_eq!(queued(&server, id).await, ["Build it", "second\n\nthird"]);
+}
+
+#[tokio::test]
+async fn a_message_back_in_the_queue_names_the_message_it_was_in_the_thread() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+    hit_limit(&server, &mut link, id, &limit_message(2)).await;
+    common::eventually("the message to be back in the queue", || async { (queued(&server, id).await == ["Build it"]).then_some(()) }).await;
+
+    let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/queue"))).await;
+    let original = server.events(id).await.iter().find(|event| event["kind"] == "user_message" && event["payload"]["text"] == "Build it").unwrap()["seq"].clone();
+
+    assert_eq!(queue[0]["returned_seq"], original);
+}

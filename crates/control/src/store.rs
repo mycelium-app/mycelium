@@ -365,14 +365,15 @@ pub async fn highest_node_seqs(pool: &PgPool, conversation_ids: &[Uuid]) -> sqlx
 }
 
 pub async fn queue_of(pool: &PgPool, conversation_id: Uuid) -> sqlx::Result<Vec<QueuedPrompt>> {
-    let rows = sqlx::query_as::<_, (Uuid, i32, String, sqlx::types::Json<Vec<Attachment>>, bool, Option<String>, chrono::DateTime<chrono::Utc>)>(
-        "select id, position, text, attachments, editing, origin, created_at from queued_prompts where conversation_id = $1 and origin is distinct from 'virtual_chat' order by position",
+    let rows = sqlx::query_as::<_, (Uuid, i32, String, sqlx::types::Json<Vec<Attachment>>, bool, Option<String>, Option<i64>, chrono::DateTime<chrono::Utc>)>(
+        "select q.id, q.position, q.text, q.attachments, q.editing, q.origin, e.seq, q.created_at from queued_prompts q left join events e on e.id = q.returned_event
+         where q.conversation_id = $1 and q.origin is distinct from 'virtual_chat' order by q.position",
     )
     .bind(conversation_id)
     .fetch_all(pool)
     .await?;
 
-    Ok(rows.into_iter().map(|(id, position, text, attachments, editing, origin, created_at)| QueuedPrompt { id, conversation_id, position, text, attachments: attachments.0, editing, origin, created_at }).collect())
+    Ok(rows.into_iter().map(|(id, position, text, attachments, editing, origin, returned_seq, created_at)| QueuedPrompt { id, conversation_id, position, text, attachments: attachments.0, editing, origin, returned_seq, created_at }).collect())
 }
 
 pub async fn publish_queue(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<()> {
@@ -393,27 +394,37 @@ pub async fn enqueue(tx: &mut sqlx::PgConnection, conversation_id: Uuid, text: &
 }
 
 pub async fn merge_queue(tx: &mut sqlx::PgConnection, conversation_id: Uuid) -> sqlx::Result<Option<Uuid>> {
-    let rows = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>)>("select id, text, attachments from queued_prompts where conversation_id = $1 and not editing and returned_event is null and origin is distinct from 'virtual_chat' order by position for update")
+    let rows = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>, bool)>("select id, text, attachments, returned_event is not null from queued_prompts where conversation_id = $1 and not editing and origin is distinct from 'virtual_chat' order by position for update")
         .bind(conversation_id)
         .fetch_all(&mut *tx)
         .await?;
 
-    let Some((first_id, _, _)) = rows.first() else {
+    let Some((first_id, _, _, _)) = rows.first() else {
         return Ok(None);
     };
 
-    if rows.len() > 1 {
-        let text = rows.iter().map(|(_, text, _)| text.as_str()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
-        let attachments: Vec<Attachment> = rows.iter().flat_map(|(_, _, attachments)| attachments.0.clone()).collect();
+    for returned in [true, false] {
+        let group: Vec<&(Uuid, String, sqlx::types::Json<Vec<Attachment>>, bool)> = rows.iter().filter(|(_, _, _, was_returned)| *was_returned == returned).collect();
+        let [(kept, _, _, _), rest @ ..] = group.as_slice() else {
+            continue;
+        };
 
-        sqlx::query("update queued_prompts set text = $2, attachments = $3, origin = case when exists (select 1 from queued_prompts where conversation_id = $4 and not editing and origin is null) and exists (select 1 from queued_prompts where conversation_id = $4 and not editing and origin = 'event') then null else (select origin from queued_prompts where conversation_id = $4 and origin is not null and origin <> 'virtual_chat' order by position limit 1) end where id = $1")
-            .bind(first_id)
+        if rest.is_empty() {
+            continue;
+        }
+
+        let text = group.iter().map(|(_, text, _, _)| text.as_str()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let attachments: Vec<Attachment> = group.iter().flat_map(|(_, _, attachments, _)| attachments.0.clone()).collect();
+        let merged: Vec<Uuid> = group.iter().map(|(id, _, _, _)| *id).collect();
+
+        sqlx::query("update queued_prompts set text = $2, attachments = $3, origin = case when exists (select 1 from queued_prompts where id = any($4) and origin is null) and exists (select 1 from queued_prompts where id = any($4) and origin = 'event') then null else (select origin from queued_prompts where id = any($4) and origin is not null and origin <> 'virtual_chat' order by position limit 1) end where id = $1")
+            .bind(kept)
             .bind(text)
             .bind(sqlx::types::Json(attachments))
-            .bind(conversation_id)
+            .bind(&merged)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("delete from queued_prompts where conversation_id = $1 and id <> $2 and not editing and returned_event is null and origin is distinct from 'virtual_chat'").bind(conversation_id).bind(first_id).execute(&mut *tx).await?;
+        sqlx::query("delete from queued_prompts where id = any($1) and id <> $2").bind(&merged).bind(kept).execute(&mut *tx).await?;
     }
 
     Ok(Some(*first_id))

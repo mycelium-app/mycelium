@@ -947,3 +947,9 @@ fun virtualModeOf(items: List<ThreadItem>, on: Boolean, expanded: Set<String>): 
 }
 
 fun queueShown(queue: List<mycelium.api.QueuedPrompt>, virtualMode: Boolean): List<mycelium.api.QueuedPrompt> = if (virtualMode) queue.filter { it.origin == null } else queue
+
+fun withoutReturned(items: List<ThreadItem>, queue: List<mycelium.api.QueuedPrompt>): List<ThreadItem> {
+    val returned = queue.mapNotNull { queued -> queued.returnedSeq?.let { "e$it" } }.toSet()
+
+    return if (returned.isEmpty()) items else items.filterNot { it is ThreadItem.UserMessage && it.key in returned }
+}

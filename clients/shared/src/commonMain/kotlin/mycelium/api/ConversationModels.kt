@@ -306,6 +306,7 @@ data class QueuedPrompt(
     val attachments: List<Attachment> = emptyList(),
     val editing: Boolean = false,
     val origin: String? = null,
+    @SerialName("returned_seq") val returnedSeq: Long? = null,
 )
 
 @Serializable

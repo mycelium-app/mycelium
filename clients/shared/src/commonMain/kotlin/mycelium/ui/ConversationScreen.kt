@@ -8,6 +8,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import mycelium.api.ModelChoice
 import mycelium.state.sessionOpenOn
 import mycelium.state.awaitingPickUp
+import mycelium.state.withoutReturned
 import mycelium.state.virtualModeOf
 import mycelium.state.queueShown
 import kotlinx.coroutines.delay
@@ -770,7 +771,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
                 CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions), LocalWorkToggle provides store::toggleWork, LocalVirtualSpeaker provides state.assistants.values.firstOrNull { it.conversationId == id }) {
                     ThreadView(
-                        items = virtualModeOf(awaitingPickUp(thread, agentWorking), id in state.virtualModes, state.expandedWork) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
+                        items = virtualModeOf(awaitingPickUp(withoutReturned(thread, queue), agentWorking), id in state.virtualModes, state.expandedWork) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
                         outbox = outboxControls,
                         hasOlder = state.hasOlderEvents(id),
                         loadingOlder = id in state.loadingOlderEvents,

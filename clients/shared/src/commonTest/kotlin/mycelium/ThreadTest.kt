@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import mycelium.api.Event
 import mycelium.api.EventKinds
 import mycelium.api.MyceliumJson
+import mycelium.api.QueuedPrompt
 import mycelium.state.DiffLine
 import mycelium.state.PlanEntry
 import mycelium.state.PlanStatus
@@ -17,6 +18,7 @@ import mycelium.state.suggestedReplies
 import mycelium.state.todoCurrentIndex
 import mycelium.state.todosAreShown
 import mycelium.state.turnIsOpen
+import mycelium.state.withoutReturned
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -123,6 +125,20 @@ class ThreadTest {
         )
 
         assertEquals(listOf("Hello", "And this"), thread.filterIsInstance<ThreadItem.UserMessage>().map { it.text })
+    }
+
+    @Test
+    fun aMessageWaitingInTheQueueAfterALimitShowsOnlyInTheQueue() {
+        val thread = buildThread(
+            listOf(
+                event(1, EventKinds.UserMessage, """{"text":"Hello"}"""),
+                event(2, EventKinds.Error, """{"message":"You have reached your usage limit."}"""),
+                event(3, EventKinds.UserMessage, """{"text":"Earlier, answered"}"""),
+            ),
+        )
+        val queue = listOf(QueuedPrompt("q1", "c1", 0, "Hello", "2026-12-07T14:35:00Z", returnedSeq = 1))
+
+        assertEquals(listOf("Earlier, answered"), withoutReturned(thread, queue).filterIsInstance<ThreadItem.UserMessage>().map { it.text })
     }
 
     @Test
