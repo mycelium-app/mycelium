@@ -496,6 +496,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/start-proposals/{id}/approve", post(start_proposals::approve))
         .route("/api/v1/start-proposals/{id}/connect", post(start_proposals::approve_and_connect))
         .route("/api/v1/start-proposals/{id}/decline", post(start_proposals::decline))
+        .route("/api/v1/group-issue-draft", get(group_issues::read_draft).put(group_issues::save_draft).delete(group_issues::discard_draft))
         .route("/api/v1/group-issues", get(group_issues::list).post(group_issues::create))
         .route("/api/v1/group-issues/images", post(group_issues::upload_image).layer(DefaultBodyLimit::max(attachments::MAX_ATTACHMENT_BYTES + 1024)))
         .route("/api/v1/group-issues/{id}", get(group_issues::show).patch(group_issues::update).delete(group_issues::delete))

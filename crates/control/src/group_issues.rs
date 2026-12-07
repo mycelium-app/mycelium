@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
-use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueStatus, PromptRequest, UpdateGroupIssueRequest};
+use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, GroupIssueDraft, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueStatus, PromptRequest, UpdateGroupIssueRequest};
 use mycelium_proto::conversation::Attachment;
 use mycelium_proto::stream::StreamMessage;
 use serde::{Deserialize, Serialize};
@@ -386,6 +386,54 @@ fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String
     });
 }
 
+pub async fn read_draft(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<GroupIssueDraft>> {
+    let draft = sqlx::query_as::<_, (Option<Uuid>, String, String, Vec<String>, Option<Uuid>)>("select group_id, title, body, labels, project_id from group_issue_drafts where owner = $1")
+        .bind(user.id)
+        .fetch_optional(&state.pool)
+        .await?
+        .map(|(group_id, title, body, labels, project_id)| GroupIssueDraft { group_id, title, body, labels, project_id });
+
+    Ok(Json(draft.unwrap_or_default()))
+}
+
+pub async fn save_draft(State(state): State<AppState>, user: AuthUser, Json(draft): Json<GroupIssueDraft>) -> ApiResult<StatusCode> {
+    if draft.title.chars().count() > LONGEST_TITLE {
+        return Err(ApiError::bad_request("title_too_long", format!("Title must be {LONGEST_TITLE} characters or fewer.")));
+    }
+
+    let body = clean_body(&draft.body)?;
+    let labels = clean_labels(&draft.labels)?;
+
+    if let Some(group_id) = draft.group_id {
+        crate::groups::find_owned(&state, group_id, user.id).await?;
+    }
+
+    if let Some(project_id) = draft.project_id {
+        crate::projects::find_owned(&state, project_id, user.id).await?;
+    }
+
+    sqlx::query(
+        "insert into group_issue_drafts (owner, group_id, title, body, labels, project_id) values ($1, $2, $3, $4, $5, $6)
+         on conflict (owner) do update set group_id = excluded.group_id, title = excluded.title, body = excluded.body, labels = excluded.labels, project_id = excluded.project_id, updated_at = now()",
+    )
+    .bind(user.id)
+    .bind(draft.group_id)
+    .bind(&draft.title)
+    .bind(&body)
+    .bind(&labels)
+    .bind(draft.project_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn discard_draft(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
+    sqlx::query("delete from group_issue_drafts where owner = $1").bind(user.id).execute(&state.pool).await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Query<ListQuery>) -> ApiResult<Json<Vec<GroupIssue>>> {
     let rows = in_group(&state, user.id, query.group_id).await?;
 
@@ -416,6 +464,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
     .bind(request.project_id)
     .fetch_one(&mut *transaction)
     .await?;
+    sqlx::query("delete from group_issue_drafts where owner = $1").bind(user.id).execute(&mut *transaction).await?;
     transaction.commit().await?;
 
     let issue = publish(&state, user.id, id).await?;

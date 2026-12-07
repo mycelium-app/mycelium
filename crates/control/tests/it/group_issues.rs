@@ -275,3 +275,32 @@ async fn an_agent_comment_does_not_notify_the_assistants() {
     assert_eq!(again["number"], json!(2));
     assert!(!server.events(chat_id).await.iter().any(|event| event.to_string().contains("commented on issue #1")));
 }
+
+#[tokio::test]
+async fn a_draft_issue_is_kept_until_the_issue_is_opened() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+
+    let (empty, none) = server.user.json(server.user.get("/api/v1/group-issue-draft")).await;
+    let saved = server.user.put("/api/v1/group-issue-draft").json(&json!({"group_id": slop, "title": "Chips clip", "body": "On the 360 the chips clip.", "labels": ["UX"]})).send().await.unwrap().status();
+    let (_, kept) = server.user.json(server.user.get("/api/v1/group-issue-draft")).await;
+    open_issue(&server.user, &slop, "Chips clip", "On the 360 the chips clip.").await;
+    let (_, after) = server.user.json(server.user.get("/api/v1/group-issue-draft")).await;
+
+    assert_eq!((empty, none["title"].clone(), saved.as_u16()), (200, json!(""), 204));
+    assert_eq!((kept["group_id"].clone(), kept["title"].clone(), kept["body"].clone(), kept["labels"].clone()), (json!(slop), json!("Chips clip"), json!("On the 360 the chips clip."), json!(["UX"])));
+    assert_eq!(after["title"], json!(""));
+}
+
+#[tokio::test]
+async fn a_discarded_draft_issue_is_gone_and_another_person_never_sees_it() {
+    let server = Server::start().await;
+    let other = server.second_user("alex@example.org").await;
+    server.user.put("/api/v1/group-issue-draft").json(&json!({"title": "Half written"})).send().await.unwrap();
+
+    let (_, theirs) = other.json(other.get("/api/v1/group-issue-draft")).await;
+    let discarded = server.user.delete("/api/v1/group-issue-draft").send().await.unwrap().status();
+    let (_, mine) = server.user.json(server.user.get("/api/v1/group-issue-draft")).await;
+
+    assert_eq!((theirs["title"].clone(), discarded.as_u16(), mine["title"].clone()), (json!(""), 204, json!("")));
+}
