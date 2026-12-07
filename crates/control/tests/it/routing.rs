@@ -543,3 +543,38 @@ async fn a_limit_notice_names_the_accounts_out_of_credits_and_the_accounts_to_si
     assert!(notice.starts_with("Every signed-in account for Claude Code and Codex is at its limit."), "{notice}");
     assert!(notice.ends_with(" Codex work@example.org is out of credits. Sign in Claude Code alex@example.net on the laptop node to use it here."), "{notice}");
 }
+
+#[tokio::test]
+async fn a_limit_without_a_reset_waits_for_the_spent_window_and_not_a_quiet_weekly_reset() {
+    let server = Server::start().await;
+    let now = chrono::Utc::now();
+    let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
+    let five_hour_read_before_its_reset = window("five_hour", 100.0, now - chrono::Duration::minutes(5));
+    let quiet_week = window("seven_day", 12.0, now + chrono::Duration::days(5));
+    let sam = LoginInfo { windows: vec![five_hour_read_before_its_reset, quiet_week], usage_read_at: Some(now - chrono::Duration::hours(1)), ..with_usage("sam@example.com", 0) };
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![sam]).await;
+    let id = running(&server, &mut link, "claude_any").await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "You've hit your usage limit".into() }).await;
+
+    let resume_at: chrono::DateTime<chrono::Utc> = common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(|at| at.parse().unwrap()) }).await;
+    assert!(resume_at < now + chrono::Duration::hours(2), "{resume_at}");
+}
+
+#[tokio::test]
+async fn a_reply_held_by_an_account_limit_says_which_account_and_until_when() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90)]).await;
+    let id = running(&server, &mut link, "claude_any").await;
+    finish_turn(&server, &mut link, id, 3).await;
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'sam@example.com', now() + interval '2 hours')").bind(link.id).execute(&server.pool).await.unwrap();
+
+    server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "and the tests"})).send().await.unwrap();
+
+    let notice = common::eventually("the notice", || async {
+        server.events(id).await.into_iter().find(|event| event["kind"] == "session_notice" && event["payload"]["setting"] == "usage_limit").map(|event| event["payload"]["message"].as_str().unwrap_or_default().to_string())
+    })
+    .await;
+    assert!(notice.starts_with("sam@example.com is at its usage limit until "), "{notice}");
+    assert!(notice.ends_with(". Messages in the queue go then."), "{notice}");
+}

@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use mycelium_proto::api::{OnUsageLimit, ResumeRequest, UsageLimitSetting};
-use mycelium_proto::conversation::AgentId;
+use mycelium_proto::conversation::{AgentId, EventKind, UsageWindow};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -20,6 +20,7 @@ use uuid::Uuid;
 pub const RESUME_DELAY_SECONDS: i64 = 60;
 pub const AUTOMATIC_RESUME_CAP: i32 = 3;
 const UNKNOWN_RESET_SECONDS: i64 = 60 * 60;
+const SPENT_PERCENT: f64 = 100.0;
 const DUE_BATCH: i64 = 20;
 const LIMIT_REPLY_LENGTH: usize = 400;
 const CONTINUE_TEXT: &str = "The usage limit has reset. Continue from where you stopped.";
@@ -139,6 +140,16 @@ pub struct Detected {
     pub account: Option<String>,
 }
 
+fn limiting_reset(windows: &[UsageWindow], name: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    if windows.is_empty() {
+        return None;
+    }
+
+    let spent = windows.iter().find(|window| window.name == name).or_else(|| windows.iter().filter(|window| window.used_percent >= SPENT_PERCENT).max_by(|a, b| a.used_percent.total_cmp(&b.used_percent)));
+
+    Some(spent.and_then(|window| window.resets_at).filter(|at| *at > now).unwrap_or(now + Duration::seconds(UNKNOWN_RESET_SECONDS)))
+}
+
 #[derive(sqlx::FromRow)]
 struct LimitedConversation {
     agent: String,
@@ -170,9 +181,7 @@ pub async fn inspect(state: &AppState, node_id: Uuid, conversation_id: Uuid, mes
 
     if limit.resets_at.is_none() && limit.window != "credits" {
         let windows = windows_of(state, node_id, parse_enum(&agent)?, account.as_deref()).await?;
-        let wanted = windows.iter().filter(|window| window.name == limit.window).filter_map(|window| window.resets_at);
-        let any = windows.iter().filter_map(|window| window.resets_at);
-        limit.resets_at = wanted.filter(|at| *at > now).min().or_else(|| any.filter(|at| *at > now).min());
+        limit.resets_at = limiting_reset(&windows, &limit.window, now);
     }
 
     let resumes_on_another_account = on_usage_limit == "resume" && resumes < AUTOMATIC_RESUME_CAP;
@@ -359,6 +368,11 @@ pub async fn resume_once_free(state: &AppState, row: &ConversationRow, until: Op
         let at = until.unwrap_or_else(|| Utc::now() + Duration::seconds(UNKNOWN_RESET_SECONDS));
 
         schedule(state, row.id, at + Duration::seconds(RESUME_DELAY_SECONDS)).await?;
+
+        let zone = crate::wellness::zone_of(state, row.owner, None).await?;
+        let account = row.account.as_deref().unwrap_or("This conversation's account");
+        let message = format!("{account} is at its usage limit until {}. Messages in the queue go then.", at.with_timezone(&zone).format("%-d %b %H:%M %Z"));
+        crate::link::record(state, row.node_id, row.id, None, EventKind::SessionNotice, json!({"setting": "usage_limit", "message": message}), None).await?;
     }
 
     Ok(())
@@ -511,6 +525,23 @@ mod tests {
 
     fn detected(message: &str, now: &str) -> Option<UsageLimit> {
         detect(message, at(now), Tz::UTC)
+    }
+
+    fn window(name: &str, used: f64, resets: &str) -> UsageWindow {
+        UsageWindow { name: name.into(), used_percent: used, resets_at: Some(at(resets)), rate_per_hour: None, runs_out_at: None }
+    }
+
+    #[test]
+    fn a_limit_without_a_reset_waits_for_the_fullest_window_and_never_for_a_quiet_weekly_one() {
+        let now = at("2026-12-07T15:00:00Z");
+        let five_hour_read_before_its_reset = window("five_hour", 100.0, "2026-12-07T14:40:00Z");
+        let quiet_week = window("seven_day", 12.0, "2026-12-12T15:00:00Z");
+
+        assert_eq!(limiting_reset(&[five_hour_read_before_its_reset, quiet_week.clone()], "usage", now), Some(at("2026-12-07T16:00:00Z")));
+        assert_eq!(limiting_reset(&[window("five_hour", 100.0, "2026-12-07T20:40:00Z"), quiet_week], "usage", now), Some(at("2026-12-07T20:40:00Z")));
+        assert_eq!(limiting_reset(&[window("five_hour", 40.0, "2026-12-07T20:40:00Z"), window("seven_day", 100.0, "2026-12-09T18:00:00Z")], "seven_day", now), Some(at("2026-12-09T18:00:00Z")));
+        assert_eq!(limiting_reset(&[window("seven_day", 12.0, "2026-12-12T15:00:00Z")], "usage", now), Some(at("2026-12-07T16:00:00Z")));
+        assert_eq!(limiting_reset(&[], "usage", now), None);
     }
 
     #[test]

@@ -1219,7 +1219,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
     val menu = rememberRowMenuState()
     var renaming by remember { mutableStateOf(false) }
     var snoozing by remember { mutableStateOf(false) }
-    val pausedUntil = row.resumeAt?.let(::resetBefore)?.let { reset -> "Paused until ${clockTime(reset) { millis -> platform?.localDateTime(millis) }}" }
+    val pausedUntil = row.resumeAt?.takeIf { row.status == ConversationStatus.Failed }?.let(::resetBefore)?.let { reset -> "Paused until ${clockTime(reset) { millis -> platform?.localDateTime(millis) }}" }
     val statusName = pausedUntil ?: statusSectionName(row.status)
     val notRunning = node != null && (!node.online || row.id !in node.sessions)
     val unread = row.unread && !pingHeld
@@ -1292,7 +1292,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                 Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
                     Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
 
-                    if (row.resumeAt != null) {
+                    if (pausedUntil != null && row.resumeAt != null) {
                         MyButton(onCancelResume, text = "Cancel", description = "Cancel the automatic resume of ${row.title}, due at ${clockTime(row.resumeAt) { millis -> platform?.localDateTime(millis) }}", size = ButtonSize.Sm, muted = true)
                     } else {
                         Label(timestamp(row.updatedAt), style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)

@@ -439,7 +439,7 @@ fun sidebarSections(conversations: Collection<Conversation>, filter: String = Al
 
     return topLevel(conversations, filter)
         .filter { it.pinnedAt == null && it.snoozedUntil == null && !isManaged(it, byId) }
-        .groupBy { if (it.resumeAt != null) ConversationStatus.Working else it.status }
+        .groupBy { if (it.resumeAt != null && it.status == ConversationStatus.Failed) ConversationStatus.Working else it.status }
         .map { (status, rows) -> SidebarSection(status, if (status == ConversationStatus.Done) SettledName else statusSectionName(status), rows.sortedByDescending { it.updatedAt }) }
         .sortedBy { statusRank(it.status) }
 }

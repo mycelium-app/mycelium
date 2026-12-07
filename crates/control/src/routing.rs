@@ -359,7 +359,7 @@ pub async fn rebalance(state: &AppState, owner: Uuid, id: Uuid, limit: Option<&s
 
 pub async fn before_turn(state: &AppState, conversation_id: Uuid) {
     let due = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
-        "select owner from conversations where id = $1 and routing is not null and (status in ('review', 'done') or (status = 'working' and {TURN_HAS_ENDED}))
+        "select owner from conversations where id = $1 and routing is not null and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED}))
            and exists (select 1 from queued_prompts where conversation_id = $1)",
     )))
     .bind(conversation_id)

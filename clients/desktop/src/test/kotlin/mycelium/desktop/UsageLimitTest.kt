@@ -33,11 +33,12 @@ import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private val ResetsToday = kotlin.time.Clock.System.now().toString().substringBefore('T') + "T15:30:00Z"
 private val ResumesToday = kotlin.time.Clock.System.now().toString().substringBefore('T') + "T15:31:00Z"
 
-private fun failedJson(resumeAt: String?, agent: String = "claude") = """{"id":"c1","owner":"u","node_id":"n1","agent":"$agent","cwd":"/work/app","title":"Plan the rollout","status":"failed",
+private fun failedJson(resumeAt: String?, agent: String = "claude", status: String = "failed") = """{"id":"c1","owner":"u","node_id":"n1","agent":"$agent","cwd":"/work/app","title":"Plan the rollout","status":"$status",
 "acp_session_id":"s1","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null,"resume_at":${resumeAt?.let { "\"$it\"" }}}"""
 
 private fun limitEvent(resetsAt: String?) = """[{"conversation_id":"c1","seq":1,"kind":"error","payload":{"message":"Internal error: You've hit your session limit","usage_limit":{"window":"five_hour","resets_at":${resetsAt?.let { "\"$it\"" }}}}}]"""
@@ -52,7 +53,7 @@ class UsageLimitTest {
     private val calls = CopyOnWriteArrayList<String>()
     private val bodies = CopyOnWriteArrayList<String>()
 
-    private fun store(resumeAt: String? = null, resetsAt: String? = ResetsToday, setting: String = "ask", agent: String = "claude", experiments: String = "{}", events: String? = null): Store {
+    private fun store(resumeAt: String? = null, resetsAt: String? = ResetsToday, setting: String = "ask", agent: String = "claude", experiments: String = "{}", events: String? = null, status: String = "failed"): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -65,8 +66,8 @@ class UsageLimitTest {
             }
 
             val body = when {
-                path.endsWith("/conversations") -> "[${failedJson(resumeAt, agent)}]"
-                path.endsWith("/conversations/c1") -> failedJson(resumeAt, agent)
+                path.endsWith("/conversations") -> "[${failedJson(resumeAt, agent, status)}]"
+                path.endsWith("/conversations/c1") -> failedJson(resumeAt, agent, status)
                 path.endsWith("/events") -> events ?: limitEvent(resetsAt)
                 path.endsWith("/usage-limit") -> """{"on_usage_limit":"$setting"}"""
                 path.endsWith("/experiments") -> experiments
@@ -176,6 +177,16 @@ class UsageLimitTest {
         rule.waitUntil(5_000) { calls.isNotEmpty() }
 
         assertEquals(listOf("DELETE /api/v1/conversations/c1/resume"), calls.toList())
+    }
+
+    @Test
+    fun aChatWaitingOnThePersonShowsAsWaitingEvenWithAResumePlanned() {
+        show(store(resumeAt = ResumesToday, status = "input"))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Plan the rollout").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithText("Paused until 15:30").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Working").fetchSemanticsNodes().size)
+        assertTrue(rule.onAllNodesWithText("Needs input").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test
