@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.34.108
+
+- Send all now never drops a queued message. On a chat paused at its usage limit it first moves the chat to an account that has usage left and sends everything; when no account has usage, every message stays in the queue and the refusal says why, with Retry.
+- A message put back in the queue after a usage limit stays there once, even when the chat fails again before it is answered.
+- Every failed action in the apps offers Retry.
+- When no account can take a chat, the notice also names each account that is out of credits and each account signed in on another node but not on this one, for example "Sign in Claude Code sam@example.com on the atlas node to use it here."
+- A chat the node has no free session for waits and tries again every minute until the node has a free session, instead of failing with "The agent for this conversation is not running on this node".
+- Archiving a conversation that waits on a permission closes its session on the node, and a node that reconnects closes the sessions of conversations archived while it was away, so they no longer hold the node's session slots.
+- An assistant can switch the runner of a conversation it manages while that conversation is still running on an account at its limit.
+- Assistants no longer show in the sidebar's Chats view. They stay in Workspaces and everywhere else.
+- A half-written new issue is kept on the server when you leave it, and comes back the next time you press New issue, on any device, until you create it or press Discard draft.
+- An issue title is bold only when something changed since you last opened it, and screen readers hear "unread".
+- The Project filter on the issues page and the Group and Project pickers in a new issue search their options once the list is long, like the other menus.
+- The Markdown preview of a new issue shows its pasted and attached images.
+- Leaving New issue with a draft keeps the draft open in a floating window over every page, at the bottom right or as a bottom sheet on a phone. It collapses to its title, opens back as the page, or hides until you next press New issue.
+- Create issue has "Create and new", which creates the issue and starts the next one in the same group and project.
+- The usage panel, the Usage column in Settings, Accounts and nodes, and an account's own page say "Out of credits" for an account that is out of credits, instead of showing its last percentages.
+
 ## v0.34.107
 
 - Images you paste or drop into a message stay where you put them. The queued message, the sent message and what the agent receives all keep text and images in the order you wrote them, for Claude Code, Codex and Vibe.
