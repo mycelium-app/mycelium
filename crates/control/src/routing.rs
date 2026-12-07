@@ -699,7 +699,7 @@ mod tests {
     #[test]
     fn the_account_whose_weekly_window_resets_sooner_wins_while_both_have_usage() {
         let now = at("2026-11-04T13:00:00Z");
-        let candidate = |account: &str, week_used: f64, resets: &str| Candidate { node_id: Uuid::nil(), account: account.into(), usage: usage_of(&[window(FIVE_HOUR, 2.0, None), window(SEVEN_DAY, week_used, Some(resets))], now) };
+        let candidate = |account: &str, week_used: f64, resets: &str| Candidate { node_id: Uuid::nil(), account: account.into(), usage: usage_of(&[window(FIVE_HOUR, 2.0, None), window(SEVEN_DAY, week_used, Some(resets))], now), out_of_credits: false };
         let soon = candidate("work", 81.0, "2026-11-04T15:00:00Z");
         let later = candidate("home", 41.0, "2026-11-07T15:00:00Z");
         let spent = candidate("spent", 100.0, "2026-11-04T14:00:00Z");

@@ -531,7 +531,7 @@ async fn a_used_reset_resumes_the_chat_paused_on_that_account_at_once() {
         _ => None,
     })
     .await;
-    assert_eq!(started.flatten().as_deref(), Some("sam@example.com"));
+    assert_eq!(started.as_deref(), Some("sam@example.com"));
 }
 
 #[tokio::test]
