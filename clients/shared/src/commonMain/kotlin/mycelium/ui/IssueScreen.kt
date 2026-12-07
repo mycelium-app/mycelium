@@ -1,5 +1,9 @@
 package mycelium.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
@@ -105,7 +109,9 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
             Bar {
                 OpenListButton()
                 Label("Issues", Modifier.pressable(onBack, description = "Back to issues", shape = ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Title, maxLines = 1)
-                Label("/ ${issue?.number?.takeIf { it > 0 }?.let { "#$it" } ?: "New issue"}", Modifier.weight(1f), Tokens.Type.Ui, MyTheme.colors.textMuted, maxLines = 1)
+                val crumb = listOfNotNull(issue?.number?.takeIf { it > 0 }?.let { "#$it" } ?: "New issue", issue?.title).joinToString(" ")
+
+                Label("/ $crumb", Modifier.weight(1f).semantics { contentDescription = crumb }, Tokens.Type.Ui, MyTheme.colors.textMuted, maxLines = 1)
 
                 if (issue != null) {
                     MyButton({ dock(!docked) }, icon = MyIcon.PanelRight, description = "Ask an assistant about this issue", muted = true, selected = docked, stateDescription = if (docked) "Shown" else "Hidden")
@@ -147,50 +153,65 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
     val group = state.groups[issue.groupId]?.name
     val comments = entries.count { it.kind == IssueEntryKind.Comment }
     var editingTitle by remember(issue.id) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var content by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var commentBox by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val commentBoxEnd = content?.takeIf { it.isAttached }?.let { outer -> commentBox?.takeIf { it.isAttached }?.let { outer.localBoundingBoxOf(it, clipBounds = false).bottom.toInt() } }
+    val scrollToComment = commentBoxEnd?.let { (it - scroll.viewportSize).coerceIn(0, scroll.maxValue) }
+    val commentBoxPlacement = Modifier.onGloballyPositioned { commentBox = it }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (touch) Tokens.Space.S3 else Tokens.Space.S8, vertical = Tokens.Space.S6), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        if (editingTitle) {
-            TitleEditor(issue.title, onCancel = { editingTitle = false }, onSave = { title ->
-                editingTitle = false
-                store.updateIssue(issue, UpdateGroupIssueRequest(title = title))
-            })
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
-                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                    Label(issue.title, Modifier.semantics { heading() }, Tokens.Type.Display)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).onGloballyPositioned { content = it }.padding(horizontal = if (touch) Tokens.Space.S3 else Tokens.Space.S8, vertical = Tokens.Space.S6), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+            if (editingTitle) {
+                TitleEditor(issue.title, onCancel = { editingTitle = false }, onSave = { title ->
+                    editingTitle = false
+                    store.updateIssue(issue, UpdateGroupIssueRequest(title = title))
+                })
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                        Label(issue.title, Modifier.semantics { heading() }, Tokens.Type.Display)
 
-                    if (issue.number > 0) {
-                        Label("#${issue.number}", style = Tokens.Type.Display, color = colors.textMuted)
+                        if (issue.number > 0) {
+                            Label("#${issue.number}", style = Tokens.Type.Display, color = colors.textMuted)
+                        }
+                    }
+
+                    MyButton({ editingTitle = true }, text = "Edit", description = "Edit the title", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+                }
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
+                OpenStatePill(issue.open)
+                Label(listOfNotNull("You opened this issue at ${utcStamp(issue.createdAt)}", "$comments ${if (comments == 1) "comment" else "comments"}", group).joinToString(" · "), style = Tokens.Type.Ui, color = colors.textMuted)
+            }
+
+            Hairline()
+
+            BoxWithConstraints {
+                if (touch || maxWidth < TwoColumnsFrom) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+                        Timeline(store, issue, entries, busy, commentBoxPlacement)
+                        IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+                        Column(Modifier.weight(1f)) {
+                            Timeline(store, issue, entries, busy, commentBoxPlacement)
+                        }
+
+                        Column(Modifier.width(SideColumnWidth)) {
+                            IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                        }
                     }
                 }
-
-                MyButton({ editingTitle = true }, text = "Edit", description = "Edit the title", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
             }
         }
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
-            OpenStatePill(issue.open)
-            Label(listOfNotNull("You opened this issue at ${utcStamp(issue.createdAt)}", "$comments ${if (comments == 1) "comment" else "comments"}", group).joinToString(" · "), style = Tokens.Type.Ui, color = colors.textMuted)
-        }
-
-        Hairline()
-
-        BoxWithConstraints {
-            if (touch || maxWidth < TwoColumnsFrom) {
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                    Timeline(store, issue, entries, busy)
-                    IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                    Column(Modifier.weight(1f)) {
-                        Timeline(store, issue, entries, busy)
-                    }
-
-                    Column(Modifier.width(SideColumnWidth)) {
-                        IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
-                    }
-                }
+        if (scrollToComment != null && scroll.value < scrollToComment) {
+            ScrollToNewestButton("Scroll to the newest comment", Modifier.align(Alignment.BottomEnd)) {
+                scope.launch { scroll.animateScrollTo(scrollToComment) }
             }
         }
     }
@@ -223,7 +244,7 @@ private fun OpenStatePill(open: Boolean) {
 private val RoundedPill = androidx.compose.foundation.shape.RoundedCornerShape(Tokens.Radius.Full)
 
 @Composable
-private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>, busy: Set<String>) {
+private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>, busy: Set<String>, commentBox: Modifier) {
     val colors = MyTheme.colors
     var draft by remember(issue.id) { mutableStateOf(TextFieldValue("")) }
     var error by remember(issue.id) { mutableStateOf<String?>(null) }
@@ -252,7 +273,7 @@ private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>,
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+        Row(commentBox, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             AuthorAvatar(null)
 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {

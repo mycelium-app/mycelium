@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
@@ -232,6 +233,27 @@ class GroupIssuesTest {
         rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:Health")
         rule.onNodeWithText("Location recorder: check the MQTT WebSocket upgrades").assertExists()
         assertEquals(0, rule.onAllNodesWithText("Notes page shows 500 Internal Error").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theIssueHeaderShowsTheNumberAndTitle() {
+        show(Route.Issue("i14"))
+
+        rule.onNodeWithText("/ #14 Composer sheet has no edge in dark mode").assertExists()
+        rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").assertExists()
+    }
+
+    @Test
+    fun scrollToBottomTakesTheIssueToItsLatestCommentAndCommentBox() = runDesktopComposeUiTest(width = 1280, height = 560) {
+        val store = store()
+        setContent { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issue("i14")) } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Scroll to the newest comment").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Scroll to the newest comment").fetchSemanticsNodes().isEmpty() }
+        onNodeWithContentDescription("Comment").assertIsDisplayed()
+        onNodeWithText("It now has its own surface", substring = true).assertIsDisplayed()
     }
 
     @Test

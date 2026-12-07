@@ -172,6 +172,13 @@ internal fun rememberFollowNewest(state: LazyListState, newest: Any?): FollowNew
 }
 
 @Composable
+internal fun ScrollToNewestButton(description: String, modifier: Modifier = Modifier, end: Dp = Tokens.Space.S4, onClick: () -> Unit) {
+    Box(modifier.padding(end = end, bottom = Tokens.Space.S3)) {
+        MyButton(onClick = onClick, icon = MyIcon.ScrollToBottom, description = description, variant = ButtonVariant.Outline)
+    }
+}
+
+@Composable
 fun ThreadView(
     items: List<ThreadItem>,
     onAnswer: (requestId: String, optionId: String) -> Unit,
@@ -327,16 +334,9 @@ fun ThreadView(
                 }
 
                 if (!follow.atNewest) {
-                    Box(Modifier.align(Alignment.BottomEnd).padding(end = if (pinned.isNotEmpty() && beside) PinnedRailWidth + Tokens.Space.S8 else Tokens.Space.S4, bottom = Tokens.Space.S3)) {
-                        MyButton(
-                            onClick = {
-                                follow.following = true
-                                scope.launch { state.animateScrollToItem(0) }
-                            },
-                            icon = MyIcon.ScrollToBottom,
-                            description = "Scroll to the newest message",
-                            variant = ButtonVariant.Outline,
-                        )
+                    ScrollToNewestButton("Scroll to the newest message", Modifier.align(Alignment.BottomEnd), end = if (pinned.isNotEmpty() && beside) PinnedRailWidth + Tokens.Space.S8 else Tokens.Space.S4) {
+                        follow.following = true
+                        scope.launch { state.animateScrollToItem(0) }
                     }
                 }
             }
