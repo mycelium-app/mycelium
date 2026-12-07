@@ -14,11 +14,16 @@ enum class RowVerb(val running: String, val infinitive: String) {
     Archive("Archiving", "archive"),
     Restore("Restoring", "restore"),
     Delete("Deleting", "delete"),
+    Open("Opening", "open"),
+    Close("Closing", "close"),
+    Reopen("Reopening", "reopen"),
+    Update("Saving", "save"),
+    Comment("Commenting", "comment on"),
 }
 
 data class RowAction(val verb: RowVerb, val ids: Set<String>)
 
-data class RowFailure(val verb: RowVerb, val titles: Map<String, String>, val message: String)
+data class RowFailure(val verb: RowVerb, val titles: Map<String, String>, val message: String, val noun: String = "conversation")
 
 class RowActions(private val scope: CoroutineScope) {
     private val mutablePending = MutableStateFlow<List<RowAction>>(emptyList())
@@ -27,7 +32,7 @@ class RowActions(private val scope: CoroutineScope) {
     val failure: StateFlow<RowFailure?> = mutableFailure.asStateFlow()
     private var retry: (() -> Unit)? = null
 
-    fun run(verb: RowVerb, titles: Map<String, String>, action: suspend (String) -> Unit) {
+    fun run(verb: RowVerb, titles: Map<String, String>, noun: String = "conversation", action: suspend (String) -> Unit) {
         val running = RowAction(verb, titles.keys.toSet())
 
         if (running.ids.isEmpty()) {
@@ -57,8 +62,8 @@ class RowActions(private val scope: CoroutineScope) {
 
             if (refused.isNotEmpty()) {
                 val refusedTitles = titles.filterKeys { it in refused }
-                retry = { run(verb, refusedTitles, action) }
-                mutableFailure.value = RowFailure(verb, refusedTitles, message.orEmpty())
+                retry = { run(verb, refusedTitles, noun, action) }
+                mutableFailure.value = RowFailure(verb, refusedTitles, message.orEmpty(), noun)
             }
         }
     }
@@ -81,8 +86,8 @@ fun rowFailureMessage(failure: RowFailure): String {
     val title = failure.titles.values.singleOrNull()?.ifBlank { null }
     val refused = when {
         title != null -> title
-        failure.titles.size == 1 -> "a conversation"
-        else -> "${failure.titles.size} conversations"
+        failure.titles.size == 1 -> "a ${failure.noun}"
+        else -> "${failure.titles.size} ${failure.noun}s"
     }
 
     return "Could not ${failure.verb.infinitive} $refused. ${failure.message}"

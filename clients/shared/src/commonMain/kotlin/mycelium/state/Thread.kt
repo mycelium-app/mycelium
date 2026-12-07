@@ -120,7 +120,10 @@ fun awaitingPickUp(items: List<ThreadItem>, working: Boolean): List<ThreadItem> 
     return items.mapIndexed { index, item -> if (index > pickedUp && item is ThreadItem.UserMessage) item.copy(waiting = true) else item }
 }
 
-fun remoteThreadImage(ref: InlineImageRef) = ThreadImage("", ref.alt, "", url = ref.url, host = ref.host, pageUrl = ref.pageUrl)
+fun remoteThreadImage(ref: InlineImageRef) = when {
+    ref.url.startsWith(AttachmentImagePrefix) -> ThreadImage(ref.url.removePrefix(AttachmentImagePrefix), ref.alt, "")
+    else -> ThreadImage("", ref.alt, "", url = ref.url, host = ref.host, pageUrl = ref.pageUrl)
+}
 
 sealed interface ThreadItem {
     val key: String

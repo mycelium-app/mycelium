@@ -856,6 +856,38 @@ class MyceliumApi(
 
     suspend fun inboxFeed(): InboxFeed = call("/inbox/feed") { client.get(it) { authorise() } }.body()
 
+    suspend fun groupIssues(): List<GroupIssue> = call("/group-issues") { client.get(it) { authorise() } }.body()
+
+    suspend fun createGroupIssue(request: CreateGroupIssueRequest): GroupIssue = call("/group-issues") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun groupIssue(id: String): GroupIssueDetail = call("/group-issues/$id") { client.get(it) { authorise() } }.body()
+
+    suspend fun updateGroupIssue(id: String, request: UpdateGroupIssueRequest): GroupIssue = call("/group-issues/$id") { client.patch(it) { authorise(); json(request) } }.body()
+
+    suspend fun deleteGroupIssue(id: String) {
+        call("/group-issues/$id") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun readGroupIssue(id: String): GroupIssue = call("/group-issues/$id/read") { client.post(it) { authorise() } }.body()
+
+    suspend fun commentOnIssue(id: String, body: String): IssueEntry = call("/group-issues/$id/comments") { client.post(it) { authorise(); json(IssueCommentRequest(body)) } }.body()
+
+    suspend fun editIssueComment(id: String, entryId: String, body: String): IssueEntry = call("/group-issues/$id/comments/$entryId") { client.patch(it) { authorise(); json(IssueCommentRequest(body)) } }.body()
+
+    suspend fun deleteIssueComment(id: String, entryId: String) {
+        call("/group-issues/$id/comments/$entryId") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun uploadIssueImage(name: String, mediaType: String, bytes: ByteArray): Attachment =
+        call("/group-issues/images") {
+            client.post(it) {
+                authorise()
+                parameter("name", name)
+                contentType(ContentType.parse(mediaType))
+                setBody(bytes)
+            }
+        }.body()
+
     suspend fun startProposals(): List<StartProposal> = call("/start-proposals") { client.get(it) { authorise() } }.body()
 
     suspend fun approveStartProposal(id: String, choices: Map<String, StartProposalChoice>): StartProposal =

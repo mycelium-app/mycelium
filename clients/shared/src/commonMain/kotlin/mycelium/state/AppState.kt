@@ -70,6 +70,9 @@ data class AppState(
     val actionProposals: Map<String, mycelium.api.ActionProposal> = emptyMap(),
     val assistantChanges: Map<String, mycelium.api.AssistantChange> = emptyMap(),
     val feedPosts: List<mycelium.api.InboxPost> = emptyList(),
+    val groupIssues: Map<String, mycelium.api.GroupIssue> = emptyMap(),
+    val issueEntries: Map<String, List<mycelium.api.IssueEntry>> = emptyMap(),
+    val issueRedirects: Map<String, String> = emptyMap(),
     val artifacts: Map<String, Artifact> = emptyMap(),
     val artifactAccessRequests: Map<String, ArtifactAccessRequest> = emptyMap(),
     val scheduleRuns: List<ScheduleRun> = emptyList(),
@@ -207,6 +210,9 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
 
     is StreamMessage.AssistantChangeChanged -> state.copy(assistantChanges = state.assistantChanges + (message.change.id to message.change))
     is StreamMessage.FeedPosted -> state.copy(feedPosts = mergedFeed(listOf(message.post), state.feedPosts))
+    is StreamMessage.GroupIssueChanged -> state.copy(groupIssues = state.groupIssues + (message.issue.id to message.issue))
+    is StreamMessage.GroupIssueRemoved -> state.copy(groupIssues = state.groupIssues - message.issueId, issueEntries = state.issueEntries - message.issueId)
+    is StreamMessage.IssueEntryChanged -> state.withIssueEntry(message.entry)
 
     is StreamMessage.ScheduleRemoved -> state.copy(schedules = state.schedules - message.scheduleId)
     is StreamMessage.VirtualChatChanged -> state.copy(virtualChats = state.virtualChats + (message.chat.id to message.chat))

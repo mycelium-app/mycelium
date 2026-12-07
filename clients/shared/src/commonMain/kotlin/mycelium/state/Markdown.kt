@@ -26,6 +26,8 @@ sealed interface MarkdownBlock {
 
 const val ArtefactImagePrefix = "artifact:"
 
+const val AttachmentImagePrefix = "/api/v1/attachments/"
+
 data class InlineImageRef(val alt: String, val url: String, val host: String, val pageUrl: String?)
 
 data class MarkdownListItem(val text: String, val checked: Boolean? = null, val children: List<MarkdownBlock> = emptyList())
@@ -48,9 +50,10 @@ private val TableDivider = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|
 private fun imageRefOf(match: MatchResult): InlineImageRef? {
     val alt = match.groupValues[1].trim()
     val url = match.groupValues[2]
-    val host = if (url.startsWith(ArtefactImagePrefix)) "" else url.removePrefix("https://").takeIf { url.startsWith("https://") }?.substringBefore('/')?.substringBefore('?')?.substringBefore('#')?.substringAfterLast('@')?.substringBefore(':')
+    val stored = url.startsWith(ArtefactImagePrefix) || url.startsWith(AttachmentImagePrefix)
+    val host = if (stored) "" else url.removePrefix("https://").takeIf { url.startsWith("https://") }?.substringBefore('/')?.substringBefore('?')?.substringBefore('#')?.substringAfterLast('@')?.substringBefore(':')
 
-    if (alt.isEmpty() || host == null || (host.isEmpty() && !url.startsWith(ArtefactImagePrefix))) {
+    if (alt.isEmpty() || host == null || (host.isEmpty() && !stored)) {
         return null
     }
 

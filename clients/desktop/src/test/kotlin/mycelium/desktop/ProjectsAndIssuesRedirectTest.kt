@@ -81,8 +81,13 @@ class ProjectsAndIssuesRedirectTest {
     }
 
     @Test
-    fun theOldIssuesAddressOpensHistory() {
-        opensHistory("issues")
+    fun theIssuesAddressOpensIssues() {
+        val store = showShell(Route.Inbox)
+
+        rule.runOnIdle { store.openScreen("issues") }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("New issue").assertExists()
     }
 
     @Test
@@ -96,12 +101,10 @@ class ProjectsAndIssuesRedirectTest {
     }
 
     @Test
-    fun theSidebarHasNoProjectsOrIssuesButtons() {
+    fun theSidebarHasNoProjectsButton() {
         showShell(Route.New)
 
-        for (name in listOf("Projects", "Issues")) {
-            assertEquals(0, rule.onAllNodesWithContentDescription(name).fetchSemanticsNodes().size, name)
-            assertEquals(0, rule.onAllNodesWithText(name).fetchSemanticsNodes().size, name)
-        }
+        assertEquals(0, rule.onAllNodesWithContentDescription("Projects").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Projects").fetchSemanticsNodes().size)
     }
 }

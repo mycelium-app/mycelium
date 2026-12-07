@@ -39,6 +39,12 @@ sealed interface StreamMessage {
     data class AssistantChangeChanged(val change: AssistantChange) : StreamMessage
     data class FeedPosted(val post: InboxPost) : StreamMessage
 
+    data class GroupIssueChanged(val issue: GroupIssue) : StreamMessage
+
+    data class GroupIssueRemoved(val issueId: String) : StreamMessage
+
+    data class IssueEntryChanged(val entry: IssueEntry) : StreamMessage
+
     data class ScheduleRemoved(val scheduleId: String) : StreamMessage
 
     data class VirtualChatChanged(val chat: VirtualChat) : StreamMessage
@@ -150,6 +156,9 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "action_proposal" -> StreamMessage.ActionProposalChanged(MyceliumJson.decodeFromJsonElement(ActionProposal.serializer(), element))
         "assistant_change" -> StreamMessage.AssistantChangeChanged(MyceliumJson.decodeFromJsonElement(AssistantChange.serializer(), element))
         "feed_post" -> StreamMessage.FeedPosted(MyceliumJson.decodeFromJsonElement(InboxPost.serializer(), element))
+        "group_issue" -> StreamMessage.GroupIssueChanged(MyceliumJson.decodeFromJsonElement(GroupIssue.serializer(), element))
+        "group_issue_removed" -> StreamMessage.GroupIssueRemoved(element.requireString("issue_id"))
+        "issue_entry" -> StreamMessage.IssueEntryChanged(MyceliumJson.decodeFromJsonElement(IssueEntry.serializer(), element))
         "schedule" -> StreamMessage.ScheduleChanged(MyceliumJson.decodeFromJsonElement(Schedule.serializer(), element))
         "schedule_removed" -> StreamMessage.ScheduleRemoved(element.requireString("schedule_id"))
         "virtual_chat" -> StreamMessage.VirtualChatChanged(MyceliumJson.decodeFromJsonElement(VirtualChat.serializer(), element))

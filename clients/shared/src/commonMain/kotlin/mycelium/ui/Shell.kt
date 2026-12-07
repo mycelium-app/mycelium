@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -110,6 +111,7 @@ import mycelium.state.conversationPullRequestText
 import mycelium.state.VoiceAssistantKey
 import mycelium.state.VoicePhase
 import mycelium.state.hiddenRows
+import mycelium.state.inGroup
 import mycelium.state.withoutConversations
 import mycelium.state.wakePhraseName
 import mycelium.api.NodeSummary
@@ -170,6 +172,12 @@ sealed interface Route {
     data object Empty : Route
 
     data object Inbox : Route
+
+    data object Issues : Route
+
+    data class Issue(val id: String) : Route
+
+    data object NewIssue : Route
 
     data class Chat(val id: String) : Route
 
@@ -656,6 +664,9 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
                     Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
+                    Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
+                    is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
                     Route.Empty, Route.New -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenNodes = { openNodes(null) })
                     is Route.Chat -> {
                         val chatWindows by platform.chatWindows.collectAsState()
@@ -728,11 +739,13 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "assistants" -> Route.Assistants to null
         "project" -> argument?.let { Route.Project(it) to null }
         "inbox" -> Route.Inbox to null
+        "issues" -> Route.Issues to null
+        "issue" -> argument?.let { Route.Issue(it) to null }
         "new" -> Route.New to null
         "nodes" -> Route.Settings to SettingsSection.AccountsAndNodes
         "schedules" -> Route.Settings to SettingsSection.Schedules
         "wellness" -> Route.Wellness to null
-        "projects", "issues" -> Route.Archive to null
+        "projects" -> Route.Archive to null
         "archive" -> Route.Archive to null
         "artifacts" -> Route.Artifacts to null
         "activity" -> Route.Activity to null
@@ -764,6 +777,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val pending by store.rowActions.pending.collectAsState()
     val state = shellState.withoutConversations(hiddenRows(pending))
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
+    var linksCollapsed by remember { mutableStateOf(platform.loadPreference(LinksCollapsedPreference) == true.toString()) }
     var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
     val scope = groupScope(groupFilter.value, hours.closedGroupIds)
     val groupsShown = groupChoiceOf(scope)
@@ -780,6 +794,11 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
     val inbox = rememberInbox(store, state)
+    val openIssues = state.groupIssues.values.filter { it.open && inGroup(it.groupId, scope) }
+
+    LaunchedEffect(state.streamOpenings) {
+        store.load(IssuesList) { store.refreshGroupIssues() }
+    }
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
@@ -876,19 +895,24 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             } else if (everythingClosed) {
                 SidebarLink("Wellness & Learning", MyIcon.Leaf, selected = route == Route.Wellness, tint = MyTheme.colors.leaf) { onRoute(Route.Wellness) }
             } else {
-                SidebarLink("New conversation", MyIcon.Plus, selected = route == Route.New) { onRoute(Route.New) }
-                SidebarLink("Inbox", MyIcon.Home, selected = route == Route.Inbox, badge = inbox.size) { onRoute(Route.Inbox) }
-                if (state.experiments.history) {
-                    SidebarLink("History", MyIcon.Clock, selected = route == Route.Archive) { onRoute(Route.Archive) }
+                val links = buildList {
+                    add(GoToLink("New conversation", MyIcon.Plus, route == Route.New) { onRoute(Route.New) })
+                    add(GoToLink("Inbox", MyIcon.Home, route == Route.Inbox, badge = inbox.size) { onRoute(Route.Inbox) })
+                    add(GoToLink("Issues", MyIcon.Issue, route == Route.Issues || route is Route.Issue || route == Route.NewIssue, count = openIssues.size, fresh = openIssues.any { it.unread }) { onRoute(Route.Issues) })
+
+                    if (state.experiments.history) {
+                        add(GoToLink("History", MyIcon.Clock, route == Route.Archive) { onRoute(Route.Archive) })
+                    }
+
+                    if (appsLinkVisible(state.chatToolServers)) {
+                        add(GoToLink("Apps", MyIcon.AppWindow, route == Route.Apps || route is Route.App) { onRoute(Route.Apps) })
+                    }
+
+                    add(GoToLink("Artefacts", MyIcon.Layers, route == Route.Artifacts || route is Route.Artefact) { onRoute(Route.Artifacts) })
+                    add(GoToLink("Wellness & Learning", MyIcon.Leaf, route == Route.Wellness, tint = MyTheme.colors.leaf) { onRoute(Route.Wellness) })
                 }
 
-                if (appsLinkVisible(state.chatToolServers)) {
-                    SidebarLink("Apps", MyIcon.AppWindow, selected = route == Route.Apps || route is Route.App) { onRoute(Route.Apps) }
-                }
-
-                SidebarLink("Artefacts", MyIcon.Layers, selected = route == Route.Artifacts || route is Route.Artefact) { onRoute(Route.Artifacts) }
-
-                SidebarLink("Wellness & Learning", MyIcon.Leaf, selected = route == Route.Wellness, tint = MyTheme.colors.leaf) { onRoute(Route.Wellness) }
+                GoToLinks(links, linksCollapsed, onToggle = { linksCollapsed = !linksCollapsed; platform.savePreference(LinksCollapsedPreference, linksCollapsed.toString()) })
             }
         }
 
@@ -1137,7 +1161,7 @@ private fun LazyListScope.managedRows(
 }
 
 @Composable
-private fun SidebarLink(text: String, icon: MyIcon, selected: Boolean, tint: Color? = null, badge: Int = 0, onClick: () -> Unit) {
+private fun SidebarLink(text: String, icon: MyIcon, selected: Boolean, tint: Color? = null, badge: Int = 0, count: Int = 0, onClick: () -> Unit) {
     val colors = MyTheme.colors
 
     Row(
@@ -1154,6 +1178,8 @@ private fun SidebarLink(text: String, icon: MyIcon, selected: Boolean, tint: Col
 
         if (badge > 0) {
             CountBadge(badge, "$badge waiting")
+        } else if (count > 0) {
+            Label(count.toString(), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
         }
     }
 }
@@ -1436,6 +1462,7 @@ private const val UsageOpenPreference = "usage-card-open"
 private const val GroupFilterPreference = "conversation-group-filter"
 
 private const val SettledOpenPreference = "settled-open"
+private const val LinksCollapsedPreference = "sidebar-links-collapsed"
 private const val ManagedOpenPreference = "managed-open"
 const val ManagedName = "Managed by assistant"
 
@@ -1463,3 +1490,48 @@ private fun rememberGroupFilter(platform: Platform, state: AppState, hours: Hour
 
 private fun viewedConversation(route: Route, state: AppState): String? =
     (route as? Route.Chat)?.id ?: (route as? Route.Assistant)?.let { state.assistants[it.id]?.conversationId }
+
+private class GoToLink(val text: String, val icon: MyIcon, val selected: Boolean, val tint: Color? = null, val badge: Int = 0, val count: Int = 0, val fresh: Boolean = false, val onClick: () -> Unit)
+
+@Composable
+private fun GoToLinks(links: List<GoToLink>, collapsed: Boolean, onToggle: () -> Unit) {
+    val colors = MyTheme.colors
+    val touch = LocalTouch.current
+
+    if (collapsed) {
+        Row(Modifier.fillMaxWidth().semantics { contentDescription = "Go to" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), verticalAlignment = Alignment.CenterVertically) {
+            val shared = if (touch) Modifier.weight(1f) else Modifier
+
+            for (link in links) {
+                Box(shared) {
+                    MyButton(link.onClick, if (touch) Modifier.fillMaxWidth() else Modifier, icon = link.icon, description = link.text, size = ButtonSize.Lg, muted = true, selected = link.selected, iconColour = link.tint, stateDescription = if (link.fresh) "Something new" else null)
+
+                    if (link.fresh) {
+                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S1)) {
+                            Dot(colors.statusWorking)
+                        }
+                    }
+                }
+            }
+
+            if (!touch) {
+                Spacer(Modifier.weight(1f))
+            }
+
+            Box(shared) {
+                MyButton(onToggle, if (touch) Modifier.fillMaxWidth() else Modifier, icon = MyIcon.ChevronRight, description = "Expand to labels", size = ButtonSize.Lg, muted = true, stateDescription = "Collapsed")
+            }
+        }
+
+        return
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Label("Go to", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+        MyButton(onToggle, icon = MyIcon.ChevronDown, description = "Collapse to icons", muted = true, stateDescription = "Expanded")
+    }
+
+    for (link in links) {
+        SidebarLink(link.text, link.icon, link.selected, link.tint, link.badge, link.count, link.onClick)
+    }
+}

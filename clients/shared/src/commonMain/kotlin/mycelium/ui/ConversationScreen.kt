@@ -139,7 +139,7 @@ import mycelium.state.loginMethodName
 import mycelium.state.statusSectionName
 
 @Composable
-fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: () -> Unit, onOpenNodes: () -> Unit = {}, onOpenNode: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}, panels: Boolean = true, header: HeaderSlots? = null, onManageActions: () -> Unit = {}, windowItem: WindowItem? = null, elsewhere: Elsewhere? = null) {
+fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: () -> Unit, onOpenNodes: () -> Unit = {}, onOpenNode: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}, panels: Boolean = true, header: HeaderSlots? = null, onManageActions: () -> Unit = {}, windowItem: WindowItem? = null, elsewhere: Elsewhere? = null, cite: Annotation? = null) {
     val api = store.api
     var watches by remember(id) { mutableStateOf<List<Watch>>(emptyList()) }
 
@@ -244,7 +244,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     }
 
     val draft = store.composerDrafts[id]
-    var citations by remember(id) { mutableStateOf(emptyList<Annotation>()) }
+    var citations by remember(id) { mutableStateOf(listOfNotNull(cite?.takeIf { draft.text.isBlank() })) }
 
     val attached = rememberAttachmentDrafts(id, draft.attachments)
 

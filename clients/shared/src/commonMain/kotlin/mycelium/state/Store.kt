@@ -1,6 +1,11 @@
 package mycelium.state
 
 import mycelium.api.LoginState
+import mycelium.api.CreateGroupIssueRequest
+import mycelium.api.GroupIssue
+import mycelium.api.IssueEntry
+import mycelium.api.IssueEntryKind
+import mycelium.api.UpdateGroupIssueRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -153,6 +158,7 @@ class Store(
     private val mutableRetryable = MutableStateFlow<(suspend () -> Unit)?>(null)
     val retryable: StateFlow<(suspend () -> Unit)?> = mutableRetryable.asStateFlow()
     private val mutableLoaded = MutableStateFlow<Set<String>>(emptySet())
+    val loaded: StateFlow<Set<String>> = mutableLoaded.asStateFlow()
     private val mutableLoadFailures = MutableStateFlow<Set<String>>(emptySet())
     val loadFailures: StateFlow<Set<String>> = mutableLoadFailures.asStateFlow()
     private val mutableWalkthroughScopes = MutableStateFlow<Map<String, WalkthroughScope>>(emptyMap())
@@ -704,6 +710,118 @@ class Store(
 
         mutableState.update { it.copy(feedPosts = mergedFeed(feed.posts, it.feedPosts)) }
     }
+
+    suspend fun refreshGroupIssues() {
+        val issues = api.groupIssues()
+
+        mutableState.update { state -> state.copy(groupIssues = issues.associateBy { it.id } + state.groupIssues.filterKeys { it.startsWith(PendingPrefix) }) }
+    }
+
+    suspend fun refreshGroupIssue(id: String) {
+        val detail = api.groupIssue(id)
+
+        mutableState.update { it.copy(groupIssues = it.groupIssues + (id to detail.issue), issueEntries = it.issueEntries + (id to detail.entries)) }
+    }
+
+    fun markIssueRead(issue: GroupIssue) {
+        if (!issue.unread || issue.id.startsWith(PendingPrefix)) {
+            return
+        }
+
+        mutableState.update { it.copy(groupIssues = it.groupIssues + (issue.id to issue.copy(unread = false))) }
+        scope.launch { orNull { api.readGroupIssue(issue.id) } }
+    }
+
+    private fun issueAction(verb: RowVerb, key: String, issue: GroupIssue, apply: (AppState) -> AppState, request: suspend () -> Unit) {
+        rowActions.run(verb, mapOf(key to "#${issue.number} ${issue.title}"), noun = "issue") {
+            val before = mutableState.value
+            mutableState.update(apply)
+
+            try {
+                request()
+            } catch (failure: Exception) {
+                mutableState.update { it.restoringIssue(before, issue.id, key) }
+
+                throw failure
+            }
+        }
+    }
+
+    fun openIssue(groupId: String, title: String, body: String, labels: List<String>, projectId: String?, onOpened: (String) -> Unit) {
+        val key = PendingPrefix + newClientId()
+        val now = Clock.System.now().toString()
+        val draft = GroupIssue(key, groupId, 0, title.trim(), body, labels = labels, projectId = projectId, createdAt = now, updatedAt = now)
+
+        onOpened(key)
+        rowActions.run(RowVerb.Open, mapOf(key to title.trim()), noun = "issue") {
+            mutableState.update { it.copy(groupIssues = it.groupIssues + (key to draft), issueEntries = it.issueEntries + (key to emptyList())) }
+
+            try {
+                val opened = api.createGroupIssue(CreateGroupIssueRequest(groupId, title.trim(), body, labels, projectId))
+
+                mutableState.update {
+                    it.copy(
+                        groupIssues = it.groupIssues - key + (opened.id to opened),
+                        issueEntries = it.issueEntries - key + (opened.id to it.issueEntries[opened.id].orEmpty()),
+                        issueRedirects = it.issueRedirects + (key to opened.id),
+                    )
+                }
+            } catch (failure: Exception) {
+                mutableState.update { it.copy(groupIssues = it.groupIssues - key, issueEntries = it.issueEntries - key) }
+
+                throw failure
+            }
+        }
+    }
+
+    fun updateIssue(issue: GroupIssue, request: UpdateGroupIssueRequest, verb: RowVerb = RowVerb.Update) {
+        val changed = issue.copy(
+            title = request.title ?: issue.title,
+            body = request.body ?: issue.body,
+            open = request.open ?: issue.open,
+            status = request.status ?: issue.status,
+            labels = request.labels ?: issue.labels,
+        )
+
+        issueAction(verb, issue.id, issue, { it.copy(groupIssues = it.groupIssues + (issue.id to changed)) }) {
+            val updated = api.updateGroupIssue(issue.id, request)
+            mutableState.update { it.copy(groupIssues = it.groupIssues + (updated.id to updated)) }
+        }
+    }
+
+    fun setIssueOpen(issue: GroupIssue, open: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(open = open), if (open) RowVerb.Reopen else RowVerb.Close)
+
+    fun deleteIssue(issue: GroupIssue, onDeleted: () -> Unit) {
+        onDeleted()
+        issueAction(RowVerb.Delete, issue.id, issue, { it.copy(groupIssues = it.groupIssues - issue.id, issueEntries = it.issueEntries - issue.id) }) {
+            api.deleteGroupIssue(issue.id)
+        }
+    }
+
+    fun commentOnIssue(issue: GroupIssue, body: String) {
+        val key = PendingPrefix + newClientId()
+        val draft = IssueEntry(key, issue.id, IssueEntryKind.Comment, body = body, createdAt = Clock.System.now().toString())
+
+        issueAction(RowVerb.Comment, key, issue, { it.copy(issueEntries = it.issueEntries + (issue.id to it.issueEntries[issue.id].orEmpty() + draft)) }) {
+            val posted = api.commentOnIssue(issue.id, body)
+            mutableState.update { state -> state.copy(issueEntries = state.issueEntries + (issue.id to state.issueEntries[issue.id].orEmpty().filter { it.id != key })).withIssueEntry(posted) }
+        }
+    }
+
+    fun editIssueComment(issue: GroupIssue, entry: IssueEntry, body: String) {
+        issueAction(RowVerb.Update, entry.id, issue, { state -> state.copy(issueEntries = state.issueEntries + (issue.id to state.issueEntries[issue.id].orEmpty().map { if (it.id == entry.id) it.copy(body = body) else it })) }) {
+            val edited = api.editIssueComment(issue.id, entry.id, body)
+            mutableState.update { it.withIssueEntry(edited) }
+        }
+    }
+
+    fun deleteIssueComment(issue: GroupIssue, entry: IssueEntry) {
+        issueAction(RowVerb.Delete, entry.id, issue, { state -> state.copy(issueEntries = state.issueEntries + (issue.id to state.issueEntries[issue.id].orEmpty().filter { it.id != entry.id })) }) {
+            api.deleteIssueComment(issue.id, entry.id)
+        }
+    }
+
+    suspend fun uploadIssueImage(file: PickedFile): String = imageMarkdown(file.name, api.uploadIssueImage(file.name, file.mediaType, file.bytes).sha256)
 
     suspend fun refreshAssistantChanges() {
         val changes = orNull { api.assistantChanges() } ?: return
