@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.106
+
+- Issues sit below Inbox for each group, numbered per group. Search, filter and sort them. Each issue has a Markdown timeline of comments, status moves, labels and linked branches, and a comment box that takes pasted, dropped or chosen images. Agents read and comment on issues and move them along, but only you create, edit, close or delete them. Opening or commenting tells the group's assistants.
+- The sidebar's top links fold into one row of icons, kept per device.
+- An issue can dock the group's assistant beside it, with the issue cited in the message box.
+
 ## v0.34.105
 
 - While Past conversations restores, archives or deletes, the bar shows a working mark beside "Restoring 3".
