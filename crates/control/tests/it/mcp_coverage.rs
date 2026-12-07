@@ -262,6 +262,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/conversations/{id}/attachments", "binary upload from a client"),
     ("GET", "/api/v1/attachments/{sha256}", "binary download for the client"),
     ("GET", "/api/v1/conversations/{id}/remote-images", "fetched by the client while rendering a message"),
+    ("GET", "/api/v1/artifact-images", "fetched by the client while rendering an issue comment"),
     ("POST", "/api/v1/conversations/{id}/remote-images", "fetched by the client while rendering a message"),
     ("POST", "/api/v1/conversations/{id}/permission", "answering a permission prompt from an agent is self-approval"),
     ("POST", "/api/v1/conversations/{id}/permission/revoke", "permission grants are the person's"),

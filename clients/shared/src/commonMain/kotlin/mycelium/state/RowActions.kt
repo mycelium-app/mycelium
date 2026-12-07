@@ -19,6 +19,8 @@ enum class RowVerb(val running: String, val infinitive: String) {
     Reopen("Reopening", "reopen"),
     Update("Saving", "save"),
     Comment("Commenting", "comment on"),
+    Pin("Pinning", "pin"),
+    Unpin("Unpinning", "unpin"),
 }
 
 data class RowAction(val verb: RowVerb, val ids: Set<String>)

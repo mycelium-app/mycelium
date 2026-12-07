@@ -98,6 +98,8 @@ import kotlin.io.encoding.Base64
 private const val FirstRetryMillis = 250L
 private const val TerminalLayoutSaveDelay = 500L
 private const val IssueDraftSaveDelay = 500L
+private const val IssueImageScope = "issues"
+private const val IssuesShowOnlyTheirImages = "Issues show only images uploaded to them."
 private const val ActionItemTerminalCols = 80
 private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
@@ -831,6 +833,11 @@ class Store(
             open = request.open ?: issue.open,
             status = request.status ?: issue.status,
             labels = request.labels ?: issue.labels,
+            pinnedAt = when (request.pinned) {
+                null -> issue.pinnedAt
+                true -> issue.pinnedAt ?: Clock.System.now().toString()
+                false -> null
+            },
         )
 
         issueAction(verb, issue.id, issue, { it.copy(groupIssues = it.groupIssues + (issue.id to changed)) }) {
@@ -840,6 +847,8 @@ class Store(
     }
 
     fun setIssueOpen(issue: GroupIssue, open: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(open = open), if (open) RowVerb.Reopen else RowVerb.Close)
+
+    fun setIssuePinned(issue: GroupIssue, pinned: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(pinned = pinned), if (pinned) RowVerb.Pin else RowVerb.Unpin)
 
     fun deleteIssue(issue: GroupIssue, onDeleted: () -> Unit) {
         onDeleted()
@@ -1676,6 +1685,14 @@ class Store(
         fetch = { url -> remoteImage(conversationId, url) { api.remoteImage(conversationId, url) } },
         load = { url -> remoteImage(conversationId, url) { api.loadRemoteImage(conversationId, url) } },
     )
+
+    fun issueImages(): RemoteImages {
+        val artefactOnly: suspend (String) -> RemoteImageResult = { url ->
+            if (url.startsWith(ArtefactImagePrefix)) remoteImage(IssueImageScope, url) { api.artifactImage(url) } else RemoteImageResult.Refused(IssuesShowOnlyTheirImages)
+        }
+
+        return RemoteImages(fetch = artefactOnly, load = artefactOnly)
+    }
 
     private suspend fun remoteImage(conversationId: String, url: String, request: suspend () -> RemoteImageResult): RemoteImageResult {
         val key = conversationId to url

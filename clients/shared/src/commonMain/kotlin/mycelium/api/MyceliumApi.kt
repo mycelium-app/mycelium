@@ -1392,6 +1392,9 @@ class MyceliumApi(
     suspend fun remoteImage(id: String, url: String): RemoteImageResult =
         remoteImageResult(client.get("$root/api/v1/conversations/$id/remote-images") { authorise(); parameter("url", url) })
 
+    suspend fun artifactImage(url: String): RemoteImageResult =
+        remoteImageResult(client.get("$root/api/v1/artifact-images") { authorise(); parameter("url", url) })
+
     suspend fun loadRemoteImage(id: String, url: String): RemoteImageResult =
         remoteImageResult(client.post("$root/api/v1/conversations/$id/remote-images") { authorise(); json(RemoteImageRequest(url)) })
 

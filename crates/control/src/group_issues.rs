@@ -24,7 +24,7 @@ pub const IMAGE_PREFIX: &str = "/api/v1/attachments/";
 const ISSUE_SELECT: &str = "select i.id, i.group_id, i.number, i.title, i.body, i.open, i.status, i.labels, i.project_id, i.owner_conversation_id, c.title as owner_conversation_title, i.release_estimate,
      (select count(*) from group_issue_entries e where e.issue_id = i.id and e.kind = 'comment') as comments,
      array(select distinct e.author_name from group_issue_entries e where e.issue_id = i.id and e.author_name is not null order by e.author_name) as participants,
-     i.updated_at > coalesce(i.read_at, '-infinity') as unread, i.created_at, i.updated_at, i.closed_at
+     i.updated_at > coalesce(i.read_at, '-infinity') as unread, i.created_at, i.updated_at, i.closed_at, i.pinned_at
      from group_issues i left join conversations c on c.id = i.owner_conversation_id";
 
 const ENTRY_COLUMNS: &str = "id, issue_id, kind, author_name, author_conversation_id, author_is_assistant, body, detail, created_at, edited_at";
@@ -49,6 +49,7 @@ pub struct IssueRow {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     closed_at: Option<DateTime<Utc>>,
+    pinned_at: Option<DateTime<Utc>>,
 }
 
 impl IssueRow {
@@ -76,6 +77,7 @@ impl IssueRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
             closed_at: self.closed_at,
+            pinned_at: self.pinned_at,
         })
     }
 }
@@ -521,6 +523,10 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     if let Some(open) = request.open.filter(|open| *open != issue.open) {
         sqlx::query("update group_issues set open = $2, closed_at = case when $2 then null else now() end where id = $1").bind(issue.id).bind(open).execute(&state.pool).await?;
         record(&state, user.id, issue.id, &actor, if open { IssueEntryKind::Reopened } else { IssueEntryKind::Closed }, "", Detail::default()).await?;
+    }
+
+    if let Some(pinned) = request.pinned {
+        sqlx::query("update group_issues set pinned_at = case when $2 then coalesce(pinned_at, now()) else null end where id = $1").bind(issue.id).bind(pinned).execute(&state.pool).await?;
     }
 
     Ok(Json(publish(&state, user.id, issue.id).await?))

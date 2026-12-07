@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,7 +80,9 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     val closedCount = matching.size - openCount
     val shown = sortedIssues(matching.filter { parsed.open == null || it.open == parsed.open }, sort)
     val labels = inScope.flatMap { it.labels }.groupingBy { it }.eachCount().toList().sortedBy { it.first.lowercase() }
-    val projects = inScope.mapNotNull { issue -> issue.projectId?.let { state.projects[it]?.name } }.distinct().sortedBy { it.lowercase() }
+    val groups = inScope.mapNotNull { state.groups[it.groupId]?.name }.distinct().sortedBy { it.lowercase() }
+    val chosenGroup = qualifierValue(query, "group")
+    val projects = inScope.filter { issue -> chosenGroup == null || state.groups[issue.groupId]?.name.equals(chosenGroup, ignoreCase = true) }.mapNotNull { issue -> issue.projectId?.let { state.projects[it]?.name } }.distinct().sortedBy { it.lowercase() }
     val authors = (listOf(IssueAuthorYou) + inScope.flatMap { it.participants }).distinct()
     val busy = hiddenRows(pending)
 
@@ -116,6 +119,7 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
 
                     FilterMenu("Author", authors, qualifierValue(query, "author")) { query = withQualifier(query, "author", it) }
                     FilterMenu("Label", labels.map { it.first }, qualifierValue(query, "label")) { query = withQualifier(query, "label", it) }
+                    FilterMenu("Group", groups, chosenGroup) { query = withQualifier(query, "group", it) }
                     FilterMenu("Project", projects, qualifierValue(query, "project")) { query = withQualifier(query, "project", it) }
                     FilterMenu("Status", IssueStatus.entries.map { it.label }, qualifierValue(query, "status")) { query = withQualifier(query, "status", it) }
                     SortMenu(sort) { sort = it }
@@ -131,9 +135,18 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
                         Hairline()
                         EmptyState(if (inScope.isEmpty()) "No issues yet. Open one and the group's assistants pick it up." else "No issue matches.", Modifier.fillMaxWidth().heightIn(min = 160.dp))
                     }
-                    else -> for (issue in shown) {
-                        Hairline()
-                        IssueRow(state, issue, busy = issue.id in busy || issue.id.startsWith(PendingPrefix), onOpen = { onOpen(issue.id) })
+                    else -> {
+                        val (pinned, rest) = shown.partition { it.pinnedAt != null }
+
+                        if (pinned.isNotEmpty()) {
+                            Hairline()
+                            Label("Pinned", Modifier.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5).semantics { heading() }, Tokens.Type.Meta, colors.textMuted)
+                        }
+
+                        for (issue in pinned + rest) {
+                            Hairline()
+                            IssueRow(store, state, issue, busy = issue.id in busy || issue.id.startsWith(PendingPrefix), onOpen = { onOpen(issue.id) })
+                        }
                     }
                 }
             }
@@ -208,26 +221,28 @@ private fun LabelsMenu(labels: List<Pair<String, Int>>, current: String?, onSele
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IssueRow(state: AppState, issue: GroupIssue, busy: Boolean, onOpen: () -> Unit) {
+private fun IssueRow(store: Store, state: AppState, issue: GroupIssue, busy: Boolean, onOpen: () -> Unit) {
+    val menu = rememberRowMenuState()
     val colors = MyTheme.colors
-    val opened = if (issue.number == 0) "Opening" else "#${issue.number} ${if (issue.open) "opened ${utcStamp(issue.createdAt)} by you" else "closed ${utcStamp(issue.closedAt ?: issue.updatedAt)}"}"
-    val group = state.groups[issue.groupId]?.name?.takeIf { LocalGroupFilter.current != state.groups[issue.groupId]?.id }
     val touch = LocalTouch.current
+    val project = issue.projectId?.let { state.projects[it] }
+    val place = listOfNotNull(state.groups[issue.groupId]?.name, project?.name).joinToString(" / ")
+    val stamp = utcStamp(if (issue.open) issue.createdAt else issue.closedAt ?: issue.updatedAt)
+    val opened = if (issue.open) "opened $stamp by you" else "closed $stamp"
+    val title = if (issue.unread) Tokens.Type.Title else Tokens.Type.Title.copy(fontWeight = FontWeight.Normal)
     val progress: @Composable () -> Unit = {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
-            IssueStatusPill(issue.status)
+        IssueStatusPill(issue.status)
 
-            if (issue.comments > 0) {
-                Row(Modifier.semantics { contentDescription = "${issue.comments} comments" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(MyIcon.Chat, colors.textMuted, Tokens.Size.IconSm)
-                    Label(issue.comments.toString(), style = Tokens.Type.Meta, color = colors.textMuted)
-                }
+        if (issue.comments > 0) {
+            Row(Modifier.semantics { contentDescription = "${issue.comments} comments" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                Icon(MyIcon.Chat, colors.textMuted, Tokens.Size.IconSm)
+                Label(issue.comments.toString(), style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
     }
 
     Row(
-        Modifier.fillMaxWidth().pressable(onOpen, description = "#${issue.number} ${issue.title}${if (issue.unread) ", unread" else ""}", stateDescription = if (busy) "Saving" else null).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3),
+        Modifier.fillMaxWidth().rowContextMenu(menu).pressable(onOpen, description = "#${issue.number} ${issue.title}${if (issue.unread) ", unread" else ""}", stateDescription = if (busy) "Saving" else null).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -236,24 +251,50 @@ private fun IssueRow(state: AppState, issue: GroupIssue, busy: Boolean, onOpen: 
         }
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
-                Label(issue.title, style = if (issue.unread) Tokens.Type.Title else Tokens.Type.Title.copy(fontWeight = FontWeight.Normal), color = if (busy) colors.textMuted else colors.text)
-
-                for (label in issue.labels) {
-                    IssueLabel(label)
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+                if (project != null) {
+                    ProjectIcon(project)
                 }
+
+                if (place.isNotEmpty()) {
+                    Label(place, Modifier.weight(1f, fill = false), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+                }
+
+                Label(if (issue.number == 0) "Opening" else "#${issue.number}", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
             }
 
-            Label(listOfNotNull(opened, group).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = if (touch) 2 else 1)
-
             if (touch) {
-                progress()
+                Label(issue.title, style = title, color = if (busy) colors.textMuted else colors.text, maxLines = 1)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
+                    progress()
+                    Label(stamp, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+
+                    for (label in issue.labels) {
+                        IssueLabel(label)
+                    }
+                }
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Label(issue.title, style = title, color = if (busy) colors.textMuted else colors.text)
+
+                    for (label in issue.labels) {
+                        IssueLabel(label)
+                    }
+                }
+
+                Label(opened, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
             }
         }
 
         if (!touch) {
-            progress()
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+                progress()
+            }
         }
+    }
+
+    RowMenuPopup(menu) { close ->
+        IssuePinItem(store, issue, close)
     }
 }
 
@@ -263,6 +304,7 @@ private fun IssueRowSkeleton() {
     Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3).semantics { contentDescription = "Loading issues" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
         SkeletonBlock(Modifier.size(Tokens.Size.IconMd))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+            SkeletonBlock(Modifier.widthIn(max = 160.dp).fillMaxWidth(0.25f).height(Tokens.Space.S3))
             SkeletonBlock(Modifier.fillMaxWidth(0.55f).height(Tokens.Space.S4))
             SkeletonBlock(Modifier.widthIn(max = 200.dp).fillMaxWidth(0.3f).height(Tokens.Space.S3))
         }

@@ -15,9 +15,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import mycelium.api.GroupIssue
 import mycelium.api.IssueStatus
-import mycelium.api.RemoteImageResult
-import mycelium.state.RemoteImages
+import mycelium.state.Store
 
 const val IssuesList = "issues"
 
@@ -72,7 +72,8 @@ fun SkeletonBlock(modifier: Modifier) {
     Box(modifier.background(MyTheme.colors.bgSelected, ControlShape))
 }
 
-val IssueImages = RemoteImages(
-    fetch = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
-    load = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
-)
+
+@Composable
+fun IssuePinItem(store: Store, issue: GroupIssue, close: () -> Unit) {
+    MenuItem(if (issue.pinnedAt == null) "Pin" else "Unpin", onClick = { close(); store.setIssuePinned(issue, issue.pinnedAt == null) }, leading = MyIcon.Pin)
+}

@@ -60,6 +60,7 @@ import mycelium.state.Store
 import mycelium.state.hiddenRows
 import mycelium.state.issueParticipants
 import mycelium.state.parsedMarkdown
+import mycelium.state.runsOnModel
 import mycelium.state.utcStamp
 
 private const val IssueDockPreference = "issue-dock"
@@ -115,6 +116,9 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
 
                 if (issue != null) {
                     MyButton({ dock(!docked) }, icon = MyIcon.PanelRight, description = "Ask an assistant about this issue", muted = true, selected = docked, stateDescription = if (docked) "Shown" else "Hidden")
+                    RowMenu("#${issue.number} ${issue.title}") { close ->
+                        IssuePinItem(store, issue, close)
+                    }
                 }
             }
         }
@@ -125,7 +129,7 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
                     when {
                         issue == null && "$IssueDetail:$id" in loadFailures -> LoadFailedState("the issue", load, Modifier.fillMaxSize())
                         issue == null || entries == null -> IssueSkeleton()
-                        else -> CompositionLocalProvider(LocalRemoteImages provides IssueImages) {
+                        else -> CompositionLocalProvider(LocalRemoteImages provides remember { store.issueImages() }) {
                             IssueBody(store, state, issue, entries, busy, onBack, onOpenConversation)
                         }
                     }
@@ -153,6 +157,12 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
     val group = state.groups[issue.groupId]?.name
     val comments = entries.count { it.kind == IssueEntryKind.Comment }
     var editingTitle by remember(issue.id) { mutableStateOf(false) }
+    val host = issue.ownerConversationId
+    val sideKind = if (state.conversations[host]?.runsOnModel == true) "side" else "btw"
+    val commentActions = GeneratedUiActions(
+        onSendMessage = { typed -> store.commentOnIssue(issue, typed) },
+        onSideChat = { typed -> if (host != null) store.act { onOpenConversation(store.api.startSideChat(host, sideKind, typed).id) } },
+    )
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     var content by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -189,20 +199,22 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
 
             Hairline()
 
-            BoxWithConstraints {
-                if (touch || maxWidth < TwoColumnsFrom) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                        Timeline(store, issue, entries, busy, commentBoxPlacement)
-                        IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                        Column(Modifier.weight(1f)) {
+            CompositionLocalProvider(LocalGeneratedUiActions provides commentActions) {
+                BoxWithConstraints {
+                    if (touch || maxWidth < TwoColumnsFrom) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
                             Timeline(store, issue, entries, busy, commentBoxPlacement)
-                        }
-
-                        Column(Modifier.width(SideColumnWidth)) {
                             IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+                            Column(Modifier.weight(1f)) {
+                                Timeline(store, issue, entries, busy, commentBoxPlacement)
+                            }
+
+                            Column(Modifier.width(SideColumnWidth)) {
+                                IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                            }
                         }
                     }
                 }
@@ -399,7 +411,9 @@ private fun CommentCard(name: String?, assistant: Boolean, stamp: String, body: 
             Hairline()
 
             Box(Modifier.fillMaxWidth().padding(Tokens.Space.S4)) {
-                MarkdownBlocks(parsedMarkdown(body))
+                CompositionLocalProvider(LocalGeneratedUiActions provides if (assistant) LocalGeneratedUiActions.current else GeneratedUiActions()) {
+                    MarkdownBlocks(parsedMarkdown(body))
+                }
             }
         }
     }

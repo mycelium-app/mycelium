@@ -12,6 +12,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -68,6 +70,10 @@ private fun issue(id: String, number: Int, title: String, labels: List<String>, 
 
 private const val CollapseDraft = "Collapse the draft issue"
 
+private const val IssueBoard = "artifact:6f1c2d4e-0000-4000-8000-000000000002#a1"
+private const val AgentChoice = """{"id":"e4","issue_id":"i14","kind":"comment","author":"Jackdaw owner","author_is_assistant":true,"body":"Two layouts for the list:\n\n![Layout A, the project line sits above the title]($IssueBoard)\n\n```mycelium-ui\n{\"type\":\"row\",\"children\":[{\"type\":\"button\",\"label\":\"Pick layout A\",\"action\":{\"type\":\"send_message\",\"text\":\"Go with layout A\"}},{\"type\":\"button\",\"label\":\"Pick layout B\",\"action\":{\"type\":\"send_message\",\"text\":\"Go with layout B\"}}]}\n```","created_at":"2026-12-07T11:55:00Z"}"""
+private val EntriesWithAChoice = Entries.trimEnd().removeSuffix("]") + ",\n$AgentChoice\n]"
+
 private const val DraftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"]}"""
 
 private val Composer = issue("i14", 14, "Composer sheet has no edge in dark mode", listOf("UX", "Jackdaw"), "building", 2)
@@ -117,6 +123,8 @@ class GroupIssuesTest {
     private val fetched = CopyOnWriteArrayList<String>()
     private var draftJson = "{}"
     private var projectsJson = "[]"
+    private var groupsJson = IssueGroups
+    private var entriesJson = Entries
     private var issuesJson = IssuesJson
 
     private fun store(): Store {
@@ -128,6 +136,10 @@ class GroupIssuesTest {
                 fetched += path
             } else {
                 sent += "${request.method.value} $path" to String(request.body.toByteArray())
+            }
+
+            if (path.endsWith("/artifact-images") && request.url.parameters["url"] == IssueBoard) {
+                return@MockEngine respond(testPng(640, 400), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
             }
 
             when {
@@ -153,7 +165,14 @@ class GroupIssuesTest {
                 path.endsWith("/group-issues/i14") && request.method == HttpMethod.Patch -> {
                     answers.await()
 
-                    return@MockEngine respond(Composer.replace("\"open\":true", "\"open\":false"), HttpStatusCode.OK, json)
+                    val patch = sent.last { it.first == "PATCH /api/v1/group-issues/i14" }.second
+                    val answer = when {
+                        patch.contains("\"pinned\":true") -> Composer.replace("\"labels\"", "\"pinned_at\":\"2026-12-07T12:00:00Z\",\"labels\"")
+                        patch.contains("\"pinned\":false") -> Composer
+                        else -> Composer.replace("\"open\":true", "\"open\":false")
+                    }
+
+                    return@MockEngine respond(answer, HttpStatusCode.OK, json)
                 }
                 path.endsWith("/group-issues") && request.method == HttpMethod.Post -> {
                     answers.await()
@@ -165,11 +184,11 @@ class GroupIssuesTest {
             val body = when {
                 path.endsWith("/group-issues/i14/read") -> Composer
                 path.endsWith("/group-issues/i20") -> """{"issue":${issue("i20", 17, "Chips clip on the phone", emptyList(), "reported", 0)},"entries":[]}"""
-                path.endsWith("/group-issues/i14") -> """{"issue":$Composer,"entries":$Entries}"""
+                path.endsWith("/group-issues/i14") -> """{"issue":$Composer,"entries":$entriesJson}"""
                 path.endsWith("/group-issue-draft") -> draftJson
                 path.endsWith("/projects") -> projectsJson
                 path.endsWith("/group-issues") -> issuesJson
-                path.endsWith("/groups") -> IssueGroups
+                path.endsWith("/groups") -> groupsJson
                 path.endsWith("/assistants") -> "[$Manager]"
                 path.endsWith("/nodes") -> IssueNodes
                 path.endsWith("/conversations/$ManagerThread") -> ManagerConversation
@@ -188,10 +207,10 @@ class GroupIssuesTest {
         return store
     }
 
-    private fun show(route: Route, platform: IssuePlatform = IssuePlatform()): Store {
+    private fun show(route: Route, platform: IssuePlatform = IssuePlatform(), shows: String = "Composer sheet has no edge in dark mode"): Store {
         val store = store()
         rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(shows).fetchSemanticsNodes().isNotEmpty() }
 
         return store
     }
@@ -498,6 +517,20 @@ class GroupIssuesTest {
     }
 
     @Test
+    fun pickingAProjectInAGroupSetsTheGroup() {
+        groupsJson = """[{"id":"g1","name":"Index","folders":[],"created_at":"2026-10-01T10:00:00Z"},{"id":"g2","name":"Slop","folders":[],"created_at":"2026-10-01T10:00:00Z"}]"""
+        projectsJson = """[{"id":"p1","node_id":"$IssueNode","name":"Jackdaw","path":"/work/Jackdaw","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}]"""
+        val store = show(Route.NewIssue, shows = "Create issue")
+        rule.onNodeWithText("New issue in Slop").assertDoesNotExist()
+
+        rule.onNode(hasText("None") and hasClickAction()).performClick()
+        rule.onNodeWithText("Jackdaw").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("New issue in Slop").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(mycelium.api.GroupIssueDraft(groupId = "g2", projectId = "p1"), store.state.value.issueDraft)
+    }
+
+    @Test
     fun createAndNewKeepsTheGroupAndProjectAndClearsTheRest() {
         projectsJson = """[{"id":"p1","node_id":"$IssueNode","name":"Jackdaw","path":"/work/Jackdaw","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}]"""
         draftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"],"project_id":"p1"}"""
@@ -531,7 +564,7 @@ class GroupIssuesTest {
         }
 
         setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } } }
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(if (route == Route.NewIssue) "Create issue" else "Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(shows ?: if (route == Route.NewIssue) "Create issue" else "Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
 
         if (route is Route.Issue) {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
@@ -615,5 +648,161 @@ class GroupIssuesTest {
     fun rendersTheCollapsedDraftAtPhoneWidth() {
         draftJson = DraftJson
         render("floating-collapsed", Route.NewIssue, 360, shows = "Discard draft") { collapseTheDraft() }
+    }
+
+    @Test
+    fun anAgentCommentShowsItsArtboardAndItsButtonPostsAComment() {
+        entriesJson = EntriesWithAChoice
+        show(Route.Issue("i14"))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Pick layout A").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.waitUntil(5_000) { fetched.any { it.endsWith("/artifact-images") } }
+        assertEquals(0, rule.onAllNodesWithText("Not shown", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithText("Layout A, the project line sits above the title").assertExists()
+
+        rule.onNode(hasText("Pick layout A") and hasClickAction()).performScrollTo().performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/group-issues/i14/comments" } }
+        assertTrue(sent.single { it.first == "POST /api/v1/group-issues/i14/comments" }.second.contains("Go with layout A"))
+    }
+
+    @Test
+    fun rendersAnAgentCommentWithAChoiceAtDesktopWidth() {
+        entriesJson = EntriesWithAChoice
+        render("agent-comment", Route.Issue("i14"), 1280, shows = "Pick layout A") { onNode(hasText("Pick layout B") and hasClickAction()).performScrollTo() }
+    }
+
+    @Test
+    fun rendersAnAgentCommentWithAChoiceAtPhoneWidth() {
+        entriesJson = EntriesWithAChoice
+        render("agent-comment", Route.Issue("i14"), 360, shows = "Pick layout A") { onNode(hasText("Pick layout B") and hasClickAction()).performScrollTo() }
+    }
+
+    private fun inProject(json: String, project: String, group: String = "g2") = json.replace("\"group_id\":\"g2\"", "\"group_id\":\"$group\"").replace("\"labels\"", "\"project_id\":\"$project\",\"labels\"")
+
+    private fun twoGroupsWithAProjectEach() {
+        groupsJson = """[{"id":"g1","name":"Index","folders":[],"created_at":"2026-10-01T10:00:00Z"},{"id":"g2","name":"Slop","folders":[],"created_at":"2026-10-01T10:00:00Z"}]"""
+        projectsJson = """[{"id":"p1","node_id":"$IssueNode","name":"Jackdaw","path":"/work/Jackdaw","group_id":"g2","created_at":"2026-10-22T10:00:00Z"},{"id":"p2","node_id":"$IssueNode","name":"Ledger","path":"/work/Ledger","group_id":"g1","created_at":"2026-10-22T10:00:00Z"}]"""
+        issuesJson = "[" + inProject(issue("x1", 21, "Chips clip on the phone", emptyList(), "building", 1), "p1") + "," + inProject(issue("x2", 22, "Ledger totals are off by a day", emptyList(), "reported", 0), "p2", "g1") + "]"
+    }
+
+    @Test
+    fun aRowSaysWhereTheIssueLivesAboveItsTitle() {
+        twoGroupsWithAProjectEach()
+        show(Route.Issues, shows = "Chips clip on the phone")
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Slop / Jackdaw").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("#21").assertExists()
+        rule.onNodeWithText("Index / Ledger").assertExists()
+    }
+
+    @Test
+    fun theGroupFilterNarrowsTheListAndTheProjectOptions() {
+        twoGroupsWithAProjectEach()
+        show(Route.Issues, shows = "Chips clip on the phone")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Group: any").performClick()
+        rule.onNode(hasText("Index") and hasClickAction()).performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Ledger totals are off by a day").assertExists()
+
+        rule.onNodeWithContentDescription("Project: any").performClick()
+        rule.onNode(hasText("Ledger") and hasClickAction()).assertExists()
+        rule.onNode(hasText("Jackdaw") and hasClickAction()).assertDoesNotExist()
+    }
+
+    @Test
+    fun nothingInTheListOverflowsSidewaysOnAPhone() = runDesktopComposeUiTest(width = 360, height = 900) {
+        twoGroupsWithAProjectEach()
+        issuesJson = issuesJson.replace("Chips clip on the phone", "Chips clip on the phone when the composer has more labels than the row can hold")
+        val store = store()
+
+        setContent { CompositionLocalProvider(LocalTouch provides true) { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issues) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Index / Ledger").fetchSemanticsNodes().isNotEmpty() }
+
+        val overflowing = onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true).fetchSemanticsNodes().filter { it.boundsInRoot.right > 360.5f }
+        assertEquals(emptyList(), overflowing.map { it.config.toString() })
+    }
+
+    @Test
+    fun rendersLayoutAAtDesktopWidth() {
+        twoGroupsWithAProjectEach()
+        render("list-a", Route.Issues, 1280, shows = "Index / Ledger")
+    }
+
+    @Test
+    fun rendersLayoutAAtPhoneWidth() {
+        twoGroupsWithAProjectEach()
+        render("list-a", Route.Issues, 360, shows = "Index / Ledger")
+    }
+
+    private fun pinTheComposerIssue() {
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").performMouseInput { rightClick() }
+        rule.onNodeWithText("Pin").performClick()
+    }
+
+    private fun firstRowAfterPinned(): String? {
+        val headings = rule.onAllNodesWithText("Pinned").fetchSemanticsNodes()
+        val heading = headings.singleOrNull() ?: return null
+        val rows = rule.onAllNodes(hasClickAction() and hasContentDescription("#", substring = true)).fetchSemanticsNodes()
+
+        return rows.filter { it.boundsInRoot.top > heading.boundsInRoot.bottom }.minByOrNull { it.boundsInRoot.top }?.config?.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.firstOrNull()
+    }
+
+    @Test
+    fun pinningMovesAnIssueUnderPinnedBeforeTheServerAnswersAndUnpinningMovesItBack() {
+        answers = CompletableDeferred()
+        show(Route.Issues)
+
+        pinTheComposerIssue()
+
+        rule.waitUntil(5_000) { firstRowAfterPinned() != null }
+        assertEquals("#14 Composer sheet has no edge in dark mode", firstRowAfterPinned())
+        answers.complete(Unit)
+        rule.waitUntil(5_000) { sent.any { it.first == "PATCH /api/v1/group-issues/i14" && it.second.contains("\"pinned\":true") } }
+
+        rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").performMouseInput { rightClick() }
+        rule.onNodeWithText("Unpin").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Pinned").fetchSemanticsNodes().isEmpty() }
+        assertTrue(sent.any { it.first == "PATCH /api/v1/group-issues/i14" && it.second.contains("\"pinned\":false") })
+    }
+
+    @Test
+    fun aPinnedIssueThatTheFiltersExcludeIsHidden() {
+        show(Route.Issues)
+        pinTheComposerIssue()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Pinned").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:Health")
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Pinned").assertDoesNotExist()
+    }
+
+    @Test
+    fun rendersAPinnedIssueAtDesktopWidth() {
+        issuesJson = issuesJson.replace("\"id\":\"i14\",", "\"id\":\"i14\",\"pinned_at\":\"2026-12-07T12:00:00Z\",")
+        render("pinned", Route.Issues, 1280, shows = "Pinned")
+    }
+
+    @Test
+    fun rendersAPinnedIssueAtPhoneWidth() {
+        issuesJson = issuesJson.replace("\"id\":\"i14\",", "\"id\":\"i14\",\"pinned_at\":\"2026-12-07T12:00:00Z\",")
+        render("pinned", Route.Issues, 360, shows = "Pinned")
+    }
+
+    @Test
+    fun theIssuePageMenuPinsTheIssue() {
+        show(Route.Issue("i14"))
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("More for #14 Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("More for #14 Composer sheet has no edge in dark mode").performClick()
+        rule.onNodeWithText("Pin").performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "PATCH /api/v1/group-issues/i14" && it.second.contains("\"pinned\":true") } }
     }
 }

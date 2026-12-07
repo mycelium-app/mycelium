@@ -3428,6 +3428,8 @@ pub struct GroupIssue {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
     pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub pinned_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3501,6 +3503,8 @@ pub struct UpdateGroupIssueRequest {
     pub labels: Option<Vec<String>>,
     #[serde(default, deserialize_with = "present_id", skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Option<Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

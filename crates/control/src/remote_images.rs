@@ -474,6 +474,14 @@ async fn artefact_image(state: &AppState, viewer: Uuid, address: &str) -> Result
     Ok(served(bytes, &sha256, media_type))
 }
 
+pub async fn artefact(State(state): State<AppState>, user: AuthUser, Query(query): Query<Requested>) -> Result<Response, ImageError> {
+    if !query.url.starts_with(ARTEFACT_PREFIX) {
+        return Err(Refusal::artefact_not_viewable().into());
+    }
+
+    artefact_image(&state, user.id, &query.url).await
+}
+
 pub async fn show(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Query(query): Query<Requested>) -> Result<Response, ImageError> {
     find_owned(&state.pool, id, user.id).await?;
 

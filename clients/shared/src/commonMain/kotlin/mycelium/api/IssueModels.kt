@@ -45,6 +45,7 @@ data class GroupIssue(
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("closed_at") val closedAt: String? = null,
+    @SerialName("pinned_at") val pinnedAt: String? = null,
 )
 
 @Serializable
@@ -95,6 +96,7 @@ data class UpdateGroupIssueRequest(
     val open: Boolean? = null,
     val status: IssueStatus? = null,
     val labels: List<String>? = null,
+    val pinned: Boolean? = null,
 )
 
 @Serializable

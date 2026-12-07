@@ -113,3 +113,18 @@ async fn one_artboard_of_a_design_is_drawn_as_a_png() {
     assert_eq!(bytes[..8], PNG_SIGNATURE);
     assert_eq!((u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())), (600, 200));
 }
+
+#[tokio::test]
+async fn an_artefact_is_served_to_its_owner_outside_any_conversation_and_refused_to_others() {
+    let server = Server::start().await;
+    let alex = server.second_user("alex@example.com").await;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png());
+    let artifact = created(&server.user, json!({"kind": "file", "title": "Variants", "content_base64": encoded, "media_type": "image/png"})).await;
+    let reference = format!("artifact:{artifact}");
+
+    let owned = server.user.get("/api/v1/artifact-images").query(&[("url", &reference)]).send().await.unwrap();
+    let (status, bytes) = (owned.status().as_u16(), owned.bytes().await.unwrap().to_vec());
+    let refused = alex.get("/api/v1/artifact-images").query(&[("url", &reference)]).send().await.unwrap().status().as_u16();
+
+    assert_eq!((status, bytes, refused), (200, png(), 403));
+}

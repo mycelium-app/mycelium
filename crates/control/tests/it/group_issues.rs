@@ -304,3 +304,16 @@ async fn a_discarded_draft_issue_is_gone_and_another_person_never_sees_it() {
 
     assert_eq!((theirs["title"].clone(), discarded.as_u16(), mine["title"].clone()), (json!(""), 204, json!("")));
 }
+
+#[tokio::test]
+async fn pinning_an_issue_keeps_its_unread_state_and_unpinning_clears_the_pin() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    let id = issue["id"].as_str().unwrap();
+
+    let (status, pinned) = server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}")).json(&json!({"pinned": true}))).await;
+    let (_, unpinned) = server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}")).json(&json!({"pinned": false}))).await;
+
+    assert_eq!((status, pinned["pinned_at"].is_string(), pinned["unread"].clone(), unpinned["pinned_at"].clone()), (200, true, json!(false), Value::Null));
+}

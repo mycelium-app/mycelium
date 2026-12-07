@@ -180,7 +180,7 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
 
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                 Label("Description", style = Tokens.Type.MetaStrong, color = colors.textMuted)
-                CompositionLocalProvider(LocalRemoteImages provides IssueImages) {
+                CompositionLocalProvider(LocalRemoteImages provides remember { store.issueImages() }) {
                     MarkdownEditor(body, { edited -> body = edited; store.editIssueDraft { it.copy(body = edited.text) } }, label = "Description", upload = store::uploadIssueImage, placeholder = "What happens, and what should happen instead", minHeight = if (onCancel == null) 96.dp else 160.dp)
                 }
             }
@@ -231,7 +231,13 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
             }
 
             NewIssueField("Project") {
-                OptionPicker("Project", listOf<Pair<String?, String>>(null to "None") + projects.map { it.id to it.name }, projectId) { store.editIssueDraft { draft -> draft.copy(projectId = it) } }
+                OptionPicker("Project", listOf<Pair<String?, String>>(null to "None") + projects.map { it.id to it.name }, projectId) { picked ->
+                    val pickedGroup = picked?.let { state.projects[it]?.groupId }
+                    store.editIssueDraft { draft -> draft.copy(projectId = picked, groupId = pickedGroup ?: draft.groupId) }
+                    if (pickedGroup != null) {
+                        groupError = null
+                    }
+                }
             }
 
             if (onCancel != null) {
