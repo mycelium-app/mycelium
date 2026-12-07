@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.34.109
+
+- An issue's header shows its title, and the issue page has the same scroll-to-bottom control as a chat.
+- Agent comments on an issue render like virtual messages: artefact and artboard embeds, galleries, callouts, task lists, footnotes and mycelium-ui blocks. A button that sends a message posts it as your next comment on that issue. Artefact links you paste in your own comments render too.
+- Picking a project that belongs to a group in a new issue sets the group straight away.
+- Each row in the issues list names its project, group and number above the title, with when it was opened, its status and its comments. A Group filter sits beside Project and narrows its options.
+- Pin an issue from its page's menu or its row's menu. Pinned issues sit under Pinned at the top of the list, and the filters still apply to them.
+- Wellness's Last 7 days bars show hours and minutes, such as 9h6m, instead of minutes.
+- A chat whose agent has exited shows as failed straight away, with its queue kept. When the node cannot write a session's journal, for example on a full disk, it stops the agent and the chat says why, instead of showing Thinking with nobody listening.
+- A usage limit without a reset time waits for the reset of the spent window, or an hour, instead of a weekly reset days away. A reply held by a limit says which account and until when, and a chat waiting on you is no longer listed as paused under Working.
+- Using a reset, or any usage reading that shows room in every window, clears an account's recorded limit straight away and resumes every chat paused on that account.
+- A recorded limit no longer outlives its reset or contradicts the account's reported usage, so switching runner and "Every signed-in account is at its limit" no longer refuse an account with quota left.
+- A Codex account is "Out of credits" only after Codex refused it for credits, and that clears once credits appear or a usage window starts a new period. An empty purchased credit balance on a plan with usage left no longer counts.
+- Picking the account a chat already runs on pins that account instead of answering "This conversation already runs there", so the selector no longer keeps saying Any account after you pick one.
+- A failed resume after a runner switch retires the stale session id and starts a fresh session, so recovery no longer fails with "A turn is already running" and then "Session not found"; the history is kept and every queued message is sent exactly once.
+- The node sends one prompt at a time to an agent, so a second queued message no longer arrives while a turn is running.
+
 ## v0.34.108
 
 - Send all now never drops a queued message. On a chat paused at its usage limit it first moves the chat to an account that has usage left and sends everything; when no account has usage, every message stays in the queue and the refusal says why, with Retry.
