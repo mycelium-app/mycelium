@@ -667,3 +667,31 @@ async fn continuing_a_chat_on_an_agent_on_a_model_keeps_the_folder_its_side_chat
 
     assert_eq!((kept["scratch"].clone(), kept["cwd"].clone()), (json!(true), json!(format!(".mycelium-assistants/{id}"))));
 }
+
+#[tokio::test]
+async fn an_assistants_new_session_reads_the_turns_of_its_earlier_sessions() {
+    let server = Server::start().await;
+    let (mut link, token) = server.online_node_with_token("laptop", "v0.11.0").await;
+    let (_, assistant) = server.user.json(server.user.post("/api/v1/assistants").json(&json!({"name": "Project Manager"}))).await;
+    let mut sessions = Vec::new();
+
+    for cwd in ["/work/first", "/work/second"] {
+        let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": cwd}))).await;
+        let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+        next_command(&mut link).await;
+        link.start_session(id, &format!("s-{id}")).await;
+        sessions.push(id);
+    }
+
+    let (first, second) = (sessions[0], sessions[1]);
+    said(&server, &mut link, first, "Plan the zeppelin hangar", "Hangar planned.", 3).await;
+    said(&server, &mut link, second, "The chat broke", "Back again.", 3).await;
+    sqlx::query("update conversations set assistant_id = $1 where id = any($2)").bind(Uuid::parse_str(assistant["id"].as_str().unwrap()).unwrap()).bind(&sessions).execute(&server.pool).await.unwrap();
+    sqlx::query("update assistants set conversation_id = $1 where id = $2").bind(second).bind(Uuid::parse_str(assistant["id"].as_str().unwrap()).unwrap()).execute(&server.pool).await.unwrap();
+
+    let page = answer_text(&server.agent_mcp(&token, second, earlier_turns(json!({}))).await);
+    let found = answer_text(&server.agent_mcp(&token, second, earlier_turns(json!({"query": "zeppelin"}))).await);
+
+    assert!(page.find("Plan the zeppelin hangar") < page.find("The chat broke") && page.contains("Agent: Hangar planned."), "{page}");
+    assert!(found.contains("Plan the zeppelin hangar"), "{found}");
+}
