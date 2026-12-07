@@ -39,6 +39,7 @@ data class LoginInfo(
     val managed: Boolean = false,
     val plan: String? = null,
     @SerialName("usage_note") val usageNote: String? = null,
+    @SerialName("out_of_credits") val outOfCredits: Boolean? = null,
 )
 
 @Serializable

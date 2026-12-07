@@ -71,6 +71,15 @@ data class GroupIssueDetail(
 )
 
 @Serializable
+data class GroupIssueDraft(
+    @SerialName("group_id") val groupId: String? = null,
+    val title: String = "",
+    val body: String = "",
+    val labels: List<String> = emptyList(),
+    @SerialName("project_id") val projectId: String? = null,
+)
+
+@Serializable
 data class CreateGroupIssueRequest(
     @SerialName("group_id") val groupId: String,
     val title: String,

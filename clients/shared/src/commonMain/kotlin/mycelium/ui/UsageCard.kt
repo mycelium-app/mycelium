@@ -161,7 +161,7 @@ internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, onUseReset: (s
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S0_5)) {
-        val usages = account.windows.map { it to compactWindowUsage(it, localDateTime, now) }
+        val usages = if (account.outOfCredits) emptyList() else account.windows.map { it to compactWindowUsage(it, localDateTime, now) }
         val weekExhausted = usages.any { (window, usage) -> window.name.startsWith("seven_day") && usage.percent >= 100 }
         val shown = usages.filterNot { (window, _) -> weekExhausted && window.name == "five_hour" }
 
@@ -204,15 +204,21 @@ internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, onUseReset: (s
         val note = account.usageNote
         val plan = account.plan?.let(::planName)
 
-        if (shown.isEmpty() && note != null) {
+        if (account.outOfCredits || (shown.isEmpty() && note != null)) {
             Row(Modifier.fillMaxWidth().height(UsageRowHeight), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.width(UsageNameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     Icon(agentIcon(account.agent), colors.text, Tokens.Size.IconSm)
                     Label(accountShortName(account.displayName), style = Tokens.Type.MetaStrong, maxLines = 1)
                 }
 
-                Hinted(note, Modifier.weight(1f).semantics { contentDescription = note }) {
-                    Label(listOfNotNull(plan, "usage hidden").joinToString(", ").replaceFirstChar { it.uppercase() }, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (account.outOfCredits) {
+                    OutOfCreditsLabel(Modifier.weight(1f))
+                } else {
+                    val hint = note.orEmpty()
+
+                    Hinted(hint, Modifier.weight(1f).semantics { contentDescription = hint }) {
+                        Label(listOfNotNull(plan, "usage hidden").joinToString(", ").replaceFirstChar { it.uppercase() }, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         } else if (shown.isNotEmpty() && plan != null) {
@@ -360,7 +366,18 @@ private val UsageNameWidth = 92.dp
 private val UsageWindowWidth = 18.dp
 private val UsageMeterMinWidth = 24.dp
 private const val WidestPercent = "100%"
+internal const val OutOfCredits = "Out of credits"
 private const val WidestReset = "23h 59m"
 private val UsageMeterHeight = 4.dp
 private val UsageAlertSize = 12.dp
 private val UpdatedTick = 1.minutes
+
+@Composable
+internal fun OutOfCreditsLabel(modifier: Modifier = Modifier) {
+    val colors = MyTheme.colors
+
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), verticalAlignment = Alignment.CenterVertically) {
+        Icon(MyIcon.Alert, colors.statusAttention, UsageAlertSize)
+        Label(OutOfCredits, style = Tokens.Type.Meta, color = colors.statusAttention, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

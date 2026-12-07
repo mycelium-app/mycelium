@@ -3,6 +3,7 @@ package mycelium.state
 import mycelium.api.LoginState
 import mycelium.api.CreateGroupIssueRequest
 import mycelium.api.GroupIssue
+import mycelium.api.GroupIssueDraft
 import mycelium.api.IssueEntry
 import mycelium.api.IssueEntryKind
 import mycelium.api.UpdateGroupIssueRequest
@@ -96,6 +97,7 @@ import kotlin.io.encoding.Base64
 
 private const val FirstRetryMillis = 250L
 private const val TerminalLayoutSaveDelay = 500L
+private const val IssueDraftSaveDelay = 500L
 private const val ActionItemTerminalCols = 80
 private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
@@ -126,6 +128,8 @@ class Store(
     private val mutableState = MutableStateFlow(AppState())
     private val mutableProblem = MutableStateFlow<String?>(null)
     private var streaming: Job? = null
+    private var issueDraftSave: Job? = null
+    private var issueDraftEdits = 0
     private var connectAttemptedAt = timeSource.markNow()
     private val startedAt = timeSource.markNow()
     private var listShownReported = false
@@ -747,14 +751,53 @@ class Store(
         }
     }
 
-    fun openIssue(groupId: String, title: String, body: String, labels: List<String>, projectId: String?, onOpened: (String) -> Unit) {
+    suspend fun refreshIssueDraft() {
+        val edits = issueDraftEdits
+        val saved = api.groupIssueDraft()
+
+        if (edits == issueDraftEdits) {
+            mutableState.update { it.copy(issueDraft = saved) }
+        }
+    }
+
+    fun editIssueDraft(change: (GroupIssueDraft) -> GroupIssueDraft) {
+        val before = mutableState.value.issueDraft
+        val draft = mutableState.updateAndGet { it.copy(issueDraft = change(it.issueDraft)) }.issueDraft
+
+        if (draft == before) {
+            return
+        }
+
+        issueDraftEdits++
+        issueDraftSave?.cancel()
+        issueDraftSave = scope.launch {
+            delay(IssueDraftSaveDelay)
+            act { api.saveGroupIssueDraft(draft) }
+        }
+    }
+
+    fun discardIssueDraft() {
+        issueDraftEdits++
+        issueDraftSave?.cancel()
+        mutableState.update { it.copy(issueDraft = GroupIssueDraft()) }
+        act { api.discardGroupIssueDraft() }
+    }
+
+    fun showIssueComposer(view: IssueComposerView) {
+        mutableState.update { it.copy(issueComposer = view) }
+    }
+
+    fun openIssue(groupId: String, title: String, body: String, labels: List<String>, projectId: String?, next: GroupIssueDraft = GroupIssueDraft(), onOpened: (String) -> Unit) {
         val key = PendingPrefix + newClientId()
         val now = Clock.System.now().toString()
         val draft = GroupIssue(key, groupId, 0, title.trim(), body, labels = labels, projectId = projectId, createdAt = now, updatedAt = now)
+        val unsent = mutableState.value.issueDraft
 
+        issueDraftEdits++
+        issueDraftSave?.cancel()
         onOpened(key)
         rowActions.run(RowVerb.Open, mapOf(key to title.trim()), noun = "issue") {
-            mutableState.update { it.copy(groupIssues = it.groupIssues + (key to draft), issueEntries = it.issueEntries + (key to emptyList())) }
+            mutableState.update { it.copy(groupIssues = it.groupIssues + (key to draft), issueEntries = it.issueEntries + (key to emptyList()), issueDraft = next) }
 
             try {
                 val opened = api.createGroupIssue(CreateGroupIssueRequest(groupId, title.trim(), body, labels, projectId))
@@ -766,8 +809,15 @@ class Store(
                         issueRedirects = it.issueRedirects + (key to opened.id),
                     )
                 }
+
+                val following = mutableState.value.issueDraft
+
+                if (following != GroupIssueDraft()) {
+                    act { api.saveGroupIssueDraft(following) }
+                }
             } catch (failure: Exception) {
                 mutableState.update { it.copy(groupIssues = it.groupIssues - key, issueEntries = it.issueEntries - key) }
+                editIssueDraft { unsent }
 
                 throw failure
             }
@@ -1955,13 +2005,7 @@ class Store(
         act { api.dismissConversation(conversation.id) }
     }
 
-    fun act(block: suspend () -> Unit) {
-        scope.launch {
-            mutableProblem.value = null
-            mutableRetryable.value = null
-            guarded(block)
-        }
-    }
+    fun act(block: suspend () -> Unit) = load(block = block)
 
     fun load(list: String? = null, block: suspend () -> Unit) {
         scope.launch {

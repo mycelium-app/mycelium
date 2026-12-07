@@ -55,6 +55,8 @@ data class TerminalFeed(val received: Int = 0, val chunks: List<String> = emptyL
     fun with(chunk: String, offset: Long? = null): TerminalFeed = TerminalFeed(received + 1, (chunks + chunk).takeLast(TerminalChunkLimit), (offsets + offset).takeLast(TerminalChunkLimit))
 }
 
+enum class IssueComposerView { Open, Collapsed, Closed }
+
 data class AppState(
     val experiments: mycelium.api.Experiments = mycelium.api.Experiments(),
     val conversations: Map<String, Conversation> = emptyMap(),
@@ -72,6 +74,8 @@ data class AppState(
     val feedPosts: List<mycelium.api.InboxPost> = emptyList(),
     val groupIssues: Map<String, mycelium.api.GroupIssue> = emptyMap(),
     val issueEntries: Map<String, List<mycelium.api.IssueEntry>> = emptyMap(),
+    val issueDraft: mycelium.api.GroupIssueDraft = mycelium.api.GroupIssueDraft(),
+    val issueComposer: IssueComposerView = IssueComposerView.Closed,
     val issueRedirects: Map<String, String> = emptyMap(),
     val artifacts: Map<String, Artifact> = emptyMap(),
     val artifactAccessRequests: Map<String, ArtifactAccessRequest> = emptyMap(),

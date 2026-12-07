@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import mycelium.api.GroupIssue
 import mycelium.api.IssueStatus
 import mycelium.state.AppState
+import mycelium.state.Choice
 import mycelium.state.IssueAuthorYou
 import mycelium.state.IssueContext
 import mycelium.state.IssueSort
@@ -157,22 +158,10 @@ private fun StateTab(icon: MyIcon, text: String, selected: Boolean, onClick: () 
 
 @Composable
 private fun FilterMenu(name: String, options: List<String>, current: String?, onSelect: (String?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+    val choices = listOf(Choice("", "Any ${name.lowercase()}")) + options.map { Choice(it, it) }
+    val chosen = options.firstOrNull { it.equals(current, ignoreCase = true) } ?: ""
 
-    Box {
-        MyButton({ open = true }, text = current ?: name, description = "$name: ${current ?: "any"}", size = ButtonSize.Sm, muted = current == null, trailingIcon = MyIcon.ChevronDown, selected = open)
-
-        if (open) {
-            MenuPopup(onDismiss = { open = false }) {
-                MenuLabel("Filter by ${name.lowercase()}")
-                MenuItem("Any ${name.lowercase()}", onClick = { open = false; onSelect(null) }, checked = current == null)
-
-                for (option in options) {
-                    MenuItem(option, onClick = { open = false; onSelect(option) }, checked = option.equals(current, ignoreCase = true))
-                }
-            }
-        }
-    }
+    OptionMenu(name, choices, chosen, { onSelect(it.ifEmpty { null }) }, title = "Filter by ${name.lowercase()}", size = ButtonSize.Sm, buttonText = current ?: name, description = "$name: ${current ?: "any"}")
 }
 
 @Composable
@@ -238,7 +227,7 @@ private fun IssueRow(state: AppState, issue: GroupIssue, busy: Boolean, onOpen: 
     }
 
     Row(
-        Modifier.fillMaxWidth().pressable(onOpen, description = "#${issue.number} ${issue.title}", stateDescription = if (busy) "Saving" else null).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3),
+        Modifier.fillMaxWidth().pressable(onOpen, description = "#${issue.number} ${issue.title}${if (issue.unread) ", unread" else ""}", stateDescription = if (busy) "Saving" else null).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -248,7 +237,7 @@ private fun IssueRow(state: AppState, issue: GroupIssue, busy: Boolean, onOpen: 
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
-                Label(issue.title, style = Tokens.Type.Title, color = if (busy) colors.textMuted else colors.text)
+                Label(issue.title, style = if (issue.unread) Tokens.Type.Title else Tokens.Type.Title.copy(fontWeight = FontWeight.Normal), color = if (busy) colors.textMuted else colors.text)
 
                 for (label in issue.labels) {
                     IssueLabel(label)

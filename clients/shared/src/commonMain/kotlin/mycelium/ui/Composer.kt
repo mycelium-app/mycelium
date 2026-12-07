@@ -1004,6 +1004,7 @@ fun OptionMenu(
     chosen: Set<String>? = null,
     width: Dp? = null,
     loading: Boolean = false,
+    description: String? = null,
 ) {
     val buttonLabel = buttonText ?: choices.firstOrNull { it.id == current }?.name ?: label ?: name
     var open by remember { mutableStateOf(false) }
@@ -1020,7 +1021,7 @@ fun OptionMenu(
     }
 
     Box(triggerWidth.onSizeChanged { buttonWidth = with(density) { it.width.toDp() } }) {
-        MyButton({ open = true }, text = buttonLabel, icon = icon, description = "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill || width != null, maxWidth = maxWidth ?: width, reserve = reserve)
+        MyButton({ open = true }, text = buttonLabel, icon = icon, description = description ?: "$name: $buttonLabel", variant = variant, size = size, muted = variant == ButtonVariant.Ghost, trailingIcon = MyIcon.ChevronDown, selected = open, tooltip = tooltip ?: name, fill = fill || width != null, maxWidth = maxWidth ?: width, reserve = reserve)
 
         if (open) {
             val popupWidth = when {

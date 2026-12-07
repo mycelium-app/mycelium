@@ -143,11 +143,13 @@ fun AgentAccountPage(store: Store, account: AgentAccount, nodes: List<NodeSummar
                 MyButton({ store.openScreen("usage") }, text = "Usage history", size = ButtonSize.Sm, muted = true)
             }
 
-            if (account.windows.isEmpty()) {
+            if (account.outOfCredits) {
+                OutOfCreditsLabel()
+            } else if (account.windows.isEmpty()) {
                 Label(account.usageNote ?: "Usage unknown", style = Tokens.Type.Meta, color = colors.textMuted)
             }
 
-            for (window in account.windows) {
+            for (window in account.windows.takeUnless { account.outOfCredits }.orEmpty()) {
                 val percent = window.usedPercent.roundToInt().coerceIn(0, 100)
                 val name = windowName(window.name).replaceFirstChar { it.uppercase() }
                 val projection = usageProjection(window, localDateTime)

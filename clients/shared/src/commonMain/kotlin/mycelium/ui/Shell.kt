@@ -715,6 +715,10 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
             }
         }
 
+        if (route != Route.NewIssue) {
+            FloatingIssueComposer(store, state, phone, onExpand = { onRoute(Route.NewIssue) }, onOpened = { onRoute(Route.Issue(it)) })
+        }
+
         WellnessPresence(store, platform, phone, raised = route is Route.Chat || route is Route.New || route is Route.NewIn || route == Route.NewChat || route is Route.Assistant)
     }
 }
@@ -936,7 +940,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
         CompositionLocalProvider(LocalNarrowSidebar provides narrow) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
-                if (!everythingClosed) {
+                if (!everythingClosed && mode == WorkspacesMode) {
                     sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
                 }
 

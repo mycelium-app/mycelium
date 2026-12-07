@@ -52,8 +52,6 @@ import mycelium.api.UpdateGroupIssueRequest
 import mycelium.state.Annotation
 import mycelium.state.AppState
 import mycelium.state.PendingPrefix
-import mycelium.api.RemoteImageResult
-import mycelium.state.RemoteImages
 import mycelium.state.Store
 import mycelium.state.hiddenRows
 import mycelium.state.issueParticipants
@@ -67,10 +65,6 @@ private val TimelineAvatar = 32.dp
 private val SideColumnWidth = 240.dp
 private val TwoColumnsFrom = 720.dp
 private val TimelineRail = 16.dp
-private val NoRemoteImages = RemoteImages(
-    fetch = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
-    load = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
-)
 
 @Composable
 fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, onRedirect: (String) -> Unit, onOpenConversation: (String) -> Unit) {
@@ -125,7 +119,7 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
                     when {
                         issue == null && "$IssueDetail:$id" in loadFailures -> LoadFailedState("the issue", load, Modifier.fillMaxSize())
                         issue == null || entries == null -> IssueSkeleton()
-                        else -> CompositionLocalProvider(LocalRemoteImages provides NoRemoteImages) {
+                        else -> CompositionLocalProvider(LocalRemoteImages provides IssueImages) {
                             IssueBody(store, state, issue, entries, busy, onBack, onOpenConversation)
                         }
                     }

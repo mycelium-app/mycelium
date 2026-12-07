@@ -99,7 +99,7 @@ class UsageCardTest {
     @get:Rule
     val scopes = TestScopes()
 
-    private fun showShell(openRouter: Boolean = false, failAfterFirst: Boolean = false, initialRoute: Route = Route.Chat("c1"), prepare: (Store) -> Unit = {}): AtomicInteger {
+    private fun showShell(openRouter: Boolean = false, failAfterFirst: Boolean = false, nodes: String = UsageCardNodes, initialRoute: Route = Route.Chat("c1"), prepare: (Store) -> Unit = {}): AtomicInteger {
         val usageRequests = AtomicInteger()
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
@@ -110,7 +110,7 @@ class UsageCardTest {
 
             val body = when {
                 path.endsWith("/model-provider-usage") -> if (openRouter) """[{"provider_id":"p1","name":"Work key","read_at":"2099-01-01T10:00:00Z","spend":{"total":12.345,"daily":0.125,"weekly":2.0,"monthly":8.5,"limit_remaining":87.655}}]""" else "[]"
-                path.endsWith("/nodes") -> if (openRouter) "[]" else UsageCardNodes
+                path.endsWith("/nodes") -> if (openRouter) "[]" else nodes
                 path.endsWith("/conversations") -> UsageCardConversations
                 path.endsWith("/assistants") -> UsageCardAssistants
                 else -> "{}"
@@ -127,6 +127,32 @@ class UsageCardTest {
     }
 
     private fun codexWithBankedResets() = AgentAccount("codex", "work@example.com", "device_auth", emptyList(), windows = listOf(UsageWindow("five_hour", 5.0)), resetCredits = ResetCredits(2))
+
+    @Test
+    fun anAccountOutOfCreditsSaysSoInTheUsagePanelTheAccountsTableAndItsOwnPage() {
+        val outOfCredits = UsageCardNodes.replace(
+            " {\"agent\":\"claude\",\"account\":\"quiet@example.org\"",
+            " {\"agent\":\"codex\",\"account\":\"team@example.org\",\"method\":\"device_auth\",\"state\":\"signed_in\",\"out_of_credits\":true,\"usage_read_at\":\"2099-01-01T10:00:00Z\",\"windows\":[{\"name\":\"five_hour\",\"used_percent\":0.0,\"resets_at\":\"2099-01-01T15:00:00Z\"},{\"name\":\"seven_day\",\"used_percent\":16.0,\"resets_at\":\"2099-01-05T10:00:00Z\"}]},\n {\"agent\":\"claude\",\"account\":\"quiet@example.org\"",
+        )
+        showShell(nodes = outOfCredits, initialRoute = Route.Settings)
+
+        rule.onNodeWithContentDescription("Usage").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Out of credits").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("16%").assertCountEquals(0)
+        rule.onAllNodesWithText("0%").assertCountEquals(0)
+        rule.onNodeWithContentDescription("Usage").performClick()
+
+        rule.onNodeWithText("Accounts and nodes").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("team@example.org").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Out of credits").assertCountEquals(1)
+        rule.onAllNodesWithText("0% · 16%").assertCountEquals(0)
+
+        rule.onNodeWithContentDescription("More for team@example.org").performClick()
+        rule.onNodeWithText("Open").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Usage history").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Out of credits").assertCountEquals(1)
+        rule.onAllNodesWithText("16% used").assertCountEquals(0)
+    }
 
     @Test
     fun anAnthropicProviderIsOneRowWithTodayAndTheMonthSoFar() {

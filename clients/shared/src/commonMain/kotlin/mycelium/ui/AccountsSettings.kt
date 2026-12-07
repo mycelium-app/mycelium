@@ -117,6 +117,7 @@ fun AccountsSettings(store: Store) {
                             account == null -> TableCell.Text("")
                             column == 0 -> TableCell.Text(account.label)
                             column <= nodes.size -> accountCell(account, nodes[column - 1], colors.textMuted, startSignIn)
+                            column == nodes.size + 1 && account.outOfCredits -> TableCell.Slot(measureAs = OutOfCredits, extra = Tokens.Space.S3) { OutOfCreditsLabel() }
                             column == nodes.size + 1 -> TableCell.Text(if (account.windows.isEmpty()) "Unknown" else account.windows.take(2).joinToString(" · ") { "${it.usedPercent.roundToInt().coerceIn(0, 100)}%" }, color = colors.textMuted)
                             else -> TableCell.Slot {
                                 RowMenu(account.label) { close ->

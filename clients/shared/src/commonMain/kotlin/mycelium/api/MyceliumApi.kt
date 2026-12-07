@@ -856,6 +856,16 @@ class MyceliumApi(
 
     suspend fun inboxFeed(): InboxFeed = call("/inbox/feed") { client.get(it) { authorise() } }.body()
 
+    suspend fun groupIssueDraft(): GroupIssueDraft = call("/group-issue-draft") { client.get(it) { authorise() } }.body()
+
+    suspend fun saveGroupIssueDraft(draft: GroupIssueDraft) {
+        call("/group-issue-draft") { client.put(it) { authorise(); json(draft) } }
+    }
+
+    suspend fun discardGroupIssueDraft() {
+        call("/group-issue-draft") { client.delete(it) { authorise() } }
+    }
+
     suspend fun groupIssues(): List<GroupIssue> = call("/group-issues") { client.get(it) { authorise() } }.body()
 
     suspend fun createGroupIssue(request: CreateGroupIssueRequest): GroupIssue = call("/group-issues") { client.post(it) { authorise(); json(request) } }.body()

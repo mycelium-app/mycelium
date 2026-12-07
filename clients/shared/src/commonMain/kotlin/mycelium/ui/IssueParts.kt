@@ -16,6 +16,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.IssueStatus
+import mycelium.api.RemoteImageResult
+import mycelium.state.RemoteImages
 
 const val IssuesList = "issues"
 
@@ -69,3 +71,8 @@ fun IssueStatusPill(status: IssueStatus, modifier: Modifier = Modifier) {
 fun SkeletonBlock(modifier: Modifier) {
     Box(modifier.background(MyTheme.colors.bgSelected, ControlShape))
 }
+
+val IssueImages = RemoteImages(
+    fetch = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
+    load = { RemoteImageResult.Refused("Issues show only images uploaded to them.") },
+)

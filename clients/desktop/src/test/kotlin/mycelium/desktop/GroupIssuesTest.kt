@@ -9,6 +9,10 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -61,6 +65,10 @@ private const val ManagerConversation = """{"id":"$ManagerThread","owner":"u","n
 private fun issue(id: String, number: Int, title: String, labels: List<String>, status: String, comments: Int, open: Boolean = true, unread: Boolean = false, minute: Int = 31) =
     """{"id":"$id","group_id":"g2","number":$number,"title":"$title","body":"The composer sheet has no edge in dark mode since the shadow came off.\n\nKeep it without the shadow.","open":$open,"status":"$status","labels":[${labels.joinToString(",") { "\"$it\"" }}],"comments":$comments,"participants":["Jackdaw owner"],"unread":$unread,"release_estimate":"14:30 UTC, The Platform combined release","owner_conversation_id":"$ManagerThread","owner_conversation_title":"Jackdaw owner","created_at":"2026-12-07T11:${minute.toString().padStart(2, '0')}:00Z","updated_at":"2026-12-07T11:52:00Z"${if (open) "" else ",\"closed_at\":\"2026-12-06T09:00:00Z\""}}"""
 
+private const val CollapseDraft = "Collapse the draft issue"
+
+private const val DraftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"]}"""
+
 private val Composer = issue("i14", 14, "Composer sheet has no edge in dark mode", listOf("UX", "Jackdaw"), "building", 2)
 
 private val IssuesJson = "[" + listOf(
@@ -105,17 +113,33 @@ class GroupIssuesTest {
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
     private var answers = CompletableDeferred(Unit)
     private var refuseComments = false
+    private val fetched = CopyOnWriteArrayList<String>()
+    private var draftJson = "{}"
+    private var projectsJson = "[]"
+    private var issuesJson = IssuesJson
 
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
 
-            if (request.method != HttpMethod.Get) {
+            if (request.method == HttpMethod.Get) {
+                fetched += path
+            } else {
                 sent += "${request.method.value} $path" to String(request.body.toByteArray())
             }
 
             when {
+                path.endsWith("/group-issue-draft") && request.method == HttpMethod.Put -> {
+                    draftJson = String(request.body.toByteArray())
+
+                    return@MockEngine respond("", HttpStatusCode.NoContent)
+                }
+                path.endsWith("/group-issue-draft") && request.method == HttpMethod.Delete -> {
+                    draftJson = "{}"
+
+                    return@MockEngine respond("", HttpStatusCode.NoContent)
+                }
                 path.endsWith("/group-issues/i14/comments") && request.method == HttpMethod.Post -> {
                     answers.await()
 
@@ -141,13 +165,16 @@ class GroupIssuesTest {
                 path.endsWith("/group-issues/i14/read") -> Composer
                 path.endsWith("/group-issues/i20") -> """{"issue":${issue("i20", 17, "Chips clip on the phone", emptyList(), "reported", 0)},"entries":[]}"""
                 path.endsWith("/group-issues/i14") -> """{"issue":$Composer,"entries":$Entries}"""
-                path.endsWith("/group-issues") -> IssuesJson
+                path.endsWith("/group-issue-draft") -> draftJson
+                path.endsWith("/projects") -> projectsJson
+                path.endsWith("/group-issues") -> issuesJson
                 path.endsWith("/groups") -> IssueGroups
                 path.endsWith("/assistants") -> "[$Manager]"
                 path.endsWith("/nodes") -> IssueNodes
                 path.endsWith("/conversations/$ManagerThread") -> ManagerConversation
                 path.endsWith("/conversations") -> "[$ManagerConversation]"
                 path.endsWith("/events") || path.endsWith("/queue") -> "[]"
+                path.endsWith("-requests") || path.endsWith("-proposals") || path.endsWith("/virtual-chats") || path.endsWith("/chat-tool-servers") -> "[]"
                 else -> "{}"
             }
 
@@ -246,7 +273,7 @@ class GroupIssuesTest {
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Could not comment on #14 Composer sheet has no edge in dark mode. The control plane is restarting.", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithText("Check the chips on the 360 too.").fetchSemanticsNodes().size)
-        rule.onNodeWithText("Retry").assertExists()
+        rule.onNode(hasText("Retry") and hasAnyAncestor(hasContentDescription("Could not comment on #14", substring = true))).assertExists()
     }
 
     @Test
@@ -295,7 +322,181 @@ class GroupIssuesTest {
         assertEquals(0, rule.onAllNodesWithText("reading #14").fetchSemanticsNodes().size)
     }
 
-    private fun render(name: String, route: Route, width: Int, collapsed: Boolean = false, docked: Boolean = false) = runDesktopComposeUiTest(width = width, height = 900) {
+    @Test
+    fun onlyIssuesThatChangedSinceTheyWereLastOpenedAreMarkedUnread() {
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("#16 Notes page shows 500 Internal Error, unread").assertExists()
+        rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").assertExists()
+    }
+
+    @Test
+    fun anEmptyFilterIsAnnouncedAsAny() {
+        show(Route.Issues)
+
+        for (name in listOf("Author", "Label", "Project", "Status")) {
+            rule.onNodeWithContentDescription("$name: any").assertExists()
+        }
+    }
+
+    @Test
+    fun theProjectFilterSearchesALongListOfProjects() {
+        val names = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta")
+        projectsJson = names.mapIndexed { index, name -> """{"id":"p$index","node_id":"$IssueNode","name":"$name","path":"/work/$name","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}""" }.joinToString(",", "[", "]")
+        issuesJson = (listOf(Composer) + names.mapIndexed { index, name -> issue("x$index", 30 + index, "Issue in $name", emptyList(), "reported", 0).replace("\"labels\"", "\"project_id\":\"p$index\",\"labels\"") }).joinToString(",", "[", "]")
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("Project: any").performClick()
+        rule.onNodeWithContentDescription("Search project").performTextInput("thet")
+
+        assertEquals(0, rule.onAllNodesWithText("alpha").fetchSemanticsNodes().size)
+        rule.onNodeWithText("theta").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Issue in beta").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Issue in theta").assertExists()
+    }
+
+    @Test
+    fun aHalfWrittenIssueIsKeptOnTheServerAndComesBackInNewIssue() {
+        show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+
+        rule.onNodeWithContentDescription("Title", substring = true).performTextInput("Chips clip on the phone")
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/group-issue-draft" && it.second.contains("Chips clip on the phone") } }
+
+        rule.onNode(hasText("New issue") and hasClickAction()).performClick()
+        rule.onNodeWithText("Chips clip on the phone").assertExists()
+    }
+
+    @Test
+    fun aDraftSavedOnAnotherDeviceOpensInNewIssueUntilItIsDiscarded() {
+        draftJson = DraftJson
+        show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("On the 360 the chips clip.").assertExists()
+
+        rule.onNodeWithText("Discard draft").performClick()
+        rule.waitUntil(5_000) { sent.any { it.first == "DELETE /api/v1/group-issue-draft" } }
+        rule.onNodeWithText("New issue").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Create issue").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theDescriptionPreviewShowsAttachedImages() {
+        show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+
+        rule.onNodeWithContentDescription("Description").performTextInput("The chips clip:\n\n![chips](/api/v1/attachments/ab12)")
+        rule.onNodeWithText("Preview").performClick()
+
+        rule.waitUntil(5_000) { fetched.any { it.endsWith("/attachments/ab12") } }
+    }
+
+    @Test
+    fun aDraftOnAPhoneShowsItsGroupWithoutTheSidebarOpen() = runDesktopComposeUiTest(width = 360, height = 900) {
+        draftJson = DraftJson
+        val store = store()
+
+        setContent { CompositionLocalProvider(LocalTouch provides true) { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.NewIssue) } } }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("New issue in Slop").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun leaveNewIssueWithTheDraft(): Store {
+        draftJson = DraftJson
+        val store = show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Cancel").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().isNotEmpty() }
+
+        return store
+    }
+
+    @Test
+    fun leavingNewIssueWithADraftKeepsItWritingInAFloatingWindow() {
+        leaveNewIssueWithTheDraft()
+
+        rule.onNodeWithText("3 Open").assertExists()
+        rule.onNodeWithText("Chips clip on the phone").assertExists()
+        rule.onNodeWithText("On the 360 the chips clip.").assertExists()
+        rule.onNodeWithText("Discard draft").assertExists()
+    }
+
+    @Test
+    fun leavingAnEmptyNewIssueFloatsNothing() {
+        show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Create issue").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Cancel").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("3 Open").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theFloatingDraftCollapsesToItsTitleAndExpandsAgain() {
+        leaveNewIssueWithTheDraft()
+
+        rule.onNodeWithContentDescription(CollapseDraft).performClick()
+        assertEquals(0, rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Chips clip on the phone").assertExists()
+
+        rule.onNodeWithContentDescription("Show the draft issue", substring = true).performClick()
+        rule.onNodeWithText("On the 360 the chips clip.").assertExists()
+
+        rule.onNodeWithContentDescription("Open the draft issue as a page").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("New issue in Slop").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun closingTheFloatingDraftKeepsItForNewIssue() {
+        leaveNewIssueWithTheDraft()
+
+        rule.onNodeWithContentDescription("Hide the draft issue").performClick()
+        assertEquals(0, rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().size)
+        assertTrue(sent.none { it.first == "DELETE /api/v1/group-issue-draft" })
+
+        rule.onNodeWithText("New issue").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun discardingTheFloatingDraftRemovesTheWindow() {
+        leaveNewIssueWithTheDraft()
+
+        rule.onNodeWithText("Discard draft").performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "DELETE /api/v1/group-issue-draft" } }
+        assertEquals(0, rule.onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun createAndNewKeepsTheGroupAndProjectAndClearsTheRest() {
+        projectsJson = """[{"id":"p1","node_id":"$IssueNode","name":"Jackdaw","path":"/work/Jackdaw","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}]"""
+        draftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"],"project_id":"p1"}"""
+        val store = show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("More ways to create issue").performClick()
+        rule.onNodeWithText("Create and new").performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/group-issues" } }
+        assertTrue(sent.single { it.first == "POST /api/v1/group-issues" }.second.contains("\"title\":\"Chips clip on the phone\""))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("New issue in Slop").assertExists()
+        rule.onNodeWithText("Add labels").assertExists()
+        rule.onNodeWithText("Jackdaw").assertExists()
+        assertEquals(mycelium.api.GroupIssueDraft(groupId = "g2", projectId = "p1"), store.state.value.issueDraft)
+        rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/group-issue-draft" && it.second.contains("\"project_id\":\"p1\"") } }
+    }
+
+    private fun render(name: String, route: Route, width: Int, collapsed: Boolean = false, docked: Boolean = false, shows: String? = null, then: (ComposeUiTest.() -> Unit)? = null) = runDesktopComposeUiTest(width = width, height = 900) {
         val store = store()
         val platform = IssuePlatform()
 
@@ -314,6 +515,11 @@ class GroupIssuesTest {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
         }
 
+        if (shows != null) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(shows).fetchSemanticsNodes().isNotEmpty() }
+        }
+
+        then?.invoke(this)
         save("$name-$width")
     }
 
@@ -342,4 +548,50 @@ class GroupIssuesTest {
 
     @Test
     fun rendersTheNewIssueAtPhoneWidth() = render("new", Route.NewIssue, 360)
+
+    @Test
+    fun rendersADraftIssueAtDesktopWidth() {
+        draftJson = DraftJson
+        render("new-draft", Route.NewIssue, 1280, shows = "Discard draft")
+    }
+
+    @Test
+    fun rendersADraftIssueAtPhoneWidth() {
+        draftJson = DraftJson
+        render("new-draft", Route.NewIssue, 360, shows = "Discard draft")
+    }
+
+    private fun ComposeUiTest.leaveForTheList() {
+        onNodeWithText("Cancel").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun ComposeUiTest.collapseTheDraft() {
+        leaveForTheList()
+        onNodeWithContentDescription(CollapseDraft).performClick()
+    }
+
+    @Test
+    fun rendersTheFloatingDraftAtDesktopWidth() {
+        draftJson = DraftJson
+        render("floating", Route.NewIssue, 1280, shows = "Discard draft") { leaveForTheList() }
+    }
+
+    @Test
+    fun rendersTheFloatingDraftAtPhoneWidth() {
+        draftJson = DraftJson
+        render("floating", Route.NewIssue, 360, shows = "Discard draft") { leaveForTheList() }
+    }
+
+    @Test
+    fun rendersTheCollapsedDraftAtDesktopWidth() {
+        draftJson = DraftJson
+        render("floating-collapsed", Route.NewIssue, 1280, shows = "Discard draft") { collapseTheDraft() }
+    }
+
+    @Test
+    fun rendersTheCollapsedDraftAtPhoneWidth() {
+        draftJson = DraftJson
+        render("floating-collapsed", Route.NewIssue, 360, shows = "Discard draft") { collapseTheDraft() }
+    }
 }
