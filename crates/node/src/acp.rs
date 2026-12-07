@@ -332,12 +332,12 @@ impl SessionState {
         actions
     }
 
-    pub fn on_exit(&mut self, code: i64) -> Vec<Action> {
+    pub fn on_exit(&mut self, code: i64, reason: Option<&str>) -> Vec<Action> {
         if self.closing {
             return Vec::new();
         }
 
-        let message = format!("The agent exited with code {code}.");
+        let message = reason.map_or_else(|| format!("The agent exited with code {code}."), str::to_string);
 
         vec![Action::Emit(self.head + 1, NodeToControl::SessionFailed { conversation_id: self.conversation_id, seq: self.head + 1, message })]
     }
@@ -1497,7 +1497,7 @@ mod tests {
         let mut state = SessionState::new(conversation(), plan(None), 0);
         state.on_entry(8, Direction::In, json!({"jsonrpc": "2.0", "method": "session/update", "params": {}}));
 
-        let actions = state.on_exit(2);
+        let actions = state.on_exit(2, None);
 
         assert_eq!(actions.len(), 1);
         let Action::Emit(9, NodeToControl::SessionFailed { message, .. }) = &actions[0] else {
@@ -1507,10 +1507,22 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_stopped_by_its_keeper_fails_with_the_reason_the_keeper_gave() {
+        let mut state = SessionState::new(conversation(), plan(None), 0);
+
+        let actions = state.on_exit(-1, Some("Mycelium stopped the agent because it could not write the session journal: No space left on device."));
+
+        let [Action::Emit(1, NodeToControl::SessionFailed { message, .. })] = &actions[..] else {
+            panic!("expected a failure, got {actions:?}");
+        };
+        assert_eq!(message, "Mycelium stopped the agent because it could not write the session journal: No space left on device.");
+    }
+
+    #[test]
     fn an_exit_after_close_is_not_a_failure() {
         let mut state = SessionState::new(conversation(), plan(None), 0);
         state.on_command(Command::Close);
 
-        assert!(state.on_exit(-1).is_empty());
+        assert!(state.on_exit(-1, None).is_empty());
     }
 }

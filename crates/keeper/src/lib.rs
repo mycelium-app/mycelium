@@ -48,7 +48,8 @@ struct Shared {
     journal: Mutex<Journal>,
     journal_path: PathBuf,
     head: watch::Sender<usize>,
-    exit_code: watch::Sender<Option<i32>>,
+    exit: watch::Sender<Option<Value>>,
+    failure: Mutex<Option<String>>,
     generation: watch::Sender<u64>,
     attached: watch::Sender<usize>,
     close: mpsc::UnboundedSender<()>,
@@ -65,6 +66,15 @@ impl Shared {
         self.head.send_replace(seq);
 
         Ok(())
+    }
+
+    fn stop_unjournaled(&self, error: &anyhow::Error) {
+        tracing::error!("could not write the session journal: {error:#}");
+        if let Ok(mut failure) = self.failure.lock() {
+            failure.get_or_insert_with(|| format!("Mycelium stopped the agent because it could not write the session journal: {error:#}."));
+        }
+
+        let _ = self.close.send(());
     }
 }
 
@@ -99,7 +109,8 @@ pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
         journal: Mutex::new(Journal { written: 0, file: journal_file }),
         journal_path,
         head: watch::channel(0).0,
-        exit_code: watch::channel(None).0,
+        exit: watch::channel(None).0,
+        failure: Mutex::new(None),
         generation: watch::channel(0).0,
         attached: watch::channel(0).0,
         close,
@@ -138,7 +149,8 @@ pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
     let writer_shared = shared.clone();
     tokio::spawn(async move {
         while let Some(frame) = frames_from_clients.recv().await {
-            if writer_shared.append("out", frame.clone()).is_err() {
+            if let Err(error) = writer_shared.append("out", frame.clone()) {
+                writer_shared.stop_unjournaled(&error);
                 break;
             }
 
@@ -158,7 +170,8 @@ pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
                 continue;
             };
 
-            if reader_shared.append("in", frame).is_err() {
+            if let Err(error) = reader_shared.append("in", frame) {
+                reader_shared.stop_unjournaled(&error);
                 break;
             }
         }
@@ -208,8 +221,15 @@ pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
     stop_strays(&dir).await;
     let _ = tokio::time::timeout(EXIT_DRAIN_TIMEOUT, reader).await;
     let code = status.code().unwrap_or(-1);
-    std::fs::write(dir.join("exit.json"), json!({"exit": code}).to_string())?;
-    shared.exit_code.send_replace(Some(code));
+    let mut exit = json!({"exit": code});
+    if let Some(reason) = shared.failure.lock().ok().and_then(|failure| failure.clone()) {
+        exit["reason"] = json!(reason);
+    }
+
+    shared.exit.send_replace(Some(exit.clone()));
+    if let Err(error) = std::fs::write(dir.join("exit.json"), exit.to_string()) {
+        tracing::warn!("could not record the agent's exit: {error}");
+    }
 
     let mut attached = shared.attached.subscribe();
     let _ = tokio::time::timeout(EXIT_DRAIN_TIMEOUT, attached.wait_for(|count| *count == 0)).await;
@@ -236,7 +256,7 @@ async fn serve_client(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite 
 
     let mut head = shared.head.subscribe();
     let mut replaced = shared.generation.subscribe();
-    let mut exit_code = shared.exit_code.subscribe();
+    let mut exit = shared.exit.subscribe();
     let mut live_marker_sent = false;
     cursor = cursor.min(*head.borrow());
     let mut journal = BufReader::new(tokio::fs::File::open(&shared.journal_path).await?).lines();
@@ -261,18 +281,18 @@ async fn serve_client(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite 
             live_marker_sent = true;
         }
 
-        let exited = *exit_code.borrow();
-        if let Some(code) = exited
+        let exited = exit.borrow().clone();
+        if let Some(entry) = exited
             && cursor >= *head.borrow()
         {
-            write_half.write_all(format!("{}\n", json!({"exit": code})).as_bytes()).await?;
+            write_half.write_all(format!("{entry}\n").as_bytes()).await?;
 
             return Ok(());
         }
 
         tokio::select! {
             _ = head.changed() => {}
-            _ = exit_code.changed() => {}
+            _ = exit.changed() => {}
             _ = replaced.changed() => {
                 if *replaced.borrow() != generation {
                     return Ok(());

@@ -225,3 +225,19 @@ async fn closing_the_agent_also_stops_the_processes_it_started() {
     assert!(!running(child), "the agent's child kept running after the agent was closed");
 }
 
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_journal_that_cannot_be_written_stops_the_agent_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/dev/full", dir.path().join("journal.jsonl")).unwrap();
+    let keeper = start(dir.path(), "echo '{\"thinking\":true}'; sleep 60");
+
+    let mut client = Client::attach(dir.path(), 0).await;
+    assert_eq!(client.next().await.unwrap(), json!({"live": true}));
+
+    let exit = tokio::time::timeout(Duration::from_secs(10), client.next()).await.expect("the agent kept running without a journal").unwrap();
+
+    assert!(exit["reason"].as_str().unwrap().contains("could not write the session journal"), "{exit}");
+    keeper.await.unwrap().unwrap();
+}

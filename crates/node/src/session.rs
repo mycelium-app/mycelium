@@ -428,7 +428,7 @@ impl Actor {
             self.handle.ended.store(true, Ordering::SeqCst);
             self.forget_mcp_headers();
 
-            return state.on_exit(code.as_i64().unwrap_or(-1));
+            return state.on_exit(code.as_i64().unwrap_or(-1), entry.get("reason").and_then(Value::as_str));
         }
 
         let Some(seq) = entry.get("seq").and_then(Value::as_i64) else {
@@ -657,7 +657,7 @@ fn clear_session_files(dir: &Path) -> Result<()> {
 fn replay_ended_journal(dir: &Path, after: usize) -> Result<Connection> {
     let journal = std::fs::File::open(dir.join("journal.jsonl")).with_context(|| format!("The agent session at {} is gone.", dir.display()))?;
     let (entries_tx, entries) = mpsc::unbounded_channel();
-    let exit_code = std::fs::read_to_string(dir.join("exit.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).and_then(|exit| exit["exit"].as_i64()).unwrap_or(-1);
+    let exit = std::fs::read_to_string(dir.join("exit.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(|exit| exit["exit"].is_i64()).unwrap_or_else(|| json!({"exit": -1}));
 
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(journal).lines().skip(after).map_while(|line| line.ok()) {
@@ -667,7 +667,7 @@ fn replay_ended_journal(dir: &Path, after: usize) -> Result<Connection> {
         }
 
         let _ = entries_tx.send(json!({"live": true}));
-        let _ = entries_tx.send(json!({"exit": exit_code}));
+        let _ = entries_tx.send(exit);
     });
 
     Ok(Connection { entries, writer: None })
