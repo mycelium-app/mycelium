@@ -2684,3 +2684,61 @@ async fn a_node_that_still_runs_an_archived_conversation_is_told_to_close_it_whe
 
     common::next_matching(&mut returned, |message| matches!(message, ControlToNode::CloseSession { conversation_id } if *conversation_id == id).then_some(())).await;
 }
+
+#[tokio::test]
+async fn a_managed_chat_drains_its_queue_automatically_when_its_turn_ends() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let manager = server.create_conversation(link.id, None).await.id;
+    link.expect_start_session().await;
+    let id = started_conversation(&server, &mut link, Some("first")).await;
+    link.expect_prompt().await;
+    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(id).bind(manager).execute(&server.pool).await.unwrap();
+
+    assert_eq!(prompt(&server, id, "second").await, 204);
+    assert_eq!(queue(&server, id).await.len(), 1, "the message waits while the turn runs");
+
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 3, stop_reason: "end_turn".into(), usage: None }).await;
+
+    assert_eq!(link.expect_prompt().await.1, "second", "the queued message goes out on turn end without Send now");
+    common::eventually("the queue to empty", || async { queue(&server, id).await.is_empty().then_some(()) }).await;
+    assert_eq!(status_of(&server, id).await, "working");
+}
+
+#[tokio::test]
+async fn after_a_session_failure_a_scheduled_wake_up_and_a_later_message_drain_in_order_exactly_once() {
+    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("first")).await;
+    link.expect_prompt().await;
+
+    assert_eq!(prompt(&server, id, "queued while busy").await, 204);
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "A turn is already running".into() }).await;
+    common::eventually("the conversation to fail", || async { (status_of(&server, id).await == "failed").then_some(()) }).await;
+    common::eventually("the unanswered message to return to the queue", || async { (!queue(&server, id).await.is_empty()).then_some(()) }).await;
+    let queued = queue(&server, id).await;
+    let texts: Vec<&str> = queued.iter().map(|item| item["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, vec!["first", "queued while busy"], "{texts:?}");
+
+    sqlx::query("update conversations set resume_at = now() + interval '1 second' where id = $1").bind(id).execute(&server.pool).await.unwrap();
+
+    match link.next().await {
+        ControlToNode::StartSession { resume, .. } => assert_eq!(resume, None, "the stale session id was retired, the wake-up starts fresh"),
+        other => panic!("expected a fresh start_session from the scheduled wake-up, got {other:?}"),
+    }
+    link.start_session(id, "acp-2").await;
+    assert_eq!(link.expect_prompt().await.1, "first", "the wake-up delivers the returned message first");
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 5, stop_reason: "end_turn".into(), usage: None }).await;
+    assert_eq!(link.expect_prompt().await.1, "queued while busy", "the next queued message goes when that turn ends");
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 7, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the turn to end", || async { (status_of(&server, id).await == "review").then_some(()) }).await;
+    common::eventually("the queue to empty", || async { queue(&server, id).await.is_empty().then_some(()) }).await;
+
+    assert_eq!(prompt(&server, id, "after the failure").await, 204);
+    assert_eq!(link.expect_prompt().await.1, "after the failure", "a message arriving after the failure goes straight away on the idle chat");
+
+    let events = server.events(id).await;
+    assert_eq!(events.iter().filter(|event| event["kind"] == "user_message").count(), 4, "first, its redelivery, queued while busy, after the failure");
+    assert_eq!(events.iter().filter(|event| event["kind"] == "user_message" && !event["payload"]["redelivery_of"].is_null()).count(), 1, "only the returned message is a redelivery");
+    assert!(queue(&server, id).await.is_empty());
+}
