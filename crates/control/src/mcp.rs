@@ -13,6 +13,7 @@ mod feed;
 mod goal_and_usage;
 mod inbox;
 mod instructions;
+mod issues;
 mod integration_tools;
 mod learning;
 pub(crate) mod memory;
@@ -87,6 +88,7 @@ enum Area {
     Inbox,
     Feed,
     VirtualChats,
+    Issues,
 }
 
 fn area_of(tool: &str) -> Option<Area> {
@@ -117,6 +119,7 @@ fn area_of(tool: &str) -> Option<Area> {
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "list_needs_you" | "resolve_needs_you" | "focus_needs_you" => Some(Area::Inbox),
         "post_to_feed" => Some(Area::Feed),
+        "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "update_issue" => Some(Area::Issues),
         "post_virtual_message" | "list_virtual_chats" | "read_virtual_chat" | "create_virtual_chat" | "rename_virtual_chat" | "close_virtual_chat" => Some(Area::VirtualChats),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
@@ -153,6 +156,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Inbox => inbox::call(call).await,
         Area::Feed => feed::call(call).await,
         Area::VirtualChats => virtual_chats::call(call).await,
+        Area::Issues => issues::call(call).await,
     }
 }
 
@@ -191,7 +195,7 @@ fn tool_text(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-const READ_ONLY_TOOLS: [&str; 26] = [
+const READ_ONLY_TOOLS: [&str; 29] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
@@ -218,6 +222,9 @@ const READ_ONLY_TOOLS: [&str; 26] = [
     "list_needs_you",
     "list_virtual_chats",
     "read_virtual_chat",
+    "list_issues",
+    "read_issue",
+    "read_issue_image",
 ];
 
 pub fn tool_definitions() -> Value {
@@ -249,6 +256,7 @@ pub fn tool_definitions() -> Value {
         terminals::definitions(),
         inbox::definitions(),
         feed::definitions(),
+        issues::definitions(),
     ];
 
     Value::Array(areas.into_iter().flat_map(|definitions| definitions.as_array().cloned().unwrap_or_default()).map(annotated).collect())
@@ -410,7 +418,7 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
 
                     match outcome {
                         ToolReply::Text { text, is_error } => reply(&id, tool_text(&text, is_error)),
-                        ToolReply::Image { png } => reply(&id, json!({"content": [{"type": "image", "data": png, "mimeType": "image/png"}], "isError": false})),
+                        ToolReply::Image { data, media_type } => reply(&id, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})),
                         ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
                     }
                 }

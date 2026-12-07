@@ -39,6 +39,7 @@ mod assistant_actions;
 mod assistant_changes;
 mod assistant_backup;
 mod assistants;
+mod group_issues;
 mod groups;
 mod device;
 mod join_tokens;
@@ -495,6 +496,12 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/start-proposals/{id}/approve", post(start_proposals::approve))
         .route("/api/v1/start-proposals/{id}/connect", post(start_proposals::approve_and_connect))
         .route("/api/v1/start-proposals/{id}/decline", post(start_proposals::decline))
+        .route("/api/v1/group-issues", get(group_issues::list).post(group_issues::create))
+        .route("/api/v1/group-issues/images", post(group_issues::upload_image).layer(DefaultBodyLimit::max(attachments::MAX_ATTACHMENT_BYTES + 1024)))
+        .route("/api/v1/group-issues/{id}", get(group_issues::show).patch(group_issues::update).delete(group_issues::delete))
+        .route("/api/v1/group-issues/{id}/read", post(group_issues::read))
+        .route("/api/v1/group-issues/{id}/comments", post(group_issues::add_comment))
+        .route("/api/v1/group-issues/{id}/comments/{entry_id}", patch(group_issues::edit_comment).delete(group_issues::delete_comment))
         .route("/api/v1/inbox/feed", get(inbox_feed::feed))
         .route("/api/v1/client-events", get(client_events::list).post(client_events::create))
         .route("/api/v1/traces", get(traces::list))

@@ -91,6 +91,10 @@ async fn every_covering_tool_exists() {
 }
 
 const COVERED: &[(&str, &str, &str)] = &[
+    ("GET", "/api/v1/group-issues", "list_issues"),
+    ("GET", "/api/v1/group-issues/{id}", "read_issue"),
+    ("POST", "/api/v1/group-issues/{id}/comments", "comment_on_issue"),
+    ("PATCH", "/api/v1/group-issues/{id}", "update_issue"),
     ("GET", "/api/v1/client-events", "read_client_events"),
     ("GET", "/api/v1/traces", "read_traces"),
     ("PUT", "/api/v1/conversations/{id}/todos", "set_todos"),
@@ -178,6 +182,12 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/instruction-proposals/{id}/approve", "approving an approval card from an agent would let it approve its own request"),
     ("POST", "/api/v1/message-proposals/{id}/connect", "approving an approval card from an agent would let it approve its own request"),
     ("GET", "/api/v1/inbox/feed", "the Inbox column reads it, and agents only post to it with post_to_feed"),
+    ("POST", "/api/v1/group-issues", "the person writes issues; agents comment on them and move them"),
+    ("DELETE", "/api/v1/group-issues/{id}", "only the person deletes issues"),
+    ("PATCH", "/api/v1/group-issues/{id}/comments/{entry_id}", "only the person edits their own comments"),
+    ("DELETE", "/api/v1/group-issues/{id}/comments/{entry_id}", "only the person deletes their own comments"),
+    ("POST", "/api/v1/group-issues/images", "agents attach images through comment_on_issue images"),
+    ("POST", "/api/v1/group-issues/{id}/read", "marks the issue read for the person, which an agent reading it must not do"),
     ("POST", "/api/v1/client-events", "each Mycelium app reports its own errors and connection events; agents read them with read_client_events"),
     ("POST", "/api/v1/message-proposals/{id}/connect-groups", "approving an approval card from an agent would let it approve its own request"),
     ("POST", "/api/v1/message-proposals/{id}/approve", "approving an approval card from an agent would let it approve its own request"),

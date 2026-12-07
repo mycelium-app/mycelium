@@ -3384,6 +3384,116 @@ pub struct InboxFeed {
     pub posts: Vec<InboxPost>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueStatus {
+    Reported,
+    Building,
+    Releasing,
+    Live,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueEntryKind {
+    Comment,
+    Status,
+    Labels,
+    Branch,
+    Owner,
+    Estimate,
+    Project,
+    Title,
+    Closed,
+    Reopened,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupIssue {
+    pub id: Uuid,
+    pub group_id: Uuid,
+    pub number: i32,
+    pub title: String,
+    pub body: String,
+    pub open: bool,
+    pub status: IssueStatus,
+    pub labels: Vec<String>,
+    pub project_id: Option<Uuid>,
+    pub owner_conversation_id: Option<Uuid>,
+    pub owner_conversation_title: Option<String>,
+    pub release_estimate: Option<String>,
+    pub comments: i64,
+    pub participants: Vec<String>,
+    pub unread: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueEntry {
+    pub id: Uuid,
+    pub issue_id: Uuid,
+    pub kind: IssueEntryKind,
+    pub author: Option<String>,
+    pub author_conversation_id: Option<Uuid>,
+    pub author_is_assistant: bool,
+    pub body: String,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub added: Vec<String>,
+    #[serde(default)]
+    pub removed: Vec<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupIssueDetail {
+    pub issue: GroupIssue,
+    pub entries: Vec<IssueEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateGroupIssueRequest {
+    pub group_id: Uuid,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub project_id: Option<Uuid>,
+}
+
+fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<Uuid>>, D::Error> {
+    Option::<Uuid>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateGroupIssueRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<IssueStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present_id", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Option<Uuid>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueCommentRequest {
+    pub body: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentAction {
     pub at: chrono::DateTime<chrono::Utc>,

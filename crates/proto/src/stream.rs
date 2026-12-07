@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{ActionProposal, AssistantChange, ApiAccessRequest, Assistant, ArtifactAccessRequest, Artifact, ArtifactComment, Goal, ImportJob, InboxPost, InstructionProposal, Memory, MemoryBank, MessageProposal, MoveProgress, StartProposal, NodeSummary, PendingDevice, Project, Schedule, SshAccessRequest, Walkthrough, WalkthroughNote, Workflow};
+use crate::api::{ActionProposal, GroupIssue, IssueEntry, AssistantChange, ApiAccessRequest, Assistant, ArtifactAccessRequest, Artifact, ArtifactComment, Goal, ImportJob, InboxPost, InstructionProposal, Memory, MemoryBank, MessageProposal, MoveProgress, StartProposal, NodeSummary, PendingDevice, Project, Schedule, SshAccessRequest, Walkthrough, WalkthroughNote, Workflow};
 use crate::link::ResourceSample;
 use crate::conversation::{Conversation, DeviceKind, DeviceState, Event, QueuedPrompt};
 
@@ -44,6 +44,11 @@ pub enum StreamMessage {
     ActionProposal(ActionProposal),
     AssistantChange(AssistantChange),
     FeedPost(InboxPost),
+    GroupIssue(GroupIssue),
+    GroupIssueRemoved {
+        issue_id: Uuid,
+    },
+    IssueEntry(IssueEntry),
     ScheduleRemoved {
         schedule_id: Uuid,
     },

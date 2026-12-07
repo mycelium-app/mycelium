@@ -334,7 +334,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     });
 
     if let Some(png) = shot {
-        return Ok(ToolReply::Image { png });
+        return Ok(ToolReply::Image { data: png, media_type: "image/png".to_string() });
     }
 
     if resumed {

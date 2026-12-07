@@ -40,6 +40,7 @@ mod freeagent;
 mod git;
 mod goals;
 mod group_connections;
+mod group_issues;
 mod groups;
 mod health;
 mod history;

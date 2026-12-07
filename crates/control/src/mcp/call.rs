@@ -23,7 +23,7 @@ pub struct ToolCall<'a> {
 
 pub enum ToolReply {
     Text { text: String, is_error: bool },
-    Image { png: String },
+    Image { data: String, media_type: String },
     Invalid(String),
 }
 

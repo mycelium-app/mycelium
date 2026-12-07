@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 #[derive(Default)]
-struct Fake {
+pub(crate) struct Fake {
     requests: Mutex<Vec<Value>>,
     calls: Mutex<VecDeque<(&'static str, Value)>>,
     issued: AtomicUsize,
@@ -73,7 +73,7 @@ async fn scripted_provider(server: &Server, calls: Vec<(&'static str, Value)>) -
     (provider, fake)
 }
 
-async fn chat_provider(server: &Server) -> (Value, Requests) {
+pub(crate) async fn chat_provider(server: &Server) -> (Value, Requests) {
     scripted_provider(server, Vec::new()).await
 }
 
@@ -93,7 +93,7 @@ async fn allow_calls(server: &Server, id: &str, count: usize) {
     }
 }
 
-async fn finished_turns(server: &Server, id: &str, turns: usize) {
+pub(crate) async fn finished_turns(server: &Server, id: &str, turns: usize) {
     let id: Uuid = id.parse().unwrap();
 
     common::eventually("the reply to end", || async { (server.events(id).await.iter().filter(|event| event["kind"] == "turn_end").count() == turns).then_some(()) }).await;
@@ -106,18 +106,18 @@ async fn prompt(client: &Client, id: &str, text: &str) -> Value {
     conversation
 }
 
-async fn prompt_on(client: &Client, id: &str, text: &str, model: Value) -> Value {
+pub(crate) async fn prompt_on(client: &Client, id: &str, text: &str, model: Value) -> Value {
     let (status, conversation) = client.json(client.post(&format!("/api/v1/assistants/{id}/prompt")).json(&json!({"text": text, "model": model}))).await;
     assert_eq!(status, 200, "{conversation}");
 
     conversation
 }
 
-fn llama(provider: &Value) -> Value {
+pub(crate) fn llama(provider: &Value) -> Value {
     json!({"provider_id": provider["id"], "model": "llama3.2"})
 }
 
-async fn create(client: &Client, body: Value) -> Value {
+pub(crate) async fn create(client: &Client, body: Value) -> Value {
     let (status, assistant) = client.json(client.post("/api/v1/assistants").json(&body)).await;
     assert_eq!(status, 201, "{assistant}");
 

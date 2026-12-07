@@ -37,13 +37,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         let answer = crate::git::relay(state, conversation.node_id, conversation.cwd, mycelium_proto::link::GitCommand::ReadFile { path: path.to_string() }).await?;
         let encoded = answer["data"].as_str().unwrap_or_default();
         let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(ApiError::internal)?;
-        let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if bytes.starts_with(b"\xff\xd8\xff") {
-            "image/jpeg"
-        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-            "image/webp"
-        } else {
+        let Some(media_type) = crate::attachments::image_media_type(&bytes) else {
             return Err(ApiError::bad_request("avatar_not_image", "Choose a PNG, JPEG or WebP image. Convert SVG to PNG before setting the project logo."));
         };
 
