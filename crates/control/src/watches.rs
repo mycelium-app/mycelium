@@ -164,6 +164,7 @@ pub async fn conversation_ended(state: &AppState, conversation: Uuid, ending: En
 
     let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1").bind(conversation).fetch_one(&state.pool).await?;
     let at = sqlx::query_scalar::<_, Option<i64>>("select max(seq) from events where conversation_id = $1").bind(conversation).fetch_one(&state.pool).await?.unwrap_or_default();
+    let turn = sqlx::query_scalar::<_, Option<i64>>("select max(seq) from events where conversation_id = $1 and kind = 'user_message'").bind(conversation).fetch_one(&state.pool).await?.unwrap_or_default();
     let label = crate::message_proposals::label(conversation, &title);
     let result = latest_result(state, conversation).await?.map(|(_, text)| text.chars().take(MOST_RESULT_CHARACTERS).collect::<String>());
     let reason = match ending {
@@ -185,7 +186,12 @@ pub async fn conversation_ended(state: &AppState, conversation: Uuid, ending: En
             continue;
         }
 
-        match deliver(state, owner, watch, watcher, &format!("{at}:{}", ending.key()), text.clone()).await {
+        let key = match ending {
+            Ending::Failed => format!("{at}:{}", ending.key()),
+            Ending::Done | Ending::Waiting => format!("{turn}:{}", ending.key()),
+        };
+
+        match deliver(state, owner, watch, watcher, &key, text.clone()).await {
             Ok(true) => {
                 sqlx::query("update watches set last_notice = $2 where id = $1").bind(watch).bind(&text).execute(&state.pool).await?;
             }

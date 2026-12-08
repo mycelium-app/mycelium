@@ -101,6 +101,59 @@ async fn a_watched_conversation_tells_its_watcher_once_when_its_turn_ends() {
     assert!(still(&server, watcher, 2).await, "the same turn end must not notify twice");
 }
 
+async fn prompt(server: &Server, id: Uuid, text: &str) -> u16 {
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": text}))).await.0
+}
+
+#[tokio::test]
+async fn a_watched_turn_end_is_told_exactly_once_when_the_same_turn_is_reported_again_after_a_resume() {
+    let server = fast().await;
+    let mut link = server.online_node("laptop").await;
+    let watcher = begun(&server, &mut link, "Plan the release").await;
+    end_turn(&mut link, watcher, 1).await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
+
+    say(&mut link, target, 1, "Tagged the release.");
+    end_turn(&mut link, target, 2).await;
+    let first = told(&server, watcher, 1).await;
+    assert!(first.contains("finished its turn"), "{first}");
+
+    link.send(NodeToControl::TurnEnd { conversation_id: target, seq: 5, stop_reason: "end_turn".into(), usage: None }).await;
+    link.barrier(target, 6).await;
+    end_turn(&mut link, watcher, 3).await;
+
+    let claims: Vec<(String, String)> = sqlx::query_as("select watch_id::text, key from watch_notifications order by created_at").fetch_all(&server.pool).await.unwrap();
+    assert!(still(&server, watcher, 2).await, "the same turn end was told again: {:?} claims: {claims:?}", messages(&server, watcher).await);
+}
+
+#[tokio::test]
+async fn a_new_turn_of_a_watched_conversation_is_still_told_after_the_queue_drains() {
+    let server = fast().await;
+    let mut link = server.online_node("laptop").await;
+    let watcher = begun(&server, &mut link, "Plan the release").await;
+    end_turn(&mut link, watcher, 1).await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
+
+    say(&mut link, target, 1, "First result.");
+    end_turn(&mut link, target, 2).await;
+    let first = told(&server, watcher, 1).await;
+    assert!(first.contains("finished its turn"), "{first}");
+
+    end_turn(&mut link, watcher, 3).await;
+    assert_eq!(prompt(&server, target, "second").await, 204);
+    link.expect_prompt().await;
+    say(&mut link, target, 4, "Second result.");
+    end_turn(&mut link, target, 5).await;
+
+    let second = told(&server, watcher, 2).await;
+    assert!(second.contains("finished its turn"), "second: {second}");
+    assert!(still(&server, watcher, 3).await, "a genuine new turn must be told exactly once: {:?}", messages(&server, watcher).await);
+}
+
 #[tokio::test]
 async fn a_turn_that_ends_with_a_question_is_waiting_on_the_person() {
     let server = fast().await;
