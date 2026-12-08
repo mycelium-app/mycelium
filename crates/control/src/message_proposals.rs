@@ -167,7 +167,13 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
         return Ok(Err("Nothing was proposed. A subagent chat is read-only. Message the conversation it belongs to instead.".to_string()));
     }
 
-    let superseded = sqlx::query("update message_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and target_id = $2 and state = 'proposed'").bind(conversation_id).bind(target_id).execute(&state.pool).await?.rows_affected();
+    let superseded_ids = sqlx::query_scalar::<_, Uuid>("update message_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and target_id = $2 and state = 'proposed' returning id").bind(conversation_id).bind(target_id).fetch_all(&state.pool).await?;
+    let superseded = superseded_ids.len() as u64;
+
+    for superseded_id in superseded_ids {
+        publish(state, owner, find_owned(state, superseded_id, owner).await?);
+    }
+
     let id = sqlx::query_scalar::<_, Uuid>("insert into message_proposals (owner, conversation_id, target_id, message, reason) values ($1, $2, $3, $4, $5) returning id")
         .bind(owner)
         .bind(conversation_id)

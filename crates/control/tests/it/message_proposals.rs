@@ -1,4 +1,4 @@
-use crate::common::{NodeLink, Server};
+use crate::common::{NodeLink, Server, WAIT};
 use mycelium_proto::link::NodeToControl;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
@@ -460,6 +460,22 @@ async fn a_newer_proposal_to_the_same_conversation_supersedes_the_older_one() {
     assert_eq!(states[&older], "superseded");
     assert_eq!(states[&elsewhere], "proposed");
     assert_eq!(states[&proposal_id(&newer)], "proposed");
+}
+
+#[tokio::test]
+async fn a_superseded_proposal_is_streamed_so_its_card_stops_waiting() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let source = working_conversation(&server, &mut link, "Plan the release").await;
+    working_conversation(&server, &mut link, "Fix billing export").await;
+    let older: Uuid = proposal_id(&propose(&server, &link, source, "Fix billing export").await).parse().unwrap();
+    let mut stream = server.user.stream().await;
+
+    propose(&server, &link, source, "Fix billing export").await;
+
+    let superseded = stream.until(|message| match message { StreamMessage::MessageProposal(proposal) if proposal.id == older => Some(proposal), _ => None });
+    let streamed = tokio::time::timeout(WAIT, superseded).await.expect("the superseded proposal was never streamed");
+    assert_eq!(serde_json::to_value(streamed.state).unwrap(), "superseded");
 }
 
 async fn group(server: &Server, name: &str) -> String {
