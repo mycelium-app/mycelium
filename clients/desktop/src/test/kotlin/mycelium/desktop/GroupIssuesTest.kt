@@ -3,6 +3,7 @@ package mycelium.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -13,8 +14,10 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -65,8 +68,12 @@ private const val Manager = """{"id":"pm","name":"Project Manager","group_id":"g
 
 private const val ManagerConversation = """{"id":"$ManagerThread","owner":"u","node_id":"$IssueNode","agent":"claude","cwd":"/home/sam/.mycelium-assistants/pm","title":"Project Manager","status":"done","assistant_id":"pm","group_id":"g2","created_at":"2026-12-07T10:00:00Z","updated_at":"2026-12-07T11:00:00Z"}"""
 
-private fun issue(id: String, number: Int, title: String, labels: List<String>, status: String, comments: Int, open: Boolean = true, unread: Boolean = false, minute: Int = 31) =
-    """{"id":"$id","group_id":"g2","number":$number,"title":"$title","body":"The composer sheet has no edge in dark mode since the shadow came off.\n\nKeep it without the shadow.","open":$open,"status":"$status","labels":[${labels.joinToString(",") { "\"$it\"" }}],"comments":$comments,"participants":["Jackdaw owner"],"unread":$unread,"release_estimate":"14:30 UTC, The Platform combined release","owner_conversation_id":"$ManagerThread","owner_conversation_title":"Jackdaw owner","created_at":"2026-12-07T11:${minute.toString().padStart(2, '0')}:00Z","updated_at":"2026-12-07T11:52:00Z"${if (open) "" else ",\"closed_at\":\"2026-12-06T09:00:00Z\""}}"""
+private fun issue(id: String, number: Int, title: String, labels: List<String>, status: String, comments: Int, open: Boolean = true, unread: Boolean = false, minute: Int = 31, extra: String = "") =
+    """{"id":"$id","group_id":"g2","number":$number,"title":"$title","body":"The composer sheet has no edge in dark mode since the shadow came off.\n\nKeep it without the shadow.","open":$open,"status":"$status","labels":[${labels.joinToString(",") { "\"$it\"" }}],"comments":$comments,"participants":["Jackdaw owner"],"unread":$unread,"release_estimate":"14:30 UTC, The Platform combined release","owner_conversation_id":"$ManagerThread","owner_conversation_title":"Jackdaw owner","created_at":"2026-12-07T11:${minute.toString().padStart(2, '0')}:00Z","updated_at":"2026-12-07T11:52:00Z"${if (open) "" else ",\"closed_at\":\"2026-12-06T09:00:00Z\""}$extra}"""
+
+private const val IssueTypes = """[{"id":"t1","group_id":"g2","name":"Bug","colour":"rose","position":0},{"id":"t2","group_id":"g2","name":"Feature","colour":"violet","position":1},{"id":"t3","group_id":"g2","name":"Task","colour":"blue","position":2}]"""
+
+private fun reference(id: String, number: Int, title: String) = """{"id":"$id","group_id":"g2","number":$number,"title":"$title","open":true,"status":"reported"}"""
 
 private const val CollapseDraft = "Collapse the draft issue"
 
@@ -126,6 +133,9 @@ class GroupIssuesTest {
     private var groupsJson = IssueGroups
     private var entriesJson = Entries
     private var issuesJson = IssuesJson
+    private var typesJson = IssueTypes
+    private var composerJson = Composer
+    private var movedTo: String? = null
 
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -169,10 +179,26 @@ class GroupIssuesTest {
                     val answer = when {
                         patch.contains("\"pinned\":true") -> Composer.replace("\"labels\"", "\"pinned_at\":\"2026-12-07T12:00:00Z\",\"labels\"")
                         patch.contains("\"pinned\":false") -> Composer
+                        patch.contains("\"collapsed\":true") -> composerJson.replace("\"labels\"", "\"collapsed\":true,\"labels\"")
                         else -> Composer.replace("\"open\":true", "\"open\":false")
                     }
 
                     return@MockEngine respond(answer, HttpStatusCode.OK, json)
+                }
+                path.endsWith("/group-issue-types") && request.method == HttpMethod.Post -> {
+                    val created = """{"id":"t4","group_id":"g2","name":"Chore","colour":"green","position":3}"""
+                    typesJson = typesJson.removeSuffix("]") + ",$created]"
+
+                    return@MockEngine respond(created, HttpStatusCode.Created, json)
+                }
+                path.contains("/group-issue-types/") && request.method == HttpMethod.Delete -> {
+                    movedTo = request.url.parameters["move_to"]
+
+                    return@MockEngine respond("", HttpStatusCode.NoContent)
+                }
+                path.endsWith("/group-issues/read") && request.method == HttpMethod.Post -> return@MockEngine respond("[]", HttpStatusCode.OK, json)
+                path.endsWith("/group-issues/i14/links") && request.method == HttpMethod.Post -> {
+                    return@MockEngine respond(composerJson.replace("\"labels\"", "\"blocked_by\":[${reference("i16", 16, "Notes page shows 500 Internal Error")}],\"labels\""), HttpStatusCode.OK, json)
                 }
                 path.endsWith("/group-issues") && request.method == HttpMethod.Post -> {
                     answers.await()
@@ -182,10 +208,11 @@ class GroupIssuesTest {
             }
 
             val body = when {
-                path.endsWith("/group-issues/i14/read") -> Composer
+                path.endsWith("/group-issues/i14/read") -> composerJson
                 path.endsWith("/group-issues/i20") -> """{"issue":${issue("i20", 17, "Chips clip on the phone", emptyList(), "reported", 0)},"entries":[]}"""
-                path.endsWith("/group-issues/i14") -> """{"issue":$Composer,"entries":$entriesJson}"""
+                path.endsWith("/group-issues/i14") -> """{"issue":$composerJson,"entries":$entriesJson}"""
                 path.endsWith("/group-issue-draft") -> draftJson
+                path.endsWith("/group-issue-types") -> typesJson
                 path.endsWith("/projects") -> projectsJson
                 path.endsWith("/group-issues") -> issuesJson
                 path.endsWith("/groups") -> groupsJson
@@ -343,11 +370,16 @@ class GroupIssuesTest {
         rule.onNodeWithContentDescription("Group: Choose").performClick()
         rule.onNodeWithText("Slop").performClick()
         rule.onNodeWithText("Create issue").performClick()
+        rule.onNodeWithText("Choose a type for the issue.").assertExists()
+
+        rule.onNodeWithContentDescription("Type: Choose").performClick()
+        rule.onNodeWithText("Task").performClick()
+        rule.onNodeWithText("Create issue").performClick()
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isNotEmpty() }
         answers.complete(Unit)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("#17").fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(sent.any { it.first == "POST /api/v1/group-issues" && it.second.contains("\"group_id\":\"g2\"") })
+        assertTrue(sent.any { it.first == "POST /api/v1/group-issues" && it.second.contains("\"group_id\":\"g2\"") && it.second.contains("\"type_id\":\"t3\"") })
     }
 
     @Test
@@ -417,7 +449,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("On the 360 the chips clip.").assertExists()
 
-        rule.onNodeWithText("Discard draft").performClick()
+        rule.onNodeWithText("Discard draft").performScrollTo().performClick()
         rule.waitUntil(5_000) { sent.any { it.first == "DELETE /api/v1/group-issue-draft" } }
         rule.onNodeWithText("New issue").performClick()
 
@@ -510,7 +542,7 @@ class GroupIssuesTest {
     fun discardingTheFloatingDraftRemovesTheWindow() {
         leaveNewIssueWithTheDraft()
 
-        rule.onNodeWithText("Discard draft").performClick()
+        rule.onNodeWithText("Discard draft").performScrollTo().performClick()
 
         rule.waitUntil(5_000) { sent.any { it.first == "DELETE /api/v1/group-issue-draft" } }
         assertEquals(0, rule.onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().size)
@@ -533,7 +565,7 @@ class GroupIssuesTest {
     @Test
     fun createAndNewKeepsTheGroupAndProjectAndClearsTheRest() {
         projectsJson = """[{"id":"p1","node_id":"$IssueNode","name":"Jackdaw","path":"/work/Jackdaw","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}]"""
-        draftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"],"project_id":"p1"}"""
+        draftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"],"project_id":"p1","type_id":"t3"}"""
         val store = show(Route.Issues)
         rule.onNodeWithText("New issue").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isNotEmpty() }
@@ -547,7 +579,7 @@ class GroupIssuesTest {
         rule.onNodeWithText("New issue in Slop").assertExists()
         rule.onNodeWithText("Add labels").assertExists()
         rule.onNodeWithText("Jackdaw").assertExists()
-        assertEquals(mycelium.api.GroupIssueDraft(groupId = "g2", projectId = "p1"), store.state.value.issueDraft)
+        assertEquals(mycelium.api.GroupIssueDraft(groupId = "g2", projectId = "p1", typeId = "t3"), store.state.value.issueDraft)
         rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/group-issue-draft" && it.second.contains("\"project_id\":\"p1\"") } }
     }
 
@@ -617,7 +649,7 @@ class GroupIssuesTest {
     }
 
     private fun ComposeUiTest.leaveForTheList() {
-        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Cancel").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(CollapseDraft).fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -804,5 +836,161 @@ class GroupIssuesTest {
         rule.onNodeWithText("Pin").performClick()
 
         rule.waitUntil(5_000) { sent.any { it.first == "PATCH /api/v1/group-issues/i14" && it.second.contains("\"pinned\":true") } }
+    }
+
+    private fun aComposerBugWithABlockedSubIssue() {
+        composerJson = Composer.replace("\"labels\"", "\"type_id\":\"t1\",\"sub_issues\":1,\"sub_issues_done\":0,\"labels\"")
+        issuesJson = "[" + listOf(
+            issue("i16", 16, "Notes page shows 500 Internal Error", listOf("bug", "Index"), "building", 2, unread = true, minute = 48, extra = ",\"type_id\":\"t1\""),
+            composerJson,
+            issue("i12", 12, "Location recorder: check the MQTT WebSocket upgrades", listOf("Health"), "reported", 1, minute = 5, extra = ",\"type_id\":\"t3\",\"parent\":${reference("i14", 14, "Composer sheet has no edge in dark mode")},\"blocked_by\":[${reference("i16", 16, "Notes page shows 500 Internal Error")}]"),
+        ).joinToString(",") + "]"
+    }
+
+    private fun rowTop(description: String) = rule.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot.top
+
+    @Test
+    fun aSubIssueSitsUnderItsParentWithItsTypeAndBlockerAndTheParentShowsItsProgress() {
+        aComposerBugWithABlockedSubIssue()
+        show(Route.Issues)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("0 of 1").fetchSemanticsNodes().isNotEmpty() }
+
+        val child = "#12 Location recorder: check the MQTT WebSocket upgrades, Task, Blocked by #16"
+        rule.onNodeWithContentDescription(child).assertExists()
+        assertTrue(rowTop(child) > rowTop("#14 Composer sheet has no edge in dark mode, Bug"))
+        rule.onNodeWithText("Blocked by #16").assertExists()
+    }
+
+    @Test
+    fun hidingSubIssuesFoldsThemAwayAndIsSaved() {
+        aComposerBugWithABlockedSubIssue()
+        answers = CompletableDeferred()
+        show(Route.Issues)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Hide the sub-issues of #14").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Hide the sub-issues of #14").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Location recorder: check the MQTT WebSocket upgrades").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithContentDescription("Show the sub-issues of #14").assertExists()
+        answers.complete(Unit)
+        rule.waitUntil(5_000) { sent.any { it.first == "PATCH /api/v1/group-issues/i14" && it.second.contains("\"collapsed\":true") } }
+    }
+
+    @Test
+    fun anIssueChangedSinceItWasLastOpenedShowsTheUnreadDotBesideItsTitle() {
+        show(Route.Issues)
+
+        val dots = { row: String -> rule.onAllNodes(hasTestTag("unread-dot") and hasAnyAncestor(hasContentDescription(row)), useUnmergedTree = true).fetchSemanticsNodes().size }
+        assertEquals(1, dots("#16 Notes page shows 500 Internal Error, unread"))
+        assertEquals(0, dots("#14 Composer sheet has no edge in dark mode"))
+    }
+
+    @Test
+    fun selectedIssuesAreMarkedAsReadTogether() {
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("Select #16 Notes page shows 500 Internal Error").performClick()
+        rule.onNodeWithContentDescription("Select #14 Composer sheet has no edge in dark mode").performClick()
+        rule.onNodeWithText("2 selected").assertExists()
+        rule.onNodeWithText("Mark as read").performClick()
+
+        rule.onNodeWithContentDescription("#16 Notes page shows 500 Internal Error").assertExists()
+        rule.onNodeWithText("2 selected").assertDoesNotExist()
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/group-issues/read" && it.second.contains("i16") } }
+    }
+
+    @Test
+    fun selectAllSelectsEveryShownIssue() {
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("Select all shown issues").performClick()
+
+        rule.onNodeWithText("3 selected").assertExists()
+    }
+
+    @Test
+    fun theTypeKeywordAndTheTypeFilterNarrowTheList() {
+        aComposerBugWithABlockedSubIssue()
+        show(Route.Issues)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Task").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open type:task")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Location recorder: check the MQTT WebSocket upgrades").assertExists()
+
+        rule.onNodeWithContentDescription("Type: task").performClick()
+        rule.onAllNodesWithText("Bug").onLast().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Location recorder: check the MQTT WebSocket upgrades").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Notes page shows 500 Internal Error").assertExists()
+    }
+
+    private fun openTypes() {
+        rule.onNodeWithText("Labels and types").performClick()
+        rule.onNodeWithText("Types").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("More for Task").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theLabelsAndTypesDialogAddsAType() {
+        show(Route.Issues)
+        openTypes()
+
+        rule.onNodeWithContentDescription("New type", substring = true).performTextInput("Chore")
+        rule.onNodeWithText("Add type").performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/group-issue-types" && it.second.contains("\"name\":\"Chore\"") } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("More for Chore").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun deletingATypeAsksWhereItsIssuesGo() {
+        aComposerBugWithABlockedSubIssue()
+        show(Route.Issues)
+        openTypes()
+
+        rule.onNodeWithContentDescription("More for Bug").performClick()
+        rule.onNodeWithText("Delete").performClick()
+
+        rule.onNodeWithText("2 issues are Bug. Move them to:").assertExists()
+        rule.onNodeWithText("Delete type").performClick()
+        rule.waitUntil(5_000) { movedTo != null }
+        assertEquals("t3", movedTo)
+    }
+
+    @Test
+    fun theRowMenuOpensAtTheRow() {
+        show(Route.Issues)
+        val row = rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").fetchSemanticsNode().boundsInWindow
+
+        rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").performMouseInput { rightClick() }
+
+        val pin = rule.onNodeWithText("Pin").fetchSemanticsNode().boundsInWindow
+        assertTrue(pin.top >= row.top && pin.top <= row.bottom + 16f, "Pin at ${pin.top}, row from ${row.top} to ${row.bottom}")
+    }
+
+    @Test
+    fun theIssuePageShowsTheTypeAndRelationsAndLinksAnIssue() {
+        composerJson = Composer.replace("\"labels\"", "\"type_id\":\"t2\",\"blocks\":[${reference("i12", 12, "Location recorder: check the MQTT WebSocket upgrades")}],\"labels\"")
+        show(Route.Issue("i14"))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Feature").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Open #12 Location recorder: check the MQTT WebSocket upgrades").assertExists()
+        rule.onNodeWithText("Link issue").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Blocked by #16 Notes page shows 500 Internal Error in Slop").performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/group-issues/i14/links" && it.second.contains("\"relation\":\"blocked_by\"") && it.second.contains("\"issue_id\":\"i16\"") } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open #16 Notes page shows 500 Internal Error").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun nothingInATreeWithTypesOverflowsSidewaysOnAPhone() = runDesktopComposeUiTest(width = 360, height = 900) {
+        aComposerBugWithABlockedSubIssue()
+        val store = store()
+
+        setContent { CompositionLocalProvider(LocalTouch provides true) { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issues) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Blocked by #16").fetchSemanticsNodes().isNotEmpty() }
+
+        val overflowing = onAllNodes(SemanticsMatcher("anything") { true }, useUnmergedTree = true).fetchSemanticsNodes().filter { it.boundsInRoot.right > 360.5f }
+        assertEquals(emptyList(), overflowing.map { it.config.toString() })
     }
 }

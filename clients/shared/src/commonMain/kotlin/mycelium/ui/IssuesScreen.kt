@@ -40,11 +40,14 @@ import mycelium.state.Choice
 import mycelium.state.IssueAuthorYou
 import mycelium.state.IssueContext
 import mycelium.state.IssueSort
+import mycelium.state.IssueTreeRow
 import mycelium.state.PendingPrefix
 import mycelium.state.Store
+import mycelium.state.blockers
 import mycelium.state.hiddenRows
 import mycelium.state.inGroup
 import mycelium.state.issueMatches
+import mycelium.state.issueTree
 import mycelium.state.parseIssueQuery
 import mycelium.state.qualifierValue
 import mycelium.state.sortedIssues
@@ -54,7 +57,7 @@ import mycelium.state.withQualifier
 private const val DefaultIssueQuery = "is:open"
 private const val SkeletonRows = 3
 
-fun issueContext(state: AppState, issue: GroupIssue) = IssueContext(issue.projectId?.let { state.projects[it]?.name }, state.groups[issue.groupId]?.name, issue.participants)
+fun issueContext(state: AppState, issue: GroupIssue) = IssueContext(issue.projectId?.let { state.projects[it]?.name }, state.groups[issue.groupId]?.name, issue.participants, issueTypeOf(state, issue)?.name)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,10 +67,17 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     val group = LocalGroupFilter.current
     var query by remember { mutableStateOf(DefaultIssueQuery) }
     var sort by remember { mutableStateOf(IssueSort.Newest) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var editingLabels by remember { mutableStateOf(false) }
     val loaded by store.loaded.collectAsState()
     val loadFailures by store.loadFailures.collectAsState()
     val pending by store.rowActions.pending.collectAsState()
-    val load = { store.load(IssuesList) { store.refreshGroupIssues() } }
+    val load = {
+        store.load(IssuesList) {
+            store.refreshGroupIssues()
+            store.refreshIssueTypes()
+        }
+    }
 
     LaunchedEffect(Unit) {
         load()
@@ -81,10 +91,13 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     val shown = sortedIssues(matching.filter { parsed.open == null || it.open == parsed.open }, sort)
     val labels = inScope.flatMap { it.labels }.groupingBy { it }.eachCount().toList().sortedBy { it.first.lowercase() }
     val groups = inScope.mapNotNull { state.groups[it.groupId]?.name }.distinct().sortedBy { it.lowercase() }
+    val groupIds = state.groups.keys.filter { inGroup(it, group) }
     val chosenGroup = qualifierValue(query, "group")
     val projects = inScope.filter { issue -> chosenGroup == null || state.groups[issue.groupId]?.name.equals(chosenGroup, ignoreCase = true) }.mapNotNull { issue -> issue.projectId?.let { state.projects[it]?.name } }.distinct().sortedBy { it.lowercase() }
+    val types = groupIds.flatMap { state.issueTypes[it].orEmpty() }.sortedBy { it.position }.map { it.name }.distinctBy { it.lowercase() }
     val authors = (listOf(IssueAuthorYou) + inScope.flatMap { it.participants }).distinct()
     val busy = hiddenRows(pending)
+    val chosen = shown.filter { it.id in selected }
 
     Column(Modifier.fillMaxSize()) {
         Bar {
@@ -94,10 +107,10 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (touch) Tokens.Space.S3 else Tokens.Space.S8, Tokens.Space.S6), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                TextInput(query, { query = it }, label = "Search issues", modifier = Modifier.weight(1f), showLabel = false, leadingIcon = MyIcon.Search, placeholder = "is:open label:UX")
+                TextInput(query, { query = it }, label = "Search issues", modifier = Modifier.weight(1f), showLabel = false, leadingIcon = MyIcon.Search, placeholder = "is:open type:Bug")
 
                 if (!touch) {
-                    LabelsMenu(labels, qualifierValue(query, "label")) { query = withQualifier(query, "label", it) }
+                    MyButton({ editingLabels = true }, text = "Labels and types", icon = MyIcon.Tag, variant = ButtonVariant.Outline, selected = editingLabels)
                 }
 
                 MyButton(onNew, text = "New issue", variant = ButtonVariant.Primary)
@@ -105,11 +118,20 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
 
             Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, FloatShape)) {
                 FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5),
+                    Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5),
                     horizontalArrangement = Arrangement.spacedBy(if (touch) Tokens.Space.S1 else Tokens.Space.S4),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Checkbox(
+                        shown.isNotEmpty() && chosen.size == shown.size,
+                        "Select all shown issues",
+                        { selected = if (chosen.size == shown.size) emptySet() else shown.map { it.id }.toSet() },
+                        checkedState = "Selected",
+                        uncheckedState = "Not selected",
+                        partly = chosen.isNotEmpty() && chosen.size < shown.size,
+                        partlyState = "Some selected",
+                    )
                     StateTab(MyIcon.Issue, "$openCount Open", parsed.open == true) { query = withQualifier(query, "is", "open") }
                     StateTab(MyIcon.CircleCheck, "$closedCount Closed", parsed.open == false) { query = withQualifier(query, "is", "closed") }
 
@@ -119,10 +141,29 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
 
                     FilterMenu("Author", authors, qualifierValue(query, "author")) { query = withQualifier(query, "author", it) }
                     FilterMenu("Label", labels.map { it.first }, qualifierValue(query, "label")) { query = withQualifier(query, "label", it) }
+                    FilterMenu("Type", types, qualifierValue(query, "type")) { query = withQualifier(query, "type", it) }
                     FilterMenu("Group", groups, chosenGroup) { query = withQualifier(query, "group", it) }
                     FilterMenu("Project", projects, qualifierValue(query, "project")) { query = withQualifier(query, "project", it) }
                     FilterMenu("Status", IssueStatus.entries.map { it.label }, qualifierValue(query, "status")) { query = withQualifier(query, "status", it) }
                     SortMenu(sort) { sort = it }
+
+                    if (touch) {
+                        MyButton({ editingLabels = true }, text = "Labels and types", icon = MyIcon.Tag, size = ButtonSize.Sm, muted = true)
+                    }
+                }
+
+                if (chosen.isNotEmpty()) {
+                    Hairline()
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5).semantics { contentDescription = "Selected issues" },
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Label("${chosen.size} selected", style = Tokens.Type.UiStrong)
+                        MyButton({ store.markIssuesRead(chosen); selected = emptySet() }, text = "Mark as read", icon = MyIcon.Check, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                        MyButton({ selected = emptySet() }, icon = MyIcon.Close, description = "Clear selection", size = ButtonSize.Sm, muted = true)
+                    }
                 }
 
                 when {
@@ -143,14 +184,28 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
                             Label("Pinned", Modifier.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S1_5).semantics { heading() }, Tokens.Type.Meta, colors.textMuted)
                         }
 
-                        for (issue in pinned + rest) {
+                        for (row in pinned.map { IssueTreeRow(it, 0, false) } + issueTree(rest)) {
+                            val issue = row.issue
+
                             Hairline()
-                            IssueRow(store, state, issue, busy = issue.id in busy || issue.id.startsWith(PendingPrefix), onOpen = { onOpen(issue.id) })
+                            IssueRow(
+                                store,
+                                state,
+                                row,
+                                selected = issue.id in selected,
+                                busy = issue.id in busy || issue.id.startsWith(PendingPrefix),
+                                onSelect = { selected = if (issue.id in selected) selected - issue.id else selected + issue.id },
+                                onOpen = { onOpen(issue.id) },
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (editingLabels) {
+        LabelsAndTypesDialog(store, state, groupIds, labels, qualifierValue(query, "label"), onFilterLabel = { query = withQualifier(query, "label", it) }, onDismiss = { editingLabels = false })
     }
 }
 
@@ -196,41 +251,28 @@ private fun SortMenu(sort: IssueSort, onSelect: (IssueSort) -> Unit) {
     }
 }
 
-@Composable
-private fun LabelsMenu(labels: List<Pair<String, Int>>, current: String?, onSelect: (String?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-
-    Box {
-        MyButton({ open = true }, text = "Labels", icon = MyIcon.Tag, variant = ButtonVariant.Outline, selected = open)
-
-        if (open) {
-            MenuPopup(onDismiss = { open = false }) {
-                MenuLabel("Labels in use")
-
-                if (labels.isEmpty()) {
-                    MenuItem("No labels yet", onClick = { open = false }, greyed = true)
-                }
-
-                for ((label, count) in labels) {
-                    MenuItem(label, onClick = { open = false; onSelect(if (label.equals(current, ignoreCase = true)) null else label) }, checked = label.equals(current, ignoreCase = true), hint = count.toString())
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IssueRow(store: Store, state: AppState, issue: GroupIssue, busy: Boolean, onOpen: () -> Unit) {
+private fun IssueRow(store: Store, state: AppState, row: IssueTreeRow, selected: Boolean, busy: Boolean, onSelect: () -> Unit, onOpen: () -> Unit) {
+    val issue = row.issue
     val menu = rememberRowMenuState()
     val colors = MyTheme.colors
     val touch = LocalTouch.current
     val project = issue.projectId?.let { state.projects[it] }
+    val type = issueTypeOf(state, issue)
     val place = listOfNotNull(state.groups[issue.groupId]?.name, project?.name).joinToString(" / ")
     val stamp = utcStamp(if (issue.open) issue.createdAt else issue.closedAt ?: issue.updatedAt)
-    val opened = if (issue.open) "opened $stamp by you" else "closed $stamp"
+    val opened = if (issue.open) "opened $stamp by ${issue.author ?: "you"}" else "closed $stamp"
+    val blockers = issue.blockers()
+    val blockedBy = blockers.takeIf { issue.open && it.isNotEmpty() }?.joinToString(", ", prefix = "Blocked by ") { "#${it.number}" }
     val title = if (issue.unread) Tokens.Type.Title else Tokens.Type.Title.copy(fontWeight = FontWeight.Normal)
+    val indent = (if (touch) Tokens.Space.S4 else Tokens.Size.ControlMd) * row.depth
+    val description = listOfNotNull("#${issue.number} ${issue.title}", type?.name, "unread".takeIf { issue.unread }, blockedBy).joinToString(", ")
     val progress: @Composable () -> Unit = {
+        if (issue.subIssues > 0) {
+            SubIssueProgress(issue)
+        }
+
         IssueStatusPill(issue.status)
 
         if (issue.comments > 0) {
@@ -240,61 +282,91 @@ private fun IssueRow(store: Store, state: AppState, issue: GroupIssue, busy: Boo
             }
         }
     }
-
-    Row(
-        Modifier.fillMaxWidth().rowContextMenu(menu).pressable(onOpen, description = "#${issue.number} ${issue.title}${if (issue.unread) ", unread" else ""}", stateDescription = if (busy) "Saving" else null).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-            Icon(if (issue.open) MyIcon.Issue else MyIcon.CircleCheck, if (issue.open) colors.statusDone else colors.textMuted)
-        }
-
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
-                if (project != null) {
-                    ProjectIcon(project)
-                }
-
-                if (place.isNotEmpty()) {
-                    Label(place, Modifier.weight(1f, fill = false), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
-                }
-
-                Label(if (issue.number == 0) "Opening" else "#${issue.number}", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+    val heading: @Composable () -> Unit = {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
+            if (type != null) {
+                IssueTypePill(type)
             }
 
-            if (touch) {
-                Label(issue.title, style = title, color = if (busy) colors.textMuted else colors.text, maxLines = 1)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
-                    progress()
-                    Label(stamp, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+            Label(issue.title, style = title, color = if (busy) colors.textMuted else colors.text, maxLines = if (touch) 1 else Int.MAX_VALUE)
 
-                    for (label in issue.labels) {
-                        IssueLabel(label)
-                    }
-                }
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
-                    Label(issue.title, style = title, color = if (busy) colors.textMuted else colors.text)
-
-                    for (label in issue.labels) {
-                        IssueLabel(label)
-                    }
-                }
-
-                Label(opened, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+            if (issue.unread) {
+                UnreadDot(colors.statusWorking)
             }
-        }
 
-        if (!touch) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
-                progress()
+            if (!touch) {
+                for (label in issue.labels) {
+                    IssueLabel(label)
+                }
             }
         }
     }
 
-    RowMenuPopup(menu) { close ->
-        IssuePinItem(store, issue, close)
+    Box(Modifier.fillMaxWidth().rowContextMenu(menu)) {
+        Row(Modifier.fillMaxWidth().padding(start = Tokens.Space.S2 + indent), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(selected, "Select #${issue.number} ${issue.title}", onSelect, checkedState = "Selected", uncheckedState = "Not selected")
+
+            if (row.hasChildren) {
+                MyButton({ store.setIssueCollapsed(issue, !issue.collapsed) }, icon = if (issue.collapsed) MyIcon.ChevronRight else MyIcon.ChevronDown, description = "${if (issue.collapsed) "Show" else "Hide"} the sub-issues of #${issue.number}", size = ButtonSize.Sm, muted = true, stateDescription = if (issue.collapsed) "Collapsed" else "Expanded")
+            }
+
+            Row(
+                Modifier.weight(1f).pressable(onOpen, description = description, stateDescription = if (busy) "Saving" else null).padding(start = Tokens.Space.S1, end = Tokens.Space.S4, top = Tokens.Space.S3, bottom = Tokens.Space.S3),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
+                    IssueStateIcon(issue)
+                }
+
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+                        if (project != null) {
+                            ProjectIcon(project)
+                        }
+
+                        if (place.isNotEmpty()) {
+                            Label(place, Modifier.weight(1f, fill = false), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+                        }
+
+                        Label(if (issue.number == 0) "Opening" else "#${issue.number}", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    }
+
+                    heading()
+
+                    if (touch) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
+                            progress()
+                            Label(stamp, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+
+                            for (label in issue.labels) {
+                                IssueLabel(label)
+                            }
+                        }
+
+                        blockedBy?.let { Label(it, style = Tokens.Type.Meta, color = colors.statusAttention, maxLines = 1) }
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
+                            Label(opened, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                            blockedBy?.let {
+                                Label("·", style = Tokens.Type.Meta, color = colors.textMuted)
+                                Label(it, style = Tokens.Type.Meta, color = colors.statusAttention, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (!touch) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+                        progress()
+                    }
+                }
+            }
+        }
+
+        RowMenuPopup(menu) { close ->
+            IssuePinItem(store, issue, close)
+        }
     }
 }
 

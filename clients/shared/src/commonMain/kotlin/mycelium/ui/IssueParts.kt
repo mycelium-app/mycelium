@@ -2,7 +2,10 @@ package mycelium.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +19,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.GroupIssue
+import mycelium.api.IssueType
+import mycelium.state.AppState
+import mycelium.state.blockers
 import mycelium.api.IssueStatus
 import mycelium.state.Store
 
@@ -77,3 +83,44 @@ fun SkeletonBlock(modifier: Modifier) {
 fun IssuePinItem(store: Store, issue: GroupIssue, close: () -> Unit) {
     MenuItem(if (issue.pinnedAt == null) "Pin" else "Unpin", onClick = { close(); store.setIssuePinned(issue, issue.pinnedAt == null) }, leading = MyIcon.Pin)
 }
+
+val IssueTypeColours = listOf(Accent.Blue, Accent.Violet, Accent.Amber, Accent.Rose, Accent.Green)
+
+@Composable
+fun issueTypeHue(colour: String): Color = namedColour(colour) ?: MyTheme.colors.textMuted
+
+@Composable
+fun IssueTypePill(type: IssueType, modifier: Modifier = Modifier) {
+    val colors = MyTheme.colors
+    val hue = issueTypeHue(type.colour)
+
+    Box(modifier.height(PillHeight).background(lerp(colors.bgContent, hue, 0.2f), PillShape).padding(horizontal = Tokens.Space.S2).semantics { contentDescription = "Type: ${type.name}" }, contentAlignment = Alignment.Center) {
+        Label(type.name, style = Tokens.Type.MetaStrong, color = lerp(colors.text, hue, 0.6f), maxLines = 1)
+    }
+}
+
+@Composable
+fun IssueStateIcon(issue: GroupIssue) {
+    val colors = MyTheme.colors
+    val blocked = issue.open && issue.blockers().isNotEmpty()
+
+    when {
+        blocked -> Icon(MyIcon.IssueBlocked, colors.statusAttention, modifier = Modifier.semantics { contentDescription = "Blocked" })
+        issue.open -> Icon(MyIcon.Issue, colors.statusDone, modifier = Modifier.semantics { contentDescription = "Open" })
+        else -> Icon(MyIcon.CircleCheck, colors.textMuted, modifier = Modifier.semantics { contentDescription = "Closed" })
+    }
+}
+
+@Composable
+fun SubIssueProgress(issue: GroupIssue, modifier: Modifier = Modifier) {
+    val text = "${issue.subIssuesDone} of ${issue.subIssues}"
+
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+        Label(text, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
+        DeterminateProgress("$text sub-issues done", issue.subIssuesDone.toFloat() / issue.subIssues, Modifier.width(SubIssueBar))
+    }
+}
+
+private val SubIssueBar = 48.dp
+
+fun issueTypeOf(state: AppState, issue: GroupIssue): IssueType? = state.issueTypes[issue.groupId]?.firstOrNull { it.id == issue.typeId }

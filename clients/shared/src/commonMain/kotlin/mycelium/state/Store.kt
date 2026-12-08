@@ -7,6 +7,10 @@ import mycelium.api.GroupIssueDraft
 import mycelium.api.IssueEntry
 import mycelium.api.IssueEntryKind
 import mycelium.api.UpdateGroupIssueRequest
+import mycelium.api.CreateIssueTypeRequest
+import mycelium.api.IssueRelation
+import mycelium.api.IssueType
+import mycelium.api.UpdateIssueTypeRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -738,6 +742,20 @@ class Store(
         scope.launch { orNull { api.readGroupIssue(issue.id) } }
     }
 
+    fun markIssuesRead(issues: List<GroupIssue>) {
+        val unread = issues.filter { it.unread && !it.id.startsWith(PendingPrefix) }
+
+        if (unread.isEmpty()) {
+            return
+        }
+
+        mutableState.update { state -> state.copy(groupIssues = state.groupIssues + unread.associate { it.id to it.copy(unread = false) }) }
+        act {
+            val read = api.readGroupIssues(unread.map { it.id })
+            mutableState.update { state -> state.copy(groupIssues = state.groupIssues + read.associateBy { it.id }) }
+        }
+    }
+
     private fun issueAction(verb: RowVerb, key: String, issue: GroupIssue, apply: (AppState) -> AppState, request: suspend () -> Unit) {
         rowActions.run(verb, mapOf(key to "#${issue.number} ${issue.title}"), noun = "issue") {
             val before = mutableState.value
@@ -789,10 +807,10 @@ class Store(
         mutableState.update { it.copy(issueComposer = view) }
     }
 
-    fun openIssue(groupId: String, title: String, body: String, labels: List<String>, projectId: String?, next: GroupIssueDraft = GroupIssueDraft(), onOpened: (String) -> Unit) {
+    fun openIssue(groupId: String, title: String, body: String, labels: List<String>, projectId: String?, typeId: String?, next: GroupIssueDraft = GroupIssueDraft(), onOpened: (String) -> Unit) {
         val key = PendingPrefix + newClientId()
         val now = Clock.System.now().toString()
-        val draft = GroupIssue(key, groupId, 0, title.trim(), body, labels = labels, projectId = projectId, createdAt = now, updatedAt = now)
+        val draft = GroupIssue(key, groupId, 0, title.trim(), body, labels = labels, projectId = projectId, typeId = typeId, createdAt = now, updatedAt = now)
         val unsent = mutableState.value.issueDraft
 
         issueDraftEdits++
@@ -802,7 +820,7 @@ class Store(
             mutableState.update { it.copy(groupIssues = it.groupIssues + (key to draft), issueEntries = it.issueEntries + (key to emptyList()), issueDraft = next) }
 
             try {
-                val opened = api.createGroupIssue(CreateGroupIssueRequest(groupId, title.trim(), body, labels, projectId))
+                val opened = api.createGroupIssue(CreateGroupIssueRequest(groupId, title.trim(), body, labels, projectId, typeId))
 
                 mutableState.update {
                     it.copy(
@@ -833,6 +851,8 @@ class Store(
             open = request.open ?: issue.open,
             status = request.status ?: issue.status,
             labels = request.labels ?: issue.labels,
+            typeId = request.typeId ?: issue.typeId,
+            collapsed = request.collapsed ?: issue.collapsed,
             pinnedAt = when (request.pinned) {
                 null -> issue.pinnedAt
                 true -> issue.pinnedAt ?: Clock.System.now().toString()
@@ -849,6 +869,49 @@ class Store(
     fun setIssueOpen(issue: GroupIssue, open: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(open = open), if (open) RowVerb.Reopen else RowVerb.Close)
 
     fun setIssuePinned(issue: GroupIssue, pinned: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(pinned = pinned), if (pinned) RowVerb.Pin else RowVerb.Unpin)
+
+    fun setIssueCollapsed(issue: GroupIssue, collapsed: Boolean) = updateIssue(issue, UpdateGroupIssueRequest(collapsed = collapsed))
+
+    fun linkIssue(issue: GroupIssue, relation: IssueRelation, other: GroupIssue) {
+        issueAction(RowVerb.Update, issue.id, issue, { it }) {
+            val linked = api.linkGroupIssue(issue.id, relation, other.id)
+            mutableState.update { it.copy(groupIssues = it.groupIssues + (linked.id to linked)) }
+        }
+    }
+
+    fun unlinkIssue(issue: GroupIssue, relation: IssueRelation, otherId: String) {
+        issueAction(RowVerb.Update, issue.id, issue, { it }) {
+            val unlinked = api.unlinkGroupIssue(issue.id, relation, otherId)
+            mutableState.update { it.copy(groupIssues = it.groupIssues + (unlinked.id to unlinked)) }
+        }
+    }
+
+    suspend fun refreshIssueTypes() {
+        val types = api.issueTypes()
+
+        mutableState.update { it.copy(issueTypes = types.groupBy { type -> type.groupId }) }
+    }
+
+    suspend fun createIssueType(groupId: String, name: String, colour: String) {
+        api.createIssueType(CreateIssueTypeRequest(groupId, name.trim(), colour))
+        refreshIssueTypes()
+    }
+
+    suspend fun updateIssueType(type: IssueType, name: String? = null, colour: String? = null) {
+        api.updateIssueType(type.id, UpdateIssueTypeRequest(name?.trim(), colour))
+        refreshIssueTypes()
+    }
+
+    suspend fun orderIssueTypes(groupId: String, ids: List<String>) {
+        val ordered = api.orderIssueTypes(groupId, ids)
+
+        mutableState.update { it.copy(issueTypes = it.issueTypes + (groupId to ordered)) }
+    }
+
+    suspend fun deleteIssueType(type: IssueType, moveTo: String?) {
+        api.deleteIssueType(type.id, moveTo)
+        refreshIssueTypes()
+    }
 
     fun deleteIssue(issue: GroupIssue, onDeleted: () -> Unit) {
         onDeleted()

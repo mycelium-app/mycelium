@@ -45,6 +45,8 @@ sealed interface StreamMessage {
 
     data class IssueEntryChanged(val entry: IssueEntry) : StreamMessage
 
+    data class IssueTypesChanged(val groupId: String, val types: List<IssueType>) : StreamMessage
+
     data class ScheduleRemoved(val scheduleId: String) : StreamMessage
 
     data class VirtualChatChanged(val chat: VirtualChat) : StreamMessage
@@ -159,6 +161,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "group_issue" -> StreamMessage.GroupIssueChanged(MyceliumJson.decodeFromJsonElement(GroupIssue.serializer(), element))
         "group_issue_removed" -> StreamMessage.GroupIssueRemoved(element.requireString("issue_id"))
         "issue_entry" -> StreamMessage.IssueEntryChanged(MyceliumJson.decodeFromJsonElement(IssueEntry.serializer(), element))
+        "issue_types" -> StreamMessage.IssueTypesChanged(element.requireString("group_id"), MyceliumJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(IssueType.serializer()), element.getValue("types")))
         "schedule" -> StreamMessage.ScheduleChanged(MyceliumJson.decodeFromJsonElement(Schedule.serializer(), element))
         "schedule_removed" -> StreamMessage.ScheduleRemoved(element.requireString("schedule_id"))
         "virtual_chat" -> StreamMessage.VirtualChatChanged(MyceliumJson.decodeFromJsonElement(VirtualChat.serializer(), element))

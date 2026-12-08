@@ -13,6 +13,7 @@ data class IssueQuery(
     val statuses: List<IssueStatus> = emptyList(),
     val authors: List<String> = emptyList(),
     val groups: List<String> = emptyList(),
+    val types: List<String> = emptyList(),
     val words: List<String> = emptyList(),
 )
 
@@ -23,7 +24,9 @@ enum class IssueSort(val label: String) {
     Comments("Most commented"),
 }
 
-data class IssueContext(val project: String?, val group: String?, val participants: List<String>)
+data class IssueContext(val project: String?, val group: String?, val participants: List<String>, val type: String? = null)
+
+data class IssueTreeRow(val issue: GroupIssue, val depth: Int, val hasChildren: Boolean)
 
 const val IssueAuthorYou = "you"
 
@@ -63,6 +66,7 @@ fun parseIssueQuery(text: String): IssueQuery {
             "status" -> IssueStatus.entries.firstOrNull { it.label.equals(token.value, ignoreCase = true) }?.let { query.copy(statuses = query.statuses + it) } ?: query
             "author" -> query.copy(authors = query.authors + token.value)
             "group" -> query.copy(groups = query.groups + token.value)
+            "type" -> query.copy(types = query.types + token.value)
             else -> query.copy(words = query.words + token.text())
         }
     }
@@ -88,6 +92,7 @@ fun issueMatches(query: IssueQuery, issue: GroupIssue, context: IssueContext): B
         (query.statuses.isEmpty() || issue.status in query.statuses) &&
         query.authors.all { wanted -> everyone.any { it.equals(wanted, ignoreCase = true) } } &&
         query.groups.all { it.equals(context.group, ignoreCase = true) } &&
+        query.types.all { it.equals(context.type, ignoreCase = true) } &&
         query.words.all { text.contains(it.trim('"').lowercase()) }
 }
 
@@ -97,6 +102,33 @@ fun sortedIssues(issues: List<GroupIssue>, sort: IssueSort): List<GroupIssue> = 
     IssueSort.Updated -> issues.sortedByDescending { it.updatedAt }
     IssueSort.Comments -> issues.sortedWith(compareByDescending<GroupIssue> { it.comments }.thenByDescending { it.createdAt })
 }
+
+fun issueTree(shown: List<GroupIssue>): List<IssueTreeRow> {
+    val ids = shown.map { it.id }.toSet()
+    val children = shown.filter { it.parent?.id in ids }.groupBy { it.parent!!.id }
+    val rows = mutableListOf<IssueTreeRow>()
+    val placed = mutableSetOf<String>()
+
+    fun place(issue: GroupIssue, depth: Int) {
+        if (!placed.add(issue.id)) {
+            return
+        }
+
+        val below = children[issue.id].orEmpty()
+
+        rows += IssueTreeRow(issue, depth, below.isNotEmpty())
+
+        if (!issue.collapsed) {
+            below.forEach { place(it, depth + 1) }
+        }
+    }
+
+    shown.filter { it.parent?.id !in ids }.forEach { place(it, 0) }
+
+    return rows
+}
+
+fun GroupIssue.blockers(): List<mycelium.api.IssueRef> = blockedBy.filter { it.open }
 
 fun AppState.withIssueEntry(entry: IssueEntry): AppState {
     val known = issueEntries[entry.issueId] ?: return this
