@@ -794,7 +794,7 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     Route.NewChat -> ChatsMode
     is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
     Route.Settings, Route.Activity, Route.UsageHistory, Route.Empty -> null
-    Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings, is Route.VirtualChat -> AssistantsMode
+    Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> AssistantsMode
     else -> WorkspacesMode
 }
 
