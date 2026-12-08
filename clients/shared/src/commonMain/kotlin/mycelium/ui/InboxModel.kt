@@ -22,7 +22,6 @@ import mycelium.state.AppState
 import mycelium.state.MyceliumCall
 import mycelium.state.MyceliumTool
 import mycelium.state.Store
-import mycelium.state.VoiceAssistantKey
 import mycelium.state.ThreadItem
 import mycelium.state.ToolStatus
 import mycelium.state.ThreadBuilder
@@ -72,11 +71,7 @@ private fun waitsOnPerson(conversation: Conversation) =
     (conversation.status == ConversationStatus.Input && conversation.managedBy == null) || conversation.flaggedAt != null
 
 fun inboxConversations(state: AppState): List<Conversation> =
-    state.conversations.values.filter { conversation ->
-        val voice = state.assistants[conversation.assistantId]?.builtinKey == VoiceAssistantKey
-
-        conversation.archivedAt == null && !voice && (waitsOnPerson(conversation) || conversation.actionItems.isNotEmpty())
-    }
+    state.conversations.values.filter { conversation -> conversation.archivedAt == null && (waitsOnPerson(conversation) || conversation.actionItems.isNotEmpty()) }
 
 fun pendingRequest(item: ThreadItem, state: AppState): InboxRequest? {
     if (item is ThreadItem.Permission) {

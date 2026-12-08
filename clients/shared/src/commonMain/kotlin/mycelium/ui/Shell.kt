@@ -108,12 +108,9 @@ import mycelium.api.ConversationStatus
 import mycelium.api.Me
 import mycelium.api.ModelProviderUsage
 import mycelium.state.conversationPullRequestText
-import mycelium.state.VoiceAssistantKey
-import mycelium.state.VoicePhase
 import mycelium.state.hiddenRows
 import mycelium.state.inGroup
 import mycelium.state.withoutConversations
-import mycelium.state.wakePhraseName
 import mycelium.api.NodeSummary
 import mycelium.api.Project
 import mycelium.state.AllGroups
@@ -224,7 +221,7 @@ fun Shell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, initi
     val onBreak = (wellness.clock.phase == BreakPhase.OnBreak && wellness.breakEndsAt != null) || (wellness.clock.phase == BreakPhase.Noting && wellness.ended != null)
 
     CompositionLocalProvider(LocalAttachmentBytes provides store::attachmentBytes, LocalForgeAvatar provides store::forgeAvatarBytes) {
-        Box(Modifier.noticingInput(store.wellness).voiceShortcut(store.voice).focusProperties { onEnter = { if (onBreak) cancelFocusChange() } }.focusGroup().then(if (onBreak) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(Modifier.noticingInput(store.wellness).focusProperties { onEnter = { if (onBreak) cancelFocusChange() } }.focusGroup().then(if (onBreak) Modifier.clearAndSetSemantics {} else Modifier)) {
             ShellFor(store, platform, me, onSignOut, initialRoute)
         }
 
@@ -730,7 +727,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
     return when (parts[0]) {
         "settings" -> {
             val key = when (argument) {
-                "privacy" -> "voice"
+                "privacy", "voice" -> "dictation"
                 "providers" -> if (parts.getOrNull(2) in setOf(SpeechAnchor, AddSpeechProviderAnchor)) "chat-models" else "accounts-and-nodes"
                 "accounts", "nodes" -> "accounts-and-nodes"
                 else -> argument
@@ -815,12 +812,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
     var usageOpen by remember { mutableStateOf(platform.loadPreference(UsageOpenPreference) == true.toString()) }
     var providerUsage by remember(store) { mutableStateOf(emptyList<ModelProviderUsage>()) }
-    val voice by store.voice.state.collectAsState()
-    val voiceAssistant = state.assistants.values.firstOrNull { it.builtinKey == VoiceAssistantKey }
-
-    LaunchedEffect(voiceAssistant?.id) {
-        store.voice.onOpenThread { voiceAssistant?.let { onRoute(Route.Assistant(it.id)) } }
-    }
 
     LaunchedEffect(store, usageOpen) {
         if (usageOpen) {
@@ -1007,10 +998,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             UsageCard(chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account), Modifier.padding(Tokens.Space.S1_5), providerUsage, current?.providerId, onOpenHistory = { onRoute(Route.UsageHistory) }, onUseReset = { account, key, creditId -> useBankedReset(store, account, key, creditId) })
         }
 
-        if (route != Route.Inbox) {
-            OpenVoiceCard(store, platform, Modifier.padding(Tokens.Space.S1_5))
-        }
-
         Hairline()
 
         Row(
@@ -1021,50 +1008,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             val appearance = LocalAppearance.current
 
             Box(Modifier.weight(1f))
-            if (voice.privacy.voiceEnabled) {
-                val listening = voice.phase == VoicePhase.Listening
-                val wakeListening = voice.device.wakePhraseEnabled && platform.hearsWakePhrase
-                val name = when {
-                    listening -> "Send what was heard"
-                    voice.open -> "Close Voice"
-                    wakeListening -> "Talk to Voice, listening for ${wakePhraseName(voice.device.wakePhrase)}"
-                    else -> "Talk to Voice"
-                }
-
-                val waiting = wakeListening && voice.waitingForWakePhrase && !voice.open
-                val tooltip = when {
-                    waiting -> "Talk to Voice, listening for \"${wakePhraseName(voice.device.wakePhrase)}\" on this device ($VoiceShortcutLabel)"
-                    voice.open && !listening -> name
-                    else -> "$name ($VoiceShortcutLabel)"
-                }
-
-                Box {
-                    MyButton(
-                        {
-                            when {
-                                listening -> store.voice.stopListening()
-                                voice.open -> store.voice.close()
-                                else -> {
-                                    usageOpen = false
-                                    platform.savePreference(UsageOpenPreference, false.toString())
-                                    store.voice.startListening()
-                                }
-                            }
-                        },
-                        icon = MyIcon.Microphone,
-                        description = name,
-                        muted = !listening,
-                        selected = voice.open,
-                        tooltip = tooltip,
-                    )
-
-                    if (waiting) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S1).size(Tokens.Space.S1_5).background(MyTheme.colors.statusDone, CircleShape))
-                    }
-                }
-            }
-
-            MyButton({ usageOpen = !usageOpen; platform.savePreference(UsageOpenPreference, usageOpen.toString()); if (usageOpen) store.voice.close() }, icon = MyIcon.Gauge, description = "Usage", muted = true, selected = usageOpen || route == Route.UsageHistory)
+            MyButton({ usageOpen = !usageOpen; platform.savePreference(UsageOpenPreference, usageOpen.toString()) }, icon = MyIcon.Gauge, description = "Usage", muted = true, selected = usageOpen || route == Route.UsageHistory)
             MyButton(appearance.onToggleDark, icon = if (appearance.dark) MyIcon.Sun else MyIcon.Moon, description = if (appearance.dark) "Switch to light mode" else "Switch to dark mode", muted = true)
             MyButton({ onRoute(Route.Activity) }, icon = MyIcon.Activity, description = "Activity", muted = true, selected = route == Route.Activity)
             MyButton({ onRoute(Route.Settings) }, icon = MyIcon.Settings, description = "Settings", muted = true, selected = route == Route.Settings)

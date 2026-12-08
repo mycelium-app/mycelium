@@ -3,11 +3,9 @@ package mycelium.desktop
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -21,7 +19,6 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.AudioRecorder
 import mycelium.DictationProblem
@@ -29,33 +26,29 @@ import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
+import mycelium.ui.DictationSettings
 import mycelium.ui.ExperimentsSettings
 import mycelium.ui.ModelProvidersSettings
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
-import mycelium.ui.VoiceSettings
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private const val SpeechProviderJson = """{"id":"p1","kind":"openai_compatible","name":"Example Speech","base_url":"https://speech.example.com/v1","models":["chat-medium","house-dictation","transcribe-large","voice-natural"],"created_at":"2026-11-01T10:00:00Z","speech_to_text_models":["transcribe-large"],"text_to_speech_models":["voice-natural"]}"""
+private const val SpeechProviderJson = """{"id":"p1","kind":"openai_compatible","name":"Example Speech","base_url":"https://speech.example.com/v1","models":["chat-medium","house-dictation","transcribe-large"],"created_at":"2026-11-01T10:00:00Z","speech_to_text_models":["transcribe-large"]}"""
 
-private const val OpenRouterJson = """{"id":"p3","kind":"openai_compatible","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","models":["anthropic/claude-sonnet-5.5","mistralai/voxtral-mini-transcribe-3-0"],"created_at":"2026-11-01T10:00:00Z","speech_to_text_models":["mistralai/voxtral-mini-transcribe-3-0"],"text_to_speech_models":[]}"""
-
-private const val VoiceAssistantJson = """{"id":"a-voice","name":"Voice","preferences":{"models":[],"voice_name":"alloy","speech_speed":"normal"},"builtin_key":"voice","state":"idle","session_count":0,"instructions":"","created_at":"2026-11-01T10:00:00Z"}"""
+private const val OpenRouterJson = """{"id":"p3","kind":"openai_compatible","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","models":["anthropic/claude-sonnet-5.5","mistralai/voxtral-mini-transcribe-3-0"],"created_at":"2026-11-01T10:00:00Z","speech_to_text_models":["mistralai/voxtral-mini-transcribe-3-0"]}"""
 
 private const val TranscribeRequest = "POST /api/v1/transcriptions"
 
 private const val PutLocal = "PUT /api/v1/speech/local"
 
-private fun privacyJson(speech: String = "null", local: String = "null", tts: String = "null") =
-    """{"voice_enabled":true,"speech_to_text_provider":$speech,"speech_to_text_local":$local,"text_to_speech_provider":$tts}"""
+private fun privacyJson(speech: String = "null", local: String = "null") =
+    """{"speech_to_text_provider":$speech,"speech_to_text_local":$local}"""
 
 private val ProvidedSpeech = """{"provider_id":"p1","name":"Example Speech","model":"transcribe-large"}"""
-
-private val ProvidedReading = """{"provider_id":"p1","name":"Example Speech","model":"voice-natural"}"""
 
 private fun localJson(state: String, downloaded: Long, total: Long?, failure: String? = null) =
     """{"model_id":"example/speech-small","state":"$state","downloaded_bytes":$downloaded,"total_bytes":${total ?: "null"},"failure":${failure?.let { "\"$it\"" } ?: "null"}}"""
@@ -74,7 +67,7 @@ private object ServerPlatform : Platform by QuietPlatform {
     override fun audioRecorder(): AudioRecorder = microphone
 }
 
-class VoiceSettingsTest {
+class DictationSettingsTest {
     @get:Rule
     val rule = createComposeRule()
 
@@ -82,12 +75,11 @@ class VoiceSettingsTest {
     val scopes = TestScopes()
 
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
-    private var privacy = privacyJson(ProvidedSpeech, tts = ProvidedReading)
+    private var privacy = privacyJson(ProvidedSpeech)
     private var providers = "[$SpeechProviderJson]"
-    private var experiments = EnabledExperiments.replace("\"voice\":true", "\"voice\":false")
     private var afterLocalChosen = privacyJson(local = localJson("downloading", 46_000_000, 113_000_000))
 
-    private fun store(voicesReady: CompletableDeferred<Unit>? = null, assistantsReady: CompletableDeferred<String>? = null): Store {
+    private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -107,18 +99,11 @@ class VoiceSettingsTest {
                 }
 
                 request.method == HttpMethod.Put && path.contains("/speech/choices/") -> respond(privacy, HttpStatusCode.OK, json)
-                request.method == HttpMethod.Put && path.endsWith("/experiments") -> respond(body, HttpStatusCode.OK, json)
-                path.endsWith("/assistants/a-voice") -> respond(VoiceAssistantJson, HttpStatusCode.OK, json)
                 request.method == HttpMethod.Post && path.endsWith("/transcriptions") -> respond("""{"text":"Remind me to review the pull request at four."}""", HttpStatusCode.OK, json)
-                path.endsWith("/experiments") -> respond(experiments, HttpStatusCode.OK, json)
+                path.endsWith("/experiments") -> respond(EnabledExperiments, HttpStatusCode.OK, json)
                 path.endsWith("/privacy") -> respond(privacy, HttpStatusCode.OK, json)
                 path.endsWith("/model-providers") -> respond(providers, HttpStatusCode.OK, json)
-                path.endsWith("/speech/voices") -> {
-                    voicesReady?.await()
-                    respond("""{"voices":["alloy","verse"]}""", HttpStatusCode.OK, json)
-                }
-                path.endsWith("/assistants") -> respond(assistantsReady?.await() ?: "[$VoiceAssistantJson]", HttpStatusCode.OK, json)
-                path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/decision-providers") -> respond("[]", HttpStatusCode.OK, json)
+                path.endsWith("/assistants") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/decision-providers") -> respond("[]", HttpStatusCode.OK, json)
                 else -> respond("{}", HttpStatusCode.OK, json)
             }
         }
@@ -129,10 +114,10 @@ class VoiceSettingsTest {
         return store
     }
 
-    private fun showVoice() {
+    private fun showDictation() {
         val store = store()
 
-        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
+        rule.setContent { MyceliumTheme(true) { DictationSettings(store, ServerPlatform) } }
         rule.waitUntil(5_000) { sent.any { it.first == "GET /api/v1/model-providers" } }
         rule.waitForIdle()
     }
@@ -140,125 +125,52 @@ class VoiceSettingsTest {
     private fun present(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
     @Test
-    fun lateVoicesKeepTheSelectorAndSpeakingSpeedInPlace() {
-        val voicesReady = CompletableDeferred<Unit>()
-        val store = store(voicesReady)
-        runBlocking { store.loadAssistants() }
-        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
+    fun theDictationPageShowsHowSpeechBecomesTextAndWhatLeavesThisMachine() {
+        showDictation()
 
-        val speed = rule.onNodeWithContentDescription("Speaking speed")
-        val speedBounds = speed.getUnclippedBoundsInRoot()
-        val voiceBounds = rule.onNodeWithContentDescription("Voice: Provider default").getUnclippedBoundsInRoot()
-        voicesReady.complete(Unit)
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Voice: alloy").fetchSemanticsNodes().isNotEmpty() }
-
-        assertEquals(voiceBounds, rule.onNodeWithContentDescription("Voice: alloy").getUnclippedBoundsInRoot())
-        assertEquals(speedBounds, speed.getUnclippedBoundsInRoot())
-    }
-
-    @Test
-    fun anEmptyAssistantResponseReleasesTheSpaceReservedForVoiceControls() {
-        val assistants = CompletableDeferred<String>()
-        val store = store(assistantsReady = assistants)
-        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
-
-        rule.waitUntil(5_000) { sent.any { it.first == "GET /api/v1/assistants" } }
-        val nextSection = rule.onNodeWithText("What leaves this machine")
-        val before = nextSection.getUnclippedBoundsInRoot()
-        assistants.complete("[]")
-        rule.waitUntil(5_000) { nextSection.getUnclippedBoundsInRoot().top < before.top }
-
-        rule.onNodeWithContentDescription("Speaking speed").assertDoesNotExist()
-    }
-
-    @Test
-    fun theVoicePageShowsAllFourStepsWithTheCurrentProviders() {
-        showVoice()
-
-        rule.onNodeWithText("How you talk").assertExists()
+        rule.onNodeWithText("Dictation").assertExists()
         rule.onNodeWithText("How speech becomes text").assertExists()
-        rule.onNodeWithText("How replies are spoken").assertExists()
         rule.onNodeWithText("What leaves this machine").assertExists()
         rule.onNodeWithText("transcribe-large").assertExists()
-        rule.onNodeWithText("voice-natural").assertExists()
-        rule.onNodeWithContentDescription("Voice: alloy").assertExists()
         rule.onNodeWithText("Sent to Example Speech (speech.example.com) to turn into text.").assertExists()
-        rule.onNodeWithText("Reply text is sent to Example Speech (speech.example.com).").assertExists()
         rule.onNodeWithText("No audio is stored.").assertExists()
+        rule.onNodeWithText("How replies are spoken").assertDoesNotExist()
+        rule.onNodeWithText("Use voice").assertDoesNotExist()
+        rule.onNodeWithText("Listen for a wake phrase").assertDoesNotExist()
     }
 
     @Test
-    fun usingVoiceSavesOnChange() {
-        showVoice()
-
-        rule.onNodeWithContentDescription("Use voice").performClick()
-        rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/privacy" } }
-
-        assertTrue(sent.first { it.first == "PUT /api/v1/privacy" }.second.contains("\"voice_enabled\":false"))
-    }
-
-    @Test
-    fun providersKeepsOnlyALinkToVoiceAndNoSpeechTable() {
+    fun providersKeepsOnlyALinkToDictationAndNoSpeechTable() {
         val store = store()
         rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store) } }
         rule.waitUntil(5_000) { present("Example Speech") }
 
-        rule.onNodeWithText("Speech to text and reading aloud are chosen in Voice.").assertExists()
-        rule.onNode(button("Open Voice settings")).assertExists()
+        rule.onNodeWithText("Speech to text is chosen in Dictation.").assertExists()
+        rule.onNode(button("Open Dictation settings")).assertExists()
         rule.onNode(button("Change the provider for speech to text")).assertDoesNotExist()
         rule.onNodeWithText("transcribe-large").assertDoesNotExist()
     }
 
     @Test
-    fun experimentsNoLongerListsVoiceInput() {
+    fun experimentsListNoVoiceExperiment() {
         val store = store()
         rule.setContent { MyceliumTheme(true) { ExperimentsSettings(store) } }
 
         rule.onNodeWithContentDescription("History").assertExists()
         rule.onNodeWithContentDescription("Voice input").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Voice").assertDoesNotExist()
     }
 
-    @Test
-    fun dictatingIntoTheComposerTogglesTheExperiment() {
-        showVoice()
-
-        rule.onNodeWithContentDescription("Dictate into the composer").performClick()
-        rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/experiments" } }
-
-        assertTrue(sent.first { it.first == "PUT /api/v1/experiments" }.second.contains("\"voice\":true"))
-    }
-
-    @Test
-    fun theVoiceAssistantSettingsLinkToVoiceInsteadOfShowingVoiceAndSpeed() {
-        val store = store()
-        rule.setContent { MyceliumTheme(true) { Shell(store, QuietPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.AssistantSettings("a-voice")) } }
-
-        rule.waitUntil(5_000) { present("Voice settings") }
-        rule.onNode(hasText("Voice settings").and(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))).assertExists()
-        rule.onNodeWithText("Speaking voice").assertDoesNotExist()
-        rule.onNodeWithText("Speaking speed").assertDoesNotExist()
-        rule.onNodeWithText("Turn voice off").assertDoesNotExist()
-    }
-
-    @Test
-    fun speakingSpeedSavesToTheVoiceAssistantAtOnce() {
-        showVoice()
-
-        rule.onNodeWithText("Faster").performClick()
-        rule.waitUntil(5_000) { sent.any { it.first == "PATCH /api/v1/assistants/a-voice" } }
-
-        assertTrue(sent.first { it.first == "PATCH /api/v1/assistants/a-voice" }.second.contains("\"speech_speed\":\"faster\""))
-    }
 
     @Test
     fun choosingALocalModelStartsTheDownloadAndShowsItsProgress() {
         privacy = privacyJson()
-        showVoice()
+        showDictation()
 
         rule.onNodeWithText("Choose speech to text").performClick()
         rule.onNodeWithText("A local model").performClick()
         rule.onNodeWithContentDescription("Hugging Face model").performTextInput("example/speech-small")
-        rule.captureScreen("voice-dialog-local")
+        rule.captureScreen("dictation-dialog-local")
         rule.onNodeWithText("Download and use").performClick()
         rule.waitUntil(5_000) { sent.any { it.first == PutLocal } }
 
@@ -271,7 +183,7 @@ class VoiceSettingsTest {
     @Test
     fun aDownloadedLocalModelIsReadyOnTheServer() {
         privacy = privacyJson(local = localJson("ready", 113_000_000, 113_000_000))
-        showVoice()
+        showDictation()
 
         rule.onNodeWithText("Ready, 113 MB on the server").assertExists()
         rule.onNode(button("Try speech to text")).assertExists()
@@ -280,7 +192,7 @@ class VoiceSettingsTest {
     @Test
     fun aFailedDownloadShowsTheFailureAndTryAgainAsksTheServerAgain() {
         privacy = privacyJson(local = localJson("failed", 0, null, "Hugging Face has no model with that id."))
-        showVoice()
+        showDictation()
 
         rule.onNodeWithText("Could not download example/speech-small: Hugging Face has no model with that id.").assertExists()
         rule.onNode(button("Download example/speech-small again")).performClick()
@@ -292,7 +204,7 @@ class VoiceSettingsTest {
     @Test
     fun removingTheDownloadedModelAsksTheServerToDeleteIt() {
         privacy = privacyJson(local = localJson("ready", 113_000_000, 113_000_000))
-        showVoice()
+        showDictation()
 
         rule.onNodeWithContentDescription("Change speech to text").performClick()
         rule.onNodeWithText("Remove the downloaded model").performClick()
@@ -303,7 +215,7 @@ class VoiceSettingsTest {
     @Test
     fun anEmptyModelIdAsksForOneWithoutContactingTheServer() {
         privacy = privacyJson()
-        showVoice()
+        showDictation()
 
         rule.onNodeWithText("Choose speech to text").performClick()
         rule.onNodeWithText("A local model").performClick()
@@ -329,7 +241,7 @@ class VoiceSettingsTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
 
-        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, ServerPlatform) } }
+        rule.setContent { MyceliumTheme(true) { DictationSettings(store, ServerPlatform) } }
         rule.waitUntil(5_000) { present("Choose speech to text") }
         rule.onNodeWithText("Choose speech to text").performClick()
         rule.onNodeWithText("A local model").performClick()
@@ -342,7 +254,7 @@ class VoiceSettingsTest {
     @Test
     fun withNothingSetUpTheStepSaysWhatToChooseAndTheServerLineSaysNothingIsSent() {
         privacy = privacyJson()
-        showVoice()
+        showDictation()
 
         rule.onNodeWithText("Nothing turns speech into text yet. Choose a provider with a speech-to-text model, such as Voxtral on OpenRouter, or a local model on your server.").assertExists()
         rule.onNodeWithText("Nothing is sent until speech to text is chosen.").assertExists()
@@ -352,7 +264,7 @@ class VoiceSettingsTest {
     fun anOpenRouterTranscriptionModelIsListedAmongTheSpeechToTextModels() {
         providers = "[$OpenRouterJson]"
         privacy = privacyJson("""{"provider_id":"p3","name":"OpenRouter","model":"mistralai/voxtral-mini-transcribe-3-0"}""")
-        showVoice()
+        showDictation()
 
         rule.onNodeWithContentDescription("Change speech to text").performClick()
         rule.onNodeWithContentDescription("Model: mistralai/voxtral-mini-transcribe-3-0").performClick()
@@ -360,12 +272,12 @@ class VoiceSettingsTest {
         rule.onNodeWithText("Speech-to-text models").assertExists()
         rule.onNodeWithText("Other models").assertExists()
         assertTrue(rule.onAllNodesWithText("mistralai/voxtral-mini-transcribe-3-0").fetchSemanticsNodes().size >= 3)
-        rule.captureScreen("voice-dialog-openrouter")
+        rule.captureScreen("dictation-dialog-openrouter")
     }
 
     @Test
     fun tryingSpeechToTextShowsWhatWasHeard() {
-        showVoice()
+        showDictation()
 
         rule.onNode(button("Try speech to text")).performClick()
         rule.onNode(button("Stop speech to text")).performClick()
@@ -375,14 +287,28 @@ class VoiceSettingsTest {
     }
 
     @Test
-    fun theOldPrivacyAddressOpensVoice() {
+    fun settingsListsTheSectionAsDictation() {
+        val store = store()
+        rule.setContent { MyceliumTheme(true) { Shell(store, QuietPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Settings) } }
+
+        rule.onNode(hasText("Dictation").and(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))).performClick()
+
+        rule.waitUntil(5_000) { present("How speech becomes text") }
+        rule.onNode(hasText("Voice").and(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))).assertDoesNotExist()
+    }
+
+    @Test
+    fun theOldPrivacyAndVoiceAddressesOpenDictation() {
         val store = store()
         rule.setContent { MyceliumTheme(true) { Shell(store, QuietPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Settings) } }
         rule.waitForIdle()
 
-        rule.runOnIdle { store.openScreen("settings/privacy") }
+        for (address in listOf("settings/privacy", "settings/voice")) {
+            rule.runOnIdle { store.openScreen("settings/appearance") }
+            rule.waitUntil(5_000) { !present("How speech becomes text") }
+            rule.runOnIdle { store.openScreen(address) }
 
-        rule.waitUntil(5_000) { present("How you talk") }
-        rule.onNodeWithText("Use voice").assertExists()
+            rule.waitUntil(5_000) { present("How speech becomes text") }
+        }
     }
 }

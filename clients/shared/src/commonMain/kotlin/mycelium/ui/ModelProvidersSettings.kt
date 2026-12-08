@@ -319,8 +319,8 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
             Label("Speech", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                Label("Speech to text and reading aloud are chosen in Voice.", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted)
-                MyButton({ store.openScreen("settings/voice") }, text = "Voice settings", description = "Open Voice settings", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                Label("Speech to text is chosen in Dictation.", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted)
+                MyButton({ store.openScreen("settings/dictation") }, text = "Dictation settings", description = "Open Dictation settings", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             }
         }
     }

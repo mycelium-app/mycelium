@@ -186,7 +186,7 @@ class CardStabilityTest {
         extra(path) ?: when {
             path.endsWith("/run") -> commandConversation(commandItemJson(runJson("running")))
             path.endsWith("/inbox/feed") -> """{"posts":[]}"""
-            path.endsWith("/privacy") -> """{"voice_enabled":false}"""
+            path.endsWith("/privacy") -> """{}"""
             path.endsWith("/conversations") -> "[$conversations]"
             path.endsWith("/start-proposals") || path.endsWith("/message-proposals") || path.endsWith("/assistants") || path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") || path.endsWith("/events") -> "[]"
             path.endsWith("/api-access-requests") || path.endsWith("/ssh-access-requests") || path.endsWith("/artifact-access-requests") || path.endsWith("/instruction-proposals") -> "[]"

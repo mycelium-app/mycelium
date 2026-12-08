@@ -17,7 +17,6 @@ enum class BarControl(val group: BarGroup) {
     Actions(BarGroup.Tools),
     Dictate(BarGroup.Tools),
     TeachMe(BarGroup.Tools),
-    VoiceMode(BarGroup.Tools),
     Goal(BarGroup.Tools),
     Model(BarGroup.Pickers),
     Mode(BarGroup.Pickers),
@@ -28,8 +27,7 @@ enum class BarControl(val group: BarGroup) {
 }
 
 data class HarnessReport(
-    val voice: Boolean = false,
-    val voiceMode: Boolean = false,
+    val dictation: Boolean = false,
     val teachMe: Boolean = false,
     val models: Boolean = false,
     val modes: Boolean = false,
@@ -66,9 +64,8 @@ fun barControls(subject: BarSubject, harness: HarnessReport): List<BarControl> {
     return listOfNotNull(
         BarControl.Attach,
         BarControl.Actions.takeIf { subject.assistant },
-        BarControl.Dictate.takeIf { harness.voice && !starting },
+        BarControl.Dictate.takeIf { harness.dictation && !starting },
         BarControl.TeachMe.takeIf { harness.teachMe && !starting },
-        BarControl.VoiceMode.takeIf { harness.voiceMode && !starting },
         BarControl.Goal.takeIf { subject.goal },
         BarControl.Mode.takeIf { harness.modes && subject.choosesMode },
         BarControl.Model,

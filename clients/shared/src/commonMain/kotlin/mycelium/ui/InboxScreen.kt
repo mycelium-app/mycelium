@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -32,7 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +48,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -87,7 +84,6 @@ private val StatsWidth = 260.dp
 private val FeedWidth = 320.dp
 private val GaugeWidth = 120.dp
 private val GaugeStroke = 8.dp
-private val FocusOutline = 2.dp
 private const val PollMillis = 15_000L
 private const val ResolvedLingerMillis = 4_000L
 private const val RecentMessages = 3
@@ -119,7 +115,6 @@ fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> U
     var showingStats by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(NeedsYouTab) }
     val scope = rememberCoroutineScope()
-    val voice by store.voice.state.collectAsState()
     val posts = state.feedPosts.map { post ->
         val project = state.conversations[post.conversationId]?.projectId?.let { state.projects[it] }
 
@@ -147,12 +142,6 @@ fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> U
         store.refreshFeed()
     }
 
-    LaunchedEffect(voice.open) {
-        if (voice.open) {
-            tab = NeedsYouTab
-        }
-    }
-
     LaunchedEffect(store) {
         var earlier: TokenSample? = null
         var peak = 0L
@@ -176,7 +165,7 @@ fun InboxScreen(store: Store, state: AppState, onOpenConversation: (String) -> U
     val departing = previous.filter { it.key !in waitingKeys }.mapNotNull { it.resolved() }
     val resolved = (lingering.values + departing).filter { it.key !in waitingKeys }.distinctBy { it.key }
     val shown = (items + resolved).sortedByDescending { it.waitingSince }
-    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, resolved.map { it.key }.toSet(), state.needsYouFocus, voice.open, onOpenConversation, onOpenNodes, modifier, headed) }
+    val needsYou: @Composable (Modifier, Boolean) -> Unit = { modifier, headed -> NeedsYouColumn(store, state, shown, resolved.map { it.key }.toSet(), onOpenConversation, onOpenNodes, modifier, headed) }
     val feedColumn: @Composable (Modifier) -> Unit = { modifier -> FeedColumn(posts, state.projects.values, onOpenConversation, modifier) }
     val statsColumn: @Composable (Modifier) -> Unit = { modifier -> StatsColumn(store, state, stats, onOpenConversation, onOpenUsageHistory, modifier) }
 
@@ -235,18 +224,8 @@ private fun ColumnHeading(text: String) {
 }
 
 @Composable
-private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, resolvedKeys: Set<String>, focusedKey: String?, voiceInUse: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, modifier: Modifier, headed: Boolean) {
+private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>, resolvedKeys: Set<String>, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit, modifier: Modifier, headed: Boolean) {
     val listState = rememberLazyListState()
-    val outlinedKey = focusedKey?.takeIf { key -> items.any { it.key == key } } ?: items.firstOrNull()?.key?.takeIf { voiceInUse }
-
-    LaunchedEffect(outlinedKey, items) {
-        val index = items.indexOfFirst { it.key == outlinedKey }
-
-        if (index >= 0) {
-            listState.scrollToItem(index)
-        }
-    }
-
     Column(modifier) {
         if (headed) {
             ColumnHeading("Needs you")
@@ -262,20 +241,17 @@ private fun NeedsYouColumn(store: Store, state: AppState, items: List<InboxItem>
                     items(items, key = { it.key }) { item ->
                         Column(Modifier.animateItem()) {
                             Hairline()
-                            InboxItemRow(store, state, item, item.key == outlinedKey, item.key in resolvedKeys, onOpenConversation, onOpenNodes)
+                            InboxItemRow(store, state, item, item.key in resolvedKeys, onOpenConversation, onOpenNodes)
                         }
                     }
                 }
             }
         }
-
-        Hairline()
-        VoiceDock(store, LocalPlatform.current, onOpenConversation)
     }
 }
 
 @Composable
-private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused: Boolean, resolved: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit) {
+private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, resolved: Boolean, onOpenConversation: (String) -> Unit, onOpenNodes: () -> Unit) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf(false) }
@@ -283,7 +259,6 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
     val conversation = item.conversation
     val recent = item.thread.filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage }.takeLast(RecentMessages)
 
-    val outline = if (focused) Modifier.border(FocusOutline, colors.accent, BlockShape) else Modifier
     val flagged = item.request is InboxRequest.Flag
 
     fun openConversation() {
@@ -301,7 +276,7 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, focused
 
     val held = if (resolved) Modifier.heightIn(min = with(density) { tallest.toDp() }) else Modifier
 
-    Column(Modifier.fillMaxWidth().onSizeChanged { tallest = maxOf(tallest, it.height) }.then(held).then(outline).semantics { selected = focused }.padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    Column(Modifier.fillMaxWidth().onSizeChanged { tallest = maxOf(tallest, it.height) }.then(held).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             if (item.assistant != null) {
                 AssistantAvatar(item.assistant)

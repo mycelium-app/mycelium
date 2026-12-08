@@ -126,7 +126,6 @@ data class AppState(
     val lastEnvironmentNodeId: String? = null,
     val recentEnvironmentApps: Map<String, List<String>> = emptyMap(),
     val outbox: Map<String, List<Outgoing>> = emptyMap(),
-    val needsYouFocus: String? = null,
     val connected: Boolean = false,
     val streamOpenings: Int = 0,
     val nextConversations: String? = null,
@@ -269,7 +268,6 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
 
     is StreamMessage.ScreenOpened -> state
 
-    is StreamMessage.NeedsYouFocused -> state.copy(needsYouFocus = message.key)
 
     is StreamMessage.NodeRemoved -> state.copy(nodes = state.nodes - message.nodeId, resources = state.resources - message.nodeId)
 
@@ -505,7 +503,6 @@ data class Outgoing(
     val text: String,
     val failure: String? = null,
     val assistant: Boolean = false,
-    val spoken: Boolean = false,
     val model: ModelChoice? = null,
     @SerialName("node_id") val nodeId: String? = null,
     @Transient val files: List<PickedFile> = emptyList(),

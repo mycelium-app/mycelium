@@ -32,7 +32,6 @@ import mycelium.ui.ExperimentsSettings
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.NodePage
 import mycelium.ui.NodesSettings
-import mycelium.ui.VoiceSettings
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -120,25 +119,14 @@ class NodeKubernetesTest {
     private fun present(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
     @Test
-    fun turningOnKubernetesNodesSavesItWithoutTurningVoiceOff() {
-        val store = store("""{"voice":true}""", LaptopNode)
+    fun turningOnKubernetesNodesSavesItWithoutTurningTasksAndWorkflowsOff() {
+        val store = store("""{"tasks_and_workflows":true}""", LaptopNode)
         rule.setContent { MyceliumTheme(true) { ExperimentsSettings(store) } }
 
         rule.onNodeWithContentDescription("Kubernetes nodes").performClick()
         rule.waitUntil(5_000) { saved.isNotEmpty() }
 
-        assertTrue(saved.single().contains("\"voice\":true") && saved.single().contains("\"kubernetes_nodes\":true"), saved.single())
-    }
-
-    @Test
-    fun turningOnDictationKeepsKubernetesNodesOn() {
-        val store = store("""{"kubernetes_nodes":true}""", LaptopNode)
-        rule.setContent { MyceliumTheme(true) { VoiceSettings(store, QuietPlatform) } }
-
-        rule.onNodeWithContentDescription("Dictate into the composer").performClick()
-        rule.waitUntil(5_000) { saved.isNotEmpty() }
-
-        assertTrue(saved.single().contains("\"voice\":true") && saved.single().contains("\"kubernetes_nodes\":true"), saved.single())
+        assertTrue(saved.single().contains("\"tasks_and_workflows\":true") && saved.single().contains("\"kubernetes_nodes\":true"), saved.single())
     }
 
     @Test

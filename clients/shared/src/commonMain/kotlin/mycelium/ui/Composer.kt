@@ -6,7 +6,6 @@ import mycelium.state.Outgoing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -89,7 +88,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import mycelium.Dictation
-import mycelium.state.VoicePhase
 import mycelium.DictationProblem
 import mycelium.state.Choice
 import mycelium.state.PlanEntry
@@ -174,7 +172,6 @@ fun Composer(
     onMoveQueued: (String, Int) -> Unit = { _, _ -> },
     queueEdit: QueueEdit? = null,
     onTeachMe: ((Boolean) -> Unit)? = null,
-    voiceMode: VoiceModeControls? = null,
     assistantActions: AssistantActionControls? = null,
     usage: @Composable () -> Unit = {},
     onSearchReferences: suspend (String) -> List<ForgeReference> = { emptyList() },
@@ -271,12 +268,6 @@ fun Composer(
 
         if (queueEdit != null) {
             queueEdit.onSave(trimmed)
-
-            return
-        }
-
-        if (trimmed.isEmpty() && voiceMode?.phase == VoicePhase.Listening) {
-            voiceMode.onSendHeard()
 
             return
         }
@@ -434,7 +425,7 @@ fun Composer(
                 MessageField(
                     modifier = Modifier.focusRequester(fieldFocus),
                     text = text,
-                    placeholder = voiceMode?.phase?.let { phase -> voiceMode.heard.ifEmpty { if (phase == VoicePhase.Listening) "Listening" else LocalComposerPlaceholder.current } } ?: LocalComposerPlaceholder.current,
+                    placeholder = LocalComposerPlaceholder.current,
                     visualTransformation = remember(display, colors.textMuted) { PasteMarkerTransformation(display, colors.textMuted) },
                     badges = display.badgeRanges().values.toList(),
                     previews = display.badgeRanges().mapNotNull { (marker, range) -> images[marker]?.let { id -> drafts.firstOrNull { it.id == id } }?.takeIf { it.file.mediaType.startsWith("image/") }?.let { range to it.file.bytes } }.toMap(),
@@ -472,7 +463,7 @@ fun Composer(
                 }
             }
 
-            (dictationProblem?.let(::dictationProblemText) ?: voiceMode?.problem)?.let { problem ->
+            dictationProblem?.let(::dictationProblemText)?.let { problem ->
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Assertive }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     Icon(MyIcon.Failed, colors.statusFailed, Tokens.Size.IconSm)
                     Label(problem, style = Tokens.Type.Meta, color = colors.statusFailed)
@@ -500,9 +491,8 @@ fun Composer(
 
     val controls = barControls(
         BarSubject.of(conversation),
-        HarnessReport(voice = dictation != null, voiceMode = voiceMode != null, teachMe = onTeachMe != null, models = options.models.isNotEmpty(), modes = modes.isNotEmpty(), settings = settings.isNotEmpty()),
+        HarnessReport(dictation = dictation != null, teachMe = onTeachMe != null, models = options.models.isNotEmpty(), modes = modes.isNotEmpty(), settings = settings.isNotEmpty()),
     )
-    val inVoiceMode = voiceMode?.phase != null
 
     var permissionsOpen by remember(conversation.id) { mutableStateOf(false) }
 
@@ -515,34 +505,12 @@ fun Composer(
             BarControl.Attach -> MyButton({ attachments?.let { platform?.pickFiles(it.onAdd) } }, icon = MyIcon.Paperclip, description = "Attach files", muted = true)
             BarControl.Actions -> assistantActions?.let { ActionsButton(it) }
             BarControl.Dictate -> MyButton(
-                { if (!inVoiceMode) toggleDictation() },
-                Modifier.semantics { if (inVoiceMode) disabled() }.alpha(if (inVoiceMode) UnavailableAlpha else 1f),
+                ::toggleDictation,
                 icon = MyIcon.Microphone,
                 description = if (listening) "Stop dictating" else "Dictate",
                 selected = listening,
                 muted = !listening,
             )
-            BarControl.VoiceMode -> voiceMode?.let { held ->
-                val phase = held.phase
-
-                MyButton(
-                    {
-                        if (listening) {
-                            dictation?.stop()
-                        }
-
-                        held.onToggle()
-                    },
-                    text = (phase?.let(::voiceModeLabel) ?: "").takeIf { !LocalTouch.current },
-                    icon = MyIcon.AudioLines,
-                    description = "Voice mode",
-                    stateDescription = phase?.let { "On, ${voiceModeLabel(it)}" } ?: "Off",
-                    tooltip = if (phase == null) "Voice mode: talk, and hear replies read aloud" else "Leave voice mode",
-                    selected = phase != null,
-                    muted = phase == null,
-                    reserve = VoiceModeLabels,
-                )
-            }
             BarControl.TeachMe -> MyButton(
                 { onTeachMe?.invoke(!conversation.teachMe) },
                 icon = MyIcon.GraduationCap,
@@ -697,20 +665,6 @@ fun Composer(
 }
 
 private const val TeachMeShortcut = "Ctrl or Cmd+Shift+T"
-
-data class VoiceModeControls(val phase: VoicePhase?, val heard: String, val problem: String?, val onToggle: () -> Unit, val onSendHeard: () -> Unit)
-
-private val VoiceModeLabels = listOf("On", "Listening", "Thinking", "Speaking", "Not listening")
-
-private const val UnavailableAlpha = 0.4f
-
-private fun voiceModeLabel(phase: VoicePhase) = when (phase) {
-    VoicePhase.Listening -> "Listening"
-    VoicePhase.Thinking -> "Thinking"
-    VoicePhase.Speaking -> "Speaking"
-    is VoicePhase.Problem -> "Not listening"
-    VoicePhase.Idle, VoicePhase.Ended -> "On"
-}
 
 private fun dictationProblemText(problem: DictationProblem) = when (problem) {
     DictationProblem.Denied -> "Allow microphone access for Mycelium to dictate."

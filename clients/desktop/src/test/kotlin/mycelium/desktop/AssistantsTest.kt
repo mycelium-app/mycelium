@@ -103,15 +103,6 @@ class AssistantsTest {
     }
 
     @Test
-    fun theBuiltInVoiceAssistantIsLeftOutOfTheSidebarAssistants() {
-        shell(mutableListOf(assistantJson("Archivist"), assistantJson("Voice").replace("\"preferences\"", "\"builtin_key\":\"voice\",\"preferences\"")))
-
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Archivist, Idle").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, rule.onAllNodesWithContentDescription("Voice, Idle").fetchSemanticsNodes().size)
-        rule.captureScreen("sidebar-assistants-without-voice")
-    }
-
-    @Test
     fun theConversationsLabelSitsApartFromTheAssistantsAndLinesUpWithTheirLabel() {
         shell(mutableListOf(assistantJson("Stand-up")))
 
@@ -184,7 +175,7 @@ class AssistantsTest {
 
     @Test
     fun aPinnedAssistantIsAnnouncedAsPinnedAndSevenAssistantsAllShow() {
-        val names = listOf("Archivist", "Inbox", "Stand-up", "War room", "Wellness", "Voice", "Release captain")
+        val names = listOf("Archivist", "Inbox", "Stand-up", "War room", "Wellness", "Courier", "Release captain")
         shell(names.mapIndexed { index, name -> assistantJson(name, pinned = index == 0) }.toMutableList())
 
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Archivist, Idle, pinned").fetchSemanticsNodes().isNotEmpty() }

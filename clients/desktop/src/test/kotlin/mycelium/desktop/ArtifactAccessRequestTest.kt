@@ -65,7 +65,7 @@ class ArtifactAccessRequestTest {
         val body = when {
             path.endsWith("/artifact-access-requests") -> "[$Request]"
             path.endsWith("/inbox/feed") -> """{"posts":[]}"""
-            path.endsWith("/privacy") -> """{"voice_enabled":false}"""
+            path.endsWith("/privacy") -> """{}"""
             path.endsWith("/conversations") -> "[$Waiting]"
             path.endsWith("/conversations/c1/events") -> events
             path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") -> "[]"

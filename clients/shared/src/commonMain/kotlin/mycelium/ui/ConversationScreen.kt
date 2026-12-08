@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import mycelium.ProviderDictation
-import mycelium.state.VoicePhase
 import mycelium.api.Assistant
 import mycelium.api.Conversation
 import mycelium.api.Workflow
@@ -346,21 +345,10 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     }
 
     val scope = rememberCoroutineScope()
-    val voice by store.voice.state.collectAsState()
-    val speechProvided = voice.privacy.hasSpeechToText()
-
-    DisposableEffect(id) {
-        onDispose {
-            if (store.voice.state.value.voiceModeConversationId == id) {
-                store.voice.close()
-            }
-        }
-    }
-    val dictation = remember(platform, state.experiments.voice, speechProvided) {
-        when {
-            !state.experiments.voice -> null
-            else -> platform?.dictation() ?: platform?.audioRecorder()?.takeIf { speechProvided }?.let { ProviderDictation(it, api::transcribe, scope) }
-        }
+    val speech by store.speech.state.collectAsState()
+    val speechProvided = speech.privacy.hasSpeechToText()
+    val dictation = remember(platform, speechProvided) {
+        platform?.dictation() ?: platform?.audioRecorder()?.takeIf { speechProvided }?.let { ProviderDictation(it, api::transcribe, scope) }
     }
 
     val node = if (conversation.runsOnModel) null else state.nodes[conversation.nodeId]
@@ -887,17 +875,6 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                             onSetSetting = { setting, value -> store.act { api.setConfig(id, ConfigRequest(config = mapOf(setting to JsonPrimitive(value)))) } },
                             onSideChat = { kind, text -> store.act { onOpenConversation(api.startSideChat(id, sideKind(kind), text.ifEmpty { null }).id) } },
                             onTeachMe = { on -> store.act { api.patchConversation(id, PatchConversationRequest(teachMe = on)) } },
-                            voiceMode = if (!voice.privacy.voiceEnabled) null else {
-                                val here = voice.voiceModeConversationId == id
-
-                                VoiceModeControls(
-                                    phase = voice.phase.takeIf { here },
-                                    heard = if (here) voice.heard else "",
-                                    problem = (voice.phase as? VoicePhase.Problem)?.takeIf { here }?.let { voiceProblemMessage(it.problem, platform?.opensMicrophoneSettings == true) },
-                                    onToggle = { if (here) store.voice.close() else store.voice.enterVoiceMode(id) },
-                                    onSendHeard = store.voice::stopListening,
-                                )
-                            },
                             todos = remember(thread, state.events[id]) { currentTodos(thread).takeIf { todosAreShown(it, turnIsOpen(state.events[id].orEmpty())) }.orEmpty() },
                             onSaveTodos = { todos, tellAgent -> store.act { store.saveTodos(id, todos, tellAgent) } },
                             goal = GoalControls(

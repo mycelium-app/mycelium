@@ -41,7 +41,6 @@ import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.NoGroup
 import mycelium.state.Store
-import mycelium.state.VoiceAssistantKey
 import mycelium.state.ago
 import mycelium.state.formatSize
 import mycelium.state.displayName
@@ -158,7 +157,6 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
     var choosingIcon by remember(assistant.id) { mutableStateOf(false) }
     val runner = rememberAction(assistant.id)
     val builtIn = assistant.builtinKey != null
-    val isVoice = assistant.builtinKey == VoiceAssistantKey
     val groupName = state.groups[group]?.name
     val groupChoices = state.groups.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
 
@@ -199,9 +197,7 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
             }
         }
 
-        if (isVoice) {
-            Label("${assistant.name} is built in. It cannot be renamed or archived.", color = colors.textMuted)
-        } else if (builtIn) {
+        if (builtIn) {
             Label("${assistant.name} is built in. It cannot be renamed or archived. Pause its schedules instead.", color = colors.textMuted)
         } else {
             TextInput(name, { name = it; nameError = null }, label = "Name", placeholder = "Stand-up", error = nameError, modifier = Modifier.widthIn(max = Tokens.Size.FormColumn))
@@ -245,18 +241,6 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
             }
         }
 
-        if (isVoice) {
-            Hairline()
-
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                Label("Voice settings", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-
-                Row {
-                    MyButton({ store.openScreen("settings/voice") }, text = "Voice settings", icon = MyIcon.Microphone, variant = ButtonVariant.Outline)
-                }
-            }
-        }
-
         if (!builtIn) {
             Hairline()
 
@@ -285,7 +269,6 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
 private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (Assistant) -> Unit) {
     val colors = MyTheme.colors
     var editorKey by remember(assistant.id) { mutableStateOf(0) }
-    var confirmingReset by remember(assistant.id) { mutableStateOf(false) }
     val runner = rememberAction(assistant.id)
 
     LaunchedEffect(assistant.id) {
@@ -305,19 +288,8 @@ private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (
                 onSave = { text -> runner { onChanged(store.patchAssistant(assistant, PatchAssistantRequest(instructions = text))) } },
                 actions = {
                     MyButton({ editorKey += 1 }, text = "Cancel", muted = true)
-
-                    if (assistant.builtinKey == VoiceAssistantKey) {
-                        MyButton({ confirmingReset = true }, text = "Reset to default", icon = MyIcon.Refresh, muted = true)
-                    }
                 },
             )
-        }
-
-        if (confirmingReset) {
-            ConfirmDialog("Reset ${assistant.name} to its default instructions?", "Your edited version stays in History, so you can bring it back.", "Reset to default", onDismiss = { confirmingReset = false }, onConfirm = {
-                confirmingReset = false
-                runner { onChanged(store.resetAssistantInstructions(assistant)) }
-            })
         }
 
         Label("To-do list", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
