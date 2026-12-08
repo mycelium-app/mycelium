@@ -74,6 +74,8 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     val pending by store.rowActions.pending.collectAsState()
     val load = {
         store.load(IssuesList) {
+            store.refreshGroups()
+            store.refreshProjects()
             store.refreshGroupIssues()
             store.refreshIssueTypes()
         }
