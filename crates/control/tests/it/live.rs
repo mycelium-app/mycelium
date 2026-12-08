@@ -1966,3 +1966,29 @@ async fn every_change_to_an_issue_is_streamed_to_its_owner() {
 
     assert_eq!((opened.number, commented.body.as_str(), edited.body.as_str(), uncommented.comments, closed.open, removed), (1, "Check the 360 too.", "Check the 360 and 1280.", 0, false, id));
 }
+
+#[tokio::test]
+async fn linking_a_sub_issue_streams_the_parent_with_its_progress_and_type_changes_stream_the_types() {
+    let server = Server::start().await;
+    let (_, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": "slop"}))).await;
+    let (_, parent) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": group["id"], "title": "Issue dependencies"}))).await;
+    let (_, child) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": group["id"], "title": "Sub-issues with progress"}))).await;
+    let parent_id: Uuid = parent["id"].as_str().unwrap().parse().unwrap();
+    let group_id: Uuid = group["id"].as_str().unwrap().parse().unwrap();
+    let mut stream = server.user.stream().await;
+
+    server.user.json(server.user.post(&format!("/api/v1/group-issues/{}/links", child["id"].as_str().unwrap())).json(&json!({"relation": "parent", "issue_id": parent_id}))).await;
+    let progressed = stream.until(|message| match message {
+        StreamMessage::GroupIssue(found) if found.id == parent_id && found.sub_issues == 1 => Some(found),
+        _ => None,
+    })
+    .await;
+    server.user.json(server.user.post("/api/v1/group-issue-types").json(&json!({"group_id": group_id, "name": "Chore", "colour": "green"}))).await;
+    let types = stream.until(|message| match message {
+        StreamMessage::IssueTypes { group_id: changed, types } if changed == group_id => Some(types),
+        _ => None,
+    })
+    .await;
+
+    assert_eq!((progressed.sub_issues_done, types.iter().map(|found| found.name.as_str()).collect::<Vec<_>>()), (0, vec!["Bug", "Feature", "Task", "Chore"]));
+}

@@ -665,7 +665,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 } else when (route) {
                     Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
-                    is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
                     Route.Empty, Route.New -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenNodes = { openNodes(null) })
                     is Route.Chat -> {
@@ -1438,8 +1438,8 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
 }
 
 @Composable
-internal fun UnreadDot() {
-    Box(Modifier.testTag("unread-dot").size(Tokens.Size.Dot).background(MyTheme.colors.text, CircleShape))
+internal fun UnreadDot(colour: Color = MyTheme.colors.text) {
+    Box(Modifier.testTag("unread-dot").size(Tokens.Size.Dot).background(colour, CircleShape))
 }
 
 val NodeColours = Accent.entries.filter { it != Accent.System && it != Accent.Neutral }

@@ -143,8 +143,11 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
     var body by remember { mutableStateOf(TextFieldValue(draft.body, TextRange(draft.body.length))) }
     val labels = draft.labels
     val projectId = draft.projectId
+    val types = groupId?.let { state.issueTypes[it] }.orEmpty().sortedBy { it.position }
+    val typeId = draft.typeId?.takeIf { chosen -> types.any { it.id == chosen } }
     var titleError by remember { mutableStateOf<String?>(null) }
     var groupError by remember { mutableStateOf<String?>(null) }
+    var typeError by remember { mutableStateOf<String?>(null) }
     val group = groupId?.let { state.groups[it] }
     val knownLabels = state.groupIssues.values.filter { it.groupId == groupId }.flatMap { it.labels }.distinct().sortedBy { it.lowercase() }
     val projects = state.projects.values.filter { groupId == null || it.groupId == groupId }.sortedBy { it.name.lowercase() }
@@ -152,6 +155,7 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
         store.load { store.refreshProjects() }
+        store.load { store.refreshIssueTypes() }
     }
 
     LaunchedEffect(draft.body) {
@@ -163,13 +167,14 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
     val create = { keepWriting: Boolean ->
         titleError = if (title.isBlank()) "Enter a title for the issue." else null
         groupError = if (groupId == null) "Choose the group the issue belongs to." else null
+        typeError = if (groupId != null && typeId == null) "Choose a type for the issue." else null
         val chosen = groupId
 
-        if (titleError == null && chosen != null) {
+        if (titleError == null && typeId != null && chosen != null) {
             if (keepWriting) {
-                store.openIssue(chosen, title, body.text, labels, projectId, next = GroupIssueDraft(groupId = chosen, projectId = projectId)) {}
+                store.openIssue(chosen, title, body.text, labels, projectId, typeId, next = GroupIssueDraft(groupId = chosen, projectId = projectId, typeId = typeId)) {}
             } else {
-                store.openIssue(chosen, title, body.text, labels, projectId, onOpened = onOpened)
+                store.openIssue(chosen, title, body.text, labels, projectId, typeId, onOpened = onOpened)
             }
         }
     }
@@ -206,8 +211,12 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
         Column(modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             if (single == null) {
                 NewIssueField("Group", groupError) {
-                    OptionPicker("Group", groups.map { it.id to it.name }, groupId) { store.editIssueDraft { draft -> draft.copy(groupId = it, projectId = null) }; groupError = null }
+                    OptionPicker("Group", groups.map { it.id to it.name }, groupId) { store.editIssueDraft { draft -> draft.copy(groupId = it, projectId = null, typeId = null) }; groupError = null }
                 }
+            }
+
+            NewIssueField("Type", typeError) {
+                OptionPicker("Type", types.map { it.id to it.name }, typeId) { store.editIssueDraft { draft -> draft.copy(typeId = it) }; typeError = null }
             }
 
             NewIssueField("Labels") {

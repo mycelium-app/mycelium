@@ -136,6 +136,8 @@ enum class MyIcon(vararg val paths: String) {
     FolderPlus("M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z", "M12 10v6M9 13h6"),
     Forge("M3 7h18l-2 10H5Z", "M9 7V4h6v3"),
     Issue(circle(12f, 12f, 9f), circle(12f, 12f, 1.5f)),
+    IssueBlocked(circle(12f, 12f, 9f), "M8 12h8"),
+    Link("M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"),
     Gauge("M12 14l4-4", "M3.3 19a10 10 0 1 1 17.4 0"),
     Mode("M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"),
     Sliders("M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0", circle(16f, 6f, 2f), circle(8f, 12f, 2f), circle(18f, 18f, 2f)),

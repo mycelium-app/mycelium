@@ -874,11 +874,29 @@ class MyceliumApi(
 
     suspend fun updateGroupIssue(id: String, request: UpdateGroupIssueRequest): GroupIssue = call("/group-issues/$id") { client.patch(it) { authorise(); json(request) } }.body()
 
+    suspend fun linkGroupIssue(id: String, relation: IssueRelation, otherId: String): GroupIssue = call("/group-issues/$id/links") { client.post(it) { authorise(); json(IssueLinkRequest(relation, otherId)) } }.body()
+
+    suspend fun unlinkGroupIssue(id: String, relation: IssueRelation, otherId: String): GroupIssue = call("/group-issues/$id/links/${relation.wire}/$otherId") { client.delete(it) { authorise() } }.body()
+
     suspend fun deleteGroupIssue(id: String) {
         call("/group-issues/$id") { client.delete(it) { authorise() } }
     }
 
     suspend fun readGroupIssue(id: String): GroupIssue = call("/group-issues/$id/read") { client.post(it) { authorise() } }.body()
+
+    suspend fun readGroupIssues(ids: List<String>): List<GroupIssue> = call("/group-issues/read") { client.post(it) { authorise(); json(ReadGroupIssuesRequest(ids)) } }.body()
+
+    suspend fun issueTypes(): List<IssueType> = call("/group-issue-types") { client.get(it) { authorise() } }.body()
+
+    suspend fun createIssueType(request: CreateIssueTypeRequest): IssueType = call("/group-issue-types") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun updateIssueType(id: String, request: UpdateIssueTypeRequest): IssueType = call("/group-issue-types/$id") { client.patch(it) { authorise(); json(request) } }.body()
+
+    suspend fun orderIssueTypes(groupId: String, ids: List<String>): List<IssueType> = call("/group-issue-types/order") { client.put(it) { authorise(); json(IssueTypeOrderRequest(groupId, ids)) } }.body()
+
+    suspend fun deleteIssueType(id: String, moveTo: String?) {
+        call("/group-issue-types/$id") { client.delete(it) { authorise(); moveTo?.let { target -> parameter("move_to", target) } } }
+    }
 
     suspend fun commentOnIssue(id: String, body: String): IssueEntry = call("/group-issues/$id/comments") { client.post(it) { authorise(); json(IssueCommentRequest(body)) } }.body()
 

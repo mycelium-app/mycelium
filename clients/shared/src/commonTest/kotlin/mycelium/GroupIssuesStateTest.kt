@@ -6,10 +6,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 import mycelium.api.GroupIssue
+import mycelium.api.IssueRef
 import mycelium.api.IssueStatus
 import mycelium.state.IssueContext
 import mycelium.state.IssueSort
+import mycelium.state.blockers
 import mycelium.state.issueMatches
+import mycelium.state.issueTree
 import mycelium.state.parseIssueQuery
 import mycelium.state.sortedIssues
 import mycelium.state.utcStamp
@@ -41,6 +44,43 @@ class GroupIssuesStateTest {
         assertEquals(true, issueMatches(parseIssueQuery("label:ux label:jackdaw project:\"The Platform\" author:\"Jackdaw owner\" group:slop dark mode"), composer, context))
         assertEquals(false, issueMatches(parseIssueQuery("label:UX status:live"), composer, context))
         assertEquals(false, issueMatches(parseIssueQuery("author:Archivist"), composer, context))
+    }
+
+    @Test
+    fun aTypeQualifierMatchesTheIssuesTypeByName() {
+        val composer = issue(4, "Composer sheet has no edge in dark mode")
+
+        assertEquals(true, issueMatches(parseIssueQuery("type:bug"), composer, context.copy(type = "Bug")))
+        assertEquals(false, issueMatches(parseIssueQuery("type:Feature"), composer, context.copy(type = "Bug")))
+    }
+
+    @Test
+    fun subIssuesNestUnderTheirParentUntilItIsCollapsed() {
+        val parent = issue(9, "Issue dependencies")
+        val child = issue(10, "Blocked by and Blocks").copy(parent = IssueRef("i9", "g2", 9, "Issue dependencies"))
+        val grandchild = issue(11, "Agents open issues").copy(parent = IssueRef("i10", "g2", 10, "Blocked by and Blocks"))
+        val alone = issue(8, "Usage is still weird")
+
+        val open = issueTree(listOf(parent, alone, child, grandchild))
+        val folded = issueTree(listOf(parent.copy(collapsed = true), alone, child, grandchild))
+
+        assertEquals(listOf(9 to 0, 10 to 1, 11 to 2, 8 to 0), open.map { it.issue.number to it.depth })
+        assertEquals(listOf(true, true, false, false), open.map { it.hasChildren })
+        assertEquals(listOf(9, 8), folded.map { it.issue.number })
+    }
+
+    @Test
+    fun aSubIssueWhoseParentIsFilteredOutStandsAtTheTop() {
+        val child = issue(10, "Blocked by and Blocks").copy(parent = IssueRef("i9", "g2", 9, "Issue dependencies"))
+
+        assertEquals(listOf(10 to 0), issueTree(listOf(child)).map { it.issue.number to it.depth })
+    }
+
+    @Test
+    fun onlyOpenBlockersBlockAnIssue() {
+        val blocked = issue(11, "Agents open issues").copy(blockedBy = listOf(IssueRef("i10", "g2", 10, "Blocked by and Blocks"), IssueRef("i7", "g2", 7, "Done already", open = false)))
+
+        assertEquals(listOf(10), blocked.blockers().map { it.number })
     }
 
     @Test

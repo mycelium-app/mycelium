@@ -62,6 +62,7 @@ mod exercises;
 mod integration_policy;
 mod integration_proxy;
 mod integrations;
+mod issue_types;
 mod issues;
 mod pulls;
 mod link;
@@ -501,7 +502,13 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/group-issues", get(group_issues::list).post(group_issues::create))
         .route("/api/v1/group-issues/images", post(group_issues::upload_image).layer(DefaultBodyLimit::max(attachments::MAX_ATTACHMENT_BYTES + 1024)))
         .route("/api/v1/group-issues/{id}", get(group_issues::show).patch(group_issues::update).delete(group_issues::delete))
+        .route("/api/v1/group-issues/read", post(group_issues::read_many))
         .route("/api/v1/group-issues/{id}/read", post(group_issues::read))
+        .route("/api/v1/group-issues/{id}/links", post(group_issues::add_link))
+        .route("/api/v1/group-issues/{id}/links/{relation}/{other_id}", delete(group_issues::remove_link))
+        .route("/api/v1/group-issue-types", get(issue_types::list).post(issue_types::create))
+        .route("/api/v1/group-issue-types/order", put(issue_types::reorder))
+        .route("/api/v1/group-issue-types/{id}", patch(issue_types::update).delete(issue_types::delete))
         .route("/api/v1/group-issues/{id}/comments", post(group_issues::add_comment))
         .route("/api/v1/group-issues/{id}/comments/{entry_id}", patch(group_issues::edit_comment).delete(group_issues::delete_comment))
         .route("/api/v1/inbox/feed", get(inbox_feed::feed))

@@ -72,7 +72,7 @@ private val TwoColumnsFrom = 720.dp
 private val TimelineRail = 16.dp
 
 @Composable
-fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, onRedirect: (String) -> Unit, onOpenConversation: (String) -> Unit) {
+fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, onRedirect: (String) -> Unit, onOpenConversation: (String) -> Unit, onOpenIssue: (String) -> Unit) {
     val platform = LocalPlatform.current
     val touch = LocalTouch.current
     val issue = state.groupIssues[id]
@@ -92,6 +92,10 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
         if (!id.startsWith(PendingPrefix)) {
             load()
         }
+    }
+
+    LaunchedEffect(Unit) {
+        store.load { store.refreshIssueTypes() }
     }
 
     LaunchedEffect(issue?.unread, entries != null) {
@@ -130,7 +134,7 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
                         issue == null && "$IssueDetail:$id" in loadFailures -> LoadFailedState("the issue", load, Modifier.fillMaxSize())
                         issue == null || entries == null -> IssueSkeleton()
                         else -> CompositionLocalProvider(LocalRemoteImages provides remember { store.issueImages() }) {
-                            IssueBody(store, state, issue, entries, busy, onBack, onOpenConversation)
+                            IssueBody(store, state, issue, entries, busy, onBack, onOpenConversation, onOpenIssue)
                         }
                     }
                 }
@@ -151,7 +155,7 @@ fun IssueScreen(store: Store, state: AppState, id: String, onBack: () -> Unit, o
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries: List<IssueEntry>, busy: Set<String>, onDeleted: () -> Unit, onOpenConversation: (String) -> Unit) {
+private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries: List<IssueEntry>, busy: Set<String>, onDeleted: () -> Unit, onOpenConversation: (String) -> Unit, onOpenIssue: (String) -> Unit) {
     val colors = MyTheme.colors
     val touch = LocalTouch.current
     val group = state.groups[issue.groupId]?.name
@@ -194,7 +198,11 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
                 OpenStatePill(issue.open)
-                Label(listOfNotNull("You opened this issue at ${utcStamp(issue.createdAt)}", "$comments ${if (comments == 1) "comment" else "comments"}", group).joinToString(" · "), style = Tokens.Type.Ui, color = colors.textMuted)
+                Label(listOfNotNull("${issue.author ?: "You"} opened this issue at ${utcStamp(issue.createdAt)}", "$comments ${if (comments == 1) "comment" else "comments"}", group).joinToString(" · "), style = Tokens.Type.Ui, color = colors.textMuted)
+
+                issue.authorConversationId?.let { from ->
+                    MyButton({ onOpenConversation(from) }, text = "from ${state.conversations[from]?.title ?: "its conversation"}", icon = MyIcon.Chat, size = ButtonSize.Sm, muted = true)
+                }
             }
 
             Hairline()
@@ -204,7 +212,7 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
                     if (touch || maxWidth < TwoColumnsFrom) {
                         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
                             Timeline(store, issue, entries, busy, commentBoxPlacement)
-                            IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                            IssueSide(store, state, issue, entries, onDeleted, onOpenConversation, onOpenIssue)
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
@@ -213,7 +221,7 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
                             }
 
                             Column(Modifier.width(SideColumnWidth)) {
-                                IssueSide(store, state, issue, entries, onDeleted, onOpenConversation)
+                                IssueSide(store, state, issue, entries, onDeleted, onOpenConversation, onOpenIssue)
                             }
                         }
                     }
@@ -273,7 +281,7 @@ private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>,
                     store.updateIssue(issue, UpdateGroupIssueRequest(body = body))
                 })
             } else {
-                CommentCard(null, false, "commented ${utcStamp(issue.createdAt)}", issue.body.ifBlank { "_No description._" }, opener = true, pending = issue.id in busy || issue.id.startsWith(PendingPrefix), onEdit = { editingBody = true }, onDelete = null)
+                CommentCard(issue.author, false, "commented ${utcStamp(issue.createdAt)}", issue.body.ifBlank { "_No description._" }, opener = true, pending = issue.id in busy || issue.id.startsWith(PendingPrefix), onEdit = { editingBody = true }, onDelete = null)
             }
 
             for (entry in entries) {
@@ -436,10 +444,23 @@ private fun EventEntry(entry: IssueEntry) {
         IssueEntryKind.Labels -> MyIcon.Tag
         IssueEntryKind.Closed -> MyIcon.CircleCheck
         IssueEntryKind.Reopened -> MyIcon.Issue
+        IssueEntryKind.Type -> MyIcon.Tag
+        IssueEntryKind.Parent, IssueEntryKind.SubIssues, IssueEntryKind.BlockedBy, IssueEntryKind.Blocks -> MyIcon.Link
         else -> MyIcon.ArrowRight
     }
     val muted: @Composable (String) -> Unit = { Label(it, style = Tokens.Type.Ui, color = colors.textMuted) }
     val strong: @Composable (String) -> Unit = { Label(it, style = Tokens.Type.Ui, color = colors.text) }
+    val linkChanges: @Composable (String, String) -> Unit = { added, removed ->
+        if (entry.added.isNotEmpty()) {
+            muted(added)
+            strong(entry.added.joinToString(", "))
+        }
+
+        if (entry.removed.isNotEmpty()) {
+            muted(if (entry.added.isEmpty()) removed else "and $removed")
+            strong(entry.removed.joinToString(", "))
+        }
+    }
 
     Row(Modifier.padding(start = TimelineRail - Tokens.Size.ControlSm / 2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(Tokens.Size.ControlSm).background(colors.bgSelected, CircleShape), contentAlignment = Alignment.Center) {
@@ -490,6 +511,22 @@ private fun EventEntry(entry: IssueEntry) {
                 }
                 IssueEntryKind.Closed -> muted("closed this")
                 IssueEntryKind.Reopened -> muted("reopened this")
+                IssueEntryKind.Type -> {
+                    muted("changed the type from")
+                    strong(entry.from.orEmpty())
+                    muted("to")
+                    strong(entry.to.orEmpty())
+                }
+                IssueEntryKind.Parent -> if (entry.to == null) {
+                    muted("took this out of")
+                    strong(entry.from.orEmpty())
+                } else {
+                    muted("made this a sub-issue of")
+                    strong(entry.to.orEmpty())
+                }
+                IssueEntryKind.SubIssues -> linkChanges("added sub-issue", "removed sub-issue")
+                IssueEntryKind.BlockedBy -> linkChanges("marked this blocked by", "removed blocked by")
+                IssueEntryKind.Blocks -> linkChanges("marked this as blocking", "removed blocking")
                 IssueEntryKind.Comment -> Unit
             }
 
@@ -502,10 +539,11 @@ private fun statusOf(text: String?): IssueStatus? = IssueStatus.entries.firstOrN
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IssueSide(store: Store, state: AppState, issue: GroupIssue, entries: List<IssueEntry>, onDeleted: () -> Unit, onOpenConversation: (String) -> Unit) {
+private fun IssueSide(store: Store, state: AppState, issue: GroupIssue, entries: List<IssueEntry>, onDeleted: () -> Unit, onOpenConversation: (String) -> Unit, onOpenIssue: (String) -> Unit) {
     val colors = MyTheme.colors
     var confirmingDelete by remember(issue.id) { mutableStateOf(false) }
     val knownLabels = state.groupIssues.values.filter { it.groupId == issue.groupId }.flatMap { it.labels }.distinct().sortedBy { it.lowercase() }
+    val types = state.issueTypes[issue.groupId].orEmpty().sortedBy { it.position }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
         SideSection("Status", edit = { close ->
@@ -514,6 +552,20 @@ private fun IssueSide(store: Store, state: AppState, issue: GroupIssue, entries:
             }
         }) {
             IssueStatusPill(issue.status)
+        }
+
+        SideSection("Type", edit = { close ->
+            for (type in types) {
+                MenuItem(type.name, onClick = { close(); store.updateIssue(issue, UpdateGroupIssueRequest(typeId = type.id)) }, checked = type.id == issue.typeId, leadingColour = issueTypeHue(type.colour))
+            }
+        }) {
+            val type = types.firstOrNull { it.id == issue.typeId }
+
+            if (type == null) {
+                Label("None yet", style = Tokens.Type.Ui, color = colors.textMuted)
+            } else {
+                IssueTypePill(type)
+            }
         }
 
         SideSection("Labels", edit = { close -> LabelPicker(knownLabels, issue.labels) { labels -> close(); store.updateIssue(issue, UpdateGroupIssueRequest(labels = labels)) } }) {
@@ -546,6 +598,8 @@ private fun IssueSide(store: Store, state: AppState, issue: GroupIssue, entries:
         SideSection("Release") {
             Label(issue.releaseEstimate?.let { "Estimated $it" } ?: "No estimate yet", style = Tokens.Type.Ui, color = if (issue.releaseEstimate == null) colors.textMuted else colors.text)
         }
+
+        IssueRelations(store, state, issue, onOpenIssue)
 
         SideSection("Participants") {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
