@@ -952,7 +952,8 @@ async fn next_prompt(link: &mut NodeLink) -> String {
         match link.next().await {
             ControlToNode::Prompt { text, .. } => return text,
             ControlToNode::StartSession { conversation_id, .. } => link.start_session(conversation_id, "acp-1").await,
-            ControlToNode::Git { .. } | ControlToNode::Instructions { .. } => {}
+            ControlToNode::Git { request_id, .. } => link.send(NodeToControl::GitResult { request_id, ok: false, output: Value::Null, error: Some("Not a git repository.".into()) }).await,
+            ControlToNode::Instructions { .. } => {}
             other => panic!("expected prompt, got {other:?}"),
         }
     }
@@ -971,6 +972,7 @@ async fn a_message_to_a_chat_paused_by_an_old_limit_reading_goes_straight_away_w
     let server = ticking_server().await;
     let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 93)]).await;
     let id = paused_on_account(&server, &mut link).await;
+    usage_left_is(&server, 93).await;
 
     assert_eq!(send(&server, id, "carry on").await, 204);
 
