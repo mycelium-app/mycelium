@@ -98,14 +98,16 @@ fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, rende
 
         Box(Modifier.weight(1f))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-            for (control in controls.inGroups(BarGroup.Status, BarGroup.Pickers, BarGroup.Usage, BarGroup.Turn)) {
-                if (control == BarControl.Model) {
-                    Box(Modifier.weight(1f, fill = false)) { render(control) }
-                } else {
-                    render(control)
-                }
+        for (control in controls.inGroups(BarGroup.Pickers)) {
+            if (control == BarControl.Model) {
+                Box(Modifier.weight(1f, fill = false)) { render(control) }
+            } else {
+                render(control)
             }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+            controls.inGroups(BarGroup.Status, BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
         }
     }
 }

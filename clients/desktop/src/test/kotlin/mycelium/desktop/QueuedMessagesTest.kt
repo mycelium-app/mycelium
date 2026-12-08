@@ -6,9 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -217,6 +220,23 @@ class QueuedMessagesTest {
         assertEquals(0, rule.onAllNodesWithContentDescription("Send queued message 2 now").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithContentDescription("Actions for queued message 2").fetchSemanticsNodes().size)
         assertEquals(1, rule.onAllNodesWithContentDescription("Actions for queued message 1").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun everyQueuedMessageHasItsActionsInTheSamePlaceAndEditingOneDoesNotMoveItsText() {
+        var shown by mutableStateOf(queue)
+        showing { QueuedMessages(shown, emptyMap(), {}, {}, { _, _ -> }, {}) }
+        val first = rule.onNodeWithContentDescription("Send queued message 1 now").getUnclippedBoundsInRoot()
+        val second = rule.onNodeWithContentDescription("Send queued message 2 now").getUnclippedBoundsInRoot()
+        val text = rule.onNodeWithText("Check the Android strings").getUnclippedBoundsInRoot()
+
+        assertEquals(first.left, second.left)
+        assertEquals(first.right, second.right)
+
+        shown = listOf(queue[0], queue[1].copy(editing = true))
+        rule.waitForIdle()
+
+        assertEquals(text, rule.onNodeWithText("Check the Android strings").getUnclippedBoundsInRoot())
     }
 
     @Test

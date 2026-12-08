@@ -182,18 +182,19 @@ class ComposerBarTest {
 
     @Test
     fun theToolsSitTogetherOnTheLeftAndThePickersAndSendTogetherOnTheRightWithoutStretching() {
-        showBar(conversation())
+        showBar(conversation(status = ConversationStatus.Working), working = true)
         val attach = rule.onNode(described("Attach files")).getBoundsInRoot()
         val goal = rule.onNode(described("Set a goal")).getBoundsInRoot()
         val model = rule.onNode(described("Model: ")).getBoundsInRoot()
         val mode = rule.onNode(described("Mode: ")).getBoundsInRoot()
         val usage = rule.onNode(described("Conversation usage")).getBoundsInRoot()
-        val send = rule.onNode(described("Send")).getBoundsInRoot()
+        val stop = rule.onNode(described("Stop the agent")).getBoundsInRoot()
+        val send = rule.onNode(described("Queue message")).getBoundsInRoot()
 
         assertTrue(goal.left - attach.right < 120.dp, "the tools sit together: $attach $goal")
         assertTrue(model.left - goal.right > 120.dp, "the pickers are on the right: $goal $model")
         assertTrue(model.right - model.left < 180.dp, "the model picker is as wide as its label: $model")
-        assertTrue(mode.left - model.right < 12.dp && usage.left - mode.right < 12.dp && send.left - usage.right < 12.dp, "the right group sits together: $model $mode $usage $send")
+        assertTrue(mode.left - model.right < 12.dp && usage.left - mode.right < 12.dp && stop.left - usage.right < 12.dp && send.left - stop.right < 12.dp, "the right group sits together: $model $mode $usage $stop $send")
     }
 
     @Test

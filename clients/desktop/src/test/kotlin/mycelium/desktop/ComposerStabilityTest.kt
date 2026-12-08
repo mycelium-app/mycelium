@@ -313,25 +313,6 @@ class ComposerStabilityTest {
     }
 
     @Test
-    fun everyQueuedRowHasTheSameActionsWhereverItSitsAndWhileItIsEdited() {
-        val bar = showComposer()
-        bar.working = true
-        bar.queue = listOf(QueuedPrompt("q1", "c1", 1, "Open a merge request", Now), QueuedPrompt("q2", "c1", 2, "Check the Android strings", Now))
-        rule.waitForIdle()
-        val first = rule.onNodeWithContentDescription("Send queued message 1 now").box()
-        val second = rule.onNodeWithContentDescription("Send queued message 2 now").box()
-        val text = rule.onNodeWithText("Check the Android strings").box()
-
-        assertEquals(first.left, second.left)
-        assertEquals(first.right, second.right)
-
-        bar.queue = listOf(bar.queue[0], bar.queue[1].copy(editing = true))
-        rule.waitForIdle()
-
-        assertEquals(text, rule.onNodeWithText("Check the Android strings").box())
-    }
-
-    @Test
     fun openingTheToDoListKeepsTheCountWhereItWas() {
         val entries = listOf(PlanEntry("Read the brief", PlanStatus.Done), PlanEntry("Write the test", PlanStatus.Running), PlanEntry("Fix it", PlanStatus.Pending))
 

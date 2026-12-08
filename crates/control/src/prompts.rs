@@ -557,25 +557,7 @@ pub async fn send_now(State(state): State<AppState>, user: AuthUser, Path((id, q
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn resumable(state: &AppState, owner: Uuid, row: &ConversationRow) -> ApiResult<bool> {
-    let paused = row.status == "failed" && !chats::is_chat(row);
-    let held = match paused {
-        true => crate::usage_limits::held_until(state, row, None).await?.is_some(),
-        false => false,
-    };
-
-    if held && !crate::routing::rebalance(state, owner, row.id, Some("usage")).await? {
-        let why = crate::routing::exhausted(state, owner, row.id, row.resume_at).await?.unwrap_or_else(|| "This conversation's account is at its usage limit.".to_string());
-
-        return Err(ApiError::conflict("usage_limit", format!("{why} Your messages stay in the queue and go when an account has usage again.")));
-    }
-
-    Ok(paused)
-}
-
 pub(crate) async fn send_queued_now(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid) -> ApiResult<()> {
-    let current = find_owned(&state.pool, id, owner).await?;
-    let paused = resumable(state, owner, &current).await?;
     let mut tx = state.pool.begin().await?;
     let row = lock_owned(&mut tx, id, owner).await?;
     let moved = sqlx::query(
@@ -593,12 +575,6 @@ pub(crate) async fn send_queued_now(state: &AppState, owner: Uuid, id: Uuid, que
 
     tx.commit().await?;
     publish_queue(state, owner, id).await?;
-
-    if paused {
-        retry_failed(state, owner, id).await?;
-
-        return Ok(());
-    }
 
     if row.is_idle() {
         return pump(state, id, false).await;
@@ -699,7 +675,17 @@ async fn record_injected(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid
 
 pub async fn send_all_now(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let row = find_owned(&state.pool, id, user.id).await?;
-    let paused = resumable(&state, user.id, &row).await?;
+    let paused = row.status == "failed" && !chats::is_chat(&row);
+    let held = match paused {
+        true => crate::usage_limits::held_until(&state, &row, None).await?.is_some(),
+        false => false,
+    };
+
+    if held && !crate::routing::rebalance(&state, user.id, id, Some("usage")).await? {
+        let why = crate::routing::exhausted(&state, user.id, id, row.resume_at).await?.unwrap_or_else(|| "This conversation's account is at its usage limit.".to_string());
+
+        return Err(ApiError::conflict("usage_limit", format!("{why} Your messages stay in the queue and go when an account has usage again.")));
+    }
 
     let mut tx = state.pool.begin().await?;
     lock_owned(&mut tx, id, user.id).await?;

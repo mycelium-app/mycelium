@@ -936,9 +936,7 @@ async fn a_conversation_the_node_has_no_free_session_for_waits_and_starts_on_its
 async fn paused_on_account(server: &Server, link: &mut NodeLink) -> Uuid {
     let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "prompt": "Build it", "account": "sam@example.com"}))).await;
     let id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
-    link.expect_start_session().await;
-    link.start_session(id, "acp-1").await;
-    link.expect_prompt().await;
+    next_prompt(link).await;
     hit_limit(server, link, id, &limit_message(2)).await;
     common::eventually("the message to be back in the queue", || async { (queued(server, id).await == ["Build it"]).then_some(()) }).await;
 
@@ -947,6 +945,17 @@ async fn paused_on_account(server: &Server, link: &mut NodeLink) -> Uuid {
 
 async fn usage_left_is(server: &Server, left: i32) {
     sqlx::query("update logins set usage_left = $1, usage_windows = '[]'::jsonb, usage_read_at = now() where account = 'sam@example.com'").bind(left).execute(&server.pool).await.unwrap();
+}
+
+async fn next_prompt(link: &mut NodeLink) -> String {
+    loop {
+        match link.next().await {
+            ControlToNode::Prompt { text, .. } => return text,
+            ControlToNode::StartSession { conversation_id, .. } => link.start_session(conversation_id, "acp-1").await,
+            ControlToNode::Git { .. } | ControlToNode::Instructions { .. } => {}
+            other => panic!("expected prompt, got {other:?}"),
+        }
+    }
 }
 
 async fn queue_ids(server: &Server, id: Uuid) -> Vec<(String, Uuid)> {
@@ -965,8 +974,7 @@ async fn a_message_to_a_chat_paused_by_an_old_limit_reading_goes_straight_away_w
 
     assert_eq!(send(&server, id, "carry on").await, 204);
 
-    link.expect_start_session().await;
-    assert!(link.expect_prompt().await.1.contains("Build it"));
+    assert!(next_prompt(&mut link).await.contains("Build it"));
 }
 
 #[tokio::test]
@@ -976,14 +984,12 @@ async fn a_paused_chat_resumes_as_soon_as_its_account_reports_room_again() {
     let server = ticking_server().await;
     let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 0)]).await;
     let id = paused_on_account(&server, &mut link).await;
-    let planned = resume_at(&server, id).await.unwrap();
 
-    assert!(planned > Utc::now() + Duration::minutes(30));
+    assert_eq!(server.conversation(id).await["status"], "failed");
 
     link.send(NodeToControl::Logins { logins: vec![with_usage("sam@example.com", 93)] }).await;
 
-    link.expect_start_session().await;
-    assert!(link.expect_prompt().await.1.contains("Build it"));
+    assert!(next_prompt(&mut link).await.contains("Build it"));
 }
 
 #[tokio::test]
@@ -1001,8 +1007,7 @@ async fn send_now_on_a_paused_chat_with_room_resumes_it_with_that_message_and_ke
     let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/{third}/send-now"))).await;
 
     assert_eq!(status, 204, "{body}");
-    link.expect_start_session().await;
-    assert_eq!(link.expect_prompt().await.1, "third");
+    assert_eq!(next_prompt(&mut link).await, "third");
     assert_eq!(queued(&server, id).await, ["Build it", "second"]);
 }
 

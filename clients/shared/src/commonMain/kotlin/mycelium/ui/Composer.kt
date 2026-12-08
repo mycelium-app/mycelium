@@ -526,7 +526,7 @@ fun Composer(
 
                         held.onToggle()
                     },
-                    text = phase?.let(::voiceModeLabel).takeIf { !LocalTouch.current },
+                    text = (phase?.let(::voiceModeLabel) ?: "").takeIf { !LocalTouch.current },
                     icon = MyIcon.AudioLines,
                     description = "Voice mode",
                     stateDescription = phase?.let { "On, ${voiceModeLabel(it)}" } ?: "Off",
@@ -573,8 +573,8 @@ fun Composer(
                     variant = ButtonVariant.Outline,
                     iconColour = MyTheme.colors.statusWorking,
                 )
-            } else if (working) {
-                MyButton(onStop, icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline)
+            } else {
+                MyButton({ if (working) onStop() }, Modifier.keptHidden(!working), icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline, tooltip = "Stop the agent".takeIf { working })
             }
             BarControl.Send -> MyButton({ if (queueEdit == null) submit() }, Modifier.keptHidden(queueEdit != null), icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true, tooltip = (if (working) "Queue message" else "Send").takeIf { queueEdit == null })
         }

@@ -343,8 +343,8 @@ pub async fn held_until(state: &AppState, row: &ConversationRow, origin: Option<
     let now = Utc::now();
     let current = crate::routing::candidates(state, row.owner, agent, Some(row.node_id)).await?.into_iter().find(|candidate| row.account.as_ref() == Some(&candidate.account));
 
-    if let Some(current) = current {
-        return Ok(current.usage.limited.then_some(current.usage.frees_at));
+    if let Some(current) = current.filter(|current| current.usage.limited) {
+        return Ok(Some(current.usage.frees_at));
     }
 
     if row.status != "failed" {
