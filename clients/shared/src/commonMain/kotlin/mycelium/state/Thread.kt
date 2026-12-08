@@ -948,3 +948,10 @@ fun withoutReturned(items: List<ThreadItem>, queue: List<mycelium.api.QueuedProm
 
     return if (returned.isEmpty()) items else items.filterNot { it is ThreadItem.UserMessage && it.key in returned }
 }
+
+fun movedTo(queue: List<mycelium.api.QueuedPrompt>, queueId: String, index: Int): List<mycelium.api.QueuedPrompt> {
+    val moving = queue.firstOrNull { it.id == queueId } ?: return queue
+    val rest = queue - moving
+
+    return rest.take(index) + moving + rest.drop(index)
+}

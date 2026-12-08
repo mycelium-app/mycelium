@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.focusable
-import mycelium.state.Outgoing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -140,13 +139,9 @@ fun Composer(
     working: Boolean,
     stopping: Boolean = false,
     queue: List<QueuedPrompt>,
-    parked: List<Outgoing> = emptyList(),
-    outbox: OutboxControls? = null,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
-    onSendQueuedNow: (String) -> Unit,
     onEditQueued: (QueuedPrompt) -> Unit,
-    onRemoveQueued: (String) -> Unit,
     options: SessionOptions,
     commands: List<SlashCommand>,
     onSetMode: (String) -> Unit,
@@ -168,8 +163,6 @@ fun Composer(
     onTextChange: (TextFieldValue) -> Unit = {},
     initialImages: Map<Char, Int> = emptyMap(),
     onImagesChange: (Map<Char, Int>) -> Unit = {},
-    onSendAllQueuedNow: () -> Unit = {},
-    onMoveQueued: (String, Int) -> Unit = { _, _ -> },
     queueEdit: QueueEdit? = null,
     onTeachMe: ((Boolean) -> Unit)? = null,
     assistantActions: AssistantActionControls? = null,
@@ -527,7 +520,7 @@ fun Composer(
                 modes,
                 options.currentMode,
                 onSetMode,
-                reserve = (modes + fallbackModes(conversation.agent)).map { it.name },
+                reserve = modes.map { it.name },
                 footer = permissions?.let { OptionFooter("Permissions for this session", if (it.granted.isEmpty()) "None" else "${it.granted.size} approved", MyIcon.Key) { permissionsOpen = true } },
             )
             BarControl.Settings -> {
@@ -577,26 +570,22 @@ fun Composer(
                     GoalAndTodoRegion(goal, todos, conversation.id, onSaveTodos = onSaveTodos)
                 }
 
-                if (queue.isNotEmpty() || parked.isNotEmpty()) {
-                    QueuedMessages(queue, onSendQueuedNow, onSendAllQueuedNow, onEditQueued, onMoveQueued, onRemoveQueued, parked, outbox)
-                }
-
                 editStrip()
                 actionChips()
                 unmarked?.let { AttachmentChips(it) }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     field(Modifier.weight(1f).padding(start = Tokens.Space.S2))
-                    controls.inGroups(BarGroup.Turn).forEach { control(it) }
+                    controls.inGroups(BarGroup.Status, BarGroup.Turn).forEach { control(it) }
                 }
 
-                Row(Modifier.fillMaxWidth().horizontalScrollFaded(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     controls.inGroups(BarGroup.Tools).forEach { control(it) }
+                    Box(Modifier.weight(1f))
 
                     if (controls.inGroups(BarGroup.Pickers, BarGroup.Usage).isNotEmpty()) {
                         MyButton(
                             { optionsOpen = true },
-                            Modifier.width(Tokens.Size.AccountControl),
                             text = harnessChoices.joinToString(" · ").ifEmpty { "Options" },
                             icon = MyIcon.Sliders,
                             description = "Conversation options: ${harnessChoices.joinToString(", ")}",
@@ -627,12 +616,6 @@ fun Composer(
 
         if (goal?.goal != null || todos.isNotEmpty()) {
             GoalAndTodoRegion(goal, todos, conversation.id, measured, onSaveTodos)
-        }
-
-        if (queue.isNotEmpty() || parked.isNotEmpty()) {
-            Box(measured) {
-                QueuedMessages(queue, onSendQueuedNow, onSendAllQueuedNow, onEditQueued, onMoveQueued, onRemoveQueued, parked, outbox)
-            }
         }
 
         Column(

@@ -121,6 +121,13 @@ val BlockShape = RoundedCornerShape(Tokens.Radius.Block)
 val FloatShape = RoundedCornerShape(Tokens.Radius.Float)
 val SegmentShape = RoundedCornerShape(Tokens.Radius.Control - Tokens.Space.S0_5)
 
+private val DashLength = 6.dp
+private val DashGap = 4.dp
+
+fun Modifier.dashedBlockOutline(colour: Color): Modifier = drawBehind {
+    drawRoundRect(colour, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DashLength.toPx(), DashGap.toPx()))))
+}
+
 @Composable
 fun touchMin(base: Dp): Dp = if (LocalTouch.current) maxOf(base, Tokens.Size.Touch) else densed(base)
 

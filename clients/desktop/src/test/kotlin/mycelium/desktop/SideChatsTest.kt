@@ -65,7 +65,7 @@ class SideChatsTest {
             MyceliumTheme(true) {
                 Composer(
                     conversation = conversation, working = false, queue = emptyList(), onSend = onSend, onStop = {},
-                    onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                    onEditQueued = {},
                     options = SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
                     onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                     onSideChat = onSideChat,

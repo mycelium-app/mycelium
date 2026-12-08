@@ -14,7 +14,7 @@ use mycelium_proto::stream::StreamMessage;
 use serde_json::Value;
 use uuid::Uuid;
 
-const SCOPES: [&str; 3] = ["branch", "uncommitted", "last_commit"];
+const SCOPES: [&str; 5] = ["uncommitted", "staged", "commit", "branch", "last_commit"];
 const ICONS: [&str; 7] = ["logic", "tests", "docs", "config", "ui", "data", "other"];
 
 #[derive(sqlx::FromRow)]
@@ -25,6 +25,7 @@ struct WalkthroughRow {
     created_at: chrono::DateTime<chrono::Utc>,
     dismissed_at: Option<chrono::DateTime<chrono::Utc>>,
     scope: String,
+    revision: Option<String>,
     note: Option<String>,
     checks: Option<Value>,
     reviewed: Vec<i32>,
@@ -41,7 +42,7 @@ impl WalkthroughRow {
 
         let checks = self.checks.and_then(|checks| checks.as_array().cloned()).unwrap_or_default().iter().filter_map(shown_check).collect();
 
-        Ok(Walkthrough { id: self.id, conversation_id: self.conversation_id, steps, created_at: self.created_at, dismissed: self.dismissed_at.is_some(), scope: self.scope, note: self.note, checks, reviewed: self.reviewed })
+        Ok(Walkthrough { id: self.id, conversation_id: self.conversation_id, steps, created_at: self.created_at, dismissed: self.dismissed_at.is_some(), scope: self.scope, revision: self.revision, note: self.note, checks, reviewed: self.reviewed })
     }
 }
 
@@ -109,9 +110,9 @@ fn file_of(file: &Value, step_number: usize) -> Result<GivenFile, String> {
     Ok(GivenFile { path, text })
 }
 
-pub(crate) async fn scope_changes(state: &AppState, conversation_id: Uuid, scope: &str) -> Option<Vec<FileChange>> {
+pub(crate) async fn scope_changes(state: &AppState, conversation_id: Uuid, scope: &str, revision: Option<&str>) -> Option<Vec<FileChange>> {
     let (node_id, cwd) = sqlx::query_as::<_, (Uuid, String)>("select node_id, cwd from conversations where id = $1").bind(conversation_id).fetch_optional(&state.pool).await.ok()??;
-    let output = relay(state, node_id, cwd, GitCommand::ScopeDiff { scope: scope.to_string() }).await.ok()?;
+    let output = relay(state, node_id, cwd, GitCommand::ScopeDiff { scope: scope.to_string(), revision: revision.map(str::to_string) }).await.ok()?;
 
     Some(walkthrough_diff::parse(output.get("diff")?.as_str()?))
 }
@@ -122,10 +123,16 @@ pub async fn record(state: &AppState, owner: Uuid, conversation_id: Uuid, argume
     };
 
     let scope = match text_of(arguments, "scope").trim() {
-        "" => "branch".to_string(),
+        "" => "uncommitted".to_string(),
         scope if SCOPES.contains(&scope) => scope.to_string(),
-        other => return Ok(Err(format!("Nothing was stored. {other} is not a scope. Use branch, uncommitted or last_commit."))),
+        other => return Ok(Err(format!("Nothing was stored. {other} is not a scope. Use uncommitted, staged, commit or branch."))),
     };
+    let revision = Some(text_of(arguments, "revision").trim().to_string()).filter(|revision| !revision.is_empty());
+
+    if revision.is_some() && !matches!(scope.as_str(), "commit" | "branch") {
+        return Ok(Err(format!("Nothing was stored. A revision goes only with the commit or branch scope, and this walkthrough is of {scope}. Leave revision out.")));
+    }
+
     let mut steps = Vec::new();
     let mut given_files = Vec::new();
 
@@ -154,10 +161,10 @@ pub async fn record(state: &AppState, owner: Uuid, conversation_id: Uuid, argume
         Ok(checks) => checks,
         Err(message) => return Ok(Err(message)),
     };
-    let changes = scope_changes(state, conversation_id, &scope).await;
+    let changes = scope_changes(state, conversation_id, &scope, revision.as_deref()).await;
 
     if changes.as_ref().is_some_and(Vec::is_empty) {
-        return Ok(Err(format!("Nothing was stored. There are no changes in the {scope} scope, so there is nothing to walk through and the current walkthrough stays. Choose a scope that has changes (uncommitted, last_commit or branch).")));
+        return Ok(Err(format!("Nothing was stored. There are no changes in the {scope} scope, so there is nothing to walk through and the current walkthrough stays. Choose a scope that has changes (uncommitted, staged, commit or branch).")));
     }
 
     let mut covered = Covered::new();
@@ -190,10 +197,11 @@ pub async fn record(state: &AppState, owner: Uuid, conversation_id: Uuid, argume
 
     let note = changes.is_none().then(|| "The changes in this scope could not be read from the node, so the diffs are as the agent wrote them.".to_string());
 
-    let row = sqlx::query_as::<_, WalkthroughRow>("insert into walkthroughs (conversation_id, steps, scope, note, checks) values ($1, $2, $3, $4, $5) returning id, conversation_id, steps, created_at, dismissed_at, scope, note, checks, reviewed")
+    let row = sqlx::query_as::<_, WalkthroughRow>("insert into walkthroughs (conversation_id, steps, scope, revision, note, checks) values ($1, $2, $3, $4, $5, $6) returning id, conversation_id, steps, created_at, dismissed_at, scope, revision, note, checks, reviewed")
         .bind(conversation_id)
         .bind(serde_json::to_value(&steps).map_err(ApiError::internal)?)
         .bind(&scope)
+        .bind(&revision)
         .bind(&note)
         .bind(&checks)
         .fetch_one(&state.pool)
@@ -207,21 +215,21 @@ pub async fn record(state: &AppState, owner: Uuid, conversation_id: Uuid, argume
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Option<Walkthrough>>> {
     store::find_owned(&state.pool, id, user.id).await?;
 
-    let row = sqlx::query_as::<_, WalkthroughRow>("select id, conversation_id, steps, created_at, dismissed_at, scope, note, checks, reviewed from walkthroughs where conversation_id = $1 order by created_at desc, id desc limit 1").bind(id).fetch_optional(&state.pool).await?;
+    let row = sqlx::query_as::<_, WalkthroughRow>("select id, conversation_id, steps, created_at, dismissed_at, scope, revision, note, checks, reviewed from walkthroughs where conversation_id = $1 order by created_at desc, id desc limit 1").bind(id).fetch_optional(&state.pool).await?;
 
     Ok(Json(row.map(WalkthroughRow::to_proto).transpose()?))
 }
 
 pub async fn uncovered(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<WalkthroughFile>>> {
-    let row = sqlx::query_as::<_, WalkthroughRow>("select w.id, w.conversation_id, w.steps, w.created_at, w.dismissed_at, w.scope, w.note, w.checks, w.reviewed from walkthroughs w join conversations c on c.id = w.conversation_id where w.id = $1 and c.owner = $2")
+    let row = sqlx::query_as::<_, WalkthroughRow>("select w.id, w.conversation_id, w.steps, w.created_at, w.dismissed_at, w.scope, w.revision, w.note, w.checks, w.reviewed from walkthroughs w join conversations c on c.id = w.conversation_id where w.id = $1 and c.owner = $2")
         .bind(id)
         .bind(user.id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(|| ApiError::not_found("That walkthrough"))?;
-    let (conversation_id, scope) = (row.conversation_id, row.scope.clone());
+    let (conversation_id, scope, revision) = (row.conversation_id, row.scope.clone(), row.revision.clone());
     let walkthrough = row.to_proto()?;
-    let Some(changes) = scope_changes(&state, conversation_id, &scope).await else {
+    let Some(changes) = scope_changes(&state, conversation_id, &scope, revision.as_deref()).await else {
         return Ok(Json(Vec::new()));
     };
 
@@ -245,7 +253,7 @@ async fn set_reviewed(state: &AppState, user: &AuthUser, id: Uuid, step: i32, re
 
     let row = sqlx::query_as::<_, WalkthroughRow>(
         "update walkthroughs set reviewed = case when $3 then array(select distinct unnest(array_append(reviewed, $2)) order by 1) else array_remove(reviewed, $2) end
-         where id = $1 returning id, conversation_id, steps, created_at, dismissed_at, scope, note, checks, reviewed",
+         where id = $1 returning id, conversation_id, steps, created_at, dismissed_at, scope, revision, note, checks, reviewed",
     )
     .bind(id)
     .bind(step)
@@ -309,7 +317,7 @@ pub async fn answer(State(state): State<AppState>, user: AuthUser, Path((id, ste
 
 async fn set_dismissed(state: &AppState, user: &AuthUser, id: Uuid, dismissed: bool) -> ApiResult<StatusCode> {
     let row = sqlx::query_as::<_, WalkthroughRow>(
-        "update walkthroughs w set dismissed_at = case when $3 then now() else null end from conversations c where c.id = w.conversation_id and w.id = $1 and c.owner = $2 returning w.id, w.conversation_id, w.steps, w.created_at, w.dismissed_at, w.scope, w.note, w.checks, w.reviewed",
+        "update walkthroughs w set dismissed_at = case when $3 then now() else null end from conversations c where c.id = w.conversation_id and w.id = $1 and c.owner = $2 returning w.id, w.conversation_id, w.steps, w.created_at, w.dismissed_at, w.scope, w.revision, w.note, w.checks, w.reviewed",
     )
     .bind(id)
     .bind(user.id)

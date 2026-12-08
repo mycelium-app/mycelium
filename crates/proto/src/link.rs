@@ -398,7 +398,11 @@ pub enum GitCommand {
         track: Option<String>,
     },
     Diff { path: String, staged: bool },
-    ScopeDiff { scope: String },
+    ScopeDiff {
+        scope: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+    },
     RunTests {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,

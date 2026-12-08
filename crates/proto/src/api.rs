@@ -2317,6 +2317,8 @@ pub struct Walkthrough {
     #[serde(default = "default_walkthrough_scope")]
     pub scope: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<WalkthroughCheck>,

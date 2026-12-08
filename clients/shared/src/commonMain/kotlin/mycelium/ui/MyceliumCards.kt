@@ -54,6 +54,8 @@ class MessageProposals(val proposals: Map<String, MessageProposal>, val refresh:
 
 val LocalMessageProposals = compositionLocalOf<MessageProposals?> { null }
 
+private val WithdrawnStates = setOf("withdrawn", "superseded")
+
 fun messageProposals(store: Store, state: AppState) = MessageProposals(state.messageProposals, { store.refreshMessageProposals() }, { proposal -> store.approveMessageProposal(proposal) }, { proposal -> store.declineMessageProposal(proposal) }, { proposal -> store.approveAndConnectMessageProposal(proposal) }, { proposal -> store.approveAndConnectGroupsMessageProposal(proposal) }, state.assistants)
 
 class StartProposals(val proposals: Map<String, StartProposal>, val refresh: suspend () -> Unit, val approve: suspend (StartProposal, Map<String, StartProposalChoice>) -> Unit, val connect: suspend (StartProposal, Map<String, StartProposalChoice>) -> Unit, val decline: suspend (StartProposal) -> Unit, val store: Store? = null)
@@ -197,8 +199,11 @@ internal fun MyceliumCard(call: ThreadItem.ToolCall, parsed: MyceliumCall) {
                 verb != null -> StatusMark("Running", Tone.Working, MyIcon.Working)
                 finished && proposal?.state == "sent" -> StatusMark("Sent", Tone.Muted, MyIcon.Check)
                 finished && proposal?.state == "declined" -> StatusMark("Declined", Tone.Muted, MyIcon.Close)
+                finished && proposal?.state in WithdrawnStates -> StatusMark("Withdrawn", Tone.Muted, MyIcon.Close)
+                finished && parsed is MyceliumCall.SendToConversation && proposal?.waiting != true -> {}
                 finished && start?.state == "started" -> StatusMark("Started", Tone.Muted, MyIcon.Check)
                 finished && start?.state == "declined" -> StatusMark("Not created", Tone.Muted, MyIcon.Close)
+                finished && parsed is MyceliumCall.StartProposed && start?.waiting != true -> {}
                 finished && artifactAccess?.state == "approved" -> StatusMark("Approved", Tone.Muted, MyIcon.Check)
                 finished && artifactAccess?.state == "declined" -> StatusMark("Declined", Tone.Muted, MyIcon.Close)
                 finished && access?.state == "approved" -> StatusMark("Approved", Tone.Muted, MyIcon.Check)

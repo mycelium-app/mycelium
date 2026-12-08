@@ -31,7 +31,7 @@ class ComposerSendTest {
             MyceliumTheme(true) {
                 Composer(
                     conversation = conversation, working = false, queue = emptyList(), onSend = { sent += it }, onStop = {},
-                    onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                    onEditQueued = {},
                     options = SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
                     onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                 )
@@ -55,8 +55,8 @@ class ComposerSendTest {
         rule.setContent {
             MyceliumTheme(true) {
                 Composer(
-                    conversation = conversation, working = true, queue = queue, onSend = {}, onStop = {},
-                    onSendQueuedNow = { sentNow += it }, onEditQueued = {}, onRemoveQueued = {},
+                    conversation = conversation, working = true, queue = queue, onSend = { sentNow += it }, onStop = {},
+                    onEditQueued = {},
                     options = SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
                     onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                 )

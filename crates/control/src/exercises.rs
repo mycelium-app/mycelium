@@ -200,7 +200,7 @@ pub async fn run_tests(State(state): State<AppState>, user: AuthUser, Path(id): 
 
 async fn review_request(state: &AppState, id: Uuid, conversation_id: Uuid, tests: Option<&Value>) -> ApiResult<String> {
     let (title, brief, branch) = sqlx::query_as::<_, (String, String, Option<String>)>("select title, brief, branch from exercises where id = $1").bind(id).fetch_one(&state.pool).await?;
-    let changes = walkthroughs::scope_changes(state, conversation_id, "branch").await.unwrap_or_default();
+    let changes = walkthroughs::scope_changes(state, conversation_id, "branch", None).await.unwrap_or_default();
     let diff: String = changes.iter().map(|change| format!("--- {}\n{}", change.path, change.hunks.iter().map(|hunk| hunk.text.as_str()).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n");
     let diff: String = diff.chars().take(REVIEW_DIFF_CHARS).collect();
     let results = tests.map(|tests| format!("\nLast test run: {tests}")).unwrap_or_default();
@@ -239,7 +239,7 @@ pub async fn solution(State(state): State<AppState>, user: AuthUser, Path(id): P
     let Some(source) = source else {
         return Ok(Json(Vec::new()));
     };
-    let changes = walkthroughs::scope_changes(&state, source, "branch").await.unwrap_or_default();
+    let changes = walkthroughs::scope_changes(&state, source, "branch", None).await.unwrap_or_default();
 
     Ok(Json(changes.into_iter().map(|change| SolutionFile { path: change.path, diff: change.hunks.iter().map(|hunk| hunk.text.as_str()).collect::<Vec<_>>().join("\n") }).collect()))
 }

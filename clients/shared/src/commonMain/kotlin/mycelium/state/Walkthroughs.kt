@@ -23,15 +23,38 @@ fun nextUnreviewed(after: Int, reviewed: Set<Int>, total: Int): Int? =
 enum class WalkthroughScope(val label: String, val subject: String, val key: String) {
     Branch("This branch", "this branch against its base branch", "branch"),
     Uncommitted("Uncommitted changes", "the uncommitted changes in the working tree", "uncommitted"),
+    Staged("Staged changes", "the staged changes", "staged"),
     LastCommit("Last commit", "the last commit", "last_commit"),
 }
 
-fun iterateWalkthroughPrompt(scope: WalkthroughScope, revising: Boolean): String =
-    if (revising) {
-        "Revise the current walkthrough of ${scope.subject} using the notes and the comment, with the walkthrough tool, passing scope \"${scope.key}\". Keep the steps the notes do not touch, group the steps into named sections in reading order, and mark exactly one step as the key change."
-    } else {
-        "Write a new walkthrough of ${scope.subject} with the walkthrough tool, passing scope \"${scope.key}\". Group the steps into named sections in reading order, and mark exactly one step as the key change."
+data class WalkthroughTarget(val label: String, val subject: String, val key: String, val revision: String? = null)
+
+fun WalkthroughScope.target() = WalkthroughTarget(label, subject, key)
+
+fun walkthroughTarget(scope: String, revision: String?): WalkthroughTarget {
+    val named = WalkthroughScope.entries.firstOrNull { it.key == scope }
+
+    return when {
+        revision == null && named != null -> named.target()
+        scope == "commit" && revision != null -> WalkthroughTarget("Commit ${revision.take(ShortRevision)}", "commit $revision", scope, revision)
+        scope == "commit" -> WalkthroughScope.LastCommit.target().copy(key = scope)
+        scope == "branch" && revision != null && ".." in revision -> WalkthroughTarget(revision, "the commits in $revision", scope, revision)
+        scope == "branch" && revision != null -> WalkthroughTarget("This branch against $revision", "this branch against $revision", scope, revision)
+        else -> WalkthroughTarget(scope, scope, scope, revision)
     }
+}
+
+private const val ShortRevision = 12
+
+fun iterateWalkthroughPrompt(target: WalkthroughTarget, revising: Boolean): String {
+    val passing = "passing scope \"${target.key}\"" + (target.revision?.let { " and revision \"$it\"" } ?: "")
+
+    return if (revising) {
+        "Revise the current walkthrough of ${target.subject} using the notes and the comment, with the walkthrough tool, $passing. Keep the steps the notes do not touch, group the steps into named sections in reading order, and mark exactly one step as the key change."
+    } else {
+        "Write a new walkthrough of ${target.subject} with the walkthrough tool, $passing. Group the steps into named sections in reading order, and mark exactly one step as the key change."
+    }
+}
 
 data class WalkthroughSection(val name: String?, val icon: String?, val steps: List<IndexedValue<WalkthroughStep>>)
 

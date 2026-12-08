@@ -11,11 +11,12 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "walkthrough",
-            "description": "Write a diff walkthrough for this conversation when the person asks for one: the change read in order, as numbered steps. Group the steps into named sections in reading order, each with an icon, and mark exactly one step as the key change. The person reads it in a Walkthrough tab beside the conversation. Every change in the scope must be covered by a step: give a file with only its path to cover all of its changes, or split a file across steps by hunk. The call is refused with the uncovered files and hunks until every change is in a step. Calling it again replaces the previous walkthrough.",
+            "description": "Write a diff walkthrough for this conversation when the person asks for one: the change read in order, as numbered steps. Group the steps into named sections in reading order, each with an icon, and mark exactly one step as the key change. The person reads it in a Walkthrough tab beside the conversation. Choose the scope it covers: uncommitted (the working tree, the default), staged (only the staged changes), commit (one commit) or branch (a branch against its base, or a commit range). Every change in the scope must be covered by a step: give a file with only its path to cover all of its changes, or split a file across steps by hunk. The call is refused with the uncovered files and hunks until every change is in a step. Calling it again replaces the previous walkthrough.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "scope": {"type": "string", "enum": ["branch", "uncommitted", "last_commit"], "description": "The changes the walkthrough is about: this branch against its base branch (default), the uncommitted changes in the working tree, or the last commit."},
+                    "scope": {"type": "string", "enum": ["uncommitted", "staged", "commit", "branch"], "description": "The changes the walkthrough is about: uncommitted is everything in the working tree that is not committed, staged files included (default); staged is only the changes staged for the next commit; commit is one commit, given as revision (the last commit when revision is left out); branch is this branch against its base branch, or against the branch or commit given as revision, or the commit range given as revision, such as main..topic."},
+                    "revision": {"type": "string", "description": "Optional. For the commit scope, the commit. For the branch scope, the base branch or commit to compare against, or a commit range such as main..topic."},
                     "steps": {
                         "type": "array",
                         "description": "The steps in reading order.",

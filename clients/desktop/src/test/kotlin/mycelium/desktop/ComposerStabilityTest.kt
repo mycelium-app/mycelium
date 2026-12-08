@@ -124,7 +124,7 @@ class ComposerStabilityTest {
                     Box(Modifier.size(1000.dp, 700.dp), contentAlignment = Alignment.BottomCenter) {
                         Composer(
                             conversation = conversation, working = bar.working, stopping = bar.stopping, queue = bar.queue, onSend = {}, onStop = {},
-                            onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                            onEditQueued = {},
                             options = SessionOptions(modes, bar.mode, emptyList(), null, emptyList()),
                             commands = emptyList(), onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                             accountPicker = ModelPickerControls(bar.model, emptyList(), emptyList(), emptyList(), onPickModel = {}, onFavourite = { _, _ -> }),
@@ -197,17 +197,6 @@ class ComposerStabilityTest {
     }
 
     @Test
-    fun theTouchOptionsButtonKeepsItsWidthWhateverTheModelIsCalled() {
-        val bar = showComposer(touch = true)
-        val options = rule.onNode(described("Conversation options")).box()
-
-        bar.model = "Claude Opus 5.5 on a very long account name"
-        rule.waitForIdle()
-
-        assertEquals(options, rule.onNode(described("Conversation options")).box())
-    }
-
-    @Test
     fun theUsageControlKeepsItsPlaceWhileItLoadsAndAsItsLabelGrows() {
         val replies = Channel<String>(Channel.UNLIMITED)
         val engine = MockEngine { respond(replies.receive(), HttpStatusCode.OK, Json) }
@@ -232,26 +221,6 @@ class ComposerStabilityTest {
         refresh = 1
         rule.waitUntil(5_000) { rule.onAllNodes(described("Conversation usage: 100%")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(loading, rule.onNodeWithTag("after").box())
-    }
-
-    @Test
-    fun theModelPickerKeepsItsWidthWhenAModelIsChosen() {
-        var label by mutableStateOf("Choose a model")
-
-        rule.setContent {
-            MyceliumTheme(true) {
-                Row {
-                    ModelPicker(ModelPickerControls(label, emptyList(), emptyList(), emptyList(), onPickModel = {}, onFavourite = { _, _ -> }))
-                    Box(Modifier.size(1.dp).testTag("after"))
-                }
-            }
-        }
-        val after = rule.onNodeWithTag("after").box()
-
-        label = "Opus"
-        rule.waitForIdle()
-
-        assertEquals(after, rule.onNodeWithTag("after").box())
     }
 
     @Test
@@ -314,25 +283,6 @@ class ComposerStabilityTest {
         rule.waitForIdle()
 
         assertEquals(search, rule.onNodeWithContentDescription("Search projects").box())
-    }
-
-    @Test
-    fun everyQueuedRowHasTheSameActionsWhereverItSitsAndWhileItIsEdited() {
-        val bar = showComposer()
-        bar.working = true
-        bar.queue = listOf(QueuedPrompt("q1", "c1", 1, "Open a merge request", Now), QueuedPrompt("q2", "c1", 2, "Check the Android strings", Now))
-        rule.waitForIdle()
-        val first = rule.onNodeWithContentDescription("Send queued message 1 now").box()
-        val second = rule.onNodeWithContentDescription("Send queued message 2 now").box()
-        val text = rule.onNodeWithText("Check the Android strings").box()
-
-        assertEquals(first.left, second.left)
-        assertEquals(first.right, second.right)
-
-        bar.queue = listOf(bar.queue[0], bar.queue[1].copy(editing = true))
-        rule.waitForIdle()
-
-        assertEquals(text, rule.onNodeWithText("Check the Android strings").box())
     }
 
     @Test

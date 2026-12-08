@@ -81,6 +81,7 @@ import mycelium.api.SetGoalRequest
 import mycelium.api.TodoItem
 import mycelium.api.ScheduleRun
 import mycelium.api.Project
+import mycelium.api.QueuedPrompt
 import mycelium.api.MyceliumApi
 import mycelium.api.StreamMessage
 import mycelium.api.WalkthroughNote
@@ -108,6 +109,7 @@ private const val ActionItemTerminalCols = 80
 private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
 private const val StableConnectionMillis = 10_000L
+private const val ProposalDecided = "proposal_not_proposed"
 private const val RecentConnectAttemptMillis = 5_000L
 private const val RecentlyHeardMillis = 5_000L
 private const val ConcurrentOpens = 3
@@ -571,6 +573,36 @@ class Store(
 
     fun discard(target: String, clientId: String) {
         updateOutbox { it.replacing(target, clientId) { null }.filterValues { waiting -> waiting.isNotEmpty() } }
+    }
+
+    fun moveQueued(conversationId: String, queueId: String, index: Int) {
+        changeQueue(conversationId, queueId, "Not moved.", { movedTo(it, queueId, index) }) { api.moveQueued(conversationId, queueId, index) }
+    }
+
+    fun removeQueued(conversationId: String, queueId: String) {
+        changeQueue(conversationId, queueId, "Not removed.", { queue -> queue.filterNot { it.id == queueId } }) { api.removeQueued(conversationId, queueId) }
+    }
+
+    fun sendQueuedNow(conversationId: String, queueId: String) {
+        changeQueue(conversationId, queueId, "Not sent.", { queue -> queue.filterNot { it.id == queueId } }) { api.sendQueuedNow(conversationId, queueId) }
+    }
+
+    private fun changeQueue(conversationId: String, queueId: String, refused: String, change: (List<QueuedPrompt>) -> List<QueuedPrompt>, request: suspend () -> Unit) {
+        val before = state.value.queues[conversationId].orEmpty()
+
+        mutableState.update { it.copy(queues = it.queues + (conversationId to change(before)), queueFailures = it.queueFailures - queueId) }
+        scope.launch {
+            try {
+                request()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val reason = (failure as? ApiException)?.message ?: ControlPlaneUnreachable
+                val retry = { changeQueue(conversationId, queueId, refused, change, request) }
+
+                mutableState.update { it.copy(queues = it.queues + (conversationId to before), queueFailures = it.queueFailures + (queueId to QueueFailure("$refused $reason", retry))) }
+            }
+        }
     }
 
     private fun resendOffline() {
@@ -1149,17 +1181,21 @@ class Store(
     }
 
     suspend fun approveAndConnectMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveAndConnectMessageProposal(proposal.id)
+        decidingMessage {
+            val sent = api.approveAndConnectMessageProposal(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
-        refreshConversationConnections()
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+            refreshConversationConnections()
+        }
     }
 
     suspend fun approveAndConnectGroupsMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveAndConnectGroups(proposal.id)
+        decidingMessage {
+            val sent = api.approveAndConnectGroups(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
-        refreshGroupConnections()
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+            refreshGroupConnections()
+        }
     }
 
     suspend fun refreshMessageProposals() {
@@ -1168,16 +1204,22 @@ class Store(
         mutableState.update { it.copy(messageProposals = proposals.associateBy { proposal -> proposal.id }) }
     }
 
-    suspend fun approveMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveMessageProposal(proposal.id)
+    private suspend fun decidingMessage(decision: suspend () -> Unit) = refreshingWhenDecided(decision) { refreshMessageProposals() }
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+    suspend fun approveMessageProposal(proposal: MessageProposal) {
+        decidingMessage {
+            val sent = api.approveMessageProposal(proposal.id)
+
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+        }
     }
 
     suspend fun declineMessageProposal(proposal: MessageProposal) {
-        val declined = api.declineMessageProposal(proposal.id)
+        decidingMessage {
+            val declined = api.declineMessageProposal(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (declined.id to declined)) }
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (declined.id to declined)) }
+        }
     }
 
     suspend fun refreshStartProposals() {
@@ -1186,23 +1228,43 @@ class Store(
         mutableState.update { it.copy(startProposals = proposals.associateBy { proposal -> proposal.id }) }
     }
 
-    suspend fun approveStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
-        val started = api.approveStartProposal(proposal.id, choices)
+    private suspend fun decidingStart(decision: suspend () -> Unit) = refreshingWhenDecided(decision) { refreshStartProposals() }
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+    private suspend fun refreshingWhenDecided(decision: suspend () -> Unit, refresh: suspend () -> Unit) {
+        try {
+            decision()
+        } catch (decided: ApiException) {
+            if (decided.code != ProposalDecided) {
+                throw decided
+            }
+
+            refresh()
+        }
+    }
+
+    suspend fun approveStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
+        decidingStart {
+            val started = api.approveStartProposal(proposal.id, choices)
+
+            mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+        }
     }
 
     suspend fun connectStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
-        val started = api.approveAndConnectStartProposal(proposal.id, choices)
+        decidingStart {
+            val started = api.approveAndConnectStartProposal(proposal.id, choices)
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
-        refreshConversationConnections()
+            mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+            refreshConversationConnections()
+        }
     }
 
     suspend fun declineStartProposal(proposal: StartProposal) {
-        val declined = api.declineStartProposal(proposal.id)
+        decidingStart {
+            val declined = api.declineStartProposal(proposal.id)
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (declined.id to declined)) }
+            mutableState.update { it.copy(startProposals = it.startProposals + (declined.id to declined)) }
+        }
     }
 
     suspend fun refreshArtifactAccessRequests() {
@@ -1562,10 +1624,10 @@ class Store(
         mutableWalkthroughScopes.update { it + (conversationId to walkthroughScope) }
     }
 
-    fun iterateWalkthrough(conversationId: String, comment: String) {
-        val scope = mutableWalkthroughScopes.value[conversationId] ?: WalkthroughScope.Branch
+    fun iterateWalkthrough(conversationId: String, comment: String, covered: WalkthroughTarget) {
+        val target = mutableWalkthroughScopes.value[conversationId]?.target() ?: covered
         val revising = comment.isNotEmpty() || mutableWalkthroughNotes.value[conversationId].orEmpty().any { !it.sent }
-        val prompt = listOf(iterateWalkthroughPrompt(scope, revising), comment).filter { it.isNotEmpty() }.joinToString("\n\n")
+        val prompt = listOf(iterateWalkthroughPrompt(target, revising), comment).filter { it.isNotEmpty() }.joinToString("\n\n")
 
         send(conversationId, withWalkthroughNotes(conversationId, prompt))
     }

@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -124,22 +121,19 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
             val split = controls.label.lastIndexOf(AccountSeparator).takeIf { controls.account != null && it > 0 }
             val parts = split?.let { listOf(controls.label.substring(0, it), controls.label.substring(it + AccountSeparator.length)) } ?: listOf(controls.label)
 
-            Box(Modifier.width(IntrinsicSize.Max).widthIn(min = maxWidth)) {
-                MyButton(
-                    { open = true },
-                    Modifier.then(controls.focus?.let { Modifier.focusRequester(it) } ?: Modifier).semantics { controls.problem?.let { error(it) } },
-                    text = parts.first(),
-                    keptText = parts.getOrNull(1)?.let { "$AccountSeparator$it" },
-                    description = "$ModelMenuTitle: ${controls.label}",
-                    icon = if (controls.anyChosen) MyIcon.Layers else controls.chosen?.agent?.let(::agentIcon) ?: MyIcon.Chat,
-                    muted = true,
-                    trailingIcon = MyIcon.ChevronDown,
-                    selected = open,
-                    tooltip = controls.tooltip ?: ModelMenuTitle,
-                    maxWidth = maxWidth,
-                    fill = true,
-                )
-            }
+            MyButton(
+                { open = true },
+                Modifier.then(controls.focus?.let { Modifier.focusRequester(it) } ?: Modifier).semantics { controls.problem?.let { error(it) } },
+                text = parts.first(),
+                keptText = parts.getOrNull(1)?.let { "$AccountSeparator$it" },
+                description = "$ModelMenuTitle: ${controls.label}",
+                icon = if (controls.anyChosen) MyIcon.Layers else controls.chosen?.agent?.let(::agentIcon) ?: MyIcon.Chat,
+                muted = true,
+                trailingIcon = MyIcon.ChevronDown,
+                selected = open,
+                tooltip = controls.tooltip ?: ModelMenuTitle,
+                maxWidth = maxWidth,
+            )
         }
 
         if (open) {

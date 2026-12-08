@@ -267,6 +267,28 @@ class WalkthroughTest {
     }
 
     @Test
+    fun theHeaderNamesTheScopeTheWalkthroughCovers() {
+        show(Walkthrough.replaceFirst("\"created_at\"", "\"scope\":\"staged\",\"created_at\""))
+        openWalkthrough()
+
+        rule.onNodeWithContentDescription("Walkthrough scope: Staged changes").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRangeWalkthroughNamesItsRangeAndIterateKeepsIt() {
+        show(Walkthrough.replaceFirst("\"created_at\"", "\"scope\":\"branch\",\"revision\":\"main..topic\",\"created_at\""))
+        openWalkthrough()
+
+        rule.onNodeWithContentDescription("Walkthrough scope: main..topic").assertIsDisplayed()
+        rule.onNodeWithText("Iterate").performClick()
+        rule.onNodeWithContentDescription("Iterate with this comment").performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/conversations/c1/prompt" } }
+        val prompt = requests.first { it.first == "POST /api/v1/conversations/c1/prompt" }.second
+        assertTrue(prompt.contains("scope \\\"branch\\\" and revision \\\"main..topic\\\""), prompt)
+    }
+
+    @Test
     fun theConversationTabBringsTheConversationBack() {
         show(Walkthrough)
         openWalkthrough()

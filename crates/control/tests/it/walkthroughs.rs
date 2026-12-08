@@ -451,7 +451,7 @@ async fn the_scope_is_sent_to_the_node_and_kept_with_the_walkthrough() {
     };
 
     asking.await.unwrap();
-    assert_eq!(asked, GitCommand::ScopeDiff { scope: "last_commit".into() });
+    assert_eq!(asked, GitCommand::ScopeDiff { scope: "last_commit".into(), revision: None });
     assert_eq!(latest(&server, conversation.id).await["scope"], "last_commit");
 }
 
@@ -607,4 +607,125 @@ async fn only_the_owner_can_read_or_add_walkthrough_notes() {
     let (add, _) = other.json(other.post(&format!("/api/v1/walkthroughs/{id}/notes")).json(&json!({"step": 0, "comment": "x"}))).await;
 
     assert_eq!((read, add), (404, 404));
+}
+
+const NUMBERED: [&str; 20] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+
+fn numbered_with(changed: &[usize]) -> String {
+    NUMBERED.iter().enumerate().map(|(index, word)| if changed.contains(&index) { format!("{}\n", word.to_uppercase()) } else { format!("{word}\n") }).collect()
+}
+
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git").args(args).current_dir(dir).status().unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn staged_and_unstaged_in_one_file() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    git_in(dir.path(), &["init", "-q", "-b", "main"]);
+    git_in(dir.path(), &["config", "user.name", "Tester"]);
+    git_in(dir.path(), &["config", "user.email", "tester@example.com"]);
+    git_in(dir.path(), &["config", "commit.gpgsign", "false"]);
+    std::fs::write(dir.path().join("words.txt"), numbered_with(&[])).unwrap();
+    git_in(dir.path(), &["add", "-A"]);
+    git_in(dir.path(), &["commit", "-q", "-m", "base"]);
+    std::fs::write(dir.path().join("words.txt"), numbered_with(&[1, 9])).unwrap();
+    git_in(dir.path(), &["add", "words.txt"]);
+    std::fs::write(dir.path().join("words.txt"), numbered_with(&[1, 9, 17])).unwrap();
+
+    dir
+}
+
+async fn call_on_repository(server: &Server, link: &mut NodeLink, conversation: Uuid, repository: &std::path::Path, arguments: Value) -> (Value, GitCommand) {
+    let anonymous = server.anonymous();
+    let token = link.token.clone();
+    let asking = tokio::spawn(async move { call_raw_with(&anonymous, &token, Some(conversation), arguments).await });
+
+    let asked = loop {
+        if let ControlToNode::Git { request_id, command, .. } = link.next().await {
+            let output = mycelium_node::git::run(repository, command.clone()).unwrap();
+            link.send(NodeToControl::GitResult { request_id, ok: true, output, error: None }).await;
+
+            break command;
+        }
+    };
+
+    (asking.await.unwrap(), asked)
+}
+
+#[tokio::test]
+async fn a_staged_walkthrough_covers_only_the_staged_hunks_of_a_file_that_also_has_unstaged_ones() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+    let repository = staged_and_unstaged_in_one_file();
+    let staged_hunks = json!({"scope": "staged", "steps": [{"title": "Shout two words", "key": true, "files": [{"path": "words.txt", "hunks": ["+TWO", "+TEN"]}]}]});
+
+    let (accepted, asked) = call_on_repository(&server, &mut link, conversation.id, repository.path(), staged_hunks).await;
+
+    assert_ne!(accepted["isError"], true, "{accepted}");
+    assert_eq!(asked, GitCommand::ScopeDiff { scope: "staged".into(), revision: None });
+    let shown = latest(&server, conversation.id).await;
+    assert_eq!(shown["scope"], "staged");
+    assert!(!shown["steps"][0]["files"][0]["diff"].as_str().unwrap().contains("+EIGHTEEN"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_staged_walkthrough_missing_a_staged_hunk_is_refused_and_names_it() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+    let repository = staged_and_unstaged_in_one_file();
+    let one_hunk = json!({"scope": "staged", "steps": [{"title": "Shout two", "key": true, "files": [{"path": "words.txt", "hunks": ["+TWO"]}]}]});
+
+    let (refused, _) = call_on_repository(&server, &mut link, conversation.id, repository.path(), one_hunk).await;
+
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("words.txt: @@ -7,7 +7,7 @@"), "{text}");
+    assert!(!text.contains("@@ -15"), "{text}");
+}
+
+#[tokio::test]
+async fn a_walkthrough_without_a_scope_covers_the_working_tree() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+    let repository = staged_and_unstaged_in_one_file();
+    let staged_only = json!({"steps": [{"title": "Shout two words", "key": true, "files": [{"path": "words.txt", "hunks": ["+TWO", "+TEN"]}]}]});
+
+    let (refused, asked) = call_on_repository(&server, &mut link, conversation.id, repository.path(), staged_only).await;
+
+    assert_eq!(asked, GitCommand::ScopeDiff { scope: "uncommitted".into(), revision: None });
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused["content"][0]["text"].as_str().unwrap().contains("@@ -15,"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_commit_or_range_revision_reaches_the_node_and_is_kept_with_the_walkthrough() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+    let repository = staged_and_unstaged_in_one_file();
+    git_in(repository.path(), &["switch", "-q", "-c", "topic"]);
+    git_in(repository.path(), &["commit", "-q", "-m", "shout"]);
+    let range = json!({"scope": "branch", "revision": "main..topic", "steps": [{"title": "Shout", "key": true, "files": [{"path": "words.txt"}]}]});
+
+    let (accepted, asked) = call_on_repository(&server, &mut link, conversation.id, repository.path(), range).await;
+
+    assert_ne!(accepted["isError"], true, "{accepted}");
+    assert_eq!(asked, GitCommand::ScopeDiff { scope: "branch".into(), revision: Some("main..topic".into()) });
+    assert_eq!(latest(&server, conversation.id).await["revision"], "main..topic");
+}
+
+#[tokio::test]
+async fn a_revision_for_the_working_tree_is_refused() {
+    let server = Server::start().await;
+    let link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+
+    let refused = call_raw(&server, &link.token, Some(conversation.id), json!({"scope": "staged", "revision": "HEAD", "steps": [{"title": "t", "files": [{"path": "a.txt", "diff": "+a"}]}]})).await;
+
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused["content"][0]["text"].as_str().unwrap().contains("A revision goes only with the commit or branch scope"), "{refused}");
 }

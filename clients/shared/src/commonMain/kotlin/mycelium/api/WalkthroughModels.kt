@@ -40,6 +40,7 @@ data class Walkthrough(
     @SerialName("created_at") val createdAt: String,
     val dismissed: Boolean = false,
     val scope: String = "branch",
+    val revision: String? = null,
     val note: String? = null,
     val checks: List<WalkthroughCheck> = emptyList(),
     val reviewed: List<Int> = emptyList(),

@@ -87,6 +87,7 @@ import mycelium.api.NodeSummary
 import mycelium.api.ModelProvider
 import mycelium.api.PatchConversationRequest
 import mycelium.api.PatchQueueRequest
+import mycelium.api.QueuedPrompt
 import mycelium.state.forgeReferences
 import mycelium.state.Annotation
 import mycelium.state.QueueEditing
@@ -501,6 +502,32 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
         )
     }
 
+    val editQueued: (QueuedPrompt) -> Unit = { item ->
+        store.act {
+            val files = item.attachments.map { held -> PickedFile(held.name, held.mediaType, loadAttachmentBytes(held.sha256) ?: error("${held.name} could not be loaded. Try again.")) }
+            api.editQueued(id, item.id, PatchQueueRequest(editing = true))
+
+            val stash = store.composerDrafts[id].copy(attachments = attached.drafts)
+
+            attached.replace(emptyList())
+            attached.add(files)
+            store.composerDrafts.update(id) { ComposerDraft(text = item.text, cursor = item.text.length, attachments = attached.drafts) }
+            queueEditing = QueueEditing(item.id, stash)
+        }
+    }
+    val queuedTrailing: (@Composable () -> Unit)? = if (shownQueue.isEmpty() && parked.isEmpty()) null else ({
+        QueuedMessages(
+            queue = shownQueue.map { if (it.id == queueEditing?.queueId) it.copy(editing = true) else it },
+            failures = state.queueFailures,
+            onSendNow = { queueId -> store.sendQueuedNow(id, queueId) },
+            onEdit = editQueued,
+            onMove = { queueId, index -> store.moveQueued(id, queueId, queue.indexOfFirst { it.id == shownQueue[index].id }) },
+            onRemove = { queueId -> store.removeQueued(id, queueId) },
+            parked = parked,
+            outbox = outboxControls,
+        )
+    })
+
     LaunchedEffect(queueEditing, shownQueue.map { it.id }) {
         val editing = queueEditing
 
@@ -788,6 +815,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                         waitingForAnswer = conversation.status == ConversationStatus.Input,
                         working = agentWorking,
                         lastActivityAt = state.events[id]?.lastOrNull()?.createdAt,
+                        trailing = queuedTrailing,
                     )
                 }
 
@@ -817,8 +845,6 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                             working = agentWorking,
                             stopping = (stopping || closing) && !stopFailed,
                             queue = shownQueue.map { if (it.id == queueEditing?.queueId) it.copy(editing = true) else it },
-                            parked = parked,
-                            outbox = outboxControls,
                             onSend = ::send,
                             pendingCitations = citations,
                             onCitationPlaced = { placed -> citations = citations - placed },
@@ -841,30 +867,8 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                                 }
                             }
                         },
-                            onSendQueuedNow = { queueId -> store.act { api.sendQueuedNow(id, queueId) } },
-                            onSendAllQueuedNow = { store.act { api.sendAllQueuedNow(id) } },
-                            onEditQueued = { item ->
-                                store.act {
-                                    val files = item.attachments.map { held -> PickedFile(held.name, held.mediaType, loadAttachmentBytes(held.sha256) ?: error("${held.name} could not be loaded. Try again.")) }
-                                    api.editQueued(id, item.id, PatchQueueRequest(editing = true))
-
-                                    val stash = store.composerDrafts[id].copy(attachments = attached.drafts)
-
-                                    attached.replace(emptyList())
-                                    attached.add(files)
-                                    store.composerDrafts.update(id) { ComposerDraft(text = item.text, cursor = item.text.length, attachments = attached.drafts) }
-                                    queueEditing = QueueEditing(item.id, stash)
-                                }
-                            },
-                            onMoveQueued = { queueId, index ->
-                                store.act {
-                                    val neighbour = shownQueue[index]
-
-                                    api.moveQueued(id, queueId, queue.indexOfFirst { it.id == neighbour.id })
-                                }
-                            },
+                            onEditQueued = editQueued,
                             queueEdit = queueEdit,
-                            onRemoveQueued = { queueId -> store.act { api.removeQueued(id, queueId) } },
                             options = remember(conversation, state.events[id], state.sessionUpdates[id], state.nodes[conversation.nodeId]) { sessionOptions(conversation, state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty(), reportedModelChoices(state.nodes[conversation.nodeId], conversation.agent, conversation.account)) },
                             commands = remember(state.events[id], state.sessionUpdates[id]) { slashCommands(state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty()) },
                             onSetMode = { mode -> store.act { api.setConfig(id, ConfigRequest(mode = mode)) } },

@@ -2,39 +2,28 @@ package mycelium.ui
 
 import mycelium.state.Delivery
 import mycelium.state.Outgoing
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import mycelium.state.QueueFailure
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.zIndex
 import mycelium.api.QueuedPrompt
 import mycelium.state.MessageSegment
 import mycelium.state.messageSegments
@@ -59,8 +48,8 @@ fun QueueEditStrip(edit: QueueEdit, onSave: () -> Unit) {
 @Composable
 fun QueuedMessages(
     queue: List<QueuedPrompt>,
+    failures: Map<String, QueueFailure>,
     onSendNow: (String) -> Unit,
-    onSendAllNow: () -> Unit,
     onEdit: (QueuedPrompt) -> Unit,
     onMove: (String, Int) -> Unit,
     onRemove: (String) -> Unit,
@@ -68,180 +57,98 @@ fun QueuedMessages(
     outbox: OutboxControls? = null,
 ) {
     val colors = MyTheme.colors
-    var expanded by remember { mutableStateOf(true) }
-    var dragging by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(0f) }
-    val heights = remember { mutableStateMapOf<String, Int>() }
-    val shown by rememberUpdatedState(queue)
+    var showingAll by remember { mutableStateOf(false) }
+    val shown = if (showingAll) queue else queue.take(ShownQueued)
+    val hidden = queue.size - shown.size
     val editable = queue.none { it.editing }
 
-    fun dropIndex(from: Int): Int {
-        var index = from
-        var travelled = dragOffset
-
-        while (travelled > 0 && index < shown.lastIndex && travelled > (heights[shown[index + 1].id] ?: 0) / 2f) {
-            travelled -= heights[shown[index + 1].id] ?: 0
-            index++
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = "Queued messages" }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        for ((index, item) in shown.withIndex()) {
+            QueuedMessage(item, index, queue.lastIndex, editable, failures[item.id], onSendNow, onEdit, onMove, onRemove)
         }
 
-        while (travelled < 0 && index > 0 && -travelled > (heights[shown[index - 1].id] ?: 0) / 2f) {
-            travelled += heights[shown[index - 1].id] ?: 0
-            index--
-        }
-
-        return index
-    }
-
-    Column(Modifier.fillMaxWidth().semantics { contentDescription = "Queued messages" }) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Tokens.Space.S1, end = Tokens.Space.S2),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MyButton(
-                { expanded = !expanded },
-                text = "${queue.size + parked.size} queued ${if (queue.size + parked.size == 1) "message" else "messages"}",
-                description = if (expanded) "Collapse queued messages" else "Expand queued messages",
-                size = ButtonSize.Sm,
-                muted = true,
-                trailingIcon = if (expanded) MyIcon.ChevronDown else MyIcon.ChevronRight,
-            )
-            Box(Modifier.weight(1f))
-
-            if (queue.isNotEmpty()) {
-                MyButton(onSendAllNow, text = "Send all now", size = ButtonSize.Sm, muted = true)
-                MyButton({ queue.forEach { onRemove(it.id) } }, text = "Clear all", size = ButtonSize.Sm, muted = true)
-            }
-        }
-
-        if (!expanded) {
-            Hairline()
-
-            return@Column
-        }
-
-        val from = queue.indexOfFirst { it.id == dragging }
-        val target = if (from >= 0) dropIndex(from) else -1
-
-        for ((index, item) in queue.withIndex()) {
-            val currentIndex by rememberUpdatedState(index)
-            var menuOpen by remember { mutableStateOf(false) }
-            val shift = when {
-                item.id == dragging -> dragOffset
-                from in 0 until index && index <= target -> -(heights[queue[from].id] ?: 0).toFloat()
-                from > index && index >= target && target >= 0 -> (heights[queue[from].id] ?: 0).toFloat()
-                else -> 0f
-            }
-
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (item.id == dragging) 1f else 0f)
-                    .graphicsLayer { translationY = shift }
-                    .onSizeChanged { heights[item.id] = it.height }
-                    .padding(start = Tokens.Space.S2, end = Tokens.Space.S2, top = Tokens.Space.S1_5, bottom = Tokens.Space.S1_5),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Box(
-                    Modifier
-                        .size(Tokens.Size.ControlSm)
-                        .clearAndSetSemantics {}
-                        .pointerInput(item.id) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    dragging = item.id
-                                    dragOffset = 0f
-                                },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragOffset += amount.y
-                                },
-                                onDragEnd = {
-                                    val dropped = dropIndex(currentIndex)
-
-                                    dragging = null
-                                    dragOffset = 0f
-
-                                    if (dropped != currentIndex) {
-                                        onMove(item.id, dropped)
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragging = null
-                                    dragOffset = 0f
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(MyIcon.Grip, colors.textFaint, Tokens.Size.IconSm)
-                }
-
-                Box(Modifier.width(Tokens.Size.IconSm).height(Tokens.Size.ControlSm).semantics { contentDescription = if (index == 0) "Next message" else "Queued" }, contentAlignment = Alignment.Center) {
-                    Dot(if (index == 0) colors.statusAttention else colors.textFaint, hollow = index != 0)
-                }
-
-                Column(Modifier.weight(1f).alpha(if (item.editing) 0.6f else 1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
-                    for (segment in messageSegments(item.text, item.attachments)) {
-                        when (segment) {
-                            is MessageSegment.Text -> Box(Modifier.heightIn(min = Tokens.Size.ControlSm), contentAlignment = Alignment.CenterStart) {
-                                BasicText(inlineText(pastedSummary(segment.text).replace('\n', ' ').trim(), colors.text), Modifier, Tokens.Type.Ui.themed().copy(color = colors.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            is MessageSegment.Image -> ThreadImageView(segment.image, segment.image.name, tileHeight = Tokens.Size.QueueThumbnail)
-                        }
-                    }
-                }
-
-                val editing = item.editing
-
-                SplitButton(
-                    "Send now",
-                    { if (!editing) onSendNow(item.id) },
-                    listOf(SplitAlternative("Move to front", { onMove(item.id, 0) }, hint = "Already next".takeIf { index == 0 }, available = index > 0)),
-                    Modifier.keptHidden(editing),
-                    variant = ButtonVariant.Outline,
-                    size = ButtonSize.Sm,
-                    description = "Send queued message ${index + 1} now",
-                    menuLabel = "Queued message ${index + 1}",
-                )
-
-                Box(Modifier.keptHidden(editing)) {
-                    MyButton({ if (!editing) menuOpen = true }, icon = MyIcon.MoreVertical, description = "Actions for queued message ${index + 1}", size = ButtonSize.Sm, muted = true, selected = menuOpen, tooltip = "Actions for queued message ${index + 1}".takeIf { !editing })
-
-                    if (menuOpen && !editing) {
-                        MenuPopup(onDismiss = { menuOpen = false }) {
-                            if (editable) {
-                                MenuItem("Edit", { menuOpen = false; onEdit(item) }, leading = MyIcon.Pencil)
-                            }
-
-                            if (index > 0) {
-                                MenuItem("Move up", { menuOpen = false; onMove(item.id, index - 1) }, leading = MyIcon.ArrowUp)
-                            }
-
-                            if (index < queue.lastIndex) {
-                                MenuItem("Move down", { menuOpen = false; onMove(item.id, index + 1) }, leading = MyIcon.ArrowDown)
-                            }
-
-                            Hairline(Modifier.padding(vertical = Tokens.Space.S1))
-                            MenuItem("Remove", { menuOpen = false; onRemove(item.id) }, leading = MyIcon.Close)
-                        }
-                    }
-                }
-            }
-
-            Hairline()
+        if (hidden > 0) {
+            MyButton({ showingAll = true }, text = "$hidden more queued", description = "Show $hidden more queued ${if (hidden == 1) "message" else "messages"}", size = ButtonSize.Sm, muted = true)
         }
 
         for (outgoing in parked) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                MarkdownText(outgoing.text, Modifier.fillMaxWidth().alpha(ParkedAlpha), maxLines = 2)
+            Column(Modifier.fillMaxWidth().dashedBlockOutline(colors.borderControl).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                MarkdownText(outgoing.text, Modifier.fillMaxWidth().alpha(QueuedAlpha), maxLines = 2)
                 DeliveryLine(Delivery(outgoing.clientId, outgoing.failure), outbox)
             }
-
-            Hairline()
         }
     }
 }
 
-private const val ParkedAlpha = 0.55f
+@Composable
+private fun QueuedMessage(
+    item: QueuedPrompt,
+    index: Int,
+    lastIndex: Int,
+    editable: Boolean,
+    failure: QueueFailure?,
+    onSendNow: (String) -> Unit,
+    onEdit: (QueuedPrompt) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    val colors = MyTheme.colors
+    val number = index + 1
+    val editing = item.editing
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxWidth().dashedBlockOutline(colors.borderControl).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f).alpha(QueuedAlpha), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+                for (segment in messageSegments(item.text, item.attachments)) {
+                    when (segment) {
+                        is MessageSegment.Text -> Box(Modifier.heightIn(min = Tokens.Size.ControlSm), contentAlignment = Alignment.CenterStart) {
+                            BasicText(inlineText(pastedSummary(segment.text).replace('\n', ' ').trim(), colors.text), Modifier, Tokens.Type.Ui.themed().copy(color = colors.text), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        is MessageSegment.Image -> ThreadImageView(segment.image, segment.image.name, tileHeight = Tokens.Size.QueueThumbnail)
+                    }
+                }
+            }
+
+            MyButton({ if (!editing) onSendNow(item.id) }, Modifier.keptHidden(editing), text = "Send now", description = "Send queued message $number now", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+
+            Box(Modifier.keptHidden(editing)) {
+                MyButton({ if (!editing) menuOpen = true }, icon = MyIcon.MoreVertical, description = "Actions for queued message $number", size = ButtonSize.Sm, muted = true, selected = menuOpen, tooltip = "Actions for queued message $number".takeIf { !editing })
+
+                if (menuOpen && !editing) {
+                    MenuPopup(onDismiss = { menuOpen = false }) {
+                        if (editable) {
+                            MenuItem("Edit", { menuOpen = false; onEdit(item) }, leading = MyIcon.Pencil)
+                        }
+
+                        if (index > 0) {
+                            MenuItem("Move to front", { menuOpen = false; onMove(item.id, 0) }, leading = MyIcon.ScrollToTop)
+                            MenuItem("Move up", { menuOpen = false; onMove(item.id, index - 1) }, leading = MyIcon.ArrowUp)
+                        }
+
+                        if (index < lastIndex) {
+                            MenuItem("Move down", { menuOpen = false; onMove(item.id, index + 1) }, leading = MyIcon.ArrowDown)
+                        }
+
+                        Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+                        MenuItem("Remove", { menuOpen = false; onRemove(item.id) }, leading = MyIcon.Close)
+                    }
+                }
+            }
+        }
+
+        if (failure != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                Label(failure.message, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, color = colors.statusFailed)
+                MyButton(failure.retry, text = "Try again", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            }
+        }
+    }
+}
+
+private const val ShownQueued = 3
+
+private const val QueuedAlpha = 0.55f
