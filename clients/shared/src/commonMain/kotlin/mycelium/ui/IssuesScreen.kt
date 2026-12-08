@@ -2,7 +2,7 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -116,7 +116,7 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
                 MyButton(onNew, text = "New issue", variant = ButtonVariant.Primary)
             }
 
-            Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, FloatShape)) {
+            Column(Modifier.fillMaxWidth().background(colors.bgRaised, FloatShape)) {
                 FlowRow(
                     Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5),
                     horizontalArrangement = Arrangement.spacedBy(if (touch) Tokens.Space.S1 else Tokens.Space.S4),
