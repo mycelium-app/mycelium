@@ -995,7 +995,7 @@ pub async fn tool(state: &AppState, owner: Uuid, conversation_id: Uuid, name: &s
         "find_artifacts" => crate::artifact_access::find(state, owner, conversation_id, argument(arguments, "query").unwrap_or_default()).await,
         "request_artifact_access" => {
             let row = resolve(state, owner, arguments).await?;
-            crate::artifact_access::request(state, owner, conversation_id, row.id, argument(arguments, "permission").unwrap_or("view"), argument(arguments, "reason").unwrap_or_default()).await
+            crate::artifact_access::request(state, owner, conversation_id, row.id, argument(arguments, "permission").unwrap_or_default(), argument(arguments, "reason").unwrap_or_default()).await
         }
         "create_artifact" => {
             let kind = parse_kind(argument(arguments, "kind").unwrap_or_default())?;

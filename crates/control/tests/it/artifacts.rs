@@ -1078,3 +1078,18 @@ async fn an_artifact_stored_with_a_plain_slug_is_still_found_by_that_slug_throug
     assert!(!failed && text.contains("<p>plan</p>"), "{text}");
     assert_eq!((private_status, public_status, hosted_artifact["title"].as_str()), (403, 200, Some("Roadmap")));
 }
+
+#[tokio::test]
+async fn an_artefact_access_request_without_a_permission_is_refused_rather_than_filed_as_view() {
+    let server = Server::start().await;
+    let (link, conversation) = started(&server).await;
+    let artefact = created(&server.user, "markdown", "Canonical UI", "# Boards").await;
+    let id = artefact["id"].as_str().unwrap();
+
+    let (failed, text) = tool(&server, &link, conversation, "request_artifact_access", json!({"artifact": id, "access": "edit", "reason": "Update the boards"})).await;
+    let (_, requests) = server.user.json(server.user.get("/api/v1/artifact-access-requests")).await;
+
+    assert!(failed, "{text}");
+    assert!(text.contains("permission"), "{text}");
+    assert_eq!(requests, json!([]));
+}

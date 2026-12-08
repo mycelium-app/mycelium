@@ -67,7 +67,7 @@ fn permission(value: &str) -> ApiResult<()> {
     if !matches!(value, "view" | "edit") {
         return Err(ApiError::bad_request(
             "permission_invalid",
-            "Choose view or edit access.",
+            "Give permission as view or edit.",
         ));
     }
 
