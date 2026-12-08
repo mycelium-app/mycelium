@@ -107,7 +107,7 @@ fn recorded_limit_holds(login: &LoginReading, spent: bool, now: DateTime<Utc>) -
     };
 
     match login.limited_until {
-        Some(_) => spent || (login.usage_windows.0.is_empty() && login.usage_left.is_none()),
+        Some(_) => spent || !login.usage_read_at.is_some_and(|read| read > recorded) || (login.usage_windows.0.is_empty() && login.usage_left.is_none()),
         None => credits_refusal_holds(recorded, login.usage_read_at, login.out_of_credits, &login.usage_windows.0, now),
     }
 }
@@ -736,12 +736,12 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_limit_gives_way_to_any_reading_with_room_and_holds_while_a_window_is_spent_or_usage_is_unknown() {
+    fn a_recorded_limit_gives_way_only_to_a_reading_with_room_taken_after_it_and_holds_while_a_window_is_spent_or_usage_is_unknown() {
         let now = at("2026-12-07T19:45:00Z");
         let room = vec![window(FIVE_HOUR, 10.0, Some("2026-12-07T22:20:00Z"))];
         let spent = vec![window(FIVE_HOUR, 100.0, Some("2026-12-07T22:20:00Z"))];
 
-        assert!(!usage_of_login(&reading(room.clone(), "2026-12-07T19:30:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
+        assert!(usage_of_login(&reading(room.clone(), "2026-12-07T19:30:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
         assert!(!usage_of_login(&reading(room, "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
         assert!(usage_of_login(&reading(spent, "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);
         assert!(usage_of_login(&reading(vec![], "2026-12-07T19:44:00Z", None, Some("2026-12-07T19:40:00Z"), Some("2026-12-07T22:21:00Z")), now).limited);

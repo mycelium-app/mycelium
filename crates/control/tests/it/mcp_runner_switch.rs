@@ -219,7 +219,7 @@ async fn a_manager_can_switch_a_conversation_still_running_on_an_account_at_its_
 }
 
 #[tokio::test]
-async fn picking_an_account_whose_latest_reading_shows_room_works_even_when_a_refusal_was_recorded_after_it() {
+async fn picking_an_account_whose_latest_reading_shows_room_works_when_its_refusal_is_older_than_that_reading() {
     let server = Server::start().await;
     let caller = manager(&server).await;
     let mut link = server.online_node_as("atlas", "v0.21.0").await;
@@ -227,7 +227,7 @@ async fn picking_an_account_whose_latest_reading_shows_room_works_even_when_a_re
     let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
     let backup = mycelium_proto::conversation::LoginInfo { windows: vec![window("five_hour", 2.0, now + chrono::Duration::hours(5)), window("seven_day", 12.0, now + chrono::Duration::days(7))], usage_read_at: Some(now - chrono::Duration::minutes(2)), ..with_usage("backup@example.com", 98) };
     report_accounts(&server, &mut link, vec![with_usage("sam@example.com", 0), backup]).await;
-    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'backup@example.com', now() + interval '5 hours')").bind(link.id).execute(&server.pool).await.unwrap();
+    sqlx::query("insert into account_limits (node_id, agent, account, limited_until, recorded_at) values ($1, 'claude', 'backup@example.com', now() + interval '5 hours', now() - interval '10 minutes')").bind(link.id).execute(&server.pool).await.unwrap();
 
     let target = server.create_conversation(link.id, None).await.id;
     link.expect_start_session().await;

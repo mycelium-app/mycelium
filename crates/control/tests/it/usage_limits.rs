@@ -939,6 +939,12 @@ async fn paused_on_account(server: &Server, link: &mut NodeLink) -> Uuid {
     next_prompt(link).await;
     hit_limit(server, link, id, &limit_message(2)).await;
     common::eventually("the message to be back in the queue", || async { (queued(server, id).await == ["Build it"]).then_some(()) }).await;
+    common::eventually("the limit to be recorded on the account", || async {
+        let left = sqlx::query_scalar::<_, Option<i16>>("select usage_left from logins where account = 'sam@example.com'").fetch_one(&server.pool).await.unwrap();
+
+        (left == Some(0)).then_some(())
+    })
+    .await;
 
     id
 }
@@ -989,7 +995,7 @@ async fn a_paused_chat_resumes_as_soon_as_its_account_reports_room_again() {
 
     assert_eq!(server.conversation(id).await["status"], "failed");
 
-    link.send(NodeToControl::Logins { logins: vec![with_usage("sam@example.com", 93)] }).await;
+    link.send(NodeToControl::Logins { logins: vec![mycelium_proto::conversation::LoginInfo { usage_read_at: Some(Utc::now()), ..with_usage("sam@example.com", 93) }] }).await;
 
     assert!(next_prompt(&mut link).await.contains("Build it"));
 }

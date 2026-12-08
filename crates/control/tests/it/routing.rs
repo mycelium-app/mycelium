@@ -595,24 +595,32 @@ async fn a_codex_account_with_an_empty_credit_balance_but_room_in_its_windows_is
 }
 
 #[tokio::test]
-async fn an_any_model_chat_paused_at_its_limit_moves_to_a_backup_account_whose_fresh_reading_shows_room_even_when_a_refusal_was_recorded_after_it() {
-    let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
-    save_any_model(&server, json!([{"agent": "claude"}])).await;
+async fn when_every_account_is_at_its_limit_the_chat_waits_for_the_earliest_reset_instead_of_switching_back() {
+    let server = Server::start().await;
     let now = chrono::Utc::now();
-    let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
-    let sam = mycelium_proto::conversation::LoginInfo { windows: vec![window("five_hour", 100.0, now + chrono::Duration::hours(2))], usage_read_at: Some(now - chrono::Duration::minutes(1)), ..with_usage("sam@example.com", 0) };
-    let mut link = node_with_accounts(&server, "v0.11.0", vec![sam]).await;
-    let id = running(&server, &mut link, "any_model").await;
-    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_message() }).await;
-    common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(str::to_string) }).await;
+    let limit_at = |hours: i64| format!("Internal error: You've hit your session limit · resets {} (UTC)", (now + chrono::Duration::hours(hours)).format("%-I:%M%P"));
+    let room_read_before_the_refusal = |account: &str| LoginInfo {
+        windows: vec![mycelium_proto::conversation::UsageWindow { name: "five_hour".into(), used_percent: 20.0, resets_at: Some(now + chrono::Duration::hours(4)), rate_per_hour: None, runs_out_at: None }],
+        usage_read_at: Some(now - chrono::Duration::minutes(2)),
+        ..with_usage(account, 80)
+    };
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![room_read_before_the_refusal("sam@example.com"), room_read_before_the_refusal("work@example.org")]).await;
+    let id = running(&server, &mut link, "claude_any").await;
+    let first = server.conversation(id).await["account"].as_str().unwrap().to_string();
+    let second = if first == "sam@example.com" { "work@example.org" } else { "sam@example.com" };
 
-    sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'claude', 'backup@example.com', now() + interval '5 hours')").bind(link.id).execute(&server.pool).await.unwrap();
-    let backup = mycelium_proto::conversation::LoginInfo { windows: vec![window("five_hour", 2.0, now + chrono::Duration::hours(5)), window("seven_day", 12.0, now + chrono::Duration::days(7))], usage_read_at: Some(now - chrono::Duration::minutes(2)), ..with_usage("backup@example.com", 98) };
-    report(&server, &mut link, vec![with_usage("sam@example.com", 0), backup], "backup@example.com", 98).await;
-
-    assert_eq!(next_start(&mut link).await.as_deref(), Some("backup@example.com"));
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: limit_at(1) }).await;
+    assert!(matches!(next_command(&mut link).await, ControlToNode::CloseSession { .. }));
+    assert_eq!(started_on(&mut link).await.as_deref(), Some(second));
     link.start_session(id, "acp-2").await;
-    assert!(expect_prompt(&mut link).await.ends_with("Build it"));
+    expect_prompt(&mut link).await;
+    link.send(NodeToControl::Logins { logins: vec![room_read_before_the_refusal("sam@example.com"), room_read_before_the_refusal("work@example.org")] }).await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 5, message: limit_at(3) }).await;
+
+    let resume_at: chrono::DateTime<chrono::Utc> = common::eventually("a resume to be scheduled", || async { server.conversation(id).await["resume_at"].as_str().map(|at| at.parse().unwrap()) }).await;
+    assert!(resume_at > now + chrono::Duration::minutes(50) && resume_at < now + chrono::Duration::hours(2), "{resume_at}");
+    assert_eq!(server.events(id).await.iter().filter(|event| event["kind"] == "continued").count(), 1);
 }
 
 #[tokio::test]
