@@ -642,16 +642,21 @@ async fn tick(state: &AppState) -> ApiResult<()> {
 }
 
 async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let mut tx = state.pool.begin().await?;
-    let row = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!("select {COLUMNS} from workflows where id=$1 and status='running' for no key update skip locked"))).bind(id).fetch_optional(&mut *tx).await?;
-    let Some(mut row) = row else {
-        return Ok(());
+    let (mut row, feedback) = {
+        let mut tx = state.pool.begin().await?;
+        let row = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(format!("select {COLUMNS} from workflows where id=$1 and status='running' for no key update skip locked"))).bind(id).fetch_optional(&mut *tx).await?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let feedback: String = sqlx::query_scalar::<_, Option<String>>("select reason from workflow_rounds where workflow_id=$1 and round=$2 and decided_by->>'kind' in ('person','assistant')").bind(id).bind(row.round).fetch_optional(&mut *tx).await?.flatten().unwrap_or_default();
+        tx.commit().await?;
+
+        (row, feedback)
     };
     let previous_status = row.status.clone();
     let previous_steps = row.steps.clone();
     let previous_round = row.round;
     let previous_output = row.output.clone();
-    let feedback: String = sqlx::query_scalar::<_, Option<String>>("select reason from workflow_rounds where workflow_id=$1 and round=$2 and decided_by->>'kind' in ('person','assistant')").bind(id).bind(row.round).fetch_optional(&mut *tx).await?.flatten().unwrap_or_default();
     let mut end_reason: Option<WorkflowEndReason> = None;
     let plan: WorkflowPlan = serde_json::from_value(row.plan.clone())
         .map_err(|_| ApiError::not_found("That workflow plan"))?;
@@ -845,7 +850,11 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
         let rule_met = plan.stop_when.as_ref().is_some_and(|stop| {
             !stop.is_empty() && steps.iter().all(|step| step.output.contains(stop))
         });
-        keep_round(&mut tx, id, row.round, &steps).await?;
+        {
+            let mut tx = state.pool.begin().await?;
+            keep_round(&mut tx, id, row.round, &steps).await?;
+            tx.commit().await?;
+        }
 
         if row.round < plan.max_rounds as i32 && !rule_met {
             row.round += 1;
@@ -855,7 +864,11 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
                 None => format!("Every round up to {} runs.", plan.max_rounds),
             };
             let by = WorkflowActor { kind: "rule".into(), name: "Stop rule".into() };
-            begin_round(&mut tx, id, row.round, Some(&reason), Some(&by)).await?;
+            {
+                let mut tx = state.pool.begin().await?;
+                begin_round(&mut tx, id, row.round, Some(&reason), Some(&by)).await?;
+                tx.commit().await?;
+            }
         } else {
             row.status = "done".into();
             let reason = if rule_met { "stop_rule" } else if plan.max_rounds > 1 { "round_limit" } else { "finished" };
@@ -883,10 +896,10 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
         && previous_round == row.round
         && previous_output == row.output
     {
-        tx.commit().await?;
         return Ok(());
     }
 
+    let mut tx = state.pool.begin().await?;
     sqlx::query(
         "update workflows set status=$2,steps=$3,round=$4,output=$5,end_reason=coalesce($6,end_reason),ended_at=case when $7 then now() else ended_at end,updated_at=now() where id=$1",
     )

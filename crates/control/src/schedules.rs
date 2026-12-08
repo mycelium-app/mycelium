@@ -475,16 +475,14 @@ pub async fn runs(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
 }
 
 pub async fn run_now(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<(StatusCode, Json<ScheduleRun>)> {
-    let mut tx = state.pool.begin().await?;
-    let locked = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!("select {SCHEDULE_COLUMNS} from schedules where id = $1 and owner = $2 for update"))).bind(id).bind(user.id).fetch_optional(&mut *tx).await?;
-    let Some(row) = locked else {
+    let row = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!("select {SCHEDULE_COLUMNS} from schedules where id = $1 and owner = $2"))).bind(id).bind(user.id).fetch_optional(&state.pool).await?;
+    let Some(row) = row else {
         return Err(ApiError::not_found("That schedule"));
     };
 
     reject_proposed(&row)?;
 
-    let run = fire(&state, &mut tx, &row).await?;
-    tx.commit().await?;
+    let run = fire(&state, &row).await?;
 
     Ok((StatusCode::CREATED, Json(run)))
 }
@@ -494,29 +492,38 @@ pub async fn run_regularly(state: AppState) {
 }
 
 async fn run_due(state: &AppState) -> ApiResult<()> {
-    let mut tx = state.pool.begin().await?;
-    let due = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
-        "select {SCHEDULE_COLUMNS} from schedules where not paused and not proposed and next_run_at <= now() order by next_run_at limit {DUE_BATCH} for update skip locked",
-    )))
-    .fetch_all(&mut *tx)
-    .await?;
+    let due = {
+        let mut tx = state.pool.begin().await?;
+        let due = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
+            "select {SCHEDULE_COLUMNS} from schedules where not paused and not proposed and next_run_at <= now() order by next_run_at limit {DUE_BATCH} for update skip locked",
+        )))
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for row in &due {
+            let next_run_at = next_run_after(&row.cron, parse_zone(&row.time_zone)?, chrono::Utc::now())?;
+
+            sqlx::query("update schedules set next_run_at = $2 where id = $1").bind(row.id).bind(next_run_at).execute(&mut *tx).await?;
+        }
+
+        tx.commit().await?;
+
+        due
+    };
 
     for row in due {
         let held = crate::wellness::schedule_closure(state, row.owner, row.id).await?.is_some_and(|settings| settings.quiet_hold_schedules);
 
         if held {
+            let mut tx = state.pool.begin().await?;
             record_held(&mut tx, row.id).await?;
+            tx.commit().await?;
 
             continue;
         }
 
-        let next_run_at = next_run_after(&row.cron, parse_zone(&row.time_zone)?, chrono::Utc::now())?;
-
-        sqlx::query("update schedules set next_run_at = $2 where id = $1").bind(row.id).bind(next_run_at).execute(&mut *tx).await?;
-        fire(state, &mut tx, &row).await?;
+        fire(state, &row).await?;
     }
-
-    tx.commit().await?;
 
     Ok(())
 }
@@ -533,22 +540,24 @@ async fn record_held(connection: &mut PgConnection, schedule_id: Uuid) -> ApiRes
     Ok(())
 }
 
-async fn fire(state: &AppState, connection: &mut PgConnection, row: &ScheduleRow) -> ApiResult<ScheduleRun> {
+async fn fire(state: &AppState, row: &ScheduleRow) -> ApiResult<ScheduleRun> {
     let started = start_run(state, row).await;
     let (outcome, reason, conversation_id) = match started {
         Ok(conversation_id) => (RunOutcome::Started, None, Some(conversation_id)),
         Err(cause) => (RunOutcome::Skipped, Some(cause.message().to_string()), None),
     };
 
+    let mut tx = state.pool.begin().await?;
     let run = sqlx::query_as::<_, RunRow>(sqlx::AssertSqlSafe(format!("insert into schedule_runs (schedule_id, outcome, reason, conversation_id) values ($1, $2, $3, $4) returning {RUN_COLUMNS}")))
         .bind(row.id)
         .bind(enum_text(&outcome))
         .bind(&reason)
         .bind(conversation_id)
-        .fetch_one(&mut *connection)
+        .fetch_one(&mut *tx)
         .await?;
 
-    sqlx::query("update schedules set last_run_at = $2, last_conversation_id = coalesce($3, last_conversation_id) where id = $1").bind(row.id).bind(run.ran_at).bind(conversation_id).execute(&mut *connection).await?;
+    sqlx::query("update schedules set last_run_at = $2, last_conversation_id = coalesce($3, last_conversation_id) where id = $1").bind(row.id).bind(run.ran_at).bind(conversation_id).execute(&mut *tx).await?;
+    tx.commit().await?;
 
     run.to_proto()
 }

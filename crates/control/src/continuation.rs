@@ -149,8 +149,7 @@ pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uu
 }
 
 async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>, managed: Option<(Uuid, bool)>) -> ApiResult<(ConversationRow, bool)> {
-    let mut tx = state.pool.begin().await?;
-    let before = lock_owned(&mut tx, id, owner).await?;
+    let before = crate::store::find_owned(&state.pool, id, owner).await?;
     let scratch_folder = before.scratch.then(|| before.cwd.clone());
     let from_chat = chats::is_chat(&before);
     let retry = managed.is_some_and(|(_, resume)| resume) && !from_chat && before.status == "failed";
@@ -185,10 +184,6 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         }
     }
 
-    if managed.is_some() || reason.is_none() || routing.is_some() {
-        sqlx::query("update conversations set routing = $2 where id = $1").bind(id).bind(routing.map(Routing::as_str)).execute(&mut *tx).await?;
-    }
-
     let to_chat = target.agent == CHAT_AGENT;
 
     if from_chat && to_chat && reason.is_none() {
@@ -205,66 +200,17 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
     }
 
     let before_provider_name = provider_name(state, before.provider_id).await?;
-    let before_node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(before.node_id).fetch_one(&mut *tx).await?;
+    let before_node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(before.node_id).fetch_one(&state.pool).await?;
     let from = json!({
         "agent": before.agent, "account": before.account, "provider_id": before.provider_id, "provider_name": before_provider_name, "model": before.model,
         "node_id": before.node_id, "node_name": before_node_name, "cwd": before.cwd, "project_id": before.project_id, "scratch": before.scratch,
     });
 
-    let mut row;
-    let payload;
-
-    if by_account {
-        let agent: AgentId = parse_enum(&before.agent)?;
-
-        if let Some(account) = &target.account {
-            require_signed_in_account(state, before.node_id, agent, account).await?;
-        }
-
-        if changing_account {
-            let version = sqlx::query_scalar::<_, String>("select version from nodes where id = $1").bind(before.node_id).fetch_one(&mut *tx).await?;
-
-            if !node_has(&version, ADOPT_SINCE) {
-                return Err(ApiError::conflict("node_outdated", format!("Update {before_node_name} to continue on another account.")));
-            }
-        }
-
-        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set account = $2, model = coalesce($3, model) where id = $1 returning {CONVERSATION_COLUMNS}")))
-            .bind(id)
-            .bind(&target.account)
-            .bind(&target.model)
-            .fetch_one(&mut *tx)
-            .await?;
-        let kind = if changing_account { "account" } else { "model" };
-        payload = json!({"kind": kind, "agent": target.agent, "account": target.account, "model": row.model, "from": from, "reason": reason});
-    } else if to_chat {
-        let Some(provider_id) = target.provider_id else {
-            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
-        };
-        let provider = model_providers::find_owned(state, provider_id, owner).await?;
-        let Some(model) = target.model.clone().or(provider.default_model.clone()) else {
-            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
-        };
-        let chat_node = if managed.is_some() { before.node_id } else { chats::chat_node(state, owner).await? };
-
-        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
-            "update conversations set agent = $2, account = null, provider_id = $3, model = $4, node_id = $5,
-                 cwd = case when $6 then cwd else '' end, project_id = case when $6 then project_id end, scratch = $6 and scratch, options = null, mode = null,
-                 previous_session_ids = case when acp_session_id is null then previous_session_ids else array_append(previous_session_ids, acp_session_id) end, acp_session_id = null
-             where id = $1 returning {CONVERSATION_COLUMNS}"
-        )))
-        .bind(id)
-        .bind(CHAT_AGENT)
-        .bind(provider.id)
-        .bind(&model)
-        .bind(chat_node)
-        .bind(managed.is_some())
-        .fetch_one(&mut *tx)
-        .await?;
-        payload = json!({"kind": if from_chat { "model" } else { "handoff" }, "agent": CHAT_AGENT, "provider_id": provider.id, "provider_name": provider.name, "model": model, "from": from, "reason": reason});
+    let handoff = if by_account || to_chat {
+        None
     } else {
         let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex, Mistral Vibe or a chat model to continue on."))?;
-        let earlier = if from_chat { earlier_workspace(&mut tx, id).await? } else { None };
+        let earlier = if from_chat { earlier_workspace(&state.pool, id).await? } else { None };
         let node_id = target.node_id.or_else(|| earlier.as_ref().and_then(|earlier| earlier["node_id"].as_str()?.parse().ok())).unwrap_or(before.node_id);
         let own_folder = assistants::folder_of(id);
         let earlier_cwd = earlier.as_ref().and_then(|earlier| earlier["cwd"].as_str()).filter(|cwd| !cwd.is_empty()).map(str::to_string);
@@ -276,11 +222,11 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
             return Err(ApiError::bad_request("folder_required", "Choose a node and folder to continue on."));
         };
 
-        let node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1 and created_by = $2 and revoked_at is null").bind(node_id).bind(owner).fetch_optional(&mut *tx).await?;
+        let node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1 and created_by = $2 and revoked_at is null").bind(node_id).bind(owner).fetch_optional(&state.pool).await?;
         let Some(node_name) = node_name else {
             return Err(ApiError::not_found("That node"));
         };
-        let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(node_id).bind(&target.agent).fetch_optional(&mut *tx).await?;
+        let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(node_id).bind(&target.agent).fetch_optional(&state.pool).await?;
 
         if available == Some(false) {
             return Err(ApiError::conflict("agent_unavailable", format!("{} is not installed on that node. Install it there or choose another node.", target.agent)));
@@ -298,6 +244,86 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         let project_id = if node_id == before.node_id { before.project_id } else { earlier_project };
         let scratch = if from_chat { restores_scratch } else { before.scratch };
 
+        Some((node_id, cwd, node_name, project_id, scratch, restores_scratch))
+    };
+
+    if by_account {
+        let agent: AgentId = parse_enum(&before.agent)?;
+
+        if let Some(account) = &target.account {
+            require_signed_in_account(state, before.node_id, agent, account).await?;
+        }
+
+        if changing_account {
+            let version = sqlx::query_scalar::<_, String>("select version from nodes where id = $1").bind(before.node_id).fetch_one(&state.pool).await?;
+
+            if !node_has(&version, ADOPT_SINCE) {
+                return Err(ApiError::conflict("node_outdated", format!("Update {before_node_name} to continue on another account.")));
+            }
+        }
+    }
+
+    let chat_setup = if to_chat {
+        let Some(provider_id) = target.provider_id else {
+            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
+        };
+        let provider = model_providers::find_owned(state, provider_id, owner).await?;
+        let Some(model) = target.model.clone().or(provider.default_model.clone()) else {
+            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
+        };
+        let chat_node = if managed.is_some() { before.node_id } else { chats::chat_node(state, owner).await? };
+
+        Some((provider, model, chat_node))
+    } else {
+        None
+    };
+
+    let mut tx = state.pool.begin().await?;
+    lock_owned(&mut tx, id, owner).await?;
+
+    if managed.is_some() || reason.is_none() || routing.is_some() {
+        sqlx::query("update conversations set routing = $2 where id = $1").bind(id).bind(routing.map(Routing::as_str)).execute(&mut *tx).await?;
+    }
+
+    let moved = handoff.as_ref().map(|(node_id, _, node_name, ..)| (*node_id != before.node_id).then_some((*node_id, node_name.clone()))).flatten();
+
+    let mut row;
+    let payload;
+
+    if by_account {
+        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set account = $2, model = coalesce($3, model) where id = $1 returning {CONVERSATION_COLUMNS}")))
+            .bind(id)
+            .bind(&target.account)
+            .bind(&target.model)
+            .fetch_one(&mut *tx)
+            .await?;
+        let kind = if changing_account { "account" } else { "model" };
+        payload = json!({"kind": kind, "agent": target.agent, "account": target.account, "model": row.model, "from": from, "reason": reason});
+    } else if to_chat {
+        let Some((provider, model, chat_node)) = chat_setup else {
+            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
+        };
+
+        row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
+            "update conversations set agent = $2, account = null, provider_id = $3, model = $4, node_id = $5,
+                 cwd = case when $6 then cwd else '' end, project_id = case when $6 then project_id end, scratch = $6 and scratch, options = null, mode = null,
+                 previous_session_ids = case when acp_session_id is null then previous_session_ids else array_append(previous_session_ids, acp_session_id) end, acp_session_id = null
+             where id = $1 returning {CONVERSATION_COLUMNS}"
+        )))
+        .bind(id)
+        .bind(CHAT_AGENT)
+        .bind(provider.id)
+        .bind(&model)
+        .bind(chat_node)
+        .bind(managed.is_some())
+        .fetch_one(&mut *tx)
+        .await?;
+        payload = json!({"kind": if from_chat { "model" } else { "handoff" }, "agent": CHAT_AGENT, "provider_id": provider.id, "provider_name": provider.name, "model": model, "from": from, "reason": reason});
+    } else {
+        let Some((node_id, cwd, node_name, project_id, scratch, restores_scratch)) = handoff else {
+            return Err(ApiError::bad_request("folder_required", "Choose a node and folder to continue on."));
+        };
+
         row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
             "update conversations set agent = $2, account = $3, provider_id = null, model = $7, node_id = $4, cwd = $5, project_id = $6, scratch = $8,
                  options = case when agent = $2 then options else null end, mode = case when agent = $2 then mode else null end,
@@ -314,14 +340,9 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         .bind(scratch)
         .fetch_one(&mut *tx)
         .await?;
-        let moved = (node_id != before.node_id).then_some((node_id, node_name));
 
         if restores_scratch && !state.hub.send(node_id, ControlToNode::WriteFolder { root: cwd.clone(), files: Vec::new(), replace: true }) {
             return Err(node_offline());
-        }
-
-        if let Some(folder) = scratch_folder.as_ref().filter(|_| moved.is_some()) {
-            assistants::copy_between_nodes(state, before.node_id, node_id, folder).await?;
         }
 
         payload = json!({
@@ -348,6 +369,10 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
 
     tx.commit().await?;
 
+    if let Some(((node_id, _), folder)) = moved.zip(scratch_folder.clone()) {
+        assistants::copy_between_nodes(state, before.node_id, node_id, &folder).await?;
+    }
+
     if managed.is_none() && !from_chat {
         state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: id });
         state.remove_session(before.node_id, id).await?;
@@ -366,12 +391,12 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
     Ok((row, switched))
 }
 
-async fn earlier_workspace(tx: &mut crate::store::Tx<'_>, id: Uuid) -> ApiResult<Option<Value>> {
+async fn earlier_workspace(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Option<Value>> {
     let found = sqlx::query_scalar::<_, sqlx::types::Json<Value>>(
         "select payload->'from' from events where conversation_id = $1 and kind = 'continued' and payload->'from'->>'agent' in ('claude', 'codex', 'vibe') order by seq desc limit 1",
     )
     .bind(id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(pool)
     .await?;
 
     Ok(found.map(|found| found.0))

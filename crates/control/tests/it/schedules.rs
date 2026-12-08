@@ -256,6 +256,52 @@ async fn two_control_planes_on_one_database_run_a_due_schedule_once() {
 }
 
 #[tokio::test]
+async fn due_schedules_fire_without_exhausting_the_pool_so_the_api_still_answers() {
+    let server = Server::start_with(|config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.database_pool_size = 2;
+        config.database_acquire_timeout = Duration::from_secs(2);
+    })
+    .await;
+    let mut link = server.online_node("laptop").await;
+    let mut ids = Vec::new();
+
+    for _ in 0..4 {
+        ids.push(weekly(&server, link.id, "new").await);
+    }
+
+    for id in &ids {
+        make_due(&server, *id).await;
+    }
+
+    let probe = tokio::time::timeout(Duration::from_secs(10), server.user.json(server.user.get("/api/v1/schedules")));
+    let run_now = tokio::time::timeout(Duration::from_secs(10), server.user.json(server.user.post(&format!("/api/v1/schedules/{}/run", ids[0]))));
+    let (probe, run_now) = tokio::join!(probe, run_now);
+    let (status, _) = probe.expect("the API hung while due schedules fired");
+    let (run_status, _) = run_now.expect("run-now hung while due schedules fired");
+    assert_eq!(status, 200, "the API must answer while due schedules start conversations");
+    assert_eq!(run_status, 201, "run-now must answer while due schedules start conversations");
+
+    eventually("all four runs to be recorded as started", || async {
+        let recorded = runs(&server).await;
+        (recorded.len() >= 5 && recorded.iter().all(|run| run["outcome"] == "started")).then_some(())
+    }).await;
+
+    for id in &ids {
+        let listed = schedule(&server, *id).await;
+        let next: chrono::DateTime<chrono::Utc> = listed["next_run_at"].as_str().unwrap().parse().unwrap();
+        assert!(next > chrono::Utc::now(), "schedule {id} was claimed");
+    }
+
+    for _ in 0..4 {
+        match link.next().await {
+            ControlToNode::StartSession { .. } => {}
+            other => panic!("expected start_session, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_schedule_can_be_deleted_and_only_by_its_owner_and_its_runs_go_with_it() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

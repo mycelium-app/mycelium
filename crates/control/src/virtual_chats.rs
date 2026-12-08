@@ -234,9 +234,13 @@ pub async fn create_message(State(state): State<AppState>, user: AuthUser, Path(
 
     let host = sqlx::query_scalar::<_, Option<Uuid>>("select conversation_id from assistants where id = $1").bind(chat.assistant_id).fetch_one(&state.pool).await?;
     let attachments = crate::attachments::confirm(&state, user.id, &request.attachments).await?;
+    let host_row = match host {
+        Some(host) => Some(crate::store::find_owned(&state.pool, host, user.id).await?),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
-    let queued = match host {
-        Some(host) => queue_on(&state, &mut tx, user.id, host, &prompt_text(&chat, text), &attachments).await?,
+    let queued = match host_row {
+        Some(row) => queue_on(&mut tx, &row, &prompt_text(&chat, text), &attachments).await?,
         None => None,
     };
     let message = insert_message(&mut tx, id, true, text, &attachments, queued.map(|(_, queue_id)| queue_id)).await?;
@@ -257,16 +261,14 @@ pub async fn create_message(State(state): State<AppState>, user: AuthUser, Path(
     Ok((StatusCode::CREATED, Json(message.to_proto())))
 }
 
-async fn queue_on(state: &AppState, tx: &mut sqlx::PgConnection, owner: Uuid, host: Uuid, text: &str, attachments: &[Attachment]) -> ApiResult<Option<(Uuid, Uuid)>> {
-    let row = crate::store::find_owned(&state.pool, host, owner).await?;
-
-    if crate::chats::is_chat(&row) || row.archived_at.is_some() {
+async fn queue_on(tx: &mut sqlx::PgConnection, row: &crate::store::ConversationRow, text: &str, attachments: &[Attachment]) -> ApiResult<Option<(Uuid, Uuid)>> {
+    if crate::chats::is_chat(row) || row.archived_at.is_some() {
         return Ok(None);
     }
 
-    let queue_id = crate::store::enqueue(tx, host, text, attachments, Some(VIRTUAL_ORIGIN)).await?;
+    let queue_id = crate::store::enqueue(tx, row.id, text, attachments, Some(VIRTUAL_ORIGIN)).await?;
 
-    Ok(Some((host, queue_id)))
+    Ok(Some((row.id, queue_id)))
 }
 
 async fn deliver(state: &AppState, owner: Uuid, host: Uuid, queue_id: Uuid) {
