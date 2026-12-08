@@ -2,6 +2,7 @@ package mycelium.desktop
 
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -32,7 +33,7 @@ class StartBreakNowTest {
 
         rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Personal chat").fetchSemanticsNodes().isNotEmpty() }
-        rule.onAllNodesWithText("Wellness & Learning").onFirst().performClick()
+        rule.onNodeWithContentDescription("Wellness & Learning").performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(startBreakNow).fetchSemanticsNodes().isNotEmpty() }
     }
 

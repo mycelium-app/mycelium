@@ -1,7 +1,7 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,8 +86,8 @@ fun UsageCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxHeight / 2)
-                .background(colors.bgRaised, BlockShape)
-                .border(Tokens.Size.Hairline, colors.border, BlockShape)
+                .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
+                .background(colors.bgRaised, FloatShape)
                 .verticalScroll(rememberScrollState()),
         ) {
             val reported = accounts.filter { (account, _) -> account.windows.isNotEmpty() || account.usageNote != null }

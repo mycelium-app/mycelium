@@ -1,5 +1,7 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -41,7 +43,7 @@ class AppsSidebarTest {
     fun theAppsLinkAppearsOnceACoolifyAccountExists() {
         show("[$CoolifyAccount]")
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Apps").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Apps").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -50,16 +52,16 @@ class AppsSidebarTest {
 
         rule.waitUntil(5_000) { requests.any { it.endsWith("/chat-tool-servers") } }
         rule.waitForIdle()
-        assertEquals(0, rule.onAllNodesWithText("Apps").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("Apps").fetchSemanticsNodes().size)
     }
 
     @Test
     fun openingAppsWithNoAppsExplainsAndOffersANewConversation() {
         show("[$CoolifyAccount]")
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Apps").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Apps").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Apps").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Apps").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("No apps yet").fetchSemanticsNodes().isNotEmpty() }
-        rule.onAllNodesWithText("New conversation").assertCountEquals(2)
+        rule.onAllNodesWithText("New conversation").assertCountEquals(1)
     }
 }

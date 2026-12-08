@@ -14,5 +14,4 @@ data class Extensions(
 data class Experiments(
     @SerialName("kubernetes_nodes") val kubernetesNodes: Boolean = false,
     @SerialName("tasks_and_workflows") val tasksAndWorkflows: Boolean = false,
-    val history: Boolean = false,
 )

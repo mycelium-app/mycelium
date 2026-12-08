@@ -90,23 +90,16 @@ class ExperimentGatesTest {
     }
 
     @Test
-    fun withEveryExperimentOffTheSidebarHidesHistory() {
+    fun withEveryExperimentOffTheRailStillShowsHistory() {
         shell(AllOff)
 
-        assertEquals(0, rule.onAllNodesWithText("History").fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun turningOnTheHistoryExperimentShowsItInTheSidebar() {
-        shell("""{"history":true}""")
-
-        assertEquals(1, rule.onAllNodesWithText("History").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithContentDescription("History").fetchSemanticsNodes().size)
     }
 
     @Test
     fun afterAFailedExperimentsFetchTheRestOfTheShellStillLoads() {
         shell(null)
 
-        assertTrue(rule.onAllNodesWithText("Artefacts").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithContentDescription("Artefacts").fetchSemanticsNodes().isNotEmpty())
     }
 }

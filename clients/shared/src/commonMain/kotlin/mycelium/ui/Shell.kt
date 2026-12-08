@@ -100,16 +100,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import mycelium.Platform
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.Me
-import mycelium.api.ModelProviderUsage
 import mycelium.state.conversationPullRequestText
 import mycelium.state.hiddenRows
-import mycelium.state.inGroup
 import mycelium.state.withoutConversations
 import mycelium.api.NodeSummary
 import mycelium.api.Project
@@ -124,10 +121,7 @@ import mycelium.state.NoGroup
 import mycelium.state.PinnedName
 import mycelium.state.SidebarSection
 import mycelium.state.Store
-import mycelium.state.agentAccounts
 import mycelium.state.agentName
-import mycelium.state.appsLinkVisible
-import mycelium.state.chatAccountFirst
 import mycelium.state.chatSections
 import mycelium.state.clockTime
 import mycelium.state.closedNotice
@@ -282,7 +276,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
         store.wellness.presence = activityTargetOf(route, state)
     }
     val colors = MyTheme.colors
-    var sidebarWidth by remember { mutableStateOf(platform.loadPreference(SidebarWidthPreference)?.toFloatOrNull()?.dp ?: Tokens.Size.Sidebar) }
+    var sidebarWidth by remember { mutableStateOf(platform.loadPreference(SidebarWidthPreference)?.toFloatOrNull()?.dp?.coerceIn(Tokens.Size.SidebarMin, Tokens.Size.SidebarMax) ?: Tokens.Size.Sidebar) }
     val density = LocalDensity.current
 
     fun resize(width: Dp) {
@@ -294,9 +288,10 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
     val demand = remember { PanelDemand() }
     var overlayOpen by remember { mutableStateOf(false) }
     val overlayFocus = remember { FocusRequester() }
+    val tab = rememberSidebarTab(route, state) { route = it }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.bgContent)) {
-        val fits = sidebarDocks(maxWidth, sidebarWidth, demand.width)
+        val fits = sidebarDocks(maxWidth - Tokens.Size.NavRail, sidebarWidth, demand.width)
         val docked = fits && !sidebarHidden
 
         fun setSidebarHidden(hidden: Boolean) {
@@ -350,6 +345,10 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                 }
             },
         ) {
+            CompositionLocalProvider(LocalPlatform provides platform) {
+                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
+            }
+
             if (docked) {
                 CompositionLocalProvider(LocalPlatform provides platform) {
                     Sidebar(
@@ -358,10 +357,10 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                         shellState = state,
                         route = route,
                         onRoute = { route = it },
+                        tab = tab,
                         groupFilter = groupFilter,
                         hours = hours,
                         onOpenOutOfHours = { openRequest = OpenRequest(it) },
-                        onHide = ::hideSidebar,
                         modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
                         narrow = sidebarWidth < Tokens.Size.Sidebar,
                     )
@@ -376,7 +375,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    CompositionLocalProvider(LocalOpenList provides (if (docked) null else ::showSidebar), LocalPanelDemand provides demand) {
+                    CompositionLocalProvider(LocalOpenList provides null, LocalPanelDemand provides demand) {
                         RouteContent(store, state, platform, me, route, shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, onRoute = { route = it }, onSignOut = onSignOut, phone = false)
                     }
                 }
@@ -387,6 +386,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
             Box(
                 Modifier
                     .fillMaxSize()
+                    .padding(start = Tokens.Size.NavRail)
                     .background(Color.Black.copy(alpha = 0.32f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = "Hide the sidebar") { overlayOpen = false },
             )
@@ -398,12 +398,13 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                     shellState = state,
                     route = route,
                     onRoute = { route = it; overlayOpen = false },
+                    tab = tab,
                     groupFilter = groupFilter,
                     hours = hours,
                     onOpenOutOfHours = { openRequest = OpenRequest(it) },
-                    onHide = ::hideSidebar,
                     narrow = sidebarWidth < Tokens.Size.Sidebar,
                     modifier = Modifier
+                        .padding(start = Tokens.Size.NavRail)
                         .width(sidebarWidth)
                         .fillMaxHeight()
                         .focusRequester(overlayFocus)
@@ -446,6 +447,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
         store.wellness.presence = activityTargetOf(route, state)
     }
     var drawerOpen by remember { mutableStateOf(false) }
+    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = false }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
@@ -561,21 +563,27 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
             )
 
             CompositionLocalProvider(LocalPlatform provides platform) {
-                Sidebar(
-                    store = store,
-                    platform = platform,
-                    shellState = state,
-                    route = route,
-                    onRoute = { route = it; drawerOpen = false },
-                    groupFilter = groupFilter,
-                    hours = hours,
-                    onOpenOutOfHours = { openRequest = OpenRequest(it) },
-                    modifier = Modifier
+                Row(
+                    Modifier
                         .width(drawerWidth)
                         .fillMaxHeight()
                         .offset { IntOffset((-(1f - progress.value) * drawerWidthPx).roundToInt(), 0) }
                         .then(drag),
-                )
+                ) {
+                    NavRail(store, platform, state, route, { route = it; drawerOpen = false }, tab.value, shownScope, hours, sidebarShown = true, onToggleSidebar = null)
+                    Sidebar(
+                        store = store,
+                        platform = platform,
+                        shellState = state,
+                        route = route,
+                        onRoute = { route = it; drawerOpen = false },
+                        tab = tab,
+                        groupFilter = groupFilter,
+                        hours = hours,
+                        onOpenOutOfHours = { openRequest = OpenRequest(it) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
             }
         }
     }
@@ -769,16 +777,42 @@ private fun routeGroup(route: Route, state: AppState, selected: String): String 
 }
 
 private const val LoadMoreWithinRows = 10
-private const val WorkspacesMode = "Workspaces"
-private const val ChatsMode = "Chats"
+internal const val AssistantsMode = "Assistants"
+internal const val WorkspacesMode = "Workspaces"
+internal const val ChatsMode = "Chats"
+
+private class SidebarTabChoice(val value: String, val choose: (String) -> Unit)
 
 @Composable
-private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false, onHide: (() -> Unit)? = null) {
+private fun rememberSidebarTab(route: Route, state: AppState, onRoute: (Route) -> Unit): SidebarTabChoice {
+    var tab by remember { mutableStateOf(sidebarTabOf(route, state) ?: WorkspacesMode) }
+    var lastOpened by remember { mutableStateOf(mapOf(AssistantsMode to Route.Assistants, WorkspacesMode to Route.New, ChatsMode to Route.NewChat)) }
+    val opened = sidebarTabOf(route, state)
+
+    LaunchedEffect(route, opened) {
+        if (opened != null) {
+            tab = opened
+            lastOpened = lastOpened + (opened to route)
+        }
+    }
+
+    return SidebarTabChoice(tab) { chosen -> tab = chosen; lastOpened[chosen]?.let(onRoute) }
+}
+
+private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) {
+    Route.NewChat -> ChatsMode
+    is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
+    Route.Settings, Route.Activity, Route.UsageHistory, Route.Empty -> null
+    Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings, is Route.VirtualChat -> AssistantsMode
+    else -> WorkspacesMode
+}
+
+@Composable
+private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, tab: SidebarTabChoice, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val colors = MyTheme.colors
     val pending by store.rowActions.pending.collectAsState()
     val state = shellState.withoutConversations(hiddenRows(pending))
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
-    var linksCollapsed by remember { mutableStateOf(platform.loadPreference(LinksCollapsedPreference) == true.toString()) }
     var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
     val scope = groupScope(groupFilter.value, hours.closedGroupIds)
     val groupsShown = groupChoiceOf(scope)
@@ -794,12 +828,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val openChats = if (appClosed) emptyList() else state.conversations.values.filterNot { hours.closed(it.groupId) }
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
-    val inbox = rememberInbox(store, state)
-    val openIssues = state.groupIssues.values.filter { it.open && inGroup(it.groupId, scope) }
-
-    LaunchedEffect(state.streamOpenings) {
-        store.load(IssuesList) { store.refreshGroupIssues() }
-    }
+    val mode = tab.value
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
@@ -810,48 +839,11 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
         store.load { store.refreshAssistants() }
     }
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
-    var usageOpen by remember { mutableStateOf(platform.loadPreference(UsageOpenPreference) == true.toString()) }
-    var providerUsage by remember(store) { mutableStateOf(emptyList<ModelProviderUsage>()) }
-
-    LaunchedEffect(store, usageOpen) {
-        if (usageOpen) {
-            while (true) {
-                attempt {
-                    providerUsage = store.api.modelProviderUsage()
-                }
-
-                delay(MinuteMillis)
-            }
-        }
-    }
-
-    var mode by remember { mutableStateOf(if (route == Route.NewChat || (route as? Route.Chat)?.let { state.conversations[it.id]?.hasWorkspace } == false) ChatsMode else WorkspacesMode) }
-    var lastOpened by remember { mutableStateOf(mapOf(WorkspacesMode to Route.New, ChatsMode to Route.NewChat)) }
-    val openedMode = when (route) {
-        Route.NewChat -> ChatsMode
-        is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
-        Route.Settings, Route.Activity, Route.UsageHistory, Route.Empty -> null
-        Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> null
-        else -> WorkspacesMode
-    }
-
-    LaunchedEffect(route, openedMode) {
-        if (openedMode != null) {
-            mode = openedMode
-            lastOpened = lastOpened + (openedMode to route)
-        }
-    }
 
     Column(modifier.background(colors.bgPanel)) {
-        Row(Modifier.fillMaxWidth().padding(Tokens.Space.S1_5), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
-            if (onHide != null) {
-                MyButton(onHide, icon = MyIcon.PanelLeft, description = "Hide the sidebar", tooltip = "Hide the sidebar (Ctrl or Cmd+B)", muted = true)
-            }
+        Segmented(listOf(AssistantsMode, WorkspacesMode, ChatsMode), mode, tab.choose, groupLabel = "Sidebar mode", modifier = Modifier.padding(Tokens.Space.S1_5))
 
-            Segmented(listOf(WorkspacesMode, ChatsMode), mode, { chosen -> mode = chosen; lastOpened[chosen]?.let(onRoute) }, groupLabel = "Sidebar mode", modifier = Modifier.weight(1f), stretch = true)
-        }
-
-        if (mode == WorkspacesMode && state.groups.isNotEmpty()) {
+        if (mode != ChatsMode && state.groups.isNotEmpty()) {
             val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds }
             val chosen = chosenGroups(groupsShown)
             val chosenNames = groupNames(groupsShown, state.groups)
@@ -880,35 +872,8 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        Hairline()
-
-        Column(Modifier.fillMaxWidth().padding(Tokens.Space.S1_5)) {
-            if (mode == ChatsMode) {
-                if (!appClosed) {
-                    SidebarLink("New chat", MyIcon.Plus, selected = route == Route.NewChat) { onRoute(Route.NewChat) }
-                }
-            } else if (everythingClosed) {
-                SidebarLink("Wellness & Learning", MyIcon.Leaf, selected = route == Route.Wellness, tint = MyTheme.colors.leaf) { onRoute(Route.Wellness) }
-            } else {
-                val links = buildList {
-                    add(GoToLink("New conversation", MyIcon.Plus, route == Route.New) { onRoute(Route.New) })
-                    add(GoToLink("Inbox", MyIcon.Home, route == Route.Inbox, badge = inbox.size) { onRoute(Route.Inbox) })
-                    add(GoToLink("Issues", MyIcon.Issue, route == Route.Issues || route is Route.Issue || route == Route.NewIssue, count = openIssues.size, fresh = openIssues.any { it.unread }) { onRoute(Route.Issues) })
-
-                    if (state.experiments.history) {
-                        add(GoToLink("History", MyIcon.Clock, route == Route.Archive) { onRoute(Route.Archive) })
-                    }
-
-                    if (appsLinkVisible(state.chatToolServers)) {
-                        add(GoToLink("Apps", MyIcon.AppWindow, route == Route.Apps || route is Route.App) { onRoute(Route.Apps) })
-                    }
-
-                    add(GoToLink("Artefacts", MyIcon.Layers, route == Route.Artifacts || route is Route.Artefact) { onRoute(Route.Artifacts) })
-                    add(GoToLink("Wellness & Learning", MyIcon.Leaf, route == Route.Wellness, tint = MyTheme.colors.leaf) { onRoute(Route.Wellness) })
-                }
-
-                GoToLinks(links, linksCollapsed, onToggle = { linksCollapsed = !linksCollapsed; platform.savePreference(LinksCollapsedPreference, linksCollapsed.toString()) })
-            }
+        if (mode != ChatsMode && closedLine != null) {
+            Label(closedLine, Modifier.padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S1_5), Tokens.Type.Meta, colors.textMuted)
         }
 
         Hairline()
@@ -931,11 +896,11 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
         CompositionLocalProvider(LocalNarrowSidebar provides narrow) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
-                if (!everythingClosed && mode == WorkspacesMode) {
-                    sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
-                }
-
-                if (mode == ChatsMode) {
+                if (mode == AssistantsMode) {
+                    if (!everythingClosed) {
+                        sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
+                    }
+                } else if (mode == ChatsMode) {
                     if (appClosed && closedLine != null) {
                         item(key = "closed") {
                             Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
@@ -948,17 +913,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                         conversationRows(section.name, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
                     }
                 } else {
-                    item(key = "label") {
-                        Row(Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm), verticalAlignment = Alignment.CenterVertically) {
-                            Label("Conversations", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
-                        }
-                    }
-
-                    if (closedLine != null) {
-                        item(key = "closed") {
-                            Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
-                        }
-                    }
 
                     conversationRows(PinnedName, pinned, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
 
@@ -991,28 +945,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
         val wellness by store.wellness.state.collectAsState()
 
         BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
-
-        if (usageOpen) {
-            val current = viewedConversation(route, state)?.let { state.conversations[it] }
-
-            UsageCard(chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account), Modifier.padding(Tokens.Space.S1_5), providerUsage, current?.providerId, onOpenHistory = { onRoute(Route.UsageHistory) }, onUseReset = { account, key, creditId -> useBankedReset(store, account, key, creditId) })
-        }
-
-        Hairline()
-
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = barHeight()).padding(horizontal = Tokens.Space.S1),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val appearance = LocalAppearance.current
-
-            Box(Modifier.weight(1f))
-            MyButton({ usageOpen = !usageOpen; platform.savePreference(UsageOpenPreference, usageOpen.toString()) }, icon = MyIcon.Gauge, description = "Usage", muted = true, selected = usageOpen || route == Route.UsageHistory)
-            MyButton(appearance.onToggleDark, icon = if (appearance.dark) MyIcon.Sun else MyIcon.Moon, description = if (appearance.dark) "Switch to light mode" else "Switch to dark mode", muted = true)
-            MyButton({ onRoute(Route.Activity) }, icon = MyIcon.Activity, description = "Activity", muted = true, selected = route == Route.Activity)
-            MyButton({ onRoute(Route.Settings) }, icon = MyIcon.Settings, description = "Settings", muted = true, selected = route == Route.Settings)
-        }
     }
 }
 
@@ -1105,30 +1037,6 @@ private fun LazyListScope.managedRows(
 
     if (open) {
         conversationRows(null, managed, state, store, route, onRoute, collapsed, onCollapsed, inChatsSection = false)
-    }
-}
-
-@Composable
-private fun SidebarLink(text: String, icon: MyIcon, selected: Boolean, tint: Color? = null, badge: Int = 0, count: Int = 0, onClick: () -> Unit) {
-    val colors = MyTheme.colors
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = rowHeight())
-            .pressable(onClick, role = androidx.compose.ui.semantics.Role.Button, selected = selected, shape = BlockShape)
-            .padding(horizontal = Tokens.Space.S2),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, tint ?: colors.textMuted, Tokens.Size.IconMd)
-        Label(text, Modifier.weight(1f), maxLines = 1)
-
-        if (badge > 0) {
-            CountBadge(badge, "$badge waiting")
-        } else if (count > 0) {
-            Label(count.toString(), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
-        }
     }
 }
 
@@ -1404,13 +1312,9 @@ private const val SidebarHiddenPreference = "sidebar-hidden"
 private fun isSidebarToggle(event: KeyEvent): Boolean =
     event.type == KeyEventType.KeyDown && event.key == Key.B && (event.isCtrlPressed || event.isMetaPressed) && !event.isShiftPressed && !event.isAltPressed
 
-private const val UsageOpenPreference = "usage-card-open"
-
-
 private const val GroupFilterPreference = "conversation-group-filter"
 
 private const val SettledOpenPreference = "settled-open"
-private const val LinksCollapsedPreference = "sidebar-links-collapsed"
 private const val ManagedOpenPreference = "managed-open"
 const val ManagedName = "Managed by assistant"
 
@@ -1436,50 +1340,5 @@ private fun rememberGroupFilter(platform: Platform, state: AppState, hours: Hour
     return GroupFilterChoice(if (state.groups.isEmpty() && saved != NoGroup) AllGroups else groupChoice(known)) { chosen -> saved = chosen; platform.savePreference(GroupFilterPreference, chosen) }
 }
 
-private fun viewedConversation(route: Route, state: AppState): String? =
+internal fun viewedConversation(route: Route, state: AppState): String? =
     (route as? Route.Chat)?.id ?: (route as? Route.Assistant)?.let { state.assistants[it.id]?.conversationId }
-
-private class GoToLink(val text: String, val icon: MyIcon, val selected: Boolean, val tint: Color? = null, val badge: Int = 0, val count: Int = 0, val fresh: Boolean = false, val onClick: () -> Unit)
-
-@Composable
-private fun GoToLinks(links: List<GoToLink>, collapsed: Boolean, onToggle: () -> Unit) {
-    val colors = MyTheme.colors
-    val touch = LocalTouch.current
-
-    if (collapsed) {
-        Row(Modifier.fillMaxWidth().semantics { contentDescription = "Go to" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), verticalAlignment = Alignment.CenterVertically) {
-            val shared = if (touch) Modifier.weight(1f) else Modifier
-
-            for (link in links) {
-                Box(shared) {
-                    MyButton(link.onClick, if (touch) Modifier.fillMaxWidth() else Modifier, icon = link.icon, description = link.text, size = ButtonSize.Lg, muted = true, selected = link.selected, iconColour = link.tint, stateDescription = if (link.fresh) "Something new" else null)
-
-                    if (link.fresh) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S1)) {
-                            Dot(colors.statusWorking)
-                        }
-                    }
-                }
-            }
-
-            if (!touch) {
-                Spacer(Modifier.weight(1f))
-            }
-
-            Box(shared) {
-                MyButton(onToggle, if (touch) Modifier.fillMaxWidth() else Modifier, icon = MyIcon.ChevronRight, description = "Expand to labels", size = ButtonSize.Lg, muted = true, stateDescription = "Collapsed")
-            }
-        }
-
-        return
-    }
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Label("Go to", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, colors.textMuted, maxLines = 1)
-        MyButton(onToggle, icon = MyIcon.ChevronDown, description = "Collapse to icons", muted = true, stateDescription = "Expanded")
-    }
-
-    for (link in links) {
-        SidebarLink(link.text, link.icon, link.selected, link.tint, link.badge, link.count, link.onClick)
-    }
-}

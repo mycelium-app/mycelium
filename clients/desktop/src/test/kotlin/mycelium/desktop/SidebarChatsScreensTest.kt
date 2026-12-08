@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -65,7 +66,7 @@ class SidebarChatsScreensTest {
         }
 
         rule.onNodeWithTag("screen").performTouchInput { swipe(Offset(4f, height / 2f), Offset(width * 0.8f, height / 2f)) }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("New chat").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
 
         val bitmap = rule.onNodeWithTag("screen").captureToImage().asSkiaBitmap()

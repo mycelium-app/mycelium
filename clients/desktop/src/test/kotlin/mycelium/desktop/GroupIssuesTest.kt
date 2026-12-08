@@ -218,28 +218,12 @@ class GroupIssuesTest {
     }
 
     @Test
-    fun theSidebarShowsIssuesBelowInboxWithTheOpenCount() {
-        show(Route.Issues)
+    fun theRailOpensIssues() {
+        show(Route.Inbox, shows = "Inbox")
 
-        assertEquals(2, rule.onAllNodesWithText("Issues").fetchSemanticsNodes().size)
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("3", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-    }
+        rule.onNodeWithContentDescription("Issues").performClick()
 
-    @Test
-    fun theTopLinksCollapseToIconsAndTheChoiceIsKept() {
-        val platform = IssuePlatform()
-        show(Route.Issues, platform)
-
-        rule.onNodeWithContentDescription("Collapse to icons").performClick()
-
-        rule.onNodeWithContentDescription("Expand to labels").assertExists()
-        rule.onNodeWithContentDescription("Wellness & Learning").assertExists()
-        assertEquals(0, rule.onAllNodesWithText("Wellness & Learning").fetchSemanticsNodes().size)
-        assertEquals("true", platform.preferences["sidebar-links-collapsed"])
-
-        rule.onNodeWithContentDescription("Expand to labels").performClick()
-        rule.onNodeWithText("Wellness & Learning").assertExists()
-        assertEquals("false", platform.preferences["sidebar-links-collapsed"])
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
