@@ -302,6 +302,29 @@ async fn due_schedules_fire_without_exhausting_the_pool_so_the_api_still_answers
 }
 
 #[tokio::test]
+async fn two_due_schedules_that_send_to_one_conversation_both_run() {
+    let server = ticking_server().await;
+    let mut link = server.online_node("laptop").await;
+    let first = weekly(&server, link.id, "same").await;
+    let second = weekly(&server, link.id, "same").await;
+    let (status, started) = server.user.json(server.user.post(&format!("/api/v1/schedules/{first}/run"))).await;
+    assert_eq!(status, 201, "{started}");
+    link.expect_start_session().await;
+    let conversation: Uuid = started["conversation_id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("update schedules set last_conversation_id = $1 where id = $2").bind(conversation).bind(second).execute(&server.pool).await.unwrap();
+
+    make_due(&server, first).await;
+    make_due(&server, second).await;
+
+    eventually("both due schedules recorded a run", || async {
+        let recorded = runs(&server).await;
+        let into_conversation = recorded.iter().filter(|run| run["conversation_id"] == json!(conversation) && run["outcome"] == "started").count();
+        (into_conversation >= 3).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_schedule_can_be_deleted_and_only_by_its_owner_and_its_runs_go_with_it() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
