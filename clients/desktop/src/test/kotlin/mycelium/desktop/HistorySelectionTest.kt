@@ -116,6 +116,7 @@ class HistorySelectionTest {
                 path.endsWith("/conversations") && request.url.parameters["archived"] == "true" -> ArchivedJson
                 path.endsWith("/conversations") -> CurrentJson
                 path.endsWith("/imports/jobs") || path.endsWith("/imports") -> "[]"
+                listOf("/groups", "/projects", "/group-issues", "/assistants", "/chat-tool-servers", "-proposals", "-access-requests").any { path.endsWith(it) } -> "[]"
                 else -> "{}"
             }
 

@@ -71,7 +71,7 @@ class RetryTest {
                 path.endsWith("/conversations/c1") -> conversation
                 path.endsWith("/events") -> events
                 path.endsWith("/nodes") -> nodes
-                path.endsWith("/queue") || path.endsWith("/groups") || path.endsWith("/projects") -> "[]"
+                path.endsWith("/queue") || path.endsWith("/groups") || path.endsWith("/projects") || path.endsWith("/watches") || path.endsWith("/model-providers") || path.endsWith("/group-issues") -> "[]"
                 else -> "{}"
             }
 

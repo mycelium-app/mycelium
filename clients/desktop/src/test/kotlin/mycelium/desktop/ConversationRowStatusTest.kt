@@ -2,6 +2,7 @@ package mycelium.desktop
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -115,26 +116,27 @@ class ConversationRowStatusTest {
         rule.captureScreen("sidebar-unread")
     }
 
+    private fun assertDotTrails(row: SemanticsNodeInteraction, title: SemanticsNodeInteraction) {
+        val dots = rule.onAllNodesWithTag("unread-dot", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        val rowBounds = row.fetchSemanticsNode().boundsInRoot
+        val titleBounds = title.fetchSemanticsNode().boundsInRoot
+        val dot = dots.single { it.center.y in rowBounds.top..rowBounds.bottom }
+
+        assertTrue(dot.left >= titleBounds.right, "the dot follows the title")
+        assertTrue(dot.right <= rowBounds.right && dot.left > rowBounds.center.x, "the dot is in the trailing slot")
+    }
+
     @Test
     fun theUnreadDotSitsAtTheRightEndOfTheRowAfterTheTitle() {
         val assistants = """[{"id":"as1","name":"Archivist","group_id":null,"preferences":{"models":[],"nodes":[],"chat_first":true},"conversation_id":"w2","state":"idle","created_at":"2026-10-22T10:00:00Z"}]"""
         show(listOf(unread(conversation("w1", "Fresh reply", "review")), unread(conversation("w2", "Archivist thread", "review"))), assistants)
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Pipeline Fresh reply").fetchSemanticsNodes().isNotEmpty() }
+        assertDotTrails(rule.onNodeWithContentDescription("Pipeline Fresh reply, unread, Ready to review, Claude Code on Workbench"), rule.onNodeWithText("Pipeline Fresh reply", useUnmergedTree = true))
 
-        val dots = rule.onAllNodesWithTag("unread-dot", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
-
-        listOf(
-            rule.onNodeWithContentDescription("Pipeline Fresh reply, unread, Ready to review, Claude Code on Workbench") to rule.onNodeWithText("Pipeline Fresh reply", useUnmergedTree = true),
-            rule.onAllNodes(hasContentDescriptionStarting("Archivist, unread, ")).onFirst() to rule.onNodeWithText("Archivist", useUnmergedTree = true),
-        ).forEach { (row, title) ->
-            val rowBounds = row.fetchSemanticsNode().boundsInRoot
-            val titleBounds = title.fetchSemanticsNode().boundsInRoot
-            val dot = dots.single { it.center.y in rowBounds.top..rowBounds.bottom }
-
-            assertTrue(dot.left >= titleBounds.right, "the dot follows the title")
-            assertTrue(dot.right <= rowBounds.right && dot.left > rowBounds.center.x, "the dot is in the trailing slot")
-        }
+        rule.onNodeWithText("Assistants").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescriptionStarting("Archivist, unread, ")).fetchSemanticsNodes().isNotEmpty() }
+        assertDotTrails(rule.onAllNodes(hasContentDescriptionStarting("Archivist, unread, ")).onFirst(), rule.onAllNodesWithText("Archivist", useUnmergedTree = true).onFirst())
 
         rule.captureScreen("sidebar-unread-trailing")
     }
@@ -156,6 +158,7 @@ class ConversationRowStatusTest {
         val assistants = """[{"id":"as1","name":"Archivist","group_id":null,"preferences":{"models":[],"nodes":[],"chat_first":true},"conversation_id":"w1","state":"idle","created_at":"2026-10-22T10:00:00Z"},{"id":"as2","name":"Release captain","group_id":null,"preferences":{"models":[],"nodes":[],"chat_first":true},"conversation_id":"w2","state":"idle","created_at":"2026-10-22T10:00:00Z"}]"""
         show(listOf(unread(conversation("w1", "Archivist thread", "review")), conversation("w2", "Captain thread", "review")), assistants)
 
+        rule.onNodeWithText("Assistants").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Archivist").fetchSemanticsNodes().isNotEmpty() }
 
         assertEquals(1, rule.onAllNodes(hasContentDescriptionStarting("Archivist, unread, ")).fetchSemanticsNodes().size)

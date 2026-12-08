@@ -156,7 +156,7 @@ class DictationSettingsTest {
         val store = store()
         rule.setContent { MyceliumTheme(true) { ExperimentsSettings(store) } }
 
-        rule.onNodeWithContentDescription("History").assertExists()
+        rule.onNodeWithContentDescription("Kubernetes nodes").assertExists()
         rule.onNodeWithContentDescription("Voice input").assertDoesNotExist()
         rule.onNodeWithContentDescription("Voice").assertDoesNotExist()
     }
