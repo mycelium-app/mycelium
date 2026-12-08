@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.111
+
+- A watched or managed chat's "finished its turn" notice is delivered exactly once per turn. A turn end re-reported under a new session, for example after a runner resume re-answers the same prompt, no longer claims a second notification and wakes the watcher for an extra turn.
+
 ## v0.34.110
 
 - A chat whose session was reported failed but whose agent went on to answer and finish its turn is idle again, so its queued messages go when that turn ends instead of waiting until you press Retry. The message put back in the queue at the failure is not sent a second time, because the agent already answered it.
