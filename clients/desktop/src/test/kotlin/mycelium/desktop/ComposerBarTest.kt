@@ -98,7 +98,7 @@ class ComposerBarTest {
                 Box(Modifier.width(width.dp)) {
                     Composer(
                         conversation = conversation, working = working, queue = emptyList(), onSend = {}, onStop = {},
-                        onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                        onEditQueued = {},
                         options = SessionOptions(listOf(Choice("default", "Default"), Choice("auto", "Auto")), "auto", listOf(Choice("opus", "Opus 5.5")), "opus", settings),
                         commands = emptyList(), onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                         accountPicker = ModelPickerControls(

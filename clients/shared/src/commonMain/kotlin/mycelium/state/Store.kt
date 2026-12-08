@@ -77,6 +77,7 @@ import mycelium.api.SetGoalRequest
 import mycelium.api.TodoItem
 import mycelium.api.ScheduleRun
 import mycelium.api.Project
+import mycelium.api.QueuedPrompt
 import mycelium.api.MyceliumApi
 import mycelium.api.StreamMessage
 import mycelium.api.WalkthroughNote
@@ -588,6 +589,36 @@ class Store(
 
     fun discard(target: String, clientId: String) {
         updateOutbox { it.replacing(target, clientId) { null }.filterValues { waiting -> waiting.isNotEmpty() } }
+    }
+
+    fun moveQueued(conversationId: String, queueId: String, index: Int) {
+        changeQueue(conversationId, queueId, "Not moved.", { movedTo(it, queueId, index) }) { api.moveQueued(conversationId, queueId, index) }
+    }
+
+    fun removeQueued(conversationId: String, queueId: String) {
+        changeQueue(conversationId, queueId, "Not removed.", { queue -> queue.filterNot { it.id == queueId } }) { api.removeQueued(conversationId, queueId) }
+    }
+
+    fun sendQueuedNow(conversationId: String, queueId: String) {
+        changeQueue(conversationId, queueId, "Not sent.", { queue -> queue.filterNot { it.id == queueId } }) { api.sendQueuedNow(conversationId, queueId) }
+    }
+
+    private fun changeQueue(conversationId: String, queueId: String, refused: String, change: (List<QueuedPrompt>) -> List<QueuedPrompt>, request: suspend () -> Unit) {
+        val before = state.value.queues[conversationId].orEmpty()
+
+        mutableState.update { it.copy(queues = it.queues + (conversationId to change(before)), queueFailures = it.queueFailures - queueId) }
+        scope.launch {
+            try {
+                request()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val reason = (failure as? ApiException)?.message ?: ControlPlaneUnreachable
+                val retry = { changeQueue(conversationId, queueId, refused, change, request) }
+
+                mutableState.update { it.copy(queues = it.queues + (conversationId to before), queueFailures = it.queueFailures + (queueId to QueueFailure("$refused $reason", retry))) }
+            }
+        }
     }
 
     private fun resendOffline() {

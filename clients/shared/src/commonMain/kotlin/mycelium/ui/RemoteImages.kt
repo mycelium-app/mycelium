@@ -26,12 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,8 +42,6 @@ import mycelium.state.remoteThreadImage
 
 private val PlaceholderWidth = 427.dp
 private val CaptionHeight = 28.dp
-private val DashLength = 6.dp
-private val DashGap = 4.dp
 private const val GalleryColumns = 4
 private const val TouchGalleryColumns = 2
 private const val NotFromSearch = "Not from an image search, so it loads only when you ask."
@@ -251,9 +245,7 @@ private fun LoadPlaceholder(ref: InlineImageRef, compact: Boolean, onLoad: () ->
 
     Column(
         modifier
-            .drawBehind {
-                drawRoundRect(dash, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DashLength.toPx(), DashGap.toPx()))))
-            }
+            .dashedBlockOutline(dash)
             .padding(if (compact) Tokens.Space.S2 else Tokens.Space.S3)
             .semantics { contentDescription = "Image not loaded: ${ref.alt}" },
         horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start,

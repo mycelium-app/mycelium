@@ -110,6 +110,7 @@ data class AppState(
     val loadingOlderEvents: Set<String> = emptySet(),
     val completeHistories: Set<String> = emptySet(),
     val queues: Map<String, List<QueuedPrompt>> = emptyMap(),
+    val queueFailures: Map<String, QueueFailure> = emptyMap(),
     val moves: Map<String, MoveProgress> = emptyMap(),
     val goals: Map<String, Goal> = emptyMap(),
     val walkthroughs: Map<String, Walkthrough> = emptyMap(),
@@ -498,6 +499,8 @@ fun threadSubagentsOf(conversations: Collection<Conversation>, parentId: String,
 
     return waiting + running + recentlyFinished
 }
+
+data class QueueFailure(val message: String, val retry: () -> Unit)
 
 @Serializable
 data class Outgoing(

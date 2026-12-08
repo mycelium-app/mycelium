@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.focusable
-import mycelium.state.Outgoing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -142,13 +141,9 @@ fun Composer(
     working: Boolean,
     stopping: Boolean = false,
     queue: List<QueuedPrompt>,
-    parked: List<Outgoing> = emptyList(),
-    outbox: OutboxControls? = null,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
-    onSendQueuedNow: (String) -> Unit,
     onEditQueued: (QueuedPrompt) -> Unit,
-    onRemoveQueued: (String) -> Unit,
     options: SessionOptions,
     commands: List<SlashCommand>,
     onSetMode: (String) -> Unit,
@@ -170,8 +165,6 @@ fun Composer(
     onTextChange: (TextFieldValue) -> Unit = {},
     initialImages: Map<Char, Int> = emptyMap(),
     onImagesChange: (Map<Char, Int>) -> Unit = {},
-    onSendAllQueuedNow: () -> Unit = {},
-    onMoveQueued: (String, Int) -> Unit = { _, _ -> },
     queueEdit: QueueEdit? = null,
     onTeachMe: ((Boolean) -> Unit)? = null,
     voiceMode: VoiceModeControls? = null,
@@ -609,10 +602,6 @@ fun Composer(
                     GoalAndTodoRegion(goal, todos, conversation.id, onSaveTodos = onSaveTodos)
                 }
 
-                if (queue.isNotEmpty() || parked.isNotEmpty()) {
-                    QueuedMessages(queue, onSendQueuedNow, onSendAllQueuedNow, onEditQueued, onMoveQueued, onRemoveQueued, parked, outbox)
-                }
-
                 editStrip()
                 actionChips()
                 unmarked?.let { AttachmentChips(it) }
@@ -659,12 +648,6 @@ fun Composer(
 
         if (goal?.goal != null || todos.isNotEmpty()) {
             GoalAndTodoRegion(goal, todos, conversation.id, measured, onSaveTodos)
-        }
-
-        if (queue.isNotEmpty() || parked.isNotEmpty()) {
-            Box(measured) {
-                QueuedMessages(queue, onSendQueuedNow, onSendAllQueuedNow, onEditQueued, onMoveQueued, onRemoveQueued, parked, outbox)
-            }
         }
 
         Column(

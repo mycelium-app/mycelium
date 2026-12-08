@@ -2,10 +2,10 @@ package mycelium.desktop
 
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.getBoundsInRoot
@@ -21,17 +21,27 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import mycelium.api.Attachment
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
+import mycelium.api.MyceliumApi
 import mycelium.api.QueuedPrompt
+import mycelium.api.StreamMessage
+import mycelium.state.Outgoing
 import mycelium.state.SessionOptions
+import mycelium.state.Store
 import mycelium.ui.Composer
 import mycelium.ui.LocalAttachmentBytes
 import mycelium.ui.LocalPlatform
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.QueueEdit
+import mycelium.ui.QueuedMessages
 import org.junit.Rule
 import kotlin.math.abs
 import kotlin.test.Test
@@ -42,6 +52,9 @@ class QueuedMessagesTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @get:Rule
+    val scopes = TestScopes()
+
     private val platform = AppsPlatform()
 
     private val conversation = Conversation("c1", "u", "n", "claude", "/work", "t", ConversationStatus.Working, createdAt = "2026-10-22T10:00:00Z", updatedAt = "2026-10-22T10:00:00Z")
@@ -50,43 +63,69 @@ class QueuedMessagesTest {
         QueuedPrompt("q2", "c1", 2, "Check the Android strings", "2026-10-22T10:00:00Z"),
     )
 
-    private fun show(
-        touch: Boolean = false,
-        queued: List<QueuedPrompt> = queue,
-        sendNow: (String) -> Unit = {},
-        edit: (QueuedPrompt) -> Unit = {},
-        move: (String, Int) -> Unit = { _, _ -> },
-        remove: (String) -> Unit = {},
-        queueEdit: QueueEdit? = null,
-        initialText: String = "",
-        parked: List<mycelium.state.Outgoing> = emptyList(),
-    ) {
+    private fun queued(count: Int) = (1..count).map { QueuedPrompt("q$it", "c1", it, "Queued message number $it", "2026-10-22T10:00:00Z") }
+
+    private fun showing(content: @Composable () -> Unit) {
         rule.setContent {
             MyceliumTheme(true) {
-                CompositionLocalProvider(LocalPlatform provides platform, LocalTouch provides touch, LocalAttachmentBytes provides { testPng(96, 64) }) {
-                    Composer(
-                        conversation = conversation, working = true, queue = queued, parked = parked, onSend = {}, onStop = {},
-                        onSendQueuedNow = sendNow, onEditQueued = edit, onMoveQueued = move, onRemoveQueued = remove,
-                        options = SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
-                        onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
-                        queueEdit = queueEdit, initialText = TextFieldValue(initialText, TextRange(initialText.length)),
-                    )
+                CompositionLocalProvider(LocalPlatform provides platform, LocalTouch provides false, LocalAttachmentBytes provides { testPng(96, 64) }) {
+                    content()
                 }
             }
         }
     }
 
-    @Test
-    fun aMessageSentWhileATurnRunsWaitsAtTheEndOfTheQueueAsSending() {
-        show(parked = listOf(mycelium.state.Outgoing("c-3", "this ui makes no sense")))
+    private fun show(
+        queued: List<QueuedPrompt> = queue,
+        sendNow: (String) -> Unit = {},
+        edit: (QueuedPrompt) -> Unit = {},
+        move: (String, Int) -> Unit = { _, _ -> },
+        remove: (String) -> Unit = {},
+        parked: List<Outgoing> = emptyList(),
+    ) {
+        showing { QueuedMessages(queued, emptyMap(), sendNow, edit, move, remove, parked) }
+    }
 
-        rule.onNodeWithText("3 queued messages").assertExists()
-        rule.onNodeWithText("this ui makes no sense").assertExists()
-        rule.onNodeWithText("Sending").assertExists()
+    private fun showComposer(queueEdit: QueueEdit, initialText: String) {
+        showing {
+            Composer(
+                conversation = conversation, working = true, queue = queue, onSend = {}, onStop = {}, onEditQueued = {},
+                options = SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
+                onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
+                queueEdit = queueEdit, initialText = TextFieldValue(initialText, TextRange(initialText.length)),
+            )
+        }
     }
 
     private fun openActions(number: Int) {
         rule.onNodeWithContentDescription("Actions for queued message $number").performClick()
+    }
+
+    @Test
+    fun aMessageSentWhileATurnRunsWaitsAfterTheQueueAsSending() {
+        show(parked = listOf(Outgoing("c-3", "this ui makes no sense")))
+
+        rule.onNodeWithText("this ui makes no sense").assertExists()
+        rule.onNodeWithText("Sending").assertExists()
+    }
+
+    @Test
+    fun onlyTheNextThreeShowFollowedByHowManyMoreAreQueued() {
+        show(queued = queued(5))
+
+        rule.onNodeWithText("Queued message number 3").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Queued message number 4").fetchSemanticsNodes().size)
+        rule.onNodeWithText("2 more queued").performClick()
+        rule.onNodeWithText("Queued message number 5").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("2 more queued").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun threeQueuedMessagesShowWithoutAMoreRow() {
+        show(queued = queued(3))
+
+        rule.onNodeWithText("Queued message number 3").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("more queued", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -116,36 +155,7 @@ class QueuedMessagesTest {
     }
 
     @Test
-    fun theFirstQueuedMessageIsMarkedAsNext() {
-        show()
-
-        rule.onNodeWithContentDescription("Next message").assertIsDisplayed()
-        assertEquals(1, rule.onAllNodesWithContentDescription("Queued").fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun collapsingTheQueueHidesItsMessagesAndExpandingShowsThemAgain() {
-        show()
-
-        rule.onNodeWithContentDescription("Collapse queued messages").performClick()
-        assertEquals(0, rule.onAllNodesWithText("Open a merge request").fetchSemanticsNodes().size)
-
-        rule.onNodeWithContentDescription("Expand queued messages").performClick()
-        rule.onNodeWithText("Open a merge request").assertIsDisplayed()
-    }
-
-    @Test
-    fun clearAllRemovesEveryQueuedMessage() {
-        val removed = mutableListOf<String>()
-        show(remove = { removed += it })
-
-        rule.onNodeWithText("Clear all").performClick()
-
-        assertEquals(listOf("q1", "q2"), removed)
-    }
-
-    @Test
-    fun aRowMenuOffersEditMoveAndRemove() {
+    fun sendNowSendsOnlyThatMessageAndTheMenuOffersEditAndRemove() {
         val sent = mutableListOf<String>()
         val removed = mutableListOf<String>()
         val edited = mutableListOf<String>()
@@ -163,14 +173,14 @@ class QueuedMessagesTest {
     }
 
     @Test
-    fun theSendNowChevronMovesALaterMessageToTheFront() {
+    fun moveToFrontPutsALaterMessageFirst() {
         val moved = mutableListOf<Pair<String, Int>>()
-        show(move = { id, to -> moved += id to to })
+        show(queued = queued(3), move = { id, to -> moved += id to to })
 
-        rule.onAllNodesWithContentDescription("More ways to send now")[1].performClick()
+        openActions(3)
         rule.onNodeWithText("Move to front").performClick()
 
-        assertEquals(listOf("q2" to 0), moved)
+        assertEquals(listOf("q3" to 0), moved)
     }
 
     @Test
@@ -210,9 +220,51 @@ class QueuedMessagesTest {
     }
 
     @Test
+    fun sendNowLeavesTheQueueAtOnceAndARefusalPutsTheMessageBackWithTheReasonAndTryAgain() {
+        var refuse = true
+        val sent = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+
+            if (path.endsWith("/send-now")) {
+                sent += path
+
+                if (refuse) {
+                    return@MockEngine respond("""{"error":"usage_limit","message":"Every account is at its usage limit."}""", HttpStatusCode.Conflict, json)
+                }
+            }
+
+            respond("{}", HttpStatusCode.OK, json)
+        }
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        store.receive(StreamMessage.QueueChanged("c1", queued(3)))
+
+        showing {
+            val state by store.state.collectAsState()
+
+            QueuedMessages(state.queues["c1"].orEmpty(), state.queueFailures, { store.sendQueuedNow("c1", it) }, {}, { _, _ -> }, {})
+        }
+
+        rule.onNodeWithContentDescription("Send queued message 2 now").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithText("Not sent. Every account is at its usage limit.").assertIsDisplayed()
+        assertEquals(listOf("q1", "q2", "q3"), store.state.value.queues["c1"].orEmpty().map { it.id })
+
+        refuse = false
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Queued message number 2").fetchSemanticsNodes().isEmpty() }
+
+        assertEquals(listOf("q1", "q3"), store.state.value.queues["c1"].orEmpty().map { it.id })
+        assertEquals(0, rule.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
+        assertEquals(2, sent.size)
+    }
+
+    @Test
     fun anEditStripNamesTheMessageHidesSendAndSavesTheFieldText() {
         val saved = mutableListOf<String>()
-        show(queueEdit = QueueEdit(2, { saved += it }, {}), initialText = "Check the strings again")
+        showComposer(QueueEdit(2, { saved += it }, {}), "Check the strings again")
 
         rule.onNodeWithText("Editing queued message 2").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithContentDescription("Queue message").fetchSemanticsNodes().size)
@@ -226,7 +278,7 @@ class QueuedMessagesTest {
     @Test
     fun escapeInTheFieldCancelsTheEdit() {
         var cancelled = 0
-        show(queueEdit = QueueEdit(1, {}, { cancelled++ }), initialText = "half edited")
+        showComposer(QueueEdit(1, {}, { cancelled++ }), "half edited")
 
         rule.onNodeWithContentDescription("Message").performClick()
         rule.onNodeWithContentDescription("Message").performKeyInput { pressKey(Key.Escape) }

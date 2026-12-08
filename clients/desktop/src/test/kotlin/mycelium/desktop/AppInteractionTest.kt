@@ -116,7 +116,7 @@ class AppInteractionTest {
             MyceliumTheme(true) {
                 mycelium.ui.Composer(
                     conversation = conversation, working = true, queue = emptyList(), onSend = {}, onStop = { stopped++ },
-                    onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                    onEditQueued = {},
                     options = mycelium.state.SessionOptions(emptyList(), null, emptyList(), null, emptyList()), commands = emptyList(),
                     onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                 )

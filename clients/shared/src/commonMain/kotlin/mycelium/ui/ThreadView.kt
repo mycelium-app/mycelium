@@ -201,6 +201,7 @@ fun ThreadView(
     working: Boolean = false,
     lastActivityAt: String? = null,
     outbox: OutboxControls? = null,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     val loadOlder by rememberUpdatedState(onLoadOlder)
@@ -271,6 +272,12 @@ fun ThreadView(
                     ),
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4),
                 ) {
+                    if (trailing != null) {
+                        item(key = "queued") {
+                            trailing()
+                        }
+                    }
+
                     if (waitingForAnswer) {
                         item(key = "waiting-for-answer") {
                             WaitingForAnswerLine()

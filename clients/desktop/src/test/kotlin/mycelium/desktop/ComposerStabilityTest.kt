@@ -132,7 +132,7 @@ class ComposerStabilityTest {
                     Box(Modifier.size(1000.dp, 700.dp), contentAlignment = Alignment.BottomCenter) {
                         Composer(
                             conversation = conversation, working = bar.working, stopping = bar.stopping, queue = bar.queue, onSend = {}, onStop = {},
-                            onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                            onEditQueued = {},
                             options = SessionOptions(modes, bar.mode, emptyList(), null, emptyList()),
                             commands = emptyList(), onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
                             accountPicker = ModelPickerControls(bar.model, emptyList(), emptyList(), emptyList(), onPickModel = {}, onFavourite = { _, _ -> }),
