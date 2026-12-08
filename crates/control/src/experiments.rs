@@ -26,7 +26,7 @@ pub struct Experiments {
 }
 
 impl Experiments {
-    pub fn graduated(kubernetes_nodes: bool, tasks_and_workflows: bool, history: bool) -> Self {
+    pub fn graduated(kubernetes_nodes: bool, tasks_and_workflows: bool) -> Self {
         Self {
             workflows: true,
             instructions: true,
@@ -41,16 +41,16 @@ impl Experiments {
             chat_across_groups: true,
             kubernetes_nodes,
             tasks_and_workflows,
-            history,
+            history: true,
         }
     }
 }
 
 pub async fn of(state: &AppState, owner: Uuid) -> ApiResult<Experiments> {
-    let settings = sqlx::query_as::<_, (bool, bool, bool)>("select experiment_kubernetes_nodes, experiment_tasks_and_workflows, experiment_history from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
-    let (kubernetes_nodes, tasks_and_workflows, history) = settings.unwrap_or((false, false, false));
+    let settings = sqlx::query_as::<_, (bool, bool)>("select experiment_kubernetes_nodes, experiment_tasks_and_workflows from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
+    let (kubernetes_nodes, tasks_and_workflows) = settings.unwrap_or((false, false));
 
-    Ok(Experiments::graduated(kubernetes_nodes, tasks_and_workflows, history))
+    Ok(Experiments::graduated(kubernetes_nodes, tasks_and_workflows))
 }
 
 pub async fn get(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Experiments>> {
@@ -59,13 +59,12 @@ pub async fn get(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
 
 pub async fn save(State(state): State<AppState>, user: AuthUser, Json(request): Json<Experiments>) -> ApiResult<Json<Experiments>> {
     user.require_full_access()?;
-    sqlx::query("insert into user_settings (owner, experiment_kubernetes_nodes, experiment_tasks_and_workflows, experiment_history) values ($1, $2, $3, $4) on conflict (owner) do update set experiment_kubernetes_nodes = excluded.experiment_kubernetes_nodes, experiment_tasks_and_workflows = excluded.experiment_tasks_and_workflows, experiment_history = excluded.experiment_history")
+    sqlx::query("insert into user_settings (owner, experiment_kubernetes_nodes, experiment_tasks_and_workflows) values ($1, $2, $3) on conflict (owner) do update set experiment_kubernetes_nodes = excluded.experiment_kubernetes_nodes, experiment_tasks_and_workflows = excluded.experiment_tasks_and_workflows")
         .bind(user.id)
         .bind(request.kubernetes_nodes)
         .bind(request.tasks_and_workflows)
-        .bind(request.history)
         .execute(&state.pool)
         .await?;
 
-    Ok(Json(Experiments::graduated(request.kubernetes_nodes, request.tasks_and_workflows, request.history)))
+    Ok(Json(Experiments::graduated(request.kubernetes_nodes, request.tasks_and_workflows)))
 }

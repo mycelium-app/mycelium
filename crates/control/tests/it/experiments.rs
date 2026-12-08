@@ -3,11 +3,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 fn flags(kubernetes_nodes: bool) -> Value {
-    flags_with(kubernetes_nodes, false, false)
+    flags_with(kubernetes_nodes, false)
 }
 
-fn flags_with(kubernetes_nodes: bool, tasks_and_workflows: bool, history: bool) -> Value {
-    json!({"workflows": true, "instructions": true, "details": true, "subagents": true, "walkthrough": true, "move_chats": true, "groups": true, "continue_elsewhere": true, "assistants": true, "memory_banks": true, "chat_across_groups": true, "kubernetes_nodes": kubernetes_nodes, "tasks_and_workflows": tasks_and_workflows, "history": history})
+fn flags_with(kubernetes_nodes: bool, tasks_and_workflows: bool) -> Value {
+    json!({"workflows": true, "instructions": true, "details": true, "subagents": true, "walkthrough": true, "move_chats": true, "groups": true, "continue_elsewhere": true, "assistants": true, "memory_banks": true, "chat_across_groups": true, "kubernetes_nodes": kubernetes_nodes, "tasks_and_workflows": tasks_and_workflows, "history": true})
 }
 
 async fn mcp(server: &Server, token: &str, method: &str, params: Value) -> (u16, Value) {
@@ -32,12 +32,12 @@ async fn kubernetes_nodes_is_off_by_default_is_isolated_per_person_and_survives_
 }
 
 #[tokio::test]
-async fn tasks_workflows_and_history_are_off_until_switched_on() {
+async fn tasks_and_workflows_is_off_until_switched_on_and_history_is_always_on() {
     let server = Server::start().await;
     let (_, defaults) = server.user.json(server.user.get("/api/v1/experiments")).await;
-    let (_, saved) = server.user.json(server.user.put("/api/v1/experiments").json(&json!({"tasks_and_workflows": true, "history": true}))).await;
+    let (_, saved) = server.user.json(server.user.put("/api/v1/experiments").json(&json!({"tasks_and_workflows": true, "history": false}))).await;
     assert_eq!(defaults, flags(false));
-    assert_eq!(saved, flags_with(false, true, true));
+    assert_eq!(saved, flags_with(false, true));
 }
 
 #[tokio::test]
