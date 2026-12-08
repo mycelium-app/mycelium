@@ -39,7 +39,7 @@ private const val IdleJson = """{"id":"c1","owner":"u","node_id":"n1","agent":"c
 "acp_session_id":"s","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null}"""
 
 private const val SpeechProvider = """[{"id":"p1","kind":"openai_compatible","name":"Speech","models":["house-dictation"],"created_at":"2026-10-22T10:00:00Z"}]"""
-private const val ChosenSpeechPrivacy = """{"voice_enabled":true,"speech_to_text_provider":{"provider_id":"p1","name":"Speech","model":"house-dictation"}}"""
+private const val ChosenSpeechPrivacy = """{"speech_to_text_provider":{"provider_id":"p1","name":"Speech","model":"house-dictation"}}"""
 
 private const val ChatOnlyProvider = """[{"id":"p1","kind":"openai_compatible","name":"Chat","models":["gpt-4o-mini"],"created_at":"2026-10-22T10:00:00Z"}]"""
 
@@ -78,9 +78,8 @@ class DictationTest {
 
     private val requests = CopyOnWriteArrayList<Pair<HttpRequestData, ByteArray>>()
 
-    private fun open(platform: Platform, voice: Boolean = true, providers: String = "[]") {
+    private fun open(platform: Platform, providers: String = "[]", experiments: String = EnabledExperiments) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
-        val experiments = if (voice) EnabledExperiments else EnabledExperiments.replace("\"voice\":true", "\"voice\":false")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             requests += request to request.body.toByteArray()
@@ -223,11 +222,13 @@ class DictationTest {
     }
 
     @Test
-    fun no_dictate_button_with_the_experiment_off() {
-        open(SpeakingPlatform(dictation = FakeDictation(), recorder = FakeRecorder(byteArrayOf(1))), voice = false, providers = SpeechProvider)
+    fun dictation_works_with_no_experiment_switched_on() {
+        val dictation = FakeDictation()
+        open(SpeakingPlatform(dictation = dictation), experiments = "{}")
 
-        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Dictate").performClick()
+        rule.runOnIdle { dictation.onHeard("fix the build") }
 
-        assertTrue(dictateButtons() == 0)
+        rule.onNode(hasSetTextAction()).assertTextEquals("fix the build")
     }
 }

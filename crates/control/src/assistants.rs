@@ -16,7 +16,7 @@ use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantFile, AssistantPreferences, AssistantSecret, AssistantSecretState, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
+use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantFile, AssistantSecret, AssistantSecretState, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
 use mycelium_proto::conversation::{AgentId, Conversation};
 use mycelium_proto::link::{ControlToNode, FolderFile};
 use mycelium_proto::stream::StreamMessage;
@@ -35,7 +35,7 @@ const FOLDER_ROOT: &str = ".mycelium-assistants";
 const FOLDER_CHUNK_BYTES: usize = 1024 * 1024;
 const FOLDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SECRET_NAME_LIMIT: usize = 100;
-const ASSISTANT_COLUMNS: &str = "a.id, a.name, a.description, a.group_id, a.preferences, a.builtin_key, a.conversation_id, a.backup, a.pinned_at, a.archived_at, a.icon, a.colour, a.avatar_sha256, a.enforce_todos, a.created_at,
+const ASSISTANT_COLUMNS: &str = "a.id, a.name, a.description, a.group_id, a.builtin_key, a.conversation_id, a.backup, a.pinned_at, a.archived_at, a.icon, a.colour, a.avatar_sha256, a.enforce_todos, a.created_at,
     c.status as current_status,
     (select max(updated_at) from conversations where assistant_id = a.id) as last_active_at,
     (select count(*) from conversations where assistant_id = a.id) as session_count,
@@ -48,7 +48,6 @@ struct AssistantRow {
     name: String,
     description: Option<String>,
     group_id: Option<Uuid>,
-    preferences: Jsonb<AssistantPreferences>,
     builtin_key: Option<String>,
     conversation_id: Option<Uuid>,
     backup: Option<Jsonb<AssistantBackup>>,
@@ -86,7 +85,6 @@ impl AssistantRow {
             name: self.name,
             description,
             group_id: self.group_id,
-            preferences: self.preferences.0,
             conversation_id: self.conversation_id,
             state,
             last_active_at: self.last_active_at,
@@ -236,7 +234,6 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 
 pub async fn create_for(state: &AppState, owner: Uuid, request: CreateAssistantRequest) -> ApiResult<Assistant> {
     let name = valid_name(&request.name)?;
-    let preferences = request.preferences.unwrap_or_default();
     let instructions = request.instructions.unwrap_or_default();
 
     check_file_size(INSTRUCTIONS_PATH, instructions.as_bytes())?;
@@ -246,12 +243,11 @@ pub async fn create_for(state: &AppState, owner: Uuid, request: CreateAssistantR
     }
 
     let description = request.description.as_deref().map(str::trim).filter(|text| !text.is_empty());
-    let inserted = sqlx::query_scalar::<_, Uuid>("insert into assistants (owner, name, description, group_id, preferences) values ($1, $2, $3, $4, $5) returning id")
+    let inserted = sqlx::query_scalar::<_, Uuid>("insert into assistants (owner, name, description, group_id) values ($1, $2, $3, $4) returning id")
         .bind(owner)
         .bind(&name)
         .bind(description)
         .bind(request.group_id)
-        .bind(Jsonb(&preferences))
         .fetch_one(&state.pool)
         .await;
     let id = match inserted {
@@ -286,10 +282,6 @@ pub async fn list_for(state: &AppState, owner: Uuid, archived: bool) -> ApiResul
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Query<ListQuery>) -> ApiResult<Json<Vec<Assistant>>> {
-    if !query.archived {
-        crate::voice::ensure_voice(&state, user.id).await?;
-    }
-
     Ok(Json(list_for(&state, user.id, query.archived).await?))
 }
 
@@ -337,11 +329,10 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
              group_id = case when $6 then null else coalesce($5, group_id) end,
              pinned_at = case when $7::boolean is null then pinned_at when $7 then coalesce(pinned_at, now()) else null end,
              archived_at = case when $8::boolean is null then archived_at when $8 then coalesce(archived_at, now()) else null end,
-             preferences = coalesce($9, preferences),
-             icon = case when $10 then null else coalesce($11, icon) end,
-             avatar_sha256 = case when $10 or $11::text is not null then null else avatar_sha256 end,
-             colour = case when $12 then null else coalesce($13, colour) end,
-             enforce_todos = coalesce($14, enforce_todos),
+             icon = case when $9 then null else coalesce($10, icon) end,
+             avatar_sha256 = case when $9 or $10::text is not null then null else avatar_sha256 end,
+             colour = case when $11 then null else coalesce($12, colour) end,
+             enforce_todos = coalesce($13, enforce_todos),
              updated_at = now()
          where id = $1 and owner = $2",
     )
@@ -353,7 +344,6 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(request.clear_group)
     .bind(request.pinned)
     .bind(request.archived)
-    .bind(request.preferences.as_ref().map(Jsonb))
     .bind(request.clear_icon)
     .bind(icon)
     .bind(request.clear_colour)
@@ -429,7 +419,6 @@ pub struct StartOverrides {
 pub async fn wake(state: &AppState, owner: Uuid, id: Uuid, request: PromptRequest, overrides: &StartOverrides) -> ApiResult<Conversation> {
     let assistant = find_owned(state, id, owner).await?;
     let text = request.text.trim();
-    let spoken = request.spoken;
 
     if assistant.archived_at.is_some() {
         return Err(ApiError::conflict("assistant_archived", "This assistant is archived. Restore it, then send your message again."));
@@ -488,10 +477,6 @@ pub async fn wake(state: &AppState, owner: Uuid, id: Uuid, request: PromptReques
             }
         }
     };
-
-    if spoken {
-        prompts::mark_spoken(state, conversation.id).await?;
-    }
 
     publish(state, owner, id).await?;
 

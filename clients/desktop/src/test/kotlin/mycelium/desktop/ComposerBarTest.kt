@@ -201,7 +201,7 @@ class ComposerBarTest {
 
     @Test
     fun aNewConversationHasOneModelControlWithNoSeparateAccount() {
-        val everything = HarnessReport(voice = true, models = true, modes = true, settings = true)
+        val everything = HarnessReport(dictation = true, models = true, modes = true, settings = true)
 
         assertEquals(listOf(BarControl.Attach, BarControl.Mode, BarControl.Model, BarControl.Send), barControls(BarSubject.NewConversation, everything))
     }
@@ -219,7 +219,7 @@ class ComposerBarTest {
 
     @Test
     fun aNewChatHasOnlyAttachModelAndSend() {
-        val everything = HarnessReport(voice = true, models = true, modes = true, settings = true)
+        val everything = HarnessReport(dictation = true, models = true, modes = true, settings = true)
 
         assertEquals(listOf(BarControl.Attach, BarControl.Model, BarControl.Send), barControls(BarSubject.NewChat, everything))
     }

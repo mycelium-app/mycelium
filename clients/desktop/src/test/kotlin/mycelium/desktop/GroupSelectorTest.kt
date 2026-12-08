@@ -41,6 +41,7 @@ import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Shell
+import mycelium.ui.Tokens
 import org.junit.Rule
 import kotlin.math.abs
 import kotlin.test.Test
@@ -217,9 +218,10 @@ class GroupSelectorTest {
         val option = option("Infrastructure").fetchSemanticsNode().boundsInWindow
         val padding = with(rule.density) { 4.dp.toPx() }
         val inset = with(rule.density) { 6.dp.toPx() }
+        val rail = with(rule.density) { (Tokens.Size.NavRail + Tokens.Size.Hairline).toPx() }
 
-        assertTrue(abs(selector.left - inset) <= 1f, "the selector starts at ${selector.left}")
-        sidebar?.let { assertTrue(abs(selector.right - (with(rule.density) { it.toPx() } - inset)) <= 1.5f, "the selector ends at ${selector.right} in a $it sidebar") }
+        assertTrue(abs(selector.left - rail - inset) <= 1f, "the selector starts at ${selector.left}")
+        sidebar?.let { assertTrue(abs(selector.right - (rail + with(rule.density) { it.toPx() } - inset)) <= 1.5f, "the selector ends at ${selector.right} in a $it sidebar") }
         assertTrue(abs(option.left - padding - selector.left) <= 1f, "the menu starts at ${option.left - padding}, the selector at ${selector.left}")
         assertTrue(abs(option.right + padding - selector.right) <= 1f, "the menu ends at ${option.right + padding}, the selector at ${selector.right}")
         rule.captureScreen(name)
@@ -227,10 +229,10 @@ class GroupSelectorTest {
 
     @Test
     fun theMenusEdgesMatchTheSelectorsInANarrowSidebar() {
-        saved += mapOf("conversation-group-filter" to "g1,g2,g3", "sidebar-width" to "200")
+        saved += mapOf("conversation-group-filter" to "g1,g2,g3", "sidebar-width" to "240")
         show()
 
-        assertMenuMatchesSelector(200.dp, "group-selector-narrow")
+        assertMenuMatchesSelector(240.dp, "group-selector-narrow")
     }
 
     @Test

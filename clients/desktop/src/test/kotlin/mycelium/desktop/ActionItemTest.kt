@@ -81,7 +81,7 @@ class ActionItemTest {
             val (status, body) = when {
                 path.endsWith("/run") -> runAnswer ?: (HttpStatusCode.OK to commandConversation(commandItemJson(runJson("running"))))
                 path.endsWith("/inbox/feed") -> HttpStatusCode.OK to """{"posts":[]}"""
-                path.endsWith("/privacy") -> HttpStatusCode.OK to """{"voice_enabled":false}"""
+                path.endsWith("/privacy") -> HttpStatusCode.OK to """{}"""
                 path.endsWith("/conversations") -> HttpStatusCode.OK to "[${commandConversation(item)}]"
                 path.endsWith("/start-proposals") || path.endsWith("/message-proposals") || path.endsWith("/assistants") || path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") || path.endsWith("/conversations/c1/events") -> HttpStatusCode.OK to "[]"
                 else -> HttpStatusCode.OK to "{}"

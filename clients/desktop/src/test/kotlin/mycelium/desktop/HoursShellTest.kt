@@ -143,7 +143,7 @@ class HoursShellTest {
         waitFor("Mycelium is closed")
 
         rule.onNodeWithText("Open a group for 15 minutes").assertIsDisplayed()
-        rule.onNodeWithText("Wellness & Learning").assertExists()
+        rule.onNodeWithContentDescription("Wellness & Learning").assertExists()
         assertEquals(0, shown("New conversation"))
         rule.onNodeWithContentDescription("Settings").assertExists()
     }

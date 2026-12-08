@@ -141,15 +141,7 @@ interface Platform {
 
     fun audioRecorder(): AudioRecorder? = null
 
-    fun audioPlayer(): AudioPlayer? = null
-
-    fun wakeListener(): WakeListener? = null
-
-    val hearsWakePhrase: Boolean get() = wakeListener() != null
-
     val opensMicrophoneSettings: Boolean get() = false
-
-    fun openMicrophoneSettings() = Unit
 
     fun notify(title: String, body: String, conversationId: String, sound: Boolean = true) = Unit
 

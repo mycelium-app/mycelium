@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -66,13 +67,20 @@ fun Kpi(title: String, value: String, modifier: Modifier = Modifier, caption: St
 private val MarkerWidth = 2.dp
 
 @Composable
-fun Meter(percent: Int, description: String, modifier: Modifier = Modifier, attention: Boolean = false, markerPercent: Int? = null, height: Dp = MeterHeight) {
+internal fun meterColour(percent: Int, attention: Boolean): Color {
     val colors = MyTheme.colors
-    val fill = when {
+
+    return when {
         percent >= AttentionPercent -> colors.statusFailed
         attention -> colors.statusAttention
         else -> colors.accent
     }
+}
+
+@Composable
+fun Meter(percent: Int, description: String, modifier: Modifier = Modifier, attention: Boolean = false, markerPercent: Int? = null, height: Dp = MeterHeight) {
+    val colors = MyTheme.colors
+    val fill = meterColour(percent, attention)
 
     Canvas(
         modifier

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +36,6 @@ import mycelium.state.AppState
 import mycelium.state.Delivery
 import mycelium.state.runsOnModel
 import mycelium.state.Store
-import mycelium.state.VoiceAssistantKey
 import mycelium.state.ThreadBuilder
 import mycelium.state.ThreadItem
 
@@ -67,13 +65,7 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
     val menu: @Composable (() -> Unit) -> Unit = { close -> AssistantMenuItems(store, state, assistant, close, onOpenSettings) }
     val notices: @Composable () -> Unit = { AssistantNotices(store, state, assistant, earlier) }
 
-    val isVoice = assistant.builtinKey == VoiceAssistantKey
-
-    if (conversationId != null && isVoice) {
-        CompositionLocalProvider(LocalComposerPlaceholder provides "Ask ${assistant.name}", LocalReadAloud provides store.voice::readAloud) {
-            ConversationScreen(store, state, conversationId, onArchived = {}, onOpenConversation = onOpenConversation, onOpenArtefact = onOpenArtefact, header = HeaderSlots(title, menu, notices), onManageActions = onManageActions)
-        }
-    } else if (conversationId != null) {
+    if (conversationId != null) {
         ConversationScreen(store, state, conversationId, onArchived = {}, onOpenConversation = onOpenConversation, onOpenArtefact = onOpenArtefact, header = HeaderSlots(title, menu, notices), onManageActions = onManageActions)
     } else {
         val place = remember(id) { FirstMessagePlace() }
@@ -309,7 +301,7 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
         ComposerCard(
             value = message,
             onValueChange = { message = it; missing = null },
-            placeholder = if (assistant.builtinKey == VoiceAssistantKey) "Ask ${assistant.name}" else "Message ${assistant.name}",
+            placeholder = "Message ${assistant.name}",
             onSubmit = ::send,
             attachments = AttachmentControls(emptyList(), problem, { problem = "Send your first message, then attach files to the next one." }, {}),
             subject = BarSubject.NewAssistantSession,

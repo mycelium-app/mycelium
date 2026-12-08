@@ -102,8 +102,8 @@ class SidebarModeTest {
     }
 
     @Test
-    fun assistantsShowInWorkspacesAndNotInChats() {
-        val assistant = """{"id":"as1","name":"Garden helper","preferences":{},"state":"idle","session_count":0,"created_at":"2026-10-01T10:00:00Z","secrets":[]}"""
+    fun assistantsHaveTheirOwnTabAndAreNotListedInWorkspacesOrChats() {
+        val assistant = """{"id":"as1","name":"Garden helper","state":"idle","session_count":0,"created_at":"2026-10-01T10:00:00Z","secrets":[]}"""
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val body = when {
@@ -117,12 +117,39 @@ class SidebarModeTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
         rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Garden helper").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { store.state.value.assistants.isNotEmpty() }
+
+        rule.onAllNodesWithContentDescription("Garden helper, Idle").assertCountEquals(0)
 
         rule.onNodeWithText("Chats").performClick()
-        rule.onAllNodesWithText("Garden helper").assertCountEquals(0)
+        rule.onAllNodesWithContentDescription("Garden helper, Idle").assertCountEquals(0)
 
-        rule.onNodeWithText("Workspaces").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Garden helper").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Assistants").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Garden helper, Idle").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Show all assistants").assertExists()
+    }
+
+    @Test
+    fun theSidebarTabsAreAssistantsWorkspacesAndChatsAndChatsHasNoGroupPicker() {
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val body = when {
+                path.endsWith("/groups") -> """[{"id":"g1","name":"Work","created_at":"2026-10-22T10:00:00Z"}]"""
+                path.endsWith("/conversations") || path.endsWith("/nodes") || path.endsWith("/events") || path.endsWith("/assistants") -> "[]"
+                else -> "{}"
+            }
+
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        runBlocking { store.refresh() }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithText("Workspaces").assertIsSelected()
+        rule.onNodeWithText("Chats").performClick()
+        rule.onAllNodesWithText("All groups").assertCountEquals(0)
+        rule.onNodeWithText("Assistants").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
     }
 }

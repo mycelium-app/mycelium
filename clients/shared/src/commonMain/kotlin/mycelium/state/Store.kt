@@ -149,7 +149,7 @@ class Store(
     private val experimentsLock = Mutex()
 
     val wellness = WellnessStore(api, scope, platform)
-    val voice = VoiceStore(api, scope, platform)
+    val speech = SpeechStore(api, platform)
     val learning = LearningStore(api, scope)
     val composerDrafts = ComposerDrafts()
     val heldState = HeldState()
@@ -195,26 +195,6 @@ class Store(
 
         scope.launch {
             state.map { it.outbox }.distinctUntilChanged().drop(1).collect(::keepOutbox)
-        }
-
-        scope.launch {
-            state.collect { app ->
-                voice.observe(app)
-                app.assistants.values.firstOrNull { it.builtinKey == VoiceAssistantKey }?.let { voice.useVoice(it.preferences.voiceName, it.preferences.speechSpeed) }
-            }
-        }
-
-        scope.launch {
-            var voiceConversation: String? = null
-
-            voice.state.collect { held ->
-                val id = held.turn.conversationId
-
-                if (id != null && id != voiceConversation) {
-                    voiceConversation = id
-                    act { open(id) }
-                }
-            }
         }
 
         scope.launch {
@@ -320,7 +300,7 @@ class Store(
     private suspend fun refreshOverStream() = coroutineScope {
         launch { refreshExperiments() }
         launch { wellness.load() }
-        launch { voice.load() }
+        launch { speech.load() }
 
         val listRequestId = newRequestId()
         val conversations = async { untilLoaded { api.conversationPage(requestId = listRequestId) } }
@@ -479,7 +459,7 @@ class Store(
     suspend fun refresh() {
         refreshExperiments()
         wellness.load()
-        voice.load()
+        speech.load()
         val page = api.conversationPage()
         val nodes = api.nodes()
 
@@ -559,7 +539,7 @@ class Store(
         scope.launch {
             try {
                 if (outgoing.assistant) {
-                    reusingIdAfterDroppedConnection { api.promptAssistant(target, outgoing.text, outgoing.spoken, outgoing.clientId, outgoing.model, outgoing.nodeId) }
+                    reusingIdAfterDroppedConnection { api.promptAssistant(target, outgoing.text, outgoing.clientId, outgoing.model, outgoing.nodeId) }
                     updateOutbox { it.replacing(target, outgoing.clientId) { null } }
                     refreshAssistants()
                 } else {
@@ -969,15 +949,7 @@ class Store(
         return changed
     }
 
-    suspend fun resetAssistantInstructions(assistant: mycelium.api.Assistant): mycelium.api.Assistant {
-        val reset = api.resetAssistantInstructions(assistant.id)
-
-        mutableState.update { it.copy(assistants = it.assistants + (reset.id to reset)) }
-
-        return reset
-    }
-
-    fun promptAssistant(assistant: mycelium.api.Assistant, text: String, spoken: Boolean = false, model: mycelium.api.ModelChoice? = null, nodeId: String? = null) {
+    fun promptAssistant(assistant: mycelium.api.Assistant, text: String, model: mycelium.api.ModelChoice? = null, nodeId: String? = null) {
         val prompt = text.trim()
         val sending = assistant.id to prompt
         val alreadyInFlight = sendsInFlight.getAndUpdate { it + sending }
@@ -986,7 +958,7 @@ class Store(
             return
         }
 
-        val outgoing = Outgoing(newClientId(), prompt, assistant = true, spoken = spoken, model = model, nodeId = nodeId)
+        val outgoing = Outgoing(newClientId(), prompt, assistant = true, model = model, nodeId = nodeId)
 
         updateOutbox { it + (assistant.id to it[assistant.id].orEmpty() + outgoing) }
         deliver(assistant.id, outgoing) { sendsInFlight.update { it - sending } }

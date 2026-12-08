@@ -98,6 +98,7 @@ mod search;
 mod sessions;
 mod skills;
 mod snapshots;
+mod speech;
 mod open_outline;
 mod outline_patch;
 mod ssh_access;
@@ -117,7 +118,6 @@ mod versions;
 mod walkthrough_diff;
 mod walkthroughs;
 mod remote_images;
-mod voice;
 mod wellness;
 mod web;
 mod worktrees;
@@ -394,9 +394,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/projects/{id}/worktrees", get(worktrees::existing))
         .route("/api/v1/projects/{id}/find-icon", post(projects::find_icon))
         .route("/api/v1/projects/{id}/avatar", post(projects::upload_avatar).layer(DefaultBodyLimit::max(projects::MAX_AVATAR_BYTES + 1024)))
-        .route("/api/v1/privacy", get(voice::get_privacy).put(voice::save_privacy))
-        .route("/api/v1/speech", post(voice::speak))
-        .route("/api/v1/speech/voices", get(voice::voices))
+        .route("/api/v1/privacy", get(speech::get_privacy))
         .route("/api/v1/speech/choices/{purpose}", put(model_providers::choose_speech_model))
         .route("/api/v1/speech/local", put(local_speech::choose).delete(local_speech::remove))
         .route("/api/v1/transcriptions", post(transcriptions::create).layer(DefaultBodyLimit::max(transcriptions::MAX_AUDIO_BYTES + 1024)))
@@ -447,8 +445,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/assistant-changes/{id}/decline", post(assistant_changes::decline))
         .route("/api/v1/assistant-changes/{id}/undo", post(assistant_changes::undo))
         .route("/api/v1/assistants/builtin/wellness", get(assistant_actions::wellness_assistant))
-        .route("/api/v1/assistants/builtin/voice", get(voice::voice_assistant))
-        .route("/api/v1/assistants/{id}/instructions/reset", post(voice::reset_instructions))
+        .route("/api/v1/assistants/{id}/instructions/reset", post(assistant_actions::reset_instructions))
         .route("/api/v1/assistants/{id}", get(assistants::get).patch(assistants::patch))
         .route("/api/v1/assistants/{id}/avatar", post(assistants::upload_avatar).layer(DefaultBodyLimit::max(projects::MAX_AVATAR_BYTES + 1024)))
         .route("/api/v1/assistants/{id}/actions", get(assistant_actions::list).post(assistant_actions::create))
@@ -575,7 +572,6 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/node/connect", get(link::connect))
         .route("/api/{*unknown}", any(web::unknown_api))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), auth::refuse_cross_site_session_writes))
-        .route_layer(axum::middleware::from_fn_with_state(state.clone(), experiments::gate))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), api_access::gate_scoped_tokens))
         .route_layer(axum::middleware::from_fn(traces::http))
         .fallback_service(tower_http::set_header::SetResponseHeaderLayer::overriding(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache")).layer(web::single_page_app(&web_dir)))

@@ -11,7 +11,6 @@ mod earlier_turns;
 mod environment;
 mod feed;
 mod goal_and_usage;
-mod inbox;
 mod instructions;
 mod issues;
 mod integration_tools;
@@ -85,7 +84,6 @@ enum Area {
     Environment,
     BrowserTask,
     Terminals,
-    Inbox,
     Feed,
     VirtualMessages,
     Issues,
@@ -117,7 +115,6 @@ fn area_of(tool: &str) -> Option<Area> {
         "environment_start" | "environment_screenshot" | "environment_click" | "environment_type" | "environment_scroll" | "environment_key" | "environment_launch" => Some(Area::Environment),
         "browser_task" => Some(Area::BrowserTask),
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
-        "list_needs_you" | "resolve_needs_you" | "focus_needs_you" => Some(Area::Inbox),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" => Some(Area::Issues),
         "post_virtual_message" => Some(Area::VirtualMessages),
@@ -153,7 +150,6 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Environment => environment::call(call).await,
         Area::BrowserTask => browser_task::call(call).await,
         Area::Terminals => terminals::call(call).await,
-        Area::Inbox => inbox::call(call).await,
         Area::Feed => feed::call(call).await,
         Area::VirtualMessages => virtual_messages::call(call).await,
         Area::Issues => issues::call(call).await,
@@ -195,7 +191,7 @@ fn tool_text(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-const READ_ONLY_TOOLS: [&str; 27] = [
+const READ_ONLY_TOOLS: [&str; 26] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
@@ -219,7 +215,6 @@ const READ_ONLY_TOOLS: [&str; 27] = [
     "environment_screenshot",
     "terminal_list",
     "terminal_read",
-    "list_needs_you",
     "list_issues",
     "read_issue",
     "read_issue_image",
@@ -252,7 +247,6 @@ pub fn tool_definitions() -> Value {
         environment::definitions(),
         browser_task::definitions(),
         terminals::definitions(),
-        inbox::definitions(),
         feed::definitions(),
         issues::definitions(),
     ];
@@ -373,15 +367,6 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
                 tools.retain(|tool| tool["name"].as_str() != Some("note_learned"));
             }
 
-            let voice = match caller.conversation_id().await? {
-                Some(conversation_id) => crate::assistant_actions::is_voice_conversation(state, conversation_id).await?,
-                None => false,
-            };
-
-            if !voice {
-                tools.retain(|tool| !tool["name"].as_str().is_some_and(|name| inbox::TOOLS.contains(&name)));
-            }
-
             tools.extend(integration_tools::listed(&caller).await?);
 
             reply(&id, json!({"tools": servable(tools)}))
@@ -420,7 +405,7 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
                         ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
                     }
                 }
-                _ => failure(&id, INVALID_PARAMS, "Unknown tool. Use list_places, assistant_list, assistant_create, assistant_update, assistant_propose_action, recall, remember, propose_schedule, walkthrough, save_reflection, propose_exercise, note_learned, save_exercise_review, list_needs_you, resolve_needs_you, focus_needs_you, read_earlier_turns, get_instructions, propose_instructions_edit, find_conversations, read_conversation, read_usage, show_conversation, send_to_conversation, request_api_access, decide, request_ssh_access, create_artifact, update_artifact, design_set_artboard, design_remove_item, read_artifact or read_artifact_feedback."),
+                _ => failure(&id, INVALID_PARAMS, "Unknown tool. Use list_places, assistant_list, assistant_create, assistant_update, assistant_propose_action, recall, remember, propose_schedule, walkthrough, save_reflection, propose_exercise, note_learned, save_exercise_review, read_earlier_turns, get_instructions, propose_instructions_edit, find_conversations, read_conversation, read_usage, show_conversation, send_to_conversation, request_api_access, decide, request_ssh_access, create_artifact, update_artifact, design_set_artboard, design_remove_item, read_artifact or read_artifact_feedback."),
             }
         }
         _ => failure(&id, METHOD_NOT_FOUND, "Method not found."),

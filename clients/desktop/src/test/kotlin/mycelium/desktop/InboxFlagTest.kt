@@ -65,7 +65,7 @@ class InboxFlagTest {
                 path.endsWith("/conversations/c1/events") -> Approval
                 path.endsWith("/conversations/c2/events") -> ReceiptMessage
                 path.endsWith("/inbox/feed") -> """{"posts":[]}"""
-                path.endsWith("/privacy") -> """{"voice_enabled":false}"""
+                path.endsWith("/privacy") -> """{}"""
                 path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") || path.endsWith("/events") -> "[]"
                 else -> "{}"
             }

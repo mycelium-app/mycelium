@@ -358,3 +358,16 @@ fun nextUsageTick(windows: List<UsageWindow>, now: Instant = Clock.System.now())
 fun newAccountName(): String = "account-${Random.nextInt(1000, 10000)}"
 
 private val AgentOrder = HarnessAgents
+
+data class FiveHourBar(val account: String, val percent: Int, val attention: Boolean)
+
+fun fiveHourBars(accounts: List<AgentAccount>, now: Instant = Clock.System.now()): List<FiveHourBar> =
+    accounts.mapNotNull { account ->
+        val window = account.windows.firstOrNull { it.name == "five_hour" }
+
+        when {
+            account.outOfCredits -> FiveHourBar(accountShortName(account.displayName), 100, true)
+            window == null -> null
+            else -> compactWindowUsage(window, { null }, now).let { FiveHourBar(accountShortName(account.displayName), it.percent, it.attention) }
+        }
+    }

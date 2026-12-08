@@ -101,6 +101,8 @@ class SidebarToggleTest {
         assertEquals(0, count("Hide the sidebar"))
         assertEquals(1, count("Show the sidebar"))
         assertEquals("true", platform.preferences["sidebar-hidden"])
+        assertEquals(1, count("Inbox"))
+        assertEquals(0, count("Sidebar mode"))
 
         rule.onNodeWithContentDescription("Show the sidebar").performClick()
         assertEquals(1, count("Hide the sidebar"))

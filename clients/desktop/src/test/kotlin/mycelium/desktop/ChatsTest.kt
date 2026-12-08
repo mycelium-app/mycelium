@@ -121,19 +121,19 @@ class ChatsTest {
     fun theSidebarStartsOnWorkspacesAndSwitchesToChats() {
         shell()
 
-        rule.onAllNodesWithText("New conversation").onFirst().assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("New conversation").onFirst().assertIsDisplayed()
         rule.onNodeWithContentDescription("Fix the build,", substring = true).assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("New chat").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().size)
 
         rule.onNodeWithText("Chats").performClick()
 
-        rule.onAllNodesWithText("New chat").onFirst().assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("New conversation").fetchSemanticsNodes().size)
+        rule.onAllNodesWithContentDescription("New chat").onFirst().assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithContentDescription("New conversation").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithContentDescription("Fix the build,", substring = true).fetchSemanticsNodes().size)
 
         rule.onNodeWithText("Workspaces").performClick()
 
-        rule.onAllNodesWithText("New conversation").onFirst().assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("New conversation").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -185,8 +185,8 @@ class ChatsTest {
     fun openingAChatSwitchesTheSidebarToChats() {
         shell(Route.Chat("c1"))
 
-        rule.onNodeWithText("New chat").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("New conversation").fetchSemanticsNodes().size)
+        rule.onNodeWithContentDescription("New chat").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithContentDescription("New conversation").fetchSemanticsNodes().size)
     }
 
     @Test

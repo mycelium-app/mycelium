@@ -25,6 +25,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -136,11 +139,11 @@ class UsageCardTest {
         )
         showShell(nodes = outOfCredits, initialRoute = Route.Settings)
 
-        rule.onNodeWithContentDescription("Usage").performClick()
+        hoverUsage()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Out of credits").fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodesWithText("16%").assertCountEquals(0)
         rule.onAllNodesWithText("0%").assertCountEquals(0)
-        rule.onNodeWithContentDescription("Usage").performClick()
+        leaveUsage()
 
         rule.onNodeWithText("Accounts and nodes").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("team@example.org").fetchSemanticsNodes().isNotEmpty() }
@@ -427,27 +430,27 @@ class UsageCardTest {
     fun openRouterKeySpendAppearsAlongsideAccountUsage() {
         val requests = showShell(openRouter = true, failAfterFirst = true)
         assertEquals(0, requests.get())
-        rule.onNodeWithContentDescription("Usage").performClick()
+        hoverUsage()
         rule.waitUntil { rule.onAllNodes(hasText("OpenRouter: Work key")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("$0.13").assertIsDisplayed()
         rule.onNodeWithText("$8.50").assertIsDisplayed()
         rule.onNodeWithText("Updated", substring = true).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("No account has reported usage yet.").assertDoesNotExist()
 
-        rule.onNodeWithContentDescription("Usage").performClick()
-        rule.onNodeWithContentDescription("Usage").performClick()
+        leaveUsage()
+        hoverUsage()
         rule.waitUntil { requests.get() == 2 }
         rule.onNodeWithText("OpenRouter: Work key").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("$8.50").assertIsDisplayed()
     }
 
     @Test
-    fun theUsageButtonTogglesACardOfAccountsWithUsageByDomainWithTheOpenChatsAccountFirst() {
+    fun hoveringTheUsageBarsOpensACardOfAccountsWithUsageByDomainWithTheOpenChatsAccountFirst() {
         showShell()
 
         rule.onNodeWithText("This chat").assertDoesNotExist()
 
-        rule.onNodeWithContentDescription("Usage").performClick()
+        hoverUsage()
 
         rule.onNodeWithText("This chat").assertIsDisplayed()
         rule.onNodeWithText("40%").assertIsDisplayed()
@@ -460,7 +463,7 @@ class UsageCardTest {
         rule.onNodeWithText("example.org").assertDoesNotExist()
         rule.onNodeWithText("Usage unknown").assertDoesNotExist()
 
-        rule.onNodeWithContentDescription("Usage").performClick()
+        leaveUsage()
 
         rule.onNodeWithText("This chat").assertDoesNotExist()
     }
@@ -469,25 +472,51 @@ class UsageCardTest {
     fun anAssistantsChatShowsItsAccountAsThisChat() {
         showShell(initialRoute = Route.Assistant("as1"))
 
-        rule.onNodeWithContentDescription("Usage").performClick()
+        hoverUsage()
 
         rule.onNodeWithText("This chat").assertIsDisplayed()
     }
 
     @Test
-    fun aDueBreakReminderSitsInTheSidebarAboveTheOpenUsageCardWithoutOverlappingIt() {
+    fun theUsageCardOpensBesideTheRailWhileTheBreakReminderStaysInTheSidebar() {
         showShell(prepare = { store ->
             store.wellness.advanceClock(0, null, working = true)
             store.wellness.advanceClock(51 * 60_000L, null, working = true)
         })
 
-        rule.onNodeWithContentDescription("Usage").performClick()
+        hoverUsage()
         val usage = rule.onNode(hasText("Usage") and isHeading()).getUnclippedBoundsInRoot()
-        val start = rule.onNodeWithText("Start break").getUnclippedBoundsInRoot()
+        val bars = rule.onNodeWithContentDescription("Usage").getUnclippedBoundsInRoot()
 
-        assertTrue(rule.onNodeWithText("Time for a break").getUnclippedBoundsInRoot().bottom <= usage.top)
-        assertTrue(start.bottom <= usage.top, "$start overlaps $usage")
-        assertTrue(start.left < usage.right && start.right > usage.left, "$start is not in the sidebar column of $usage")
+        assertTrue(usage.left >= bars.right, "$usage is not beside $bars")
+        rule.onNodeWithText("Start break").assertExists()
+    }
+
+    @Test
+    fun clickingTheUsageBarsOpensUsageHistory() {
+        showShell()
+
+        rule.onNodeWithContentDescription("Usage").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Usage history").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theUsageBarsAnnounceEachAccountsFiveHourUse() {
+        showShell()
+
+        rule.onNode(hasContentDescription("Usage") and SemanticsMatcher("announces five-hour use") { it.config.getOrNull(SemanticsProperties.StateDescription)?.contains("% of 5 hours") == true }).assertExists()
+    }
+
+    private fun hoverUsage() {
+        rule.onNodeWithContentDescription("Usage").performMouseInput { moveTo(center) }
+        rule.waitForIdle()
+    }
+
+    private fun leaveUsage() {
+        rule.onNodeWithContentDescription("Usage").performMouseInput { exit() }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
     }
 }
 

@@ -42,7 +42,7 @@ import mycelium.api.Me
 enum class SettingsSection(val label: String, val icon: MyIcon, val summary: String? = null) {
     Appearance("Appearance", MyIcon.Sun),
     TimeAndFocus("Time and focus", MyIcon.Clock),
-    Voice("Voice", MyIcon.Microphone, "How you talk to Voice, how speech becomes text and how replies are spoken"),
+    Dictation("Dictation", MyIcon.Microphone, "How speech becomes text when you dictate"),
     Experiments("Experiments", MyIcon.Sliders),
     Schedules("Schedules", MyIcon.Calendar, "Prompts that start conversations on a timetable"),
     Ides("IDEs", MyIcon.Code, "Where Open in IDE opens a folder"),
@@ -62,7 +62,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon, val summary: Str
 }
 
 internal val SettingsGroups = listOf(
-    "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Voice, SettingsSection.Experiments, SettingsSection.Ides),
+    "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides),
     "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Schedules, SettingsSection.Connections),
     "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing),
     "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges),
@@ -218,7 +218,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
         when (section) {
             SettingsSection.Appearance -> AppearanceSettings()
             SettingsSection.TimeAndFocus -> TimeAndFocusSettings(store, links.openHours)
-            SettingsSection.Voice -> VoiceSettings(store, LocalPlatform.current)
+            SettingsSection.Dictation -> DictationSettings(store, LocalPlatform.current)
             SettingsSection.Experiments -> ExperimentsSettings(store)
             SettingsSection.Schedules -> Unit
             SettingsSection.Ides -> LocalPlatform.current?.let { IdesSettings(it) }

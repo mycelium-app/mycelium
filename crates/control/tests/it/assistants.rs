@@ -956,26 +956,12 @@ async fn an_archived_assistant_cannot_be_prompted_until_restored() {
 }
 
 #[tokio::test]
-async fn a_spoken_prompt_marks_the_message_as_spoken_and_a_typed_one_does_not() {
+async fn listing_assistants_creates_no_voice_assistant() {
     let server = Server::start().await;
-    let (provider, _) = chat_provider(&server).await;
-    let (_, voice) = server.user.json(server.user.get("/api/v1/assistants/builtin/voice")).await;
-    let id = voice["id"].as_str().unwrap();
-    let (status, patched) = server.user.json(server.user.patch(&format!("/api/v1/assistants/{id}")).json(&json!({"preferences": {"voice_name": "nova", "speech_speed": "faster"}}))).await;
-    assert_eq!((status, patched["preferences"]["voice_name"].clone(), patched["preferences"]["speech_speed"].clone()), (200, json!("nova"), json!("faster")));
+    let (status, listed) = server.user.json(server.user.get("/api/v1/assistants")).await;
+    let voices = sqlx::query_scalar::<_, i64>("select count(*) from assistants where builtin_key = 'voice'").fetch_one(&server.pool).await.unwrap();
 
-    let (status, spoken) = server.user.json(server.user.post(&format!("/api/v1/assistants/{id}/prompt")).json(&json!({"text": "What is next?", "spoken": true, "model": llama(&provider)}))).await;
-    assert_eq!(status, 200, "{spoken}");
-    finished_turns(&server, spoken["id"].as_str().unwrap(), 1).await;
-    prompt(&server.user, id, "And after that?").await;
-    finished_turns(&server, spoken["id"].as_str().unwrap(), 2).await;
-
-    let events = server.events(spoken["id"].as_str().unwrap().parse().unwrap()).await;
-    let marks: Vec<Value> = events.iter().filter(|event| event["kind"] == "user_message").map(|event| event["payload"]["spoken"].clone()).collect();
-    assert_eq!(marks, vec![json!(true), Value::Null]);
-
-    let spoken_at = events.iter().find(|event| event["kind"] == "user_message").map(|event| event["payload"]["spoken_at"].clone()).unwrap();
-    assert!(spoken_at.is_string());
+    assert_eq!((status, voices), (200, 0), "{listed}");
 }
 
 #[tokio::test]

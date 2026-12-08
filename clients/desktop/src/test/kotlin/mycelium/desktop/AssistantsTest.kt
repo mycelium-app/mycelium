@@ -3,8 +3,8 @@ package mycelium.desktop
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -27,7 +27,6 @@ import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
-import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -61,7 +60,7 @@ class AssistantsTest {
 
     private var groups = "[]"
 
-    private fun shell(assistants: MutableList<String>, route: Route = Route.Empty, experiments: String = EnabledExperiments) {
+    private fun shell(assistants: MutableList<String>, route: Route = Route.Assistants, experiments: String = EnabledExperiments) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -102,27 +101,6 @@ class AssistantsTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open War room").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test
-    fun theBuiltInVoiceAssistantIsLeftOutOfTheSidebarAssistants() {
-        shell(mutableListOf(assistantJson("Archivist"), assistantJson("Voice").replace("\"preferences\"", "\"builtin_key\":\"voice\",\"preferences\"")))
-
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Archivist, Idle").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, rule.onAllNodesWithContentDescription("Voice, Idle").fetchSemanticsNodes().size)
-        rule.captureScreen("sidebar-assistants-without-voice")
-    }
-
-    @Test
-    fun theConversationsLabelSitsApartFromTheAssistantsAndLinesUpWithTheirLabel() {
-        shell(mutableListOf(assistantJson("Stand-up")))
-
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Stand-up, Idle").fetchSemanticsNodes().isNotEmpty() }
-        val row = rule.onNodeWithContentDescription("Stand-up, Idle").getBoundsInRoot()
-        val heading = rule.onNodeWithText("Assistants").getBoundsInRoot()
-        val label = rule.onNodeWithText("Conversations").getBoundsInRoot()
-
-        assertTrue(label.top - row.bottom >= 16.dp, "the label is ${label.top - row.bottom} below the last assistant")
-        assertEquals(heading.left, label.left)
-    }
 
     @Test
     fun creatingAnAssistantFromTheFormSendsItsNameAndOpensIt() {
@@ -175,8 +153,8 @@ class AssistantsTest {
         assertEquals(1, rule.onAllNodesWithContentDescription("Inbox, Idle").fetchSemanticsNodes().size)
         rule.captureScreen("assistant-sidebar-groups")
 
-        rule.onNodeWithText("All groups").performClick()
-        rule.onNodeWithText("Work").performClick()
+        rule.onAllNodesWithText("All groups").onFirst().performClick()
+        rule.onAllNodesWithText("Work").onFirst().performClick()
 
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Archivist, Idle").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithContentDescription("Work Archivist, Idle").fetchSemanticsNodes().size)
@@ -184,7 +162,7 @@ class AssistantsTest {
 
     @Test
     fun aPinnedAssistantIsAnnouncedAsPinnedAndSevenAssistantsAllShow() {
-        val names = listOf("Archivist", "Inbox", "Stand-up", "War room", "Wellness", "Voice", "Release captain")
+        val names = listOf("Archivist", "Inbox", "Stand-up", "War room", "Wellness", "Courier", "Release captain")
         shell(names.mapIndexed { index, name -> assistantJson(name, pinned = index == 0) }.toMutableList())
 
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Archivist, Idle, pinned").fetchSemanticsNodes().isNotEmpty() }

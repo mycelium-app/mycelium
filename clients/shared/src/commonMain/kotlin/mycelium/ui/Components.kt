@@ -917,6 +917,16 @@ internal class BelowAnchor(private val gap: Int, private val centred: Boolean = 
     }
 }
 
+internal class BesideAnchor(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val fitsRight = anchorBounds.right + gap + popupContentSize.width <= windowSize.width - gap
+        val x = if (fitsRight) anchorBounds.right + gap else anchorBounds.left - gap - popupContentSize.width
+        val y = if (anchorBounds.center.y < windowSize.height / 2) anchorBounds.top else anchorBounds.bottom - popupContentSize.height
+
+        return IntOffset(x.coerceIn(gap, maxOf(gap, windowSize.width - popupContentSize.width - gap)), y.coerceIn(gap, maxOf(gap, windowSize.height - popupContentSize.height - gap)))
+    }
+}
+
 @Composable
 fun Tooltip(text: String, source: MutableInteractionSource) {
     val colors = MyTheme.colors

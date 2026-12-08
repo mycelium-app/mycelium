@@ -38,7 +38,6 @@ object EventKinds {
     const val SessionNotice = "session_notice"
     const val Continued = "continued"
     const val TeachMode = "teach_mode"
-    const val VoiceMode = "voice_mode"
     const val OpenOutline = "open_outline"
     const val BroughtInConversation = "brought_in_conversation"
     const val GoalReport = "goal_report"
@@ -87,7 +86,6 @@ data class PatchConversationRequest(
     @SerialName("project_id") val projectId: String? = null,
     @SerialName("clear_project") val clearProject: Boolean? = null,
     @SerialName("teach_me") val teachMe: Boolean? = null,
-    @SerialName("voice_mode") val voiceMode: Boolean? = null,
 )
 
 @Serializable
@@ -126,7 +124,7 @@ data class Attachment(
 )
 
 @Serializable
-data class PromptRequest(val text: String, val attachments: List<Attachment> = emptyList(), val spoken: Boolean = false, @SerialName("client_id") val clientId: String? = null, val model: ModelChoice? = null, @SerialName("node_id") val nodeId: String? = null)
+data class PromptRequest(val text: String, val attachments: List<Attachment> = emptyList(), @SerialName("client_id") val clientId: String? = null, val model: ModelChoice? = null, @SerialName("node_id") val nodeId: String? = null)
 
 @Serializable
 data class PromptAccepted(val queued: Boolean, val message: String)
@@ -237,7 +235,6 @@ data class Conversation(
     @SerialName("assistant_id") val assistantId: String? = null,
     @SerialName("agent_active") val agentActive: Boolean = false,
     @SerialName("teach_me") val teachMe: Boolean = false,
-    @SerialName("voice_mode") val voiceMode: Boolean = false,
     val routing: String? = null,
     val scratch: Boolean = false,
     val unread: Boolean = false,

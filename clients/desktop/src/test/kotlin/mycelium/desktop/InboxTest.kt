@@ -21,7 +21,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
@@ -76,10 +75,6 @@ private const val MessageProposalJson = """{"id":"m1","conversation_id":"c1","ta
 
 private const val NoFeed = """{"posts":[]}"""
 
-private const val VoiceOff = """{"voice_enabled":false}"""
-
-private const val VoiceOn = """{"voice_enabled":true,"speech_to_text_provider":null,"text_to_speech_provider":null}"""
-
 private fun feedPost(id: String, message: String, project: String? = "harbour", createdAt: String = "2026-10-22T10:00:00Z") = """{"id":"$id","author":"Scribe","message":"$message","project":${project?.let { "\"$it\"" }},"conversation_id":"c1","conversation_title":"Restore flow copy","created_at":"$createdAt"}"""
 
 class InboxTest {
@@ -97,7 +92,7 @@ class InboxTest {
 
     private val deletes = java.util.concurrent.CopyOnWriteArrayList<String>()
 
-    private fun show(status: String, feed: String = NoFeed, privacy: String = VoiceOff, textSize: TextSize = TextSize.Default, density: Float = 1f, events: String? = null, actionItems: List<Pair<String, String>> = emptyList(), startProposals: String = "[]", assistantId: String? = null, assistants: String = "[]", messageProposals: String = "[]"): Store {
+    private fun show(status: String, feed: String = NoFeed, textSize: TextSize = TextSize.Default, density: Float = 1f, events: String? = null, actionItems: List<Pair<String, String>> = emptyList(), startProposals: String = "[]", assistantId: String? = null, assistants: String = "[]", messageProposals: String = "[]"): Store {
         val open = actionItems.toMutableList()
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -113,7 +108,6 @@ class InboxTest {
 
             val body = when {
                 path.endsWith("/inbox/feed") -> feed
-                path.endsWith("/privacy") -> privacy
                 path.endsWith("/start-proposals") -> startProposals
                 path.endsWith("/message-proposals") -> messageProposals
                 path.endsWith("/assistants") -> assistants
@@ -197,7 +191,6 @@ class InboxTest {
                 path.endsWith("/start-proposals") -> "[$StartProposalJson]"
                 path.endsWith("/conversations") -> "[${conversation("working")}]"
                 path.endsWith("/inbox/feed") -> NoFeed
-                path.endsWith("/privacy") -> VoiceOff
                 path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") || path.endsWith("/events") -> "[]"
                 else -> "{}"
             }
@@ -436,52 +429,6 @@ class InboxTest {
         val newest = rule.onNodeWithText("The second release is out.").getUnclippedBoundsInRoot().top
         val earlier = rule.onNodeWithText("The first release is out.").getUnclippedBoundsInRoot().top
         assertTrue(newest < earlier)
-    }
-
-    @Test
-    fun aNeedsYouFocusMessageOutlinesTheMatchingItem() {
-        val store = show("input")
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Approve pnpm db:migrate").fetchSemanticsNodes().isNotEmpty() }
-        val before = rule.onAllNodes(isSelected()).fetchSemanticsNodes().size
-
-        store.receive(mycelium.api.StreamMessage.NeedsYouFocused("c1/e1"))
-        rule.waitForIdle()
-
-        assertEquals(before + 1, rule.onAllNodes(isSelected()).fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun withVoiceOpenTheTopItemIsOutlinedAndTheVoicePanelDocksInTheColumn() {
-        val store = show("input", privacy = VoiceOn)
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Approve pnpm db:migrate").fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(5_000) { store.voice.state.value.privacy.voiceEnabled }
-        val before = rule.onAllNodes(isSelected()).fetchSemanticsNodes().size
-
-        rule.runOnIdle { store.voice.startListening() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open the Voice thread").fetchSemanticsNodes().isNotEmpty() }
-
-        rule.onNodeWithText("Talk or type to Voice").assertExists()
-        assertEquals(before + 1, rule.onAllNodes(isSelected()).fetchSemanticsNodes().size)
-    }
-
-    @Test
-    fun withVoiceEnabledTheDockShowsBelowNeedsYouWithNothingOpened() {
-        val store = show("input", privacy = VoiceOn)
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open the Voice thread").fetchSemanticsNodes().isNotEmpty() }
-
-        rule.onNodeWithText("Talk or type to Voice").assertExists()
-        rule.onNodeWithContentDescription("Start listening (Ctrl+Shift+Space)").assertExists()
-        assertTrue(!store.voice.state.value.open)
-    }
-
-    @Test
-    fun withVoiceDisabledTheDockStillTakesTypingWithoutAMicrophone() {
-        show("input", privacy = VoiceOff)
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Approve pnpm db:migrate").fetchSemanticsNodes().isNotEmpty() }
-
-        rule.onNodeWithContentDescription("Open the Voice thread").assertExists()
-        rule.onNodeWithText("Talk or type to Voice").assertExists()
-        assertTrue(rule.onAllNodesWithContentDescription("Start listening (Ctrl+Shift+Space)").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

@@ -152,9 +152,9 @@ object Tokens {
         val EarlierSessions: Dp = 320.dp
         val EarlierThread: Dp = 240.dp
         val Dot: Dp = 6.dp
-        val Sidebar: Dp = 280.dp
+        val Sidebar: Dp = 248.dp
         const val DrawerFlingVelocity = 400f
-        val SidebarMin: Dp = 200.dp
+        val SidebarMin: Dp = 240.dp
         val SidebarMax: Dp = 480.dp
         val SidePanel: Dp = 400.dp
         val SidePanelMin: Dp = 280.dp
@@ -168,6 +168,7 @@ object Tokens {
         val Touch: Dp = 44.dp
         val BarTouch: Dp = 52.dp
         val Rail: Dp = 44.dp
+        val NavRail: Dp = 48.dp
         val Menu: Dp = 280.dp
         val SettingsNav: Dp = 200.dp
         val MenuList: Dp = 360.dp

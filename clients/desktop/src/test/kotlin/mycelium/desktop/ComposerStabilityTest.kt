@@ -55,9 +55,6 @@ import mycelium.state.PlanEntry
 import mycelium.state.PlanStatus
 import mycelium.state.SessionOptions
 import mycelium.state.Store
-import mycelium.state.VoicePhase
-import mycelium.state.VoiceState
-import mycelium.state.VoiceTurn
 import mycelium.ui.AssistantScreen
 import mycelium.ui.AttachmentControls
 import mycelium.ui.BarSubject
@@ -77,13 +74,9 @@ import mycelium.ui.PlacePicker
 import mycelium.ui.ProjectMenu
 import mycelium.ui.QueueEdit
 import mycelium.ui.TodoList
-import mycelium.ui.VoiceCard
-import mycelium.ui.VoiceCardActions
-import mycelium.ui.VoiceModeControls
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private const val Now = "2026-10-22T10:00:00Z"
 
@@ -107,7 +100,6 @@ private class BarState {
     var working by mutableStateOf(false)
     var stopping by mutableStateOf(false)
     var mode by mutableStateOf("default")
-    var voice by mutableStateOf<VoicePhase?>(null)
     var editing by mutableStateOf<QueueEdit?>(null)
     var queue by mutableStateOf(emptyList<QueuedPrompt>())
     var model by mutableStateOf("Opus")
@@ -138,7 +130,6 @@ class ComposerStabilityTest {
                             accountPicker = ModelPickerControls(bar.model, emptyList(), emptyList(), emptyList(), onPickModel = {}, onFavourite = { _, _ -> }),
                             goal = GoalControls(null, { _, _ -> }, {}, {}, {}, {}),
                             dictation = QuietDictation,
-                            voiceMode = VoiceModeControls(bar.voice, "", null, {}, {}),
                             queueEdit = bar.editing,
                         )
                     }
@@ -188,24 +179,6 @@ class ComposerStabilityTest {
 
         assertEquals(model, rule.onNode(described("Model: ")).box())
         assertEquals(mode, rule.onNode(described("Mode: ")).box())
-    }
-
-    @Test
-    fun voiceModePhasesNeverMoveTheGoalButtonOrDropDictate() {
-        val bar = showComposer()
-        val dictate = rule.onNodeWithContentDescription("Dictate").box()
-        val goal = rule.onNode(described("Set a goal")).box()
-
-        for (phase in listOf(VoicePhase.Idle, VoicePhase.Listening, VoicePhase.Thinking, VoicePhase.Speaking)) {
-            bar.voice = phase
-            rule.waitForIdle()
-
-            assertEquals(goal, rule.onNode(described("Set a goal")).box(), "$phase")
-            assertEquals(dictate, rule.onNodeWithContentDescription("Dictate").box(), "$phase")
-        }
-
-        val disabled = rule.onNodeWithContentDescription("Dictate").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled)
-        assertTrue(disabled != null, "Dictate is unavailable in voice mode")
     }
 
     @Test
@@ -390,35 +363,6 @@ class ComposerStabilityTest {
         goal = waiting.copy(state = GoalState.Paused, waitReason = null)
         rule.waitForIdle()
         assertEquals(pause, rule.onNodeWithText("Resume").box())
-    }
-
-    @Test
-    fun theVoiceCardKeepsItsMainActionInOnePlaceAsSpeechArrivesAndPhasesChange() {
-        var state by mutableStateOf(VoiceState(open = true, phase = VoicePhase.Idle))
-        val actions = VoiceCardActions({}, {}, {}, {}, {}, {}, {}, {}, {}, null, {})
-
-        rule.setContent { MyceliumTheme(true) { Box(Modifier.size(420.dp, 900.dp)) { VoiceCard(state, actions) } } }
-        val main = rule.onNodeWithText("Start listening").box()
-
-        state = state.copy(phase = VoicePhase.Listening)
-        rule.waitForIdle()
-        assertEquals(main, rule.onNodeWithText("Send").box())
-
-        state = state.copy(heard = "Book the train to Leeds for Thursday morning and tell me what it costs, then add it to the calendar")
-        rule.waitForIdle()
-        assertEquals(main, rule.onNodeWithText("Send").box())
-
-        state = state.copy(phase = VoicePhase.Thinking, turn = VoiceTurn(said = state.heard))
-        rule.waitForIdle()
-        assertEquals(main, rule.onNodeWithText("Stop").box())
-
-        state = state.copy(phase = VoicePhase.Speaking, turn = VoiceTurn(said = "Book the train", reply = "Booked. It costs forty pounds.", conversationId = "c-voice"))
-        rule.waitForIdle()
-        assertEquals(main, rule.onNodeWithText("Stop speaking").box())
-
-        state = state.copy(phase = VoicePhase.Ended)
-        rule.waitForIdle()
-        assertEquals(main, rule.onNodeWithText("Talk again").box())
     }
 
     @Test

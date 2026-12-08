@@ -15,7 +15,7 @@ pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 const TRANSCRIPTION_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn failed() -> ApiError {
-    ApiError::new(StatusCode::BAD_GATEWAY, "transcription_failed", "The speech provider could not transcribe the recording. Try again, or check the provider in Settings, Voice.")
+    ApiError::new(StatusCode::BAD_GATEWAY, "transcription_failed", "The speech provider could not transcribe the recording. Try again, or check the provider in Settings, Dictation.")
 }
 
 fn openrouter_body(model: &str, audio: &[u8]) -> Value {
@@ -37,7 +37,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, body: Bytes) 
 
     let found = model_providers::speech_model(&state, user.id).await?;
     let Some((provider, model)) = found else {
-        return Err(ApiError::conflict("no_speech_provider", "Choose speech to text in Settings, Voice to dictate on this device."));
+        return Err(ApiError::conflict("no_speech_provider", "Choose speech to text in Settings, Dictation to dictate on this device."));
     };
 
     let address = format!("{}/audio/transcriptions", provider.address()?);

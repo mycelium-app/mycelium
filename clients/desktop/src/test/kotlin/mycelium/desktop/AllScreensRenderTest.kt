@@ -21,12 +21,6 @@ import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import mycelium.Platform
-import mycelium.state.VoiceDid
-import mycelium.state.VoicePhase
-import mycelium.state.VoiceState
-import mycelium.state.VoiceTurn
-import mycelium.ui.VoiceCardActions
-import mycelium.ui.VoiceDockContent
 import mycelium.api.ChatToolServer
 import mycelium.api.Me
 import mycelium.api.MyceliumJson
@@ -305,18 +299,6 @@ private fun click(scene: ImageComposeScene, x: Float, y: Float) {
     scene.render(132_000_000L)
 }
 
-private val VoiceDockFixture = VoiceState(
-    privacy = mycelium.api.PrivacySettings(voiceEnabled = true),
-    open = true,
-    phase = VoicePhase.Listening,
-    earlier = listOf(
-        VoiceTurn(said = "Yes, one line under Fixes", did = listOf(VoiceDid("Answered in atlas, Release v0.3.7 checklist: Yes, one line under Fixes", "c1"))),
-        VoiceTurn(said = "Approve", reply = "The harbour migration runs a command, so it needs your tap. I have outlined it."),
-    ),
-)
-
-private val VoiceEnabled = mapOf("/privacy" to """{"voice_enabled":true,"speech_to_text_provider":null,"text_to_speech_provider":null}""")
-
 private const val OpenWednesdayMorning = "2026-10-21T10:30"
 
 private val FixedClockPlatform = object : Platform by PlatformStub {
@@ -402,12 +384,6 @@ class AllScreensRenderTest {
     fun shellScreens() {
         shell("shell-empty", Route.Empty, open = null)
         shell("inbox", Route.Inbox, open = null)
-        shell("inbox-voice-idle", Route.Inbox, extra = VoiceEnabled, open = null)
-        snap("inbox-voice-dock") {
-            Box(Modifier.width(860.dp).background(MyTheme.colors.bgContent)) {
-                VoiceDockContent(VoiceDockFixture, VoiceCardActions({}, {}, {}, {}, {}, {}, {}, {}, {}, null, {}), {}, {})
-            }
-        }
         shell("conversation", Route.Chat(Main))
         shell("new-conversation", Route.New, open = null)
         shell("new-chat", Route.NewChat, open = null)
@@ -471,7 +447,6 @@ class AllScreensRenderTest {
     fun phoneScreens() {
         shell("empty", Route.Empty, phone = true, open = null)
         shell("inbox", Route.Inbox, phone = true, open = null)
-        shell("inbox-voice-idle", Route.Inbox, phone = true, extra = VoiceEnabled, open = null)
         shell("conversation", Route.Chat(Main), phone = true)
         shell("new-conversation", Route.New, phone = true, open = null)
         shell("new-chat", Route.NewChat, phone = true, open = null)

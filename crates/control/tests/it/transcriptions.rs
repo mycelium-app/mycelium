@@ -49,24 +49,15 @@ async fn add_provider(server: &Server, router: Router, name: &str) -> Value {
     provider
 }
 
-async fn voice_on(server: &Server) {
-    sqlx::query("delete from user_settings").execute(&server.pool).await.unwrap();
-    let (status, _) = server.user.json(server.user.put("/api/v1/experiments").json(&json!({"voice": true}))).await;
-    assert_eq!(status, 200);
-}
-
 async fn transcribe(server: &Server, audio: &[u8]) -> (u16, Value) {
     server.user.json(server.user.post("/api/v1/transcriptions").header("content-type", "audio/wav").body(audio.to_vec())).await
 }
 
 #[tokio::test]
-async fn transcription_is_refused_until_the_voice_experiment_is_on() {
+async fn transcription_needs_no_experiment() {
     let server = Server::start().await;
     sqlx::query("delete from user_settings").execute(&server.pool).await.unwrap();
     add_provider(&server, speech_server(Arc::default(), vec!["whisper-1"]), "Speech").await;
-    let (status, refused) = transcribe(&server, RECORDING).await;
-    assert_eq!((status, refused["error"].clone()), (403, json!("experiment_disabled")));
-    voice_on(&server).await;
     let (status, heard) = transcribe(&server, RECORDING).await;
     assert_eq!((status, heard["text"].clone()), (200, json!("fix the build")));
 }
@@ -74,7 +65,6 @@ async fn transcription_is_refused_until_the_voice_experiment_is_on() {
 #[tokio::test]
 async fn a_recording_is_transcribed_by_the_persons_speech_provider() {
     let server = Server::start().await;
-    voice_on(&server).await;
     let heard = Arc::new(Heard::default());
     add_provider(&server, speech_server(heard.clone(), vec!["gpt-4o-mini", "whisper-1"]), "Speech").await;
     let (status, reply) = transcribe(&server, RECORDING).await;
@@ -88,17 +78,15 @@ async fn a_recording_is_transcribed_by_the_persons_speech_provider() {
 #[tokio::test]
 async fn transcription_without_a_speech_provider_says_how_to_add_one() {
     let server = Server::start().await;
-    voice_on(&server).await;
     add_provider(&server, speech_server(Arc::default(), vec!["gpt-4o-mini"]), "Chat only").await;
     let (status, refused) = transcribe(&server, RECORDING).await;
     assert_eq!((status, refused["error"].clone()), (409, json!("no_speech_provider")));
-    assert!(refused["message"].as_str().unwrap().contains("Settings, Voice"));
+    assert!(refused["message"].as_str().unwrap().contains("Settings, Dictation"));
 }
 
 #[tokio::test]
 async fn an_empty_recording_is_refused() {
     let server = Server::start().await;
-    voice_on(&server).await;
     add_provider(&server, speech_server(Arc::default(), vec!["whisper-1"]), "Speech").await;
     let (status, refused) = transcribe(&server, b"").await;
     assert_eq!((status, refused["error"].clone()), (400, json!("audio_empty")));
@@ -107,7 +95,6 @@ async fn an_empty_recording_is_refused() {
 #[tokio::test]
 async fn a_failing_speech_provider_is_reported_as_a_bad_gateway() {
     let server = Server::start().await;
-    voice_on(&server).await;
     add_provider(&server, speech_server(Arc::new(Heard { fail: true, ..Heard::default() }), vec!["whisper-1"]), "Speech").await;
     let (status, failed) = transcribe(&server, RECORDING).await;
     assert_eq!((status, failed["error"].clone()), (502, json!("transcription_failed")));
@@ -126,7 +113,6 @@ async fn providers_report_their_speech_model() {
 #[tokio::test]
 async fn the_chosen_speech_model_transcribes_instead_of_the_first_recognised_one() {
     let server = Server::start().await;
-    voice_on(&server).await;
     let first = Arc::new(Heard::default());
     let chosen = Arc::new(Heard::default());
     add_provider(&server, speech_server(first.clone(), vec!["whisper-1"]), "First").await;

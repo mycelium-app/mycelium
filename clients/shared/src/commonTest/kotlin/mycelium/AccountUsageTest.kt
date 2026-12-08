@@ -18,6 +18,8 @@ import mycelium.state.splitSignedOut
 import mycelium.state.usageClockTime
 import mycelium.state.usageProjection
 import mycelium.state.compactWindowUsage
+import mycelium.state.FiveHourBar
+import mycelium.state.fiveHourBars
 import mycelium.state.displayName
 import mycelium.state.planName
 import mycelium.state.usageUpdated
@@ -319,5 +321,20 @@ class AccountUsageTest {
         assertEquals(true, runsOutBeforeReset(UsageWindow("five_hour", 80.0, resetsAt = "2026-10-23T22:30:00Z", runsOutAt = "2026-10-23T18:40:00Z")))
         assertEquals(false, runsOutBeforeReset(UsageWindow("five_hour", 80.0, resetsAt = "2026-10-23T22:30:00Z")))
         assertEquals(false, runsOutBeforeReset(UsageWindow("five_hour", 80.0, runsOutAt = "2026-10-23T18:40:00Z")))
+    }
+
+    @Test
+    fun theUsageBarsShowEachAccountsFiveHourUseAndLeaveOutAccountsWithoutOne() {
+        val accounts = listOf(
+            AgentAccount("claude", "sam@example.com", "oauth", emptyList(), windows = listOf(UsageWindow("five_hour", 40.4, resetsAt = "2026-10-23T16:00:00Z"), UsageWindow("seven_day", 70.0))),
+            AgentAccount("codex", "ann@example.net", "device_auth", emptyList(), windows = listOf(UsageWindow("seven_day", 12.0))),
+            AgentAccount("claude", "team@example.org", "oauth", emptyList(), windows = listOf(UsageWindow("five_hour", 20.0)), outOfCredits = true),
+            AgentAccount("claude", "lee@example.co.uk", "oauth", emptyList(), windows = listOf(UsageWindow("five_hour", 97.0, resetsAt = "2026-10-23T13:00:00Z"))),
+        )
+
+        assertEquals(
+            listOf(FiveHourBar("example.com", 40, false), FiveHourBar("example.org", 100, true), FiveHourBar("example.co.uk", 0, false)),
+            fiveHourBars(accounts, Now),
+        )
     }
 }

@@ -1,6 +1,16 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -58,6 +68,10 @@ class PhoneDrawerTest {
     val scopes = TestScopes()
 
     private fun show(route: Route = Route.Chat("c1")) {
+        show(route) { content -> content() }
+    }
+
+    private fun show(route: Route, frame: @Composable (@Composable () -> Unit) -> Unit) {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val body = when {
@@ -74,7 +88,7 @@ class PhoneDrawerTest {
         rule.setContent {
             MyceliumTheme(true) {
                 CompositionLocalProvider(LocalTouch provides true) {
-                    Shell(store, PhonePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route)
+                    frame { Shell(store, PhonePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) }
                 }
             }
         }
@@ -156,5 +170,23 @@ class PhoneDrawerTest {
 
         rule.waitUntil(5_000) { !drawerIsOpen() }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun theDrawerCarriesTheRailWithoutASidebarToggleAndItsTabsFitAt360() {
+        show(Route.Chat("c1")) { content -> Box(Modifier.size(360.dp, 740.dp)) { content() } }
+        rule.onNodeWithContentDescription("Conversations").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithContentDescription("Inbox").assertExists()
+        rule.onNodeWithContentDescription("Settings").assertExists()
+        assertEquals(0, rule.onAllNodesWithContentDescription("Hide the sidebar").fetchSemanticsNodes().size)
+
+        for (tab in listOf("Assistants", "Workspaces", "Chats")) {
+            val layout = mutableListOf<TextLayoutResult>()
+
+            rule.onNode(hasText(tab) and hasAnyAncestor(hasContentDescription("Sidebar mode")), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            assertEquals(false, layout.single().hasVisualOverflow, tab)
+        }
     }
 }

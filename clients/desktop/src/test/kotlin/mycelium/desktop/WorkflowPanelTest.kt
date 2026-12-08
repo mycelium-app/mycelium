@@ -88,7 +88,7 @@ class WorkflowPanelTest {
     fun theSidebarHasNoWorkflowsLink() {
         shell()
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Artefacts").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Artefacts").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithText("Workflows").fetchSemanticsNodes().size)
     }
 

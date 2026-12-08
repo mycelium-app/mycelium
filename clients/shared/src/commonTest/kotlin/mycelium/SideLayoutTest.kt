@@ -18,16 +18,16 @@ class SideLayoutTest {
 
     @Test
     fun theSidebarDocksOnceItsChatItsPanelAndTheRailFit() {
-        assertTrue(sidebarDocks(1166.dp, sidebar, demand))
-        assertFalse(sidebarDocks(1165.dp, sidebar, demand))
+        assertTrue(sidebarDocks(1134.dp, sidebar, demand))
+        assertFalse(sidebarDocks(1133.dp, sidebar, demand))
     }
 
     @Test
     fun theSidebarNeedsLessRoomWhenNoPanelIsOpen() {
         val railOnly = panelDemand(Tokens.Size.SidePanel, open = false, browser = false)
 
-        assertTrue(sidebarDocks(766.dp, sidebar, railOnly))
-        assertFalse(sidebarDocks(765.dp, sidebar, railOnly))
+        assertTrue(sidebarDocks(734.dp, sidebar, railOnly))
+        assertFalse(sidebarDocks(733.dp, sidebar, railOnly))
     }
 
     @Test

@@ -48,7 +48,7 @@ class InboxJoinTest {
             val body = when {
                 path.endsWith("/device") -> "[$willow]"
                 path.endsWith("/inbox/feed") -> """{"posts":[]}"""
-                path.endsWith("/privacy") -> """{"voice_enabled":false}"""
+                path.endsWith("/privacy") -> """{}"""
                 path.endsWith("/conversations") || path.endsWith("/projects") || path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") -> "[]"
                 else -> "{}"
             }

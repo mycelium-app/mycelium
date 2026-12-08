@@ -243,7 +243,7 @@ pub async fn choose(State(state): State<AppState>, user: AuthUser, Json(request)
         downloads().remove(&dir);
     }
 
-    Ok(Json(crate::voice::privacy_of(&state, user.id).await?))
+    Ok(Json(crate::speech::privacy_of(&state, user.id).await?))
 }
 
 pub async fn remove(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<PrivacySettings>> {
@@ -260,7 +260,7 @@ pub async fn remove(State(state): State<AppState>, user: AuthUser) -> ApiResult<
         }
     }
 
-    Ok(Json(crate::voice::privacy_of(&state, user.id).await?))
+    Ok(Json(crate::speech::privacy_of(&state, user.id).await?))
 }
 
 pub async fn clear_choice(state: &AppState, owner: Uuid) -> ApiResult<()> {
@@ -290,7 +290,7 @@ async fn stop_unfinished_download(state: &AppState, model_id: &str) -> ApiResult
 }
 
 fn runner_failed() -> ApiError {
-    ApiError::new(axum::http::StatusCode::BAD_GATEWAY, "transcription_failed", "The local model could not transcribe the recording. Try again, or check the model in Settings, Voice.")
+    ApiError::new(axum::http::StatusCode::BAD_GATEWAY, "transcription_failed", "The local model could not transcribe the recording. Try again, or check the model in Settings, Dictation.")
 }
 
 pub async fn transcribe(state: &AppState, model_id: &str, audio: Vec<u8>) -> ApiResult<String> {
@@ -299,11 +299,11 @@ pub async fn transcribe(state: &AppState, model_id: &str, audio: Vec<u8>) -> Api
     match model.state {
         LocalSpeechState::Ready => {}
         LocalSpeechState::Downloading => return Err(ApiError::conflict("local_model_downloading", "The local model is still downloading. Try again when it is ready.")),
-        LocalSpeechState::Failed => return Err(ApiError::conflict("local_model_failed", "The local model could not be downloaded. Try again in Settings, Voice.")),
+        LocalSpeechState::Failed => return Err(ApiError::conflict("local_model_failed", "The local model could not be downloaded. Try again in Settings, Dictation.")),
     }
 
     let Some(runner) = state.config.local_speech_url.as_deref() else {
-        return Err(ApiError::conflict("local_speech_unavailable", "Local speech to text needs the speech runner beside the server. Set MYCELIUM_LOCAL_SPEECH_URL, or choose a provider in Settings, Voice."));
+        return Err(ApiError::conflict("local_speech_unavailable", "Local speech to text needs the speech runner beside the server. Set MYCELIUM_LOCAL_SPEECH_URL, or choose a provider in Settings, Dictation."));
     };
     let folder = model_id.replace('/', "--");
     let sent = crate::traces::send(state.http.post(format!("{runner}/transcribe")).query(&[("model", folder.as_str())]).header("content-type", "audio/wav").timeout(TRANSCRIPTION_TIMEOUT).body(audio)).await;
