@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.110
+
+- A chat whose session was reported failed but whose agent went on to answer and finish its turn is idle again, so its queued messages go when that turn ends instead of waiting until you press Retry. The message put back in the queue at the failure is not sent a second time, because the agent already answered it.
+
 ## v0.34.109
 
 - An issue's header shows its title, and the issue page has the same scroll-to-bottom control as a chat.
