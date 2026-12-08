@@ -50,6 +50,9 @@ import mycelium.state.FileDiff
 import mycelium.state.Store
 import mycelium.state.ToolStatus
 import mycelium.state.WalkthroughScope
+import mycelium.state.WalkthroughTarget
+import mycelium.state.target
+import mycelium.state.walkthroughTarget
 import mycelium.state.nextUnreviewed
 import mycelium.state.reviewProgress
 import mycelium.state.walkthroughDiff
@@ -150,14 +153,15 @@ fun WalkthroughView(store: Store, conversationId: String, walkthrough: Walkthrou
             )
         }
     }
+    val covered = walkthroughTarget(walkthrough.scope, walkthrough.revision)
     val header: @Composable () -> Unit = {
         WalkthroughHeader(
-            scope = scopes[conversationId] ?: WalkthroughScope.Branch,
+            target = scopes[conversationId]?.target() ?: covered,
             position = reviewProgress(reviewed.count { it < reviewable }, reviewable),
             onPrevious = index.takeIf { it > 0 }?.let { { move(index - 1) } },
             onNext = index.takeIf { it < last }?.let { { next() } },
             onScope = { store.chooseWalkthroughScope(conversationId, it) },
-            onIterate = { comment -> store.iterateWalkthrough(conversationId, comment) },
+            onIterate = { comment -> store.iterateWalkthrough(conversationId, comment, covered) },
             onDismiss = { store.setWalkthroughDismissed(conversationId, true) }.takeIf { LocalTouch.current },
         )
     }
@@ -208,21 +212,21 @@ fun WalkthroughView(store: Store, conversationId: String, walkthrough: Walkthrou
 }
 
 @Composable
-private fun WalkthroughHeader(scope: WalkthroughScope, position: String, onPrevious: (() -> Unit)?, onNext: (() -> Unit)?, onScope: (WalkthroughScope) -> Unit, onIterate: (String) -> Unit, onDismiss: (() -> Unit)?) {
+private fun WalkthroughHeader(target: WalkthroughTarget, position: String, onPrevious: (() -> Unit)?, onNext: (() -> Unit)?, onScope: (WalkthroughScope) -> Unit, onIterate: (String) -> Unit, onDismiss: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     var iterating by remember { mutableStateOf(false) }
     var comment by remember { mutableStateOf("") }
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            MyButton({ open = true }, text = scope.label, icon = MyIcon.Branch, trailingIcon = MyIcon.ChevronDown, description = "Walkthrough scope: ${scope.label}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            MyButton({ open = true }, text = target.label, icon = MyIcon.Branch, trailingIcon = MyIcon.ChevronDown, description = "Walkthrough scope: ${target.label}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
 
             if (open) {
                 MenuPopup(onDismiss = { open = false }) {
                     MenuLabel("Walkthrough of")
 
                     for (option in WalkthroughScope.entries) {
-                        MenuItem(option.label, { onScope(option); open = false }, checked = option == scope)
+                        MenuItem(option.label, { onScope(option); open = false }, checked = option.target() == target)
                     }
                 }
             }

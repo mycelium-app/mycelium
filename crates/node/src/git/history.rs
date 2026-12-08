@@ -249,26 +249,43 @@ pub(super) fn diff(cwd: &Path, path: &str, staged: bool) -> Result<Value> {
     Ok(cut_diff(&output, MOST_DIFF_BYTES))
 }
 
-pub(super) fn scope_diff(cwd: &Path, scope: &str) -> Result<Value> {
+pub(super) fn scope_diff(cwd: &Path, scope: &str, revision: Option<&str>) -> Result<Value> {
+    let revision = revision.map(str::trim).filter(|revision| !revision.is_empty());
+
+    if revision.is_some_and(|revision| revision.starts_with('-')) {
+        bail!("A walkthrough revision cannot start with a dash. Give a commit, a branch or a range such as main..topic.");
+    }
+
+    let diff = ["diff", "--no-color", "--no-renames", "--no-ext-diff"];
     let output = match scope {
         "uncommitted" => working_tree_changes(cwd, &["--no-color"])?,
+        "staged" => git(cwd, &[&diff[..], &["--cached", "--"]].concat(), &[])?,
         "last_commit" => git(cwd, &["show", "--format=", "--no-color", "--no-renames", "--patch", "HEAD", "--"], &[])?,
-        "branch" => {
-            let head = String::from_utf8_lossy(&git(cwd, &["rev-parse", "HEAD"], &[])?).trim().to_string();
-            let mut base = head.clone();
+        "commit" => git(cwd, &["show", "--format=", "--no-color", "--no-renames", "--patch", revision.unwrap_or("HEAD"), "--"], &[])?,
+        "branch" => match revision {
+            Some(range) if range.contains("..") => git(cwd, &[&diff[..], &[range, "--"]].concat(), &[])?,
+            Some(base) => {
+                let merged = String::from_utf8_lossy(&git(cwd, &["merge-base", base, "HEAD"], &[])?).trim().to_string();
 
-            for candidate in ["origin/main", "origin/master", "main", "master"] {
-                let merged = git(cwd, &["merge-base", candidate, "HEAD"], &[1, 128]).map(|found| String::from_utf8_lossy(&found).trim().to_string()).unwrap_or_default();
-
-                if !merged.is_empty() && merged != head {
-                    base = merged;
-                    break;
-                }
+                git(cwd, &[&diff[..], &[&merged, "HEAD", "--"]].concat(), &[])?
             }
+            None => {
+                let head = String::from_utf8_lossy(&git(cwd, &["rev-parse", "HEAD"], &[])?).trim().to_string();
+                let mut base = head.clone();
 
-            git(cwd, &["diff", "--no-color", "--no-renames", "--no-ext-diff", &base, "HEAD", "--"], &[])?
-        }
-        other => return Err(anyhow!("{other} is not a walkthrough scope. Use branch, uncommitted or last_commit.")),
+                for candidate in ["origin/main", "origin/master", "main", "master"] {
+                    let merged = git(cwd, &["merge-base", candidate, "HEAD"], &[1, 128]).map(|found| String::from_utf8_lossy(&found).trim().to_string()).unwrap_or_default();
+
+                    if !merged.is_empty() && merged != head {
+                        base = merged;
+                        break;
+                    }
+                }
+
+                git(cwd, &[&diff[..], &[&base, "HEAD", "--"]].concat(), &[])?
+            }
+        },
+        other => return Err(anyhow!("{other} is not a walkthrough scope. Use uncommitted, staged, commit or branch.")),
     };
     Ok(cut_diff(&output, MOST_MOVE_BYTES))
 }
@@ -538,7 +555,7 @@ mod tests {
         write(&dir, "a.txt", "one\ntwo\n");
         commit_all(&dir, "second");
         write(&dir, "b.txt", "fresh\n");
-        let scoped = |scope: &str| run(dir.path(), GitCommand::ScopeDiff { scope: scope.into() }).unwrap()["diff"].as_str().unwrap().to_string();
+        let scoped = |scope: &str| run(dir.path(), GitCommand::ScopeDiff { scope: scope.into(), revision: None }).unwrap()["diff"].as_str().unwrap().to_string();
 
         let uncommitted = scoped("uncommitted");
         let last = scoped("last_commit");
@@ -547,7 +564,35 @@ mod tests {
         assert!(uncommitted.contains("+fresh") && !uncommitted.contains("+two"), "{uncommitted}");
         assert!(last.contains("+two") && !last.contains("+fresh"), "{last}");
         assert!(branch.contains("+two") && !branch.contains("+fresh"), "{branch}");
-        assert!(run(dir.path(), GitCommand::ScopeDiff { scope: "everything".into() }).is_err());
+        assert!(run(dir.path(), GitCommand::ScopeDiff { scope: "everything".into(), revision: None }).is_err());
+    }
+
+    #[test]
+    fn a_scope_diff_covers_the_staged_changes_one_commit_or_a_range() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+        commit_all(&dir, "base");
+        git(dir.path(), &["switch", "-c", "topic"], &[]).unwrap();
+        write(&dir, "a.txt", "one\nTWO\nthree\nfour\nfive\nsix\nseven\n");
+        commit_all(&dir, "second");
+        let second = String::from_utf8_lossy(&git(dir.path(), &["rev-parse", "HEAD"], &[]).unwrap()).trim().to_string();
+        write(&dir, "a.txt", "one\nTWO\nthree\nfour\nfive\nsix\nSEVEN\n");
+        commit_all(&dir, "third");
+        write(&dir, "a.txt", "ONE\nTWO\nthree\nfour\nfive\nsix\nSEVEN\n");
+        run(dir.path(), GitCommand::Stage { paths: vec!["a.txt".into()] }).unwrap();
+        write(&dir, "a.txt", "ONE\nTWO\nthree\nfour\nFIVE\nsix\nSEVEN\n");
+        let scoped = |scope: &str, revision: Option<&str>| run(dir.path(), GitCommand::ScopeDiff { scope: scope.into(), revision: revision.map(str::to_string) }).unwrap()["diff"].as_str().unwrap().to_string();
+
+        let staged = scoped("staged", None);
+        let commit = scoped("commit", Some(&second));
+        let range = scoped("branch", Some("main..topic"));
+        let against_main = scoped("branch", Some("main"));
+
+        assert!(staged.contains("+ONE") && !staged.contains("+FIVE"), "{staged}");
+        assert!(commit.contains("+TWO") && !commit.contains("+SEVEN"), "{commit}");
+        assert!(range.contains("+TWO") && range.contains("+SEVEN") && !range.contains("+ONE"), "{range}");
+        assert_eq!(range, against_main);
+        assert!(run(dir.path(), GitCommand::ScopeDiff { scope: "commit".into(), revision: Some("--output=x".into()) }).is_err());
     }
 
     #[test]

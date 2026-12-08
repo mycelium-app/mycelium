@@ -614,7 +614,7 @@ async fn review_runs_through_the_wellness_assistant_and_saves_comments_and_test_
 
     let (_, command) = answer_git(&mut link, json!({"diff": "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,2 @@\n+fn parse_duration() {}\n"})).await;
     let (status, _) = reviewing.await.unwrap();
-    assert_eq!((status, command), (202, GitCommand::ScopeDiff { scope: "branch".into() }));
+    assert_eq!((status, command), (202, GitCommand::ScopeDiff { scope: "branch".into(), revision: None }));
     let conversation = next_matching(&mut link, |message| match message {
         ControlToNode::StartSession { conversation_id, .. } => Some(*conversation_id),
         _ => None,

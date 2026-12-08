@@ -54,7 +54,7 @@ pub fn run(cwd: &Path, command: GitCommand) -> Result<Value> {
         GitCommand::Stack => stack(cwd),
         GitCommand::Switch { branch, create, track } => switch(cwd, &branch, create, track.as_deref()),
         GitCommand::Diff { path, staged } => diff(cwd, &path, staged),
-        GitCommand::ScopeDiff { scope } => scope_diff(cwd, &scope),
+        GitCommand::ScopeDiff { scope, revision } => scope_diff(cwd, &scope, revision.as_deref()),
         #[cfg(unix)]
         GitCommand::RunTests { command, timeout_secs } => crate::test_run::run(cwd, command.as_deref(), timeout_secs),
         #[cfg(windows)]

@@ -1612,10 +1612,10 @@ class Store(
         mutableWalkthroughScopes.update { it + (conversationId to walkthroughScope) }
     }
 
-    fun iterateWalkthrough(conversationId: String, comment: String) {
-        val scope = mutableWalkthroughScopes.value[conversationId] ?: WalkthroughScope.Branch
+    fun iterateWalkthrough(conversationId: String, comment: String, covered: WalkthroughTarget) {
+        val target = mutableWalkthroughScopes.value[conversationId]?.target() ?: covered
         val revising = comment.isNotEmpty() || mutableWalkthroughNotes.value[conversationId].orEmpty().any { !it.sent }
-        val prompt = listOf(iterateWalkthroughPrompt(scope, revising), comment).filter { it.isNotEmpty() }.joinToString("\n\n")
+        val prompt = listOf(iterateWalkthroughPrompt(target, revising), comment).filter { it.isNotEmpty() }.joinToString("\n\n")
 
         send(conversationId, withWalkthroughNotes(conversationId, prompt))
     }

@@ -55,6 +55,7 @@ import mycelium.state.DiffTab
 import mycelium.state.Store
 import mycelium.state.ToolStatus
 import mycelium.state.WalkthroughScope
+import mycelium.state.target
 import mycelium.state.changeRows
 import mycelium.state.changesTab
 import mycelium.state.commitDiffTab
@@ -263,7 +264,7 @@ fun GitPanel(store: Store, conversation: Conversation, modifier: Modifier = Modi
                         },
                         onWalkthrough = {
                             store.chooseWalkthroughScope(id, WalkthroughScope.Uncommitted)
-                            store.iterateWalkthrough(id, "")
+                            store.iterateWalkthrough(id, "", WalkthroughScope.Uncommitted.target())
                         },
                         onStageAll = { runner { store.api.gitStageAll(id); refresh() } },
                         onToggle = { file ->
