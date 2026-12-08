@@ -599,9 +599,7 @@ class MyceliumApi(
     private fun filePath(path: String): String = path.split('/').joinToString("/") { it.encodeURLPathPart() }
 
     suspend fun promptAssistant(id: String, text: String, spoken: Boolean = false, clientId: String? = null, model: ModelChoice? = null, nodeId: String? = null): Conversation =
-        call("/assistants/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, spoken = spoken, clientId = clientId, model = model, nodeId = nodeId)) } }.body()
-
-    suspend fun voiceAssistant(): Assistant = call("/assistants/builtin/voice") { client.get(it) { authorise() } }.body()
+        call("/assistants/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, clientId = clientId, model = model, nodeId = nodeId)) } }.body()
 
     suspend fun wellnessAssistant(): Assistant = call("/assistants/builtin/wellness") { client.get(it) { authorise() } }.body()
 
@@ -784,7 +782,6 @@ class MyceliumApi(
         call("/reflections/$id") { client.patch(it) { authorise(); json(request) } }.body()
 
     suspend fun redraftReflection(id: String): RedraftReflection = call("/reflections/$id/redraft") { client.post(it) { authorise() } }.body()
-
 
     suspend fun skills(hidden: Boolean = false): List<Skill> = call("/skills?hidden=$hidden") { client.get(it) { authorise() } }.body()
 
@@ -1340,7 +1337,7 @@ class MyceliumApi(
         }.body()
 
     suspend fun sendPrompt(id: String, text: String, attachments: List<Attachment> = emptyList(), spoken: Boolean = false, clientId: String? = null): String? {
-        val response = call("/conversations/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, attachments, spoken, clientId)) } }
+        val response = call("/conversations/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, attachments, clientId = clientId)) } }
 
         if (response.status != HttpStatusCode.Accepted) {
             return null
@@ -1370,21 +1367,11 @@ class MyceliumApi(
 
     suspend fun privacy(): PrivacySettings = call("/privacy") { client.get(it) { authorise() } }.body()
 
-    suspend fun savePrivacy(request: SavePrivacyRequest): PrivacySettings = call("/privacy") { client.put(it) { authorise(); json(request) } }.body()
-
     suspend fun chooseSpeechModel(purpose: String, request: ChooseSpeechModelRequest): PrivacySettings = call("/speech/choices/$purpose") { client.put(it) { authorise(); json(request) } }.body()
 
     suspend fun chooseLocalSpeechModel(request: ChooseLocalSpeechModelRequest): PrivacySettings = call("/speech/local") { client.put(it) { authorise(); json(request) } }.body()
 
     suspend fun removeLocalSpeechModel(): PrivacySettings = call("/speech/local") { client.delete(it) { authorise() } }.body()
-
-    suspend fun speech(request: SpeechRequest): SpokenAudio {
-        val response = call("/speech") { client.post(it) { authorise(); json(request) } }
-
-        return SpokenAudio(response.body(), response.contentType()?.let { "${it.contentType}/${it.contentSubtype}" } ?: "audio/mpeg")
-    }
-
-    suspend fun speechVoices(): List<String> = call("/speech/voices") { client.get(it) { authorise() } }.body<SpeechVoices>().voices
 
     suspend fun attachmentBytes(sha256: String): ByteArray =
         call("/attachments/$sha256") { client.get(it) { authorise() } }.body()

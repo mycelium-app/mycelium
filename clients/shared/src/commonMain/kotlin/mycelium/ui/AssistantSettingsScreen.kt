@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import mycelium.state.agentName
 import mycelium.api.Assistant
 import mycelium.api.AssistantFile
-import mycelium.api.AssistantPreferences
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.api.InstructionLayer

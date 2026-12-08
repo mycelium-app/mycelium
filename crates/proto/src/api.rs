@@ -344,8 +344,6 @@ pub struct PatchConversationRequest {
     pub clear_project: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teach_me: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice_mode: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -400,8 +398,6 @@ pub struct PromptRequest {
     pub text: String,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub spoken: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -774,8 +770,6 @@ pub struct ModelProvider {
     pub speech_model: Option<String>,
     #[serde(default)]
     pub speech_to_text_models: Vec<String>,
-    #[serde(default)]
-    pub text_to_speech_models: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -2601,15 +2595,6 @@ pub struct ModelChoice {
 }
 
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct AssistantPreferences {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speech_speed: Option<String>,
-}
-
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssistantSecret {
     pub name: String,
@@ -2643,7 +2628,6 @@ pub struct Assistant {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<Uuid>,
-    pub preferences: AssistantPreferences,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<Uuid>,
     pub state: AssistantState,
@@ -2685,8 +2669,6 @@ pub struct CreateAssistantRequest {
     pub group_id: Option<Uuid>,
     #[serde(default)]
     pub instructions: Option<String>,
-    #[serde(default)]
-    pub preferences: Option<AssistantPreferences>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -2705,8 +2687,6 @@ pub struct PatchAssistantRequest {
     pub pinned: Option<bool>,
     #[serde(default)]
     pub archived: Option<bool>,
-    #[serde(default)]
-    pub preferences: Option<AssistantPreferences>,
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
@@ -3544,11 +3524,8 @@ pub struct SpeechProvider {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrivacySettings {
-    pub voice_enabled: bool,
     #[serde(default)]
     pub speech_to_text_provider: Option<SpeechProvider>,
-    #[serde(default)]
-    pub text_to_speech_provider: Option<SpeechProvider>,
     #[serde(default)]
     pub speech_to_text_local: Option<LocalSpeechModel>,
 }
@@ -3576,7 +3553,6 @@ pub struct LocalSpeechModel {
 #[serde(rename_all = "snake_case")]
 pub enum SpeechUse {
     SpeechToText,
-    TextToSpeech,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3588,25 +3564,6 @@ pub struct ChooseSpeechModelRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChooseLocalSpeechRequest {
     pub model_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SavePrivacyRequest {
-    pub voice_enabled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SpeechRequest {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speed: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SpeechVoices {
-    pub voices: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
