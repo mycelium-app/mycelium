@@ -189,11 +189,6 @@ pub struct ListQuery {
     group_id: Option<Uuid>,
 }
 
-#[derive(Deserialize)]
-pub struct UploadQuery {
-    name: Option<String>,
-}
-
 pub fn image_markdown(name: &str, sha256: &str) -> String {
     format!("![{}]({IMAGE_PREFIX}{sha256})", name.replace(['[', ']', '\n'], " "))
 }
@@ -849,23 +844,6 @@ pub async fn delete_comment(State(state): State<AppState>, user: AuthUser, Path(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn upload_image(State(state): State<AppState>, user: AuthUser, Query(query): Query<UploadQuery>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Attachment>)> {
-    let media_type = crate::attachments::media_type_of(&headers);
-
-    if !media_type.starts_with("image/") || media_type == "image/svg+xml" {
-        return Err(ApiError::bad_request("image_required", "Choose a PNG, JPEG, GIF or WebP image."));
-    }
-
-    if body.is_empty() {
-        return Err(ApiError::bad_request("attachment_empty", "The file is empty. Choose a file that has content."));
-    }
-
-    if body.len() > crate::attachments::MAX_ATTACHMENT_BYTES {
-        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "attachment_too_large", "The file is larger than 20 MB. Choose a smaller file."));
-    }
-
-    let (sha256, media_type, size) = crate::attachments::store(&state, user.id, &body, &media_type).await?;
-    let name = query.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("image").chars().filter(|character| !character.is_control()).take(200).collect();
-
-    Ok((StatusCode::CREATED, Json(Attachment { sha256, name, media_type, size })))
+pub async fn upload_image(State(state): State<AppState>, user: AuthUser, Query(query): Query<crate::attachments::UploadQuery>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Attachment>)> {
+    Ok((StatusCode::CREATED, Json(crate::attachments::accept(&state, user.id, query, &headers, &body).await?)))
 }

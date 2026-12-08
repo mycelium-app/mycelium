@@ -36,6 +36,35 @@ async fn an_uploaded_file_is_served_back_to_its_owner_with_its_type_and_caching_
     assert_eq!(served.bytes().await.unwrap().as_ref(), PNG);
 }
 
+
+#[tokio::test]
+async fn a_video_is_served_inline_and_answers_a_range_request_with_that_part() {
+    let server = Server::start().await;
+    let (_link, id) = started(&server).await;
+    let (_, attachment) = upload(&server.user, id, "flicker.mp4", "video/mp4", b"0123456789".to_vec()).await;
+    let sha256 = attachment["sha256"].as_str().unwrap();
+
+    let part = server.user.get(&format!("/api/v1/attachments/{sha256}")).header("range", "bytes=2-5").send().await.unwrap();
+
+    assert_eq!(part.status(), 206);
+    assert_eq!((part.headers()["content-type"].to_str().unwrap(), part.headers()["content-disposition"].to_str().unwrap(), part.headers()["content-range"].to_str().unwrap()), ("video/mp4", "inline", "bytes 2-5/10"));
+    assert_eq!(part.bytes().await.unwrap().as_ref(), b"2345");
+}
+
+#[tokio::test]
+async fn the_player_page_plays_a_video_and_refuses_any_other_file() {
+    let server = Server::start().await;
+    let (_link, id) = started(&server).await;
+    let (_, video) = upload(&server.user, id, "flicker.mp4", "video/mp4", b"0123456789".to_vec()).await;
+    let (_, log) = upload(&server.user, id, "console.log", "text/plain", b"log line".to_vec()).await;
+
+    let page = server.user.get(&format!("/api/v1/attachments/{}/player", video["sha256"].as_str().unwrap())).send().await.unwrap();
+    let refused = server.user.get(&format!("/api/v1/attachments/{}/player", log["sha256"].as_str().unwrap())).send().await.unwrap().status();
+
+    assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
+    assert!(page.text().await.unwrap().contains(&format!("src=\"/api/v1/attachments/{}\"", video["sha256"].as_str().unwrap())));
+    assert_eq!(refused, 400);
+}
 #[tokio::test]
 async fn the_same_bytes_are_stored_once_however_often_they_are_uploaded() {
     let server = Server::start().await;

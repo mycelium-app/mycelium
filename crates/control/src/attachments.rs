@@ -19,6 +19,8 @@ pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 pub const MAX_MESSAGE_ATTACHMENT_BYTES: i64 = 40 * 1024 * 1024;
 const MAX_NAME_CHARACTERS: usize = 200;
 const FALLBACK_MEDIA_TYPE: &str = "application/octet-stream";
+const PLAYABLE_VIDEO_TYPES: [&str; 4] = ["video/mp4", "video/webm", "video/ogg", "video/quicktime"];
+const PLAYER_PAGE: &str = include_str!("attachment_player.html");
 
 #[derive(Deserialize)]
 pub struct UploadQuery {
@@ -80,6 +82,10 @@ pub fn media_type_of(headers: &HeaderMap) -> String {
 pub async fn upload(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Query(query): Query<UploadQuery>, headers: HeaderMap, body: Bytes) -> ApiResult<(StatusCode, Json<Attachment>)> {
     find_owned(&state.pool, id, user.id).await?;
 
+    Ok((StatusCode::CREATED, Json(accept(&state, user.id, query, &headers, &body).await?)))
+}
+
+pub async fn accept(state: &AppState, owner: Uuid, query: UploadQuery, headers: &HeaderMap, body: &[u8]) -> ApiResult<Attachment> {
     if body.is_empty() {
         return Err(ApiError::bad_request("attachment_empty", "The file is empty. Choose a file that has content."));
     }
@@ -88,37 +94,78 @@ pub async fn upload(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         return Err(too_large());
     }
 
-    let (sha256, media_type, size) = store(&state, user.id, &body, &media_type_of(&headers)).await?;
+    let (sha256, media_type, size) = store(state, owner, body, &media_type_of(headers)).await?;
     let name = clean_name(query.name.as_deref().unwrap_or_default());
 
-    Ok((StatusCode::CREATED, Json(Attachment { sha256, name, media_type, size })))
+    Ok(Attachment { sha256, name, media_type, size })
 }
 
 fn too_large() -> ApiError {
     ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "attachment_too_large", "The file is larger than 20 MB. Choose a smaller file.")
 }
 
-pub async fn get(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>) -> ApiResult<Response> {
-    let media_type = sqlx::query_scalar::<_, String>("select media_type from attachments where owner = $1 and sha256 = $2").bind(user.id).bind(&sha256).fetch_optional(&state.pool).await?;
-    let Some(media_type) = media_type else {
-        return Err(ApiError::not_found("That attachment"));
+async fn owned_media_type(state: &AppState, owner: Uuid, sha256: &str) -> ApiResult<String> {
+    let media_type = sqlx::query_scalar::<_, String>("select media_type from attachments where owner = $1 and sha256 = $2").bind(owner).bind(sha256).fetch_optional(&state.pool).await?;
+
+    media_type.ok_or_else(|| ApiError::not_found("That attachment"))
+}
+
+pub fn plays_inline(media_type: &str) -> bool {
+    PLAYABLE_VIDEO_TYPES.contains(&media_type)
+}
+
+fn requested_range(headers: &HeaderMap, length: usize) -> Option<(usize, usize)> {
+    let spec = headers.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?;
+    let (start, end) = spec.split_once('-')?;
+    let last = length.checked_sub(1)?;
+    let range = match (start.trim(), end.trim()) {
+        ("", suffix) => (length.saturating_sub(suffix.parse().ok()?), last),
+        (start, "") => (start.parse().ok()?, last),
+        (start, end) => (start.parse().ok()?, end.parse::<usize>().ok()?.min(last)),
     };
 
+    (range.0 <= range.1).then_some(range)
+}
+
+pub async fn get(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let media_type = owned_media_type(&state, user.id, &sha256).await?;
     let bytes = tokio::fs::read(path_of(&state, &sha256)).await.map_err(|_| ApiError::not_found("That attachment"))?;
-    let shown_inline = media_type.starts_with("image/") && media_type != "image/svg+xml";
+    let shown_inline = (media_type.starts_with("image/") && media_type != "image/svg+xml") || plays_inline(&media_type);
     let disposition = if shown_inline { "inline" } else { "attachment" };
     let served_type = if shown_inline { media_type.as_str() } else { FALLBACK_MEDIA_TYPE };
+    let common = [
+        (header::CONTENT_TYPE, served_type.to_string()),
+        (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
+        (header::ETAG, format!("\"{sha256}\"")),
+        (header::CONTENT_DISPOSITION, disposition.to_string()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+        (header::ACCEPT_RANGES, "bytes".to_string()),
+    ];
+
+    match requested_range(&headers, bytes.len()) {
+        Some((start, end)) => Ok((StatusCode::PARTIAL_CONTENT, common, [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", bytes.len()))], bytes[start..=end].to_vec()).into_response()),
+        None => Ok((common, bytes).into_response()),
+    }
+}
+
+pub async fn player(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>) -> ApiResult<Response> {
+    let media_type = owned_media_type(&state, user.id, &sha256).await?;
+
+    if !plays_inline(&media_type) {
+        return Err(ApiError::bad_request("not_a_video", "This attachment is not a video that plays here. Download it instead."));
+    }
+
+    let page = PLAYER_PAGE.replace("{sha256}", &sha256);
 
     Ok((
         [
-            (header::CONTENT_TYPE, served_type.to_string()),
-            (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
-            (header::ETAG, format!("\"{sha256}\"")),
-            (header::CONTENT_DISPOSITION, disposition.to_string()),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+            (header::CACHE_CONTROL, "private, no-cache".to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:".to_string()),
         ],
-        bytes,
+        page,
     )
         .into_response())
 }

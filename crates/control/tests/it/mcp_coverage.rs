@@ -262,6 +262,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/environment/last-node", "UI default (environment_start already picks it)"),
     ("POST", "/api/v1/conversations/{id}/attachments", "binary upload from a client"),
     ("GET", "/api/v1/attachments/{sha256}", "binary download for the client"),
+    ("GET", "/api/v1/attachments/{sha256}/player", "the video player page the client shows in its web view"),
     ("GET", "/api/v1/conversations/{id}/remote-images", "fetched by the client while rendering a message"),
     ("GET", "/api/v1/artifact-images", "fetched by the client while rendering an issue comment"),
     ("POST", "/api/v1/conversations/{id}/remote-images", "fetched by the client while rendering a message"),

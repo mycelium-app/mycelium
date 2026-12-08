@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video</title>
+<style>
+:root{--bg-raised:#222222;--bg-hover:#2c2c2c;--bg-selected:#333333;--text:#e6e6e6;--text-muted:#a8a8a8;--accent:#e6e6e6;--mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace}
+:root.light{--bg-raised:#ffffff;--bg-hover:#f0f0f0;--bg-selected:#e4e4e4;--text:#1a1a1a;--text-muted:#5c5c5c;--accent:#1a1a1a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b0e12;overflow:hidden}
+body{display:flex;flex-direction:column}
+.frame{position:relative;flex:1 1 auto;min-height:0;background:#0b0e12}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0b0e12}
+.big{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;background:rgba(0,0,0,.62);display:grid;place-items:center;color:#fff;border:0;cursor:pointer}
+.big svg{width:22px;height:22px}
+.playing .big{display:none}
+.ctl{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:4px 8px;background:var(--bg-raised);font:400 12px/18px var(--mono);color:var(--text-muted)}
+.ctl button,.ctl a{background:none;border:0;color:var(--text);width:28px;height:28px;display:grid;place-items:center;border-radius:4px;cursor:pointer;padding:0}
+.ctl a{color:var(--text-muted)}
+.ctl button:hover,.ctl a:hover{background:var(--bg-hover)}
+.time{white-space:nowrap}
+.track{flex:1;height:16px;display:flex;align-items:center;cursor:pointer;min-width:24px}
+.track span{position:relative;display:block;width:100%;height:4px;border-radius:2px;background:var(--bg-selected)}
+.track i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:var(--text)}
+svg.i{width:14px;height:14px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.25v9.5L12.5 8z" fill="currentColor"/></symbol>
+<symbol id="i-pause" viewBox="0 0 16 16"><path d="M4.5 3h2.25v10H4.5zM9.25 3h2.25v10H9.25z" fill="currentColor"/></symbol>
+<symbol id="i-volume" viewBox="0 0 16 16"><path d="M2.75 6v4h2.5L8.5 12.75v-9.5L5.25 6z" fill="currentColor"/><path d="M10.75 5.5a3.5 3.5 0 0 1 0 5M12.5 3.75a6 6 0 0 1 0 8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-muted" viewBox="0 0 16 16"><path d="M2.75 6v4h2.5L8.5 12.75v-9.5L5.25 6z" fill="currentColor"/><path d="m10.75 6 3 4m0-4-3 4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-fullscreen" viewBox="0 0 16 16"><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.5 8 10.75l3.25-3.25M3 13.25h10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+<div class="frame" id="frame">
+<video id="video" src="/api/v1/attachments/{sha256}" preload="metadata" playsinline></video>
+<button class="big" id="big" type="button" aria-label="Play"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg></button>
+</div>
+<div class="ctl">
+<button id="play" type="button" aria-label="Play"><svg class="i" aria-hidden="true"><use id="play-icon" href="#i-play"/></svg></button>
+<span class="time" id="time">0:00 / 0:00</span>
+<div class="track" id="track" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00" tabindex="0"><span><i id="done"></i></span></div>
+<button id="mute" type="button" aria-label="Mute"><svg class="i" aria-hidden="true"><use id="mute-icon" href="#i-volume"/></svg></button>
+<button id="full" type="button" aria-label="Full screen"><svg class="i" aria-hidden="true"><use href="#i-fullscreen"/></svg></button>
+<a id="download" href="/api/v1/attachments/{sha256}" download aria-label="Download"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></a>
+</div>
+<script>
+(() => {
+  const query = new URLSearchParams(location.search);
+  const name = query.get('name') || 'video';
+  if (query.get('theme') === 'light') document.documentElement.classList.add('light');
+  const video = document.getElementById('video');
+  const play = document.getElementById('play');
+  const big = document.getElementById('big');
+  const track = document.getElementById('track');
+  const done = document.getElementById('done');
+  const time = document.getElementById('time');
+  const mute = document.getElementById('mute');
+  const download = document.getElementById('download');
+  download.setAttribute('download', name);
+  download.setAttribute('aria-label', 'Download ' + name);
+  big.setAttribute('aria-label', 'Play ' + name);
+  const clock = (seconds) => {
+    const whole = Math.floor(seconds || 0);
+    const minutes = Math.floor(whole / 60);
+    return minutes + ':' + String(whole % 60).padStart(2, '0');
+  };
+  const draw = () => {
+    const length = isFinite(video.duration) ? video.duration : 0;
+    time.textContent = clock(video.currentTime) + ' / ' + clock(length);
+    done.style.width = length ? (video.currentTime / length * 100) + '%' : '0';
+    track.setAttribute('aria-valuemax', String(Math.floor(length)));
+    track.setAttribute('aria-valuenow', String(Math.floor(video.currentTime)));
+    track.setAttribute('aria-valuetext', clock(video.currentTime));
+    const playing = !video.paused && !video.ended;
+    document.body.classList.toggle('playing', playing);
+    play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    document.getElementById('play-icon').setAttribute('href', playing ? '#i-pause' : '#i-play');
+    mute.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+    document.getElementById('mute-icon').setAttribute('href', video.muted ? '#i-muted' : '#i-volume');
+  };
+  const toggle = () => { if (video.paused || video.ended) video.play(); else video.pause(); };
+  const seekTo = (fraction) => { if (isFinite(video.duration)) video.currentTime = Math.min(Math.max(fraction, 0), 1) * video.duration; };
+  play.addEventListener('click', toggle);
+  big.addEventListener('click', toggle);
+  video.addEventListener('click', toggle);
+  mute.addEventListener('click', () => { video.muted = !video.muted; });
+  document.getElementById('full').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else (video.requestFullscreen || video.webkitRequestFullscreen || (() => {})).call(video);
+  });
+  track.addEventListener('click', (event) => {
+    const box = track.getBoundingClientRect();
+    seekTo((event.clientX - box.left) / box.width);
+  });
+  track.addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    video.currentTime = Math.max(0, video.currentTime + step);
+  });
+  for (const type of ['timeupdate', 'durationchange', 'loadedmetadata', 'play', 'pause', 'ended', 'volumechange']) video.addEventListener(type, draw);
+  draw();
+})();
+</script>
+</body>
+</html>

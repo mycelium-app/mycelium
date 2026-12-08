@@ -324,6 +324,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/environment/last-node", get(environments::last_node))
         .route("/api/v1/conversations/{id}/attachments", post(attachments::upload).layer(DefaultBodyLimit::max(attachments::MAX_ATTACHMENT_BYTES + 1024)))
         .route("/api/v1/attachments/{sha256}", get(attachments::get))
+        .route("/api/v1/attachments/{sha256}/player", get(attachments::player))
         .route("/api/v1/conversations/{id}/remote-images", get(remote_images::show).post(remote_images::load_on_click))
         .route("/api/v1/artifact-images", get(remote_images::artefact))
         .route("/api/v1/artifacts", get(artifacts::list).post(artifacts::create).layer(DefaultBodyLimit::max(artifacts::MAX_REQUEST_BYTES)))

@@ -214,12 +214,13 @@ async fn an_agent_looks_at_an_image_from_the_issue_and_nothing_else() {
 }
 
 #[tokio::test]
-async fn only_images_upload_for_issues() {
+async fn any_file_uploads_for_issues_with_its_name_type_and_size() {
     let server = Server::start().await;
 
-    let (status, refused) = server.user.json(server.user.post("/api/v1/group-issues/images?name=notes.txt").header("content-type", "text/plain").body("hello")).await;
+    let (status, uploaded) = server.user.json(server.user.post("/api/v1/group-issues/images?name=device-report.pdf").header("content-type", "application/pdf").body("%PDF-1.7 report")).await;
 
-    assert_eq!((status, refused["message"].clone()), (400, json!("Choose a PNG, JPEG, GIF or WebP image.")));
+    assert_eq!(status, 201, "{uploaded}");
+    assert_eq!((uploaded["name"].clone(), uploaded["media_type"].clone(), uploaded["size"].clone()), (json!("device-report.pdf"), json!("application/pdf"), json!(15)));
 }
 
 #[tokio::test]
