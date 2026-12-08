@@ -26,7 +26,7 @@ mod server_tools;
 mod ssh_access;
 mod terminals;
 mod todos;
-mod virtual_chats;
+mod virtual_messages;
 mod traces;
 mod workflows;
 
@@ -87,7 +87,7 @@ enum Area {
     Terminals,
     Inbox,
     Feed,
-    VirtualChats,
+    VirtualMessages,
     Issues,
 }
 
@@ -120,7 +120,7 @@ fn area_of(tool: &str) -> Option<Area> {
         "list_needs_you" | "resolve_needs_you" | "focus_needs_you" => Some(Area::Inbox),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" => Some(Area::Issues),
-        "post_virtual_message" | "list_virtual_chats" | "read_virtual_chat" | "create_virtual_chat" | "rename_virtual_chat" | "close_virtual_chat" => Some(Area::VirtualChats),
+        "post_virtual_message" => Some(Area::VirtualMessages),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
     }
@@ -155,7 +155,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Terminals => terminals::call(call).await,
         Area::Inbox => inbox::call(call).await,
         Area::Feed => feed::call(call).await,
-        Area::VirtualChats => virtual_chats::call(call).await,
+        Area::VirtualMessages => virtual_messages::call(call).await,
         Area::Issues => issues::call(call).await,
     }
 }
@@ -195,7 +195,7 @@ fn tool_text(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-const READ_ONLY_TOOLS: [&str; 29] = [
+const READ_ONLY_TOOLS: [&str; 27] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
@@ -220,8 +220,6 @@ const READ_ONLY_TOOLS: [&str; 29] = [
     "terminal_list",
     "terminal_read",
     "list_needs_you",
-    "list_virtual_chats",
-    "read_virtual_chat",
     "list_issues",
     "read_issue",
     "read_issue_image",
@@ -241,7 +239,7 @@ pub fn tool_definitions() -> Value {
         client_events::definitions(),
         traces::definitions(),
         todos::definitions(),
-        virtual_chats::definitions(),
+        virtual_messages::definitions(),
         project_icon::definitions(),
         projects::definitions(),
         outline::definitions(),

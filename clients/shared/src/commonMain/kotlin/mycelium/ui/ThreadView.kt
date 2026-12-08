@@ -1106,7 +1106,7 @@ private fun ToolCall(call: ThreadItem.ToolCall, chat: Boolean) {
 
     val posted = virtualPost(call)
 
-    if (posted != null && posted.chat == null) {
+    if (posted != null) {
         VirtualBubble(LocalVirtualSpeaker.current, posted.text)
         return
     }

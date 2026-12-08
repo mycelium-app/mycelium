@@ -164,7 +164,6 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    crate::virtual_chats::delivered(state, owner, prompt_id).await;
 
     if let Some((instructions, env, agent)) = session {
         let LockedTurn { cwd, acp_session_id, account, model, .. } = locked;
@@ -664,7 +663,6 @@ async fn record_injected(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid
 
     let event = append_event(&mut tx, id, EventKind::UserMessage, &message, None).await?;
     tx.commit().await?;
-    crate::virtual_chats::delivered(state, owner, queue_id).await;
 
     if let Some(event) = event {
         state.publish(Some(owner), StreamMessage::Event(event));

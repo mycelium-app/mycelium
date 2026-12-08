@@ -15,9 +15,9 @@ class VirtualModeTest {
     private val asked = ThreadItem.UserMessage("u1", "how is disk on the node?")
     private val read = ThreadItem.ToolCall("t1", "t1", "Bash", "execute", "df -h", ToolStatus.Done, null, "")
     private val note = ThreadItem.AgentMessage("a1", "Checking the disk.")
-    private val elsewhere = tool("t2", "mcp__mycelium__post_virtual_message", "text" to "Layout?", "chat" to "Discord routing rules")
+    private val listed = ThreadItem.ToolCall("t2", "t2", "Bash", "execute", "du -sh /var", ToolStatus.Done, null, "")
     private val answer = tool("t3", "mcp__mycelium__post_virtual_message", "text" to "Disk is at 78%.")
-    private val items = listOf(asked, read, note, elsewhere, answer, ThreadItem.TurnEnd("e1", "end_turn"))
+    private val items = listOf(asked, read, note, listed, answer, ThreadItem.TurnEnd("e1", "end_turn"))
 
     @Test
     fun virtualModeKeepsThePersonsMessagesAndInlineVirtualMessagesAndFoldsTheRestIntoOneLine() {
@@ -30,7 +30,7 @@ class VirtualModeTest {
     fun anExpandedWorkLineShowsWhatItHidInPlace() {
         val shown = virtualModeOf(items, on = true, expanded = setOf("worked:t1"))
 
-        assertEquals(listOf(asked, ThreadItem.Worked("worked:t1", 2, true), read, note, elsewhere, answer, ThreadItem.TurnEnd("e1", "end_turn")), shown)
+        assertEquals(listOf(asked, ThreadItem.Worked("worked:t1", 2, true), read, note, listed, answer, ThreadItem.TurnEnd("e1", "end_turn")), shown)
     }
 
     @Test

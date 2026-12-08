@@ -314,7 +314,7 @@ class ThreadBuilder {
         val key = "e${event.seq}"
 
         when (event.kind) {
-            EventKinds.UserMessage -> if (payload.string("origin") != VirtualChatOrigin && payload.string("redelivery_of") == null) items += userMessageFrom(key, payload)
+            EventKinds.UserMessage -> if (payload.string("redelivery_of") == null) items += userMessageFrom(key, payload)
             EventKinds.AcpUpdate -> applyUpdate(items, key, payload, event.createdAt)
             EventKinds.PermissionRequest -> requestPermission(items, permissionFrom(key, payload))
             EventKinds.PermissionResolved -> resolvePermission(items, payload.string("request_id"))
@@ -859,11 +859,9 @@ private fun JsonObject.boolean(key: String): Boolean? = string(key)?.toBooleanSt
 
 private fun JsonObject.contentText(): String = (this["content"] as? JsonObject)?.string("text") ?: ""
 
-const val VirtualChatOrigin = "virtual_chat"
-
 private val virtualMessageTool = Regex("mycelium[_.:/ -]+post_virtual_message\\b", RegexOption.IGNORE_CASE)
 
-data class VirtualPost(val text: String, val chat: String?)
+data class VirtualPost(val text: String)
 
 fun virtualPost(call: ThreadItem.ToolCall): VirtualPost? {
     if (!virtualMessageTool.containsMatchIn(call.title)) {
@@ -872,7 +870,7 @@ fun virtualPost(call: ThreadItem.ToolCall): VirtualPost? {
 
     val text = call.input?.string("text")?.takeIf { it.isNotBlank() } ?: return null
 
-    return VirtualPost(text, call.input.string("chat")?.takeIf { it.isNotBlank() })
+    return VirtualPost(text)
 }
 
 fun virtualModeOf(items: List<ThreadItem>, on: Boolean, expanded: Set<String>): List<ThreadItem> {
@@ -909,7 +907,7 @@ fun virtualModeOf(items: List<ThreadItem>, on: Boolean, expanded: Set<String>): 
                 shown += item
             }
 
-            item is ThreadItem.ToolCall && virtualPost(item)?.chat == null && virtualPost(item) != null -> {
+            item is ThreadItem.ToolCall && virtualPost(item) != null -> {
                 flush()
                 shown += item
                 posted = true
