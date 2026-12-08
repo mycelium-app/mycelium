@@ -492,36 +492,36 @@ pub async fn run_regularly(state: AppState) {
 }
 
 async fn run_due(state: &AppState) -> ApiResult<()> {
-    let due = {
+    let ready = {
         let mut tx = state.pool.begin().await?;
         let due = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
             "select {SCHEDULE_COLUMNS} from schedules where not paused and not proposed and next_run_at <= now() order by next_run_at limit {DUE_BATCH} for update skip locked",
         )))
         .fetch_all(&mut *tx)
         .await?;
+        let mut ready = Vec::new();
 
-        for row in &due {
+        for row in due {
+            let held = crate::wellness::schedule_closure(state, row.owner, row.id).await?.is_some_and(|settings| settings.quiet_hold_schedules);
+
+            if held {
+                record_held(&mut tx, row.id).await?;
+
+                continue;
+            }
+
             let next_run_at = next_run_after(&row.cron, parse_zone(&row.time_zone)?, chrono::Utc::now())?;
 
             sqlx::query("update schedules set next_run_at = $2 where id = $1").bind(row.id).bind(next_run_at).execute(&mut *tx).await?;
+            ready.push(row);
         }
 
         tx.commit().await?;
 
-        due
+        ready
     };
 
-    for row in due {
-        let held = crate::wellness::schedule_closure(state, row.owner, row.id).await?.is_some_and(|settings| settings.quiet_hold_schedules);
-
-        if held {
-            let mut tx = state.pool.begin().await?;
-            record_held(&mut tx, row.id).await?;
-            tx.commit().await?;
-
-            continue;
-        }
-
+    for row in ready {
         fire(state, &row).await?;
     }
 
