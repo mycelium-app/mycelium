@@ -27,6 +27,11 @@ pub struct UploadQuery {
     name: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct DownloadQuery {
+    download: Option<String>,
+}
+
 pub fn hex_digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -114,6 +119,10 @@ pub fn plays_inline(media_type: &str) -> bool {
     PLAYABLE_VIDEO_TYPES.contains(&media_type)
 }
 
+fn encoded_file_name(name: &str) -> String {
+    name.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
 fn requested_range(headers: &HeaderMap, length: usize) -> Option<(usize, usize)> {
     let spec = headers.get(header::RANGE)?.to_str().ok()?.strip_prefix("bytes=")?;
     let (start, end) = spec.split_once('-')?;
@@ -127,17 +136,21 @@ fn requested_range(headers: &HeaderMap, length: usize) -> Option<(usize, usize)>
     (range.0 <= range.1).then_some(range)
 }
 
-pub async fn get(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
+pub async fn get(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>, Query(query): Query<DownloadQuery>, headers: HeaderMap) -> ApiResult<Response> {
     let media_type = owned_media_type(&state, user.id, &sha256).await?;
     let bytes = tokio::fs::read(path_of(&state, &sha256)).await.map_err(|_| ApiError::not_found("That attachment"))?;
     let shown_inline = (media_type.starts_with("image/") && media_type != "image/svg+xml") || plays_inline(&media_type);
-    let disposition = if shown_inline { "inline" } else { "attachment" };
+    let disposition = match query.download.as_deref() {
+        Some(name) => format!("attachment; filename*=UTF-8''{}", encoded_file_name(&clean_name(name))),
+        None if shown_inline => "inline".to_string(),
+        None => "attachment".to_string(),
+    };
     let served_type = if shown_inline { media_type.as_str() } else { FALLBACK_MEDIA_TYPE };
     let common = [
         (header::CONTENT_TYPE, served_type.to_string()),
         (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
         (header::ETAG, format!("\"{sha256}\"")),
-        (header::CONTENT_DISPOSITION, disposition.to_string()),
+        (header::CONTENT_DISPOSITION, disposition),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
         (header::ACCEPT_RANGES, "bytes".to_string()),

@@ -51,6 +51,17 @@ async fn a_video_is_served_inline_and_answers_a_range_request_with_that_part() {
     assert_eq!(part.bytes().await.unwrap().as_ref(), b"2345");
 }
 
+
+#[tokio::test]
+async fn asking_for_a_download_names_the_file_even_for_a_video_that_plays_inline() {
+    let server = Server::start().await;
+    let (_link, id) = started(&server).await;
+    let (_, video) = upload(&server.user, id, "flicker.mp4", "video/mp4", b"0123456789".to_vec()).await;
+
+    let served = server.user.get(&format!("/api/v1/attachments/{}?download=composer%20flicker.mp4", video["sha256"].as_str().unwrap())).send().await.unwrap();
+
+    assert_eq!(served.headers()["content-disposition"], "attachment; filename*=UTF-8''composer%20flicker.mp4");
+}
 #[tokio::test]
 async fn the_player_page_plays_a_video_and_refuses_any_other_file() {
     let server = Server::start().await;
