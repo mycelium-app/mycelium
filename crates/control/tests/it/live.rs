@@ -9,11 +9,6 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const PUBLISHING_ROUTES: &[&str] = &[
-    "POST /api/v1/assistants/{id}/virtual-chats",
-    "PATCH /api/v1/virtual-chats/{id}",
-    "PUT /api/v1/virtual-chats/{id}/todos",
-    "POST /api/v1/virtual-chats/{id}/messages",
-    "DELETE /api/v1/virtual-chats/{id}/messages/{message_id}",
     "POST /api/v1/projects/{id}/find-icon",
     "POST /api/v1/projects/{id}/avatar",
     "PATCH /api/v1/projects/{id}",
