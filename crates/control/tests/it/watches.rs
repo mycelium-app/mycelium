@@ -154,6 +154,90 @@ async fn a_new_turn_of_a_watched_conversation_is_still_told_after_the_queue_drai
     assert!(still(&server, watcher, 3).await, "a genuine new turn must be told exactly once: {:?}", messages(&server, watcher).await);
 }
 
+async fn queued_texts(server: &Server, conversation: Uuid) -> Vec<String> {
+    sqlx::query_scalar::<_, String>("select text from queued_prompts where conversation_id = $1 order by position").bind(conversation).fetch_all(&server.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_notice_queued_while_the_watcher_works_is_delivered_once_when_the_queue_drains() {
+    let server = fast().await;
+    let mut link = server.online_node("laptop").await;
+    let watcher = begun(&server, &mut link, "Plan the release").await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
+
+    say(&mut link, target, 1, "Tagged the release.");
+    end_turn(&mut link, target, 2).await;
+
+    let queued = queued_texts(&server, watcher).await;
+    assert_eq!(queued.len(), 1, "the notice must be queued once while the watcher works: {queued:?}");
+    assert!(queued[0].contains("finished its turn"), "{queued:?}");
+
+    end_turn(&mut link, watcher, 1).await;
+    let delivered = told(&server, watcher, 1).await;
+    let copies = delivered.matches("finished its turn").count();
+    assert_eq!(copies, 1, "the drained delivery must contain the notice once: {delivered}");
+    assert!(still(&server, watcher, 2).await, "{:?}", messages(&server, watcher).await);
+}
+
+#[tokio::test]
+async fn a_notice_to_a_busy_chat_watcher_is_queued_once_and_drained_once() {
+    use crate::chats::{add_openai, fake_openai, new_chat};
+    use crate::common::serve;
+
+    let server = fast().await;
+    let (router, _fake) = fake_openai(None);
+    let base = serve(router).await;
+    let provider = add_openai(&server, &base, None).await;
+    let watcher = new_chat(&server, &provider, "wait for the build").await["id"].as_str().unwrap().parse().unwrap();
+    let mut link = server.online_node("laptop").await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(watcher).fetch_one(&server.pool).await.unwrap();
+    sqlx::query("insert into watches (owner, watcher_id, kind, target_id, skip_finished) values ($1, $2, 'conversation', $3, false)").bind(owner).bind(watcher).bind(target).execute(&server.pool).await.unwrap();
+
+    crate::common::eventually("the chat to be replying", || async {
+        (server.conversation(watcher).await["status"] == "working").then_some(())
+    }).await;
+
+    say(&mut link, target, 1, "Tagged the release.");
+    end_turn(&mut link, target, 2).await;
+
+    let queued = queued_texts(&server, watcher).await;
+    let notices = queued.iter().filter(|text| text.contains("finished its turn")).count();
+    assert_eq!(notices, 1, "the notice must be queued once while the chat works: {queued:?}");
+}
+
+#[tokio::test]
+async fn a_turn_end_redelivered_after_a_resume_is_told_once_while_the_watcher_works() {
+    let server = fast().await;
+    let mut link = server.online_node("laptop").await;
+    let watcher = begun(&server, &mut link, "Plan the release").await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
+
+    end_turn(&mut link, target, 1).await;
+    let queued = queued_texts(&server, watcher).await;
+    assert_eq!(queued.iter().filter(|text| text.contains("finished its turn")).count(), 1, "first turn end queued once: {queued:?}");
+
+    link.send(NodeToControl::SessionFailed { conversation_id: target, seq: 3, message: "could not resume the session".into() }).await;
+    link.barrier(target, 4).await;
+    crate::common::eventually("the unanswered message to return to the target's queue", || async {
+        (!queued_texts(&server, target).await.is_empty()).then_some(())
+    }).await;
+    sqlx::query("update conversations set resume_at = now() where id = $1").bind(target).execute(&server.pool).await.unwrap();
+    link.expect_start_session().await;
+    link.start_session(target, "acp-resumed").await;
+    link.expect_prompt().await;
+    end_turn(&mut link, target, 6).await;
+
+    let queued = queued_texts(&server, watcher).await;
+    let notices = queued.iter().filter(|text| text.contains("finished its turn")).count();
+    assert_eq!(notices, 1, "the redelivered turn end must not queue a second notice: {queued:?}");
+}
+
 #[tokio::test]
 async fn a_turn_that_ends_with_a_question_is_waiting_on_the_person() {
     let server = fast().await;
