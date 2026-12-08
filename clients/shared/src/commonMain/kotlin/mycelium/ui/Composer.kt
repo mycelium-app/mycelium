@@ -970,9 +970,10 @@ fun OptionMenu(
             MenuPopup(onDismiss = { open = false }, width = popupWidth, sheetOnTouch = chosen == null, loading = loading) {
                 val focusManager = LocalFocusManager.current
                 val menu = remember { FocusRequester() }
+                val searchField = remember { FocusRequester() }
 
                 LaunchedEffect(Unit) {
-                    runCatching { menu.requestFocus() }
+                    runCatching { (if (searchable) searchField else menu).requestFocus() }
                 }
 
                 Column(
@@ -994,7 +995,7 @@ fun OptionMenu(
                     MenuLabel(title)
 
                     if (searchable) {
-                        TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1))
+                        TextInput(search, { search = it }, label = "Search ${name.lowercase()}", placeholder = "Select an option", showLabel = false, modifier = Modifier.padding(Tokens.Space.S1), focusRequester = searchField)
                     }
 
                     val listHeight = key(choices) { Modifier.heldHeight(Tokens.Size.MenuList) }

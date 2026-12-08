@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
@@ -410,6 +411,16 @@ class GroupIssuesTest {
         rule.onNodeWithText("theta").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Issue in beta").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Issue in theta").assertExists()
+    }
+
+    @Test
+    fun theNewIssueProjectPickerOpensWithItsSearchFocused() {
+        projectsJson = (0 until 8).map { """{"id":"p$it","node_id":"$IssueNode","name":"project-$it","path":"/work/project-$it","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}""" }.joinToString(",", "[", "]")
+        show(Route.Issues)
+        rule.onNodeWithText("New issue").performClick()
+        rule.onNodeWithContentDescription("Project: None").performClick()
+
+        rule.onNodeWithContentDescription("Search project").assertIsFocused()
     }
 
     @Test
