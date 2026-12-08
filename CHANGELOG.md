@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.112
+
+- A turn end whose prompt was redelivered after a session failure, for example on a runner resume, no longer sends the watcher a second "finished its turn" notice: the notice is keyed on the logical message, so a re-run of the same prompt claims the same notification and both copies can no longer land in one delivery.
+
 ## v0.34.111
 
 - A watched or managed chat's "finished its turn" notice is delivered exactly once per turn. A turn end re-reported under a new session, for example after a runner resume re-answers the same prompt, no longer claims a second notification and wakes the watcher for an extra turn.
