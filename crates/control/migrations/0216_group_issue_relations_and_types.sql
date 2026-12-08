@@ -9,6 +9,17 @@ create table group_issue_types (
 
 create unique index group_issue_types_by_name on group_issue_types (group_id, lower(name));
 
+create function seed_group_issue_types() returns trigger language plpgsql as $$
+begin
+    insert into group_issue_types (group_id, name, colour, position)
+    values (new.id, 'Bug', 'rose', 0), (new.id, 'Feature', 'violet', 1), (new.id, 'Task', 'blue', 2);
+
+    return new;
+end;
+$$;
+
+create trigger groups_seed_issue_types after insert on groups for each row execute function seed_group_issue_types();
+
 insert into group_issue_types (group_id, name, colour, position)
 select g.id, seed.name, seed.colour, seed.position
 from groups g cross join (values ('Bug', 'rose', 0), ('Feature', 'violet', 1), ('Task', 'blue', 2)) as seed (name, colour, position);

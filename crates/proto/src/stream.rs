@@ -53,10 +53,6 @@ pub enum StreamMessage {
         group_id: Uuid,
         types: Vec<IssueType>,
     },
-    IssueReplying {
-        issue_id: Uuid,
-        conversation_id: Uuid,
-    },
     ScheduleRemoved {
         schedule_id: Uuid,
     },

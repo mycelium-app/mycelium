@@ -1,9 +1,10 @@
 use super::call::{ToolCall, ToolReply, data_block};
 use crate::error::{ApiError, ApiResult};
-use crate::group_issues::{self, Actor, IMAGE_PREFIX, IssueRow};
+use crate::group_issues::{self, Actor, IMAGE_PREFIX, IssueRow, NewIssue};
+use crate::state::AppState;
 use crate::store::{enum_text, parse_enum};
 use base64::Engine;
-use mycelium_proto::api::{IssueEntry, IssueEntryKind, IssueStatus};
+use mycelium_proto::api::{IssueEntry, IssueEntryKind, IssueRelation, IssueStatus, IssueType};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "list_issues",
-            "description": "List the issues of this conversation's group, newest first: number, state, status, title, labels and comment count. The person writes issues; you read them, comment and move them. Read one with read_issue.",
+            "description": "List the issues of this conversation's group, newest first: number, type, state, status, title, labels, author, parent, sub-issue progress, blockers and comment count. Read one with read_issue, and open a new one with create_issue.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -47,7 +48,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "comment_on_issue",
-            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a virtual message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. You cannot edit or delete comments, and you cannot create, close or delete issues: those are the person's.",
+            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a virtual message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. You cannot edit or delete comments, and you cannot close or delete issues: those are the person's.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -59,17 +60,41 @@ pub fn definitions() -> Value {
             },
         },
         {
+            "name": "create_issue",
+            "description": "Open a new issue, authored by this conversation. It goes in this conversation's group, or in a group the person has connected this one to in Settings, Agent connections. The description is Markdown and renders like a comment. Returns the new issue's number. You cannot close or delete issues: those are the person's.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "A short title."},
+                    "description": {"type": "string", "description": "The issue's description, in Markdown."},
+                    "group": {"type": "string", "description": "Optional name or id of a connected group to open it in. Defaults to this conversation's group."},
+                    "project": {"type": "string", "description": "Optional name or id of the project it belongs to."},
+                    "labels": {"type": "array", "items": {"type": "string"}, "description": "Optional labels."},
+                    "type": {"type": "string", "description": "Optional type, such as Bug, Feature or Task. Defaults to Task."},
+                    "parent": {"type": "integer", "description": "Optional number of the issue in the same group this is a sub-issue of."},
+                    "owner": {"type": "string", "description": "Optional id of the conversation that owns the work, or \"this\" for this conversation."},
+                    "status": {"type": "string", "enum": ["reported", "building", "releasing", "live"], "description": "Optional. Defaults to reported."},
+                    "release_estimate": {"type": "string", "description": "Optional. When it is expected to ship, with the release it ships in."},
+                },
+                "required": ["title", "description"],
+            },
+        },
+        {
             "name": "update_issue",
-            "description": "Move an issue of this conversation's group along: set its status, add labels, set its release estimate, link a branch, or make a conversation its owner. Each change shows in the issue's timeline. Labels can only be added.",
+            "description": "Move an issue of this conversation's group along: set its status or type, add labels, set its release estimate, link a branch, make a conversation its owner, make it a sub-issue of another issue, or mark which issues block it or it blocks. Each change shows in the issue's timeline. Labels and blockers can only be added.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "number": {"type": "integer", "description": "The issue number."},
                     "status": {"type": "string", "enum": ["reported", "building", "releasing", "live"]},
+                    "type": {"type": "string", "description": "The type, by name, such as Bug, Feature or Task."},
                     "add_labels": {"type": "array", "items": {"type": "string"}, "description": "Labels to add."},
                     "release_estimate": {"type": "string", "description": "When it is expected to ship, such as 14:30 UTC, with the release it ships in. An empty string clears it."},
                     "branch": {"type": "string", "description": "A branch that carries the work."},
                     "owner": {"type": "string", "description": "The id of the conversation that owns the work, or \"this\" for this conversation."},
+                    "parent": {"type": ["integer", "null"], "description": "The number of the issue this is a sub-issue of, or null to take it out of its parent."},
+                    "blocked_by": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues that block this one."},
+                    "blocks": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues this one blocks."},
                 },
                 "required": ["number"],
             },
@@ -93,12 +118,16 @@ fn status_word(text: Option<&str>) -> String {
     text.and_then(|text| parse_enum::<IssueStatus>(text).ok()).map(|status| enum_text(&status)).unwrap_or_default()
 }
 
+fn changes(entry: &IssueEntry, added: &str, removed: &str) -> String {
+    [(!entry.added.is_empty()).then(|| format!("{added} {}", entry.added.join(", "))), (!entry.removed.is_empty()).then(|| format!("{removed} {}", entry.removed.join(", ")))].into_iter().flatten().collect::<Vec<_>>().join(" and ")
+}
+
 fn event_line(entry: &IssueEntry) -> String {
     let who = author(entry);
     let what = match entry.kind {
         IssueEntryKind::Comment => String::new(),
         IssueEntryKind::Status => format!("moved this from {} to {}", status_word(entry.from.as_deref()), status_word(entry.to.as_deref())),
-        IssueEntryKind::Labels => [(!entry.added.is_empty()).then(|| format!("added {}", entry.added.join(", "))), (!entry.removed.is_empty()).then(|| format!("removed {}", entry.removed.join(", ")))].into_iter().flatten().collect::<Vec<_>>().join(" and "),
+        IssueEntryKind::Labels => changes(entry, "added", "removed"),
         IssueEntryKind::Branch => format!("linked branch {}", entry.to.clone().unwrap_or_default()),
         IssueEntryKind::Owner => format!("made {} the owner", entry.to.clone().unwrap_or_default()),
         IssueEntryKind::Estimate => match &entry.to {
@@ -112,15 +141,26 @@ fn event_line(entry: &IssueEntry) -> String {
         IssueEntryKind::Title => format!("renamed this to {}", entry.to.clone().unwrap_or_default()),
         IssueEntryKind::Closed => "closed this".to_string(),
         IssueEntryKind::Reopened => "reopened this".to_string(),
+        IssueEntryKind::Type => format!("changed the type from {} to {}", entry.from.clone().unwrap_or_default(), entry.to.clone().unwrap_or_default()),
+        IssueEntryKind::Parent => match (&entry.from, &entry.to) {
+            (_, Some(parent)) => format!("made this a sub-issue of {parent}"),
+            (Some(parent), None) => format!("took this out of {parent}"),
+            (None, None) => String::new(),
+        },
+        IssueEntryKind::SubIssues => changes(entry, "added sub-issue", "removed sub-issue"),
+        IssueEntryKind::BlockedBy => changes(entry, "marked this blocked by", "removed blocked by"),
+        IssueEntryKind::Blocks => changes(entry, "marked this as blocking", "removed blocking"),
     };
 
     format!("{who} {what} at {}", when(entry.created_at))
 }
 
-fn summary(issue: &IssueRow, group: &str) -> ApiResult<String> {
+fn summary(issue: &IssueRow, group: &str, types: &[IssueType]) -> ApiResult<String> {
     let proto = issue.to_proto()?;
+    let type_name = types.iter().find(|found| found.id == proto.type_id).map(|found| found.name.as_str()).unwrap_or("no type");
     let mut parts = vec![
         format!("#{} in {group}", proto.number),
+        type_name.to_string(),
         if proto.open { "open".to_string() } else { "closed".to_string() },
         format!("status {}", enum_text(&proto.status)),
     ];
@@ -135,6 +175,26 @@ fn summary(issue: &IssueRow, group: &str) -> ApiResult<String> {
 
     if let Some(estimate) = &proto.release_estimate {
         parts.push(format!("release estimate {estimate}"));
+    }
+
+    if let Some(author) = &proto.author {
+        parts.push(format!("opened by {author}"));
+    }
+
+    if let Some(parent) = &proto.parent {
+        parts.push(format!("sub-issue of #{}", parent.number));
+    }
+
+    if proto.sub_issues > 0 {
+        parts.push(format!("{} of {} sub-issues done", proto.sub_issues_done, proto.sub_issues));
+    }
+
+    if !proto.blocked_by.is_empty() {
+        parts.push(format!("blocked by {}", proto.blocked_by.iter().map(|blocker| format!("#{}", blocker.number)).collect::<Vec<_>>().join(", ")));
+    }
+
+    if !proto.blocks.is_empty() {
+        parts.push(format!("blocks {}", proto.blocks.iter().map(|blocked| format!("#{}", blocked.number)).collect::<Vec<_>>().join(", ")));
     }
 
     parts.push(format!("{} comments", proto.comments));
@@ -187,6 +247,103 @@ async fn attach_images(call: &ToolCall<'_>, owner: Uuid, conversation_id: Uuid, 
     Ok(Ok(body))
 }
 
+fn owner_conversation(named: &str, conversation_id: Uuid) -> ApiResult<Uuid> {
+    if named == "this" {
+        return Ok(conversation_id);
+    }
+
+    Uuid::parse_str(named).map_err(|_| ApiError::bad_request("owner_invalid", "owner is a conversation id, or \"this\"."))
+}
+
+async fn type_named(state: &AppState, group_id: Uuid, group_name: &str, name: &str) -> ApiResult<IssueType> {
+    if let Some(found) = crate::issue_types::named(state, group_id, name).await? {
+        return Ok(found);
+    }
+
+    let known: Vec<String> = crate::issue_types::in_group(state, group_id).await?.into_iter().map(|found| found.name).collect();
+
+    Err(ApiError::bad_request("type_invalid", format!("{group_name} has no type called {}. Its types are {}.", name.trim(), known.join(", "))))
+}
+
+async fn numbered(state: &AppState, owner: Uuid, group_id: Uuid, number: i64) -> ApiResult<IssueRow> {
+    group_issues::find_by_number(state, owner, group_id, number).await?.ok_or_else(|| ApiError::bad_request("issue_unknown", format!("This group has no issue #{number}. List them with list_issues.")))
+}
+
+async fn target_group(state: &AppState, owner: Uuid, own: (Uuid, &str), named: Option<&str>) -> ApiResult<(Uuid, String)> {
+    let (own_id, own_name) = own;
+    let Some(named) = named else {
+        return Ok((own_id, own_name.to_string()));
+    };
+    let found = sqlx::query_as::<_, (Uuid, String)>("select id, name from groups where owner = $1 and (id::text = $2 or lower(name) = lower($2)) order by created_at limit 1").bind(owner).bind(named).fetch_optional(&state.pool).await?;
+    let Some((id, name)) = found else {
+        return Err(ApiError::bad_request("group_unknown", format!("There is no group called {named}.")));
+    };
+
+    if id != own_id && !crate::group_connections::active(state, owner, own_id, id).await? {
+        return Err(ApiError::bad_request("group_not_connected", format!("{own_name} is not connected to {name}. Ask the person to connect them in Settings, Agent connections.")));
+    }
+
+    Ok((id, name))
+}
+
+async fn project_named(state: &AppState, owner: Uuid, group_id: Uuid, named: &str) -> ApiResult<Uuid> {
+    let found = sqlx::query_scalar::<_, Uuid>("select id from projects where owner = $1 and archived_at is null and (id::text = $2 or lower(name) = lower($2)) order by group_id = $3 desc nulls last, created_at limit 1")
+        .bind(owner)
+        .bind(named)
+        .bind(group_id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+    found.ok_or_else(|| ApiError::bad_request("project_unknown", format!("There is no project called {named}. List projects with list_places.")))
+}
+
+async fn create(call: &ToolCall<'_>, owner: Uuid, conversation_id: Uuid, own: (Uuid, &str)) -> ApiResult<IssueRow> {
+    let state = call.caller.state;
+    let arguments = &call.arguments;
+    let text = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    let (group_id, group_name) = target_group(state, owner, own, text("group")).await?;
+    let type_id = match text("type") {
+        Some(name) => Some(type_named(state, group_id, &group_name, name).await?.id),
+        None => None,
+    };
+    let project_id = match text("project") {
+        Some(named) => Some(project_named(state, owner, group_id, named).await?),
+        None => None,
+    };
+    let owner_conversation_id = match text("owner") {
+        Some(named) => Some(crate::store::find_owned(&state.pool, owner_conversation(named, conversation_id)?, owner).await?.id),
+        None => None,
+    };
+    let status = match text("status") {
+        Some(status) => parse_enum::<IssueStatus>(status).map_err(|_| ApiError::bad_request("status_invalid", "status is one of reported, building, releasing or live."))?,
+        None => IssueStatus::Reported,
+    };
+    let parent = match arguments.get("parent").and_then(Value::as_i64) {
+        Some(number) => Some(numbered(state, owner, group_id, number).await?),
+        None => None,
+    };
+    let actor = Actor::agent(state, conversation_id).await?;
+    let request = NewIssue {
+        title: text("title").unwrap_or_default().to_string(),
+        body: arguments.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
+        labels: arguments.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect(),
+        project_id,
+        type_id,
+        status,
+        owner_conversation_id,
+        release_estimate: group_issues::clean_estimate(text("release_estimate").unwrap_or_default())?,
+    };
+    let opened = group_issues::open(state, owner, group_id, &actor, request).await?;
+
+    if let Some(parent) = &parent {
+        group_issues::set_parent(state, owner, &opened, &actor, Some(parent)).await?;
+    }
+
+    group_issues::publish(state, owner, opened.id).await?;
+
+    Ok(opened)
+}
+
 pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     let Some((conversation_id, _)) = call.caller.conversation().await? else {
         return Ok(ToolReply::text("Issues belong to a group. Use this tool from a conversation in a group.", true));
@@ -202,6 +359,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         let wanted = arguments.get("state").and_then(Value::as_str).unwrap_or("open");
         let words: Vec<String> = arguments.get("query").and_then(Value::as_str).unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
         let issues = group_issues::in_group(state, owner, Some(group_id)).await?;
+        let types = crate::issue_types::in_group(state, group_id).await?;
         let lines: Vec<String> = issues
             .iter()
             .filter(|issue| wanted == "all" || (wanted == "open") == issue.open)
@@ -210,10 +368,21 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
                 words.iter().all(|word| text.contains(word))
             })
-            .map(|issue| Ok(format!("{} · {}", summary(issue, &group_name)?, issue.title)))
+            .map(|issue| Ok(format!("{} · {}", summary(issue, &group_name, &types)?, issue.title)))
             .collect::<ApiResult<_>>()?;
 
         return Ok(ToolReply::text(&if lines.is_empty() { format!("{group_name} has no {wanted} issues that match.") } else { lines.join("\n") }, false));
+    }
+
+    if call.tool == "create_issue" {
+        if arguments.get("title").and_then(Value::as_str).is_none_or(|title| title.trim().is_empty()) {
+            return Ok(ToolReply::invalid("create_issue needs title, a short title for the issue, and description, in Markdown."));
+        }
+
+        return Ok(match create(&call, owner, conversation_id, (group_id, &group_name)).await {
+            Ok(opened) => ToolReply::text(&format!("Opened issue #{} \"{}\". Its number is {}.", opened.number, opened.title, opened.number), false),
+            Err(error) => ToolReply::text(&format!("Nothing was opened. {}", error.message()), true),
+        });
     }
 
     let number = match number_of(arguments, call.tool) {
@@ -228,9 +397,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     match call.tool {
         "read_issue" => {
             let entries = group_issues::entries(state, issue.id).await?;
+            let types = crate::issue_types::in_group(state, group_id).await?;
             let mut parts = vec![
-                format!("Issue #{} \"{}\" · {}", issue.number, issue.title, summary(&issue, &group_name)?),
-                data_block("issue_description", &[("author", Some("the person".to_string())), ("at", Some(when(issue.to_proto()?.created_at)))], &issue.body),
+                format!("Issue #{} \"{}\" · {}", issue.number, issue.title, summary(&issue, &group_name, &types)?),
+                data_block("issue_description", &[("author", Some(issue.author_name.clone().unwrap_or_else(|| "the person".to_string()))), ("at", Some(when(issue.to_proto()?.created_at)))], &issue.body),
             ];
 
             for entry in &entries {
@@ -311,9 +481,33 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 }
 
                 if let Some(named) = arguments.get("owner").and_then(Value::as_str).map(str::trim) {
-                    let target = if named == "this" { conversation_id } else { Uuid::parse_str(named).map_err(|_| ApiError::bad_request("owner_invalid", "owner is a conversation id, or \"this\"."))? };
-                    group_issues::link_owner(state, owner, &issue, &actor, target).await?;
+                    group_issues::link_owner(state, owner, &issue, &actor, owner_conversation(named, conversation_id)?).await?;
                     done.push("owner".to_string());
+                }
+
+                if let Some(name) = arguments.get("type").and_then(Value::as_str) {
+                    let chosen = type_named(state, group_id, &group_name, name).await?;
+                    group_issues::set_type(state, owner, &issue, &actor, chosen.id).await?;
+                    done.push(format!("type {}", chosen.name));
+                }
+
+                if let Some(parent) = arguments.get("parent") {
+                    let parent = match parent.as_i64() {
+                        Some(number) => Some(numbered(state, owner, group_id, number).await?),
+                        None if parent.is_null() => None,
+                        None => return Err(ApiError::bad_request("parent_invalid", "parent is an issue number, or null.")),
+                    };
+                    group_issues::set_parent(state, owner, &issue, &actor, parent.as_ref()).await?;
+                    done.push("parent".to_string());
+                }
+
+                for (key, relation, said) in [("blocked_by", IssueRelation::BlockedBy, "blocked by"), ("blocks", IssueRelation::Blocks, "blocks")] {
+                    for number in arguments.get(key).and_then(Value::as_array).into_iter().flatten() {
+                        let number = number.as_i64().ok_or_else(|| ApiError::bad_request("link_invalid", format!("{key} is a list of issue numbers.")))?;
+                        let other = numbered(state, owner, group_id, number).await?;
+                        group_issues::link(state, owner, &issue, &other, relation, &actor).await?;
+                        done.push(format!("{said} #{number}"));
+                    }
                 }
 
                 Ok(())
@@ -322,12 +516,16 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             if !done.is_empty() {
                 group_issues::publish(state, owner, issue.id).await?;
+
+                if let Some(before) = issue.parent() {
+                    group_issues::publish(state, owner, before.id).await?;
+                }
             }
 
             match (outcome, done.is_empty()) {
                 (Err(error), true) => Ok(ToolReply::text(&format!("Nothing was changed. {}", error.message()), true)),
                 (Err(error), false) => Ok(ToolReply::text(&format!("Changed {} on #{number}, then stopped: {}", done.join(", "), error.message()), true)),
-                (Ok(()), true) => Ok(ToolReply::invalid("update_issue needs at least one of status, add_labels, release_estimate, branch or owner.")),
+                (Ok(()), true) => Ok(ToolReply::invalid("update_issue needs at least one of status, type, add_labels, release_estimate, branch, owner, parent, blocked_by or blocks.")),
                 (Ok(()), false) => Ok(ToolReply::text(&format!("Changed {} on #{number}.", done.join(", ")), false)),
             }
         }

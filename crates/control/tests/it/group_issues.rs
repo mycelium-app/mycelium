@@ -142,14 +142,14 @@ async fn an_agent_reads_comments_and_moves_an_issue_in_its_own_group() {
 }
 
 #[tokio::test]
-async fn agents_have_no_tools_to_create_edit_close_or_delete_issues() {
+async fn agents_have_no_tools_to_edit_close_or_delete_issues() {
     let server = Server::start().await;
     let slop = group(&server.user, "slop").await;
     let (link, conversation) = agent_in(&server, &slop).await;
     let listed = server.agent_mcp(&link.token, conversation, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().to_string()).filter(|name| name.contains("issue")).collect();
 
-    assert_eq!(names, ["list_issues", "read_issue", "read_issue_image", "comment_on_issue", "update_issue"]);
+    assert_eq!(names, ["list_issues", "read_issue", "read_issue_image", "comment_on_issue", "create_issue", "update_issue"]);
 
     let schema = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "update_issue").unwrap()["inputSchema"]["properties"].clone();
     assert!(schema.get("open").is_none() && schema.get("title").is_none() && schema.get("remove_labels").is_none(), "{schema}");
@@ -316,4 +316,221 @@ async fn pinning_an_issue_keeps_its_unread_state_and_unpinning_clears_the_pin() 
     let (_, unpinned) = server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}")).json(&json!({"pinned": false}))).await;
 
     assert_eq!((status, pinned["pinned_at"].is_string(), pinned["unread"].clone(), unpinned["pinned_at"].clone()), (200, true, json!(false), Value::Null));
+}
+
+async fn types_of(client: &Client, group: &str) -> Vec<Value> {
+    let (status, types) = client.json(client.get(&format!("/api/v1/group-issue-types?group_id={group}"))).await;
+    assert_eq!(status, 200, "{types}");
+
+    types.as_array().unwrap().clone()
+}
+
+fn type_named<'a>(types: &'a [Value], name: &str) -> &'a str {
+    types.iter().find(|found| found["name"] == name).unwrap()["id"].as_str().unwrap()
+}
+
+async fn link(client: &Client, id: &str, relation: &str, other: &str) -> (u16, Value) {
+    client.json(client.post(&format!("/api/v1/group-issues/{id}/links")).json(&json!({"relation": relation, "issue_id": other}))).await
+}
+
+#[tokio::test]
+async fn a_new_group_starts_with_bug_feature_and_task_and_an_issue_without_a_type_is_a_task() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+
+    let types = types_of(&server.user, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+
+    let names: Vec<&str> = types.iter().map(|found| found["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Bug", "Feature", "Task"]);
+    assert_eq!(issue["type_id"].as_str(), Some(type_named(&types, "Task")));
+}
+
+#[tokio::test]
+async fn an_issue_opens_with_the_chosen_type_and_a_type_change_shows_in_the_timeline() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let types = types_of(&server.user, &slop).await;
+    let (status, issue) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": slop, "title": "Chips clip", "type_id": type_named(&types, "Bug")}))).await;
+    let id = issue["id"].as_str().unwrap();
+
+    server.user.json(server.user.patch(&format!("/api/v1/group-issues/{id}")).json(&json!({"type_id": type_named(&types, "Feature")}))).await;
+    let shown = detail(&server.user, id).await;
+
+    assert_eq!((status, issue["type_id"].as_str()), (201, Some(type_named(&types, "Bug"))));
+    assert_eq!((shown["entries"][0]["kind"].clone(), shown["entries"][0]["from"].clone(), shown["entries"][0]["to"].clone()), (json!("type"), json!("Bug"), json!("Feature")));
+}
+
+#[tokio::test]
+async fn a_type_from_another_group_is_refused() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let home = group(&server.user, "home").await;
+    let elsewhere = types_of(&server.user, &home).await;
+
+    let (status, refused) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": slop, "title": "Chips clip", "type_id": type_named(&elsewhere, "Bug")}))).await;
+
+    assert_eq!((status, refused["message"].clone()), (400, json!("Choose a type from the issue's group.")));
+}
+
+#[tokio::test]
+async fn the_person_adds_renames_recolours_and_reorders_types() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+
+    let (created, chore) = server.user.json(server.user.post("/api/v1/group-issue-types").json(&json!({"group_id": slop, "name": "Chore", "colour": "green"}))).await;
+    let (duplicate, _) = server.user.json(server.user.post("/api/v1/group-issue-types").json(&json!({"group_id": slop, "name": "bug", "colour": "amber"}))).await;
+    let (_, renamed) = server.user.json(server.user.patch(&format!("/api/v1/group-issue-types/{}", chore["id"].as_str().unwrap())).json(&json!({"name": "Upkeep", "colour": "amber"}))).await;
+    let types = types_of(&server.user, &slop).await;
+    let reversed: Vec<&str> = types.iter().rev().map(|found| found["id"].as_str().unwrap()).collect();
+    let (ordered, _) = server.user.json(server.user.put("/api/v1/group-issue-types/order").json(&json!({"group_id": slop, "ids": reversed}))).await;
+    let after: Vec<String> = types_of(&server.user, &slop).await.iter().map(|found| format!("{} {}", found["name"].as_str().unwrap(), found["colour"].as_str().unwrap())).collect();
+
+    assert_eq!((created, duplicate, renamed["name"].clone(), ordered), (201, 409, json!("Upkeep"), 200));
+    assert_eq!(after, ["Upkeep amber", "Task blue", "Feature violet", "Bug rose"]);
+}
+
+#[tokio::test]
+async fn deleting_a_type_asks_where_its_issues_go_then_moves_them() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let types = types_of(&server.user, &slop).await;
+    let bug = type_named(&types, "Bug");
+    let task = type_named(&types, "Task");
+    let (_, issue) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": slop, "title": "Chips clip", "type_id": bug}))).await;
+
+    let (asked, question) = server.user.json(server.user.delete(&format!("/api/v1/group-issue-types/{bug}"))).await;
+    let moved = server.user.delete(&format!("/api/v1/group-issue-types/{bug}?move_to={task}")).send().await.unwrap().status();
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    let left: Vec<String> = types_of(&server.user, &slop).await.iter().map(|found| found["name"].as_str().unwrap().to_string()).collect();
+
+    assert_eq!((asked, question["message"].clone(), moved.as_u16()), (400, json!("Choose the type its issues move to."), 204));
+    assert_eq!((shown["issue"]["type_id"].as_str(), left), (Some(task), vec!["Feature".to_string(), "Task".to_string()]));
+}
+
+#[tokio::test]
+async fn sub_issues_count_toward_their_parents_progress() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let parent = open_issue(&server.user, &slop, "Issue dependencies", "").await;
+    let first = open_issue(&server.user, &slop, "Blocked by and Blocks", "").await;
+    let second = open_issue(&server.user, &slop, "Sub-issues with progress", "").await;
+    let parent_id = parent["id"].as_str().unwrap();
+
+    let (added, _) = link(&server.user, parent_id, "sub_issue", first["id"].as_str().unwrap()).await;
+    link(&server.user, second["id"].as_str().unwrap(), "parent", parent_id).await;
+    server.user.json(server.user.patch(&format!("/api/v1/group-issues/{}", first["id"].as_str().unwrap())).json(&json!({"open": false}))).await;
+    let shown = detail(&server.user, parent_id).await;
+    let child = detail(&server.user, second["id"].as_str().unwrap()).await;
+
+    assert_eq!((added, shown["issue"]["sub_issues"].clone(), shown["issue"]["sub_issues_done"].clone()), (200, json!(2), json!(1)));
+    assert_eq!((child["issue"]["parent"]["number"].clone(), child["entries"][0]["kind"].clone(), child["entries"][0]["to"].clone()), (json!(1), json!("parent"), json!("#1 Issue dependencies")));
+}
+
+#[tokio::test]
+async fn an_issue_cannot_become_the_parent_of_its_own_ancestor() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let top = open_issue(&server.user, &slop, "Top", "").await;
+    let middle = open_issue(&server.user, &slop, "Middle", "").await;
+    link(&server.user, top["id"].as_str().unwrap(), "sub_issue", middle["id"].as_str().unwrap()).await;
+
+    let (status, refused) = link(&server.user, middle["id"].as_str().unwrap(), "sub_issue", top["id"].as_str().unwrap()).await;
+
+    assert_eq!((status, refused["error"].clone()), (400, json!("parent_loop")));
+}
+
+#[tokio::test]
+async fn blocked_by_and_blocks_link_issues_across_groups_until_unlinked() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let home = group(&server.user, "home").await;
+    let blocked = open_issue(&server.user, &slop, "Native apps sign in", "").await;
+    let blocker = open_issue(&server.user, &home, "Shared sign-in", "").await;
+    let blocked_id = blocked["id"].as_str().unwrap();
+    let blocker_id = blocker["id"].as_str().unwrap();
+
+    let (status, linked) = link(&server.user, blocked_id, "blocked_by", blocker_id).await;
+    let (looped, _) = link(&server.user, blocked_id, "blocks", blocker_id).await;
+    let other_side = detail(&server.user, blocker_id).await;
+    let (removed, unlinked) = server.user.json(server.user.delete(&format!("/api/v1/group-issues/{blocked_id}/links/blocked_by/{blocker_id}"))).await;
+
+    assert_eq!((status, linked["blocked_by"][0]["title"].clone(), linked["blocked_by"][0]["open"].clone(), looped), (200, json!("Shared sign-in"), json!(true), 400));
+    assert_eq!((other_side["issue"]["blocks"][0]["id"].clone(), other_side["entries"][0]["kind"].clone()), (json!(blocked_id), json!("blocks")));
+    assert_eq!((removed, unlinked["blocked_by"].clone()), (200, json!([])));
+}
+
+#[tokio::test]
+async fn the_person_marks_several_issues_read_at_once() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let first = open_issue(&server.user, &slop, "First", "").await;
+    let second = open_issue(&server.user, &slop, "Second", "").await;
+    let untouched = open_issue(&server.user, &slop, "Third", "").await;
+    call_tool(&server, &link.token, conversation, "comment_on_issue", json!({"number": 1, "body": "Done."})).await;
+    call_tool(&server, &link.token, conversation, "comment_on_issue", json!({"number": 2, "body": "Done."})).await;
+    call_tool(&server, &link.token, conversation, "comment_on_issue", json!({"number": 3, "body": "Done."})).await;
+
+    let (status, marked) = server.user.json(server.user.post("/api/v1/group-issues/read").json(&json!({"ids": [first["id"], second["id"]]}))).await;
+    let still = detail(&server.user, untouched["id"].as_str().unwrap()).await["issue"]["unread"].clone();
+
+    let unread: Vec<Value> = marked.as_array().unwrap().iter().map(|issue| issue["unread"].clone()).collect();
+    assert_eq!((status, unread, still), (200, vec![json!(false), json!(false)], json!(true)));
+}
+
+#[tokio::test]
+async fn an_agent_creates_an_issue_and_list_issues_shows_it_with_that_author() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    open_issue(&server.user, &slop, "Issue dependencies", "").await;
+
+    let created = call_tool(&server, &link.token, conversation, "create_issue", json!({"title": "Agents can open issues", "description": "Opened from a **conversation**.", "type": "feature", "labels": ["Agents"], "parent": 1, "status": "building", "owner": "this"})).await;
+    let listed = text(&call_tool(&server, &link.token, conversation, "list_issues", json!({})).await);
+    let (_, issues) = server.user.json(server.user.get(&format!("/api/v1/group-issues?group_id={slop}"))).await;
+    let opened = issues.as_array().unwrap().iter().find(|issue| issue["number"] == 2).unwrap().clone();
+    let types = types_of(&server.user, &slop).await;
+
+    assert_eq!((created["isError"].clone(), text(&created)), (json!(false), "Opened issue #2 \"Agents can open issues\". Its number is 2.".to_string()));
+    assert!(listed.contains("#2 in slop · Feature · open · status building") && listed.contains("opened by Claude Code") && listed.contains("sub-issue of #1"), "{listed}");
+    assert_eq!((opened["author"].clone(), opened["author_conversation_id"].clone(), opened["owner_conversation_id"].clone(), opened["unread"].clone()), (json!("Claude Code"), json!(conversation), json!(conversation), json!(true)));
+    assert_eq!((opened["type_id"].as_str(), opened["labels"].clone(), opened["body"].clone(), opened["parent"]["number"].clone()), (Some(type_named(&types, "Feature")), json!(["Agents"]), json!("Opened from a **conversation**."), json!(1)));
+}
+
+#[tokio::test]
+async fn an_agent_opens_issues_only_in_its_own_or_a_connected_group() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let home = group(&server.user, "home").await;
+    let platform = group(&server.user, "platform").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    server.user.json(server.user.post("/api/v1/group-connections").json(&json!({"source_group_id": slop, "target_group_id": platform}))).await;
+
+    let refused = call_tool(&server, &link.token, conversation, "create_issue", json!({"title": "Fix the boiler", "description": "", "group": "home"})).await;
+    let opened = call_tool(&server, &link.token, conversation, "create_issue", json!({"title": "Shared sign-in", "description": "", "group": "platform"})).await;
+    let (_, in_home) = server.user.json(server.user.get(&format!("/api/v1/group-issues?group_id={home}"))).await;
+    let (_, in_platform) = server.user.json(server.user.get(&format!("/api/v1/group-issues?group_id={platform}"))).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "Nothing was opened. slop is not connected to home. Ask the person to connect them in Settings, Agent connections.".to_string()));
+    assert_eq!((opened["isError"].clone(), in_home, in_platform[0]["title"].clone()), (json!(false), json!([]), json!("Shared sign-in")));
+}
+
+#[tokio::test]
+async fn an_agent_sets_the_type_parent_and_blockers_of_an_issue() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    open_issue(&server.user, &slop, "Parent", "").await;
+    open_issue(&server.user, &slop, "Blocker", "").await;
+    let issue = open_issue(&server.user, &slop, "Child", "").await;
+
+    let moved = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 3, "type": "Bug", "parent": 1, "blocked_by": [2]})).await;
+    let unknown = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 3, "type": "Epic"})).await;
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    let types = types_of(&server.user, &slop).await;
+
+    assert_eq!((moved["isError"].clone(), text(&moved)), (json!(false), "Changed type Bug, parent, blocked by #2 on #3.".to_string()));
+    assert_eq!((unknown["isError"].clone(), text(&unknown)), (json!(true), "Nothing was changed. slop has no type called Epic. Its types are Bug, Feature, Task.".to_string()));
+    assert_eq!((shown["issue"]["type_id"].as_str(), shown["issue"]["parent"]["number"].clone(), shown["issue"]["blocked_by"][0]["number"].clone()), (Some(type_named(&types, "Bug")), json!(1), json!(2)));
 }

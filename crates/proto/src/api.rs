@@ -3480,7 +3480,7 @@ pub struct GroupIssue {
     #[serde(default)]
     pub author_conversation_id: Option<Uuid>,
     #[serde(default)]
-    pub author_conversation_title: Option<String>,
+    pub author: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
-use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, GroupIssueDraft, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueStatus, PromptRequest, UpdateGroupIssueRequest};
+use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, GroupIssueDraft, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueLinkRequest, IssueRef, IssueRelation, IssueStatus, PromptRequest, ReadGroupIssuesRequest, UpdateGroupIssueRequest};
 use mycelium_proto::conversation::Attachment;
 use mycelium_proto::stream::StreamMessage;
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,12 @@ pub const IMAGE_PREFIX: &str = "/api/v1/attachments/";
 const ISSUE_SELECT: &str = "select i.id, i.group_id, i.number, i.title, i.body, i.open, i.status, i.labels, i.project_id, i.owner_conversation_id, c.title as owner_conversation_title, i.release_estimate,
      (select count(*) from group_issue_entries e where e.issue_id = i.id and e.kind = 'comment') as comments,
      array(select distinct e.author_name from group_issue_entries e where e.issue_id = i.id and e.author_name is not null order by e.author_name) as participants,
-     i.updated_at > coalesce(i.read_at, '-infinity') as unread, i.created_at, i.updated_at, i.closed_at, i.pinned_at
+     i.updated_at > coalesce(i.read_at, '-infinity') as unread, i.created_at, i.updated_at, i.closed_at, i.pinned_at, i.type_id, i.collapsed, i.author_conversation_id, i.author_name,
+     (select to_jsonb(r) from (select r.id, r.group_id, r.number, r.title, r.open, r.status from group_issues r where r.id = i.parent_id) r) as parent,
+     coalesce((select jsonb_agg(to_jsonb(r) order by r.number) from (select r.id, r.group_id, r.number, r.title, r.open, r.status from group_issue_blocks k join group_issues r on r.id = k.blocker_id where k.blocked_id = i.id) r), '[]') as blocked_by,
+     coalesce((select jsonb_agg(to_jsonb(r) order by r.number) from (select r.id, r.group_id, r.number, r.title, r.open, r.status from group_issue_blocks k join group_issues r on r.id = k.blocked_id where k.blocker_id = i.id) r), '[]') as blocks,
+     (select count(*) from group_issues s where s.parent_id = i.id) as sub_issues,
+     (select count(*) from group_issues s where s.parent_id = i.id and not s.open) as sub_issues_done
      from group_issues i left join conversations c on c.id = i.owner_conversation_id";
 
 const ENTRY_COLUMNS: &str = "id, issue_id, kind, author_name, author_conversation_id, author_is_assistant, body, detail, created_at, edited_at";
@@ -50,9 +55,26 @@ pub struct IssueRow {
     updated_at: DateTime<Utc>,
     closed_at: Option<DateTime<Utc>>,
     pinned_at: Option<DateTime<Utc>>,
+    pub type_id: Uuid,
+    collapsed: bool,
+    author_conversation_id: Option<Uuid>,
+    pub author_name: Option<String>,
+    parent: Option<Jsonb<IssueRef>>,
+    blocked_by: Jsonb<Vec<IssueRef>>,
+    blocks: Jsonb<Vec<IssueRef>>,
+    sub_issues: i64,
+    sub_issues_done: i64,
 }
 
 impl IssueRow {
+    pub fn reference(&self) -> String {
+        reference(self.number, &self.title)
+    }
+
+    pub fn parent(&self) -> Option<&IssueRef> {
+        self.parent.as_ref().map(|Jsonb(parent)| parent)
+    }
+
     pub fn status(&self) -> ApiResult<IssueStatus> {
         parse_enum(&self.status)
     }
@@ -78,8 +100,21 @@ impl IssueRow {
             updated_at: self.updated_at,
             closed_at: self.closed_at,
             pinned_at: self.pinned_at,
+            type_id: self.type_id,
+            parent: self.parent().cloned(),
+            blocked_by: self.blocked_by.0.clone(),
+            blocks: self.blocks.0.clone(),
+            sub_issues: self.sub_issues,
+            sub_issues_done: self.sub_issues_done,
+            collapsed: self.collapsed,
+            author_conversation_id: self.author_conversation_id,
+            author: self.author_name.clone(),
         })
     }
+}
+
+pub fn reference(number: i32, title: &str) -> String {
+    format!("#{number} {title}")
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -247,10 +282,29 @@ pub async fn entries(state: &AppState, issue_id: Uuid) -> ApiResult<Vec<IssueEnt
     rows.into_iter().map(EntryRow::to_proto).collect()
 }
 
+async fn related(state: &AppState, id: Uuid) -> ApiResult<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "select parent_id from group_issues where id = $1 and parent_id is not null
+         union select id from group_issues where parent_id = $1
+         union select blocker_id from group_issue_blocks where blocked_id = $1
+         union select blocked_id from group_issue_blocks where blocker_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
 pub async fn publish(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<GroupIssue> {
     let issue = find(state, owner, id).await?.to_proto()?;
+    let related = related(state, id).await?;
 
     state.publish(Some(owner), StreamMessage::GroupIssue(issue.clone()));
+
+    for neighbour in related {
+        if let Some(row) = sqlx::query_as::<_, IssueRow>(sqlx::AssertSqlSafe(format!("{ISSUE_SELECT} where i.id = $1 and i.owner = $2"))).bind(neighbour).bind(owner).fetch_optional(&state.pool).await? {
+            state.publish(Some(owner), StreamMessage::GroupIssue(row.to_proto()?));
+        }
+    }
 
     Ok(issue)
 }
@@ -372,6 +426,172 @@ pub async fn link_owner(state: &AppState, owner: Uuid, issue: &IssueRow, actor: 
     Ok(())
 }
 
+pub async fn set_type(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Actor, type_id: Uuid) -> ApiResult<()> {
+    if issue.type_id == type_id {
+        return Ok(());
+    }
+
+    let types = crate::issue_types::in_group(state, issue.group_id).await?;
+    let Some(chosen) = types.iter().find(|found| found.id == type_id) else {
+        return Err(ApiError::bad_request("type_invalid", "Choose a type from the issue's group."));
+    };
+    let before = types.iter().find(|found| found.id == issue.type_id).map(|found| found.name.clone());
+
+    sqlx::query("update group_issues set type_id = $2 where id = $1").bind(issue.id).bind(type_id).execute(&state.pool).await?;
+    record(state, owner, issue.id, actor, IssueEntryKind::Type, "", Detail { from: before, to: Some(chosen.name.clone()), ..Detail::default() }).await?;
+
+    Ok(())
+}
+
+async fn would_nest_in_itself(state: &AppState, child: Uuid, parent: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "with recursive above(id) as (select $2::uuid union select i.parent_id from group_issues i join above a on i.id = a.id where i.parent_id is not null)
+         select exists(select 1 from above where id = $1)",
+    )
+    .bind(child)
+    .bind(parent)
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+async fn would_block_itself(state: &AppState, blocker: Uuid, blocked: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "with recursive downstream(id) as (select $2::uuid union select k.blocked_id from group_issue_blocks k join downstream d on k.blocker_id = d.id)
+         select exists(select 1 from downstream where id = $1)",
+    )
+    .bind(blocker)
+    .bind(blocked)
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+pub async fn set_parent(state: &AppState, owner: Uuid, child: &IssueRow, actor: &Actor, parent: Option<&IssueRow>) -> ApiResult<()> {
+    let before = child.parent().cloned();
+
+    if before.as_ref().map(|found| found.id) == parent.map(|found| found.id) {
+        return Ok(());
+    }
+
+    if let Some(parent) = parent {
+        if parent.id == child.id || would_nest_in_itself(state, child.id, parent.id).await? {
+            return Err(ApiError::bad_request("parent_loop", format!("{} is already below {}, so it cannot be its parent.", parent.reference(), child.reference())));
+        }
+    }
+
+    sqlx::query("update group_issues set parent_id = $2 where id = $1").bind(child.id).bind(parent.map(|found| found.id)).execute(&state.pool).await?;
+    record(state, owner, child.id, actor, IssueEntryKind::Parent, "", Detail { from: before.as_ref().map(|found| reference(found.number, &found.title)), to: parent.map(IssueRow::reference), ..Detail::default() }).await?;
+
+    if let Some(before) = &before {
+        record(state, owner, before.id, actor, IssueEntryKind::SubIssues, "", Detail { removed: vec![child.reference()], ..Detail::default() }).await?;
+    }
+
+    if let Some(parent) = parent {
+        record(state, owner, parent.id, actor, IssueEntryKind::SubIssues, "", Detail { added: vec![child.reference()], ..Detail::default() }).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn block(state: &AppState, owner: Uuid, blocker: &IssueRow, blocked: &IssueRow, actor: &Actor) -> ApiResult<()> {
+    if blocker.id == blocked.id || would_block_itself(state, blocker.id, blocked.id).await? {
+        return Err(ApiError::bad_request("block_loop", format!("{} already waits on {}, so it cannot block it.", blocker.reference(), blocked.reference())));
+    }
+
+    let added = sqlx::query("insert into group_issue_blocks (blocker_id, blocked_id) values ($1, $2) on conflict do nothing").bind(blocker.id).bind(blocked.id).execute(&state.pool).await?.rows_affected() > 0;
+
+    if added {
+        record(state, owner, blocked.id, actor, IssueEntryKind::BlockedBy, "", Detail { added: vec![blocker.reference()], ..Detail::default() }).await?;
+        record(state, owner, blocker.id, actor, IssueEntryKind::Blocks, "", Detail { added: vec![blocked.reference()], ..Detail::default() }).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn unblock(state: &AppState, owner: Uuid, blocker: &IssueRow, blocked: &IssueRow, actor: &Actor) -> ApiResult<()> {
+    let removed = sqlx::query("delete from group_issue_blocks where blocker_id = $1 and blocked_id = $2").bind(blocker.id).bind(blocked.id).execute(&state.pool).await?.rows_affected() > 0;
+
+    if removed {
+        record(state, owner, blocked.id, actor, IssueEntryKind::BlockedBy, "", Detail { removed: vec![blocker.reference()], ..Detail::default() }).await?;
+        record(state, owner, blocker.id, actor, IssueEntryKind::Blocks, "", Detail { removed: vec![blocked.reference()], ..Detail::default() }).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn link(state: &AppState, owner: Uuid, issue: &IssueRow, other: &IssueRow, relation: IssueRelation, actor: &Actor) -> ApiResult<()> {
+    match relation {
+        IssueRelation::Parent => set_parent(state, owner, issue, actor, Some(other)).await,
+        IssueRelation::SubIssue => set_parent(state, owner, other, actor, Some(issue)).await,
+        IssueRelation::BlockedBy => block(state, owner, other, issue, actor).await,
+        IssueRelation::Blocks => block(state, owner, issue, other, actor).await,
+    }
+}
+
+async fn unlink(state: &AppState, owner: Uuid, issue: &IssueRow, other: &IssueRow, relation: IssueRelation, actor: &Actor) -> ApiResult<()> {
+    match relation {
+        IssueRelation::Parent if issue.parent().map(|found| found.id) == Some(other.id) => set_parent(state, owner, issue, actor, None).await,
+        IssueRelation::SubIssue if other.parent().map(|found| found.id) == Some(issue.id) => set_parent(state, owner, other, actor, None).await,
+        IssueRelation::Parent | IssueRelation::SubIssue => Ok(()),
+        IssueRelation::BlockedBy => unblock(state, owner, other, issue, actor).await,
+        IssueRelation::Blocks => unblock(state, owner, issue, other, actor).await,
+    }
+}
+
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub project_id: Option<Uuid>,
+    pub type_id: Option<Uuid>,
+    pub status: IssueStatus,
+    pub owner_conversation_id: Option<Uuid>,
+    pub release_estimate: Option<String>,
+}
+
+pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, request: NewIssue) -> ApiResult<IssueRow> {
+    let title = clean_title(&request.title)?;
+    let body = clean_body(&request.body)?;
+    let labels = clean_labels(&request.labels)?;
+    let issue_type = crate::issue_types::chosen_or_default(state, group_id, request.type_id).await?;
+    let (author_conversation_id, author_name) = match actor {
+        Actor::Person => (None, None),
+        Actor::Agent { conversation_id, name, .. } => (Some(*conversation_id), Some(name.clone())),
+    };
+
+    if let Some(project_id) = request.project_id {
+        crate::projects::find_owned(state, project_id, owner).await?;
+    }
+
+    let mut transaction = state.pool.begin().await?;
+    sqlx::query("select id from groups where id = $1 for update").bind(group_id).execute(&mut *transaction).await?;
+    let id = sqlx::query_scalar::<_, Uuid>(
+        "insert into group_issues (owner, group_id, number, title, body, labels, project_id, type_id, status, owner_conversation_id, release_estimate, author_conversation_id, author_name, read_at)
+         values ($1, $2, coalesce((select max(number) from group_issues where group_id = $2), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $11::uuid is null then now() end) returning id",
+    )
+    .bind(owner)
+    .bind(group_id)
+    .bind(&title)
+    .bind(&body)
+    .bind(&labels)
+    .bind(request.project_id)
+    .bind(issue_type.id)
+    .bind(enum_text(&request.status))
+    .bind(request.owner_conversation_id)
+    .bind(&request.release_estimate)
+    .bind(author_conversation_id)
+    .bind(&author_name)
+    .fetch_one(&mut *transaction)
+    .await?;
+
+    if matches!(actor, Actor::Person) {
+        sqlx::query("delete from group_issue_drafts where owner = $1").bind(owner).execute(&mut *transaction).await?;
+    }
+
+    transaction.commit().await?;
+
+    find(state, owner, id).await
+}
+
 fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String) {
     let state = state.clone();
 
@@ -389,11 +609,11 @@ fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String
 }
 
 pub async fn read_draft(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<GroupIssueDraft>> {
-    let draft = sqlx::query_as::<_, (Option<Uuid>, String, String, Vec<String>, Option<Uuid>)>("select group_id, title, body, labels, project_id from group_issue_drafts where owner = $1")
+    let draft = sqlx::query_as::<_, (Option<Uuid>, String, String, Vec<String>, Option<Uuid>, Option<Uuid>)>("select group_id, title, body, labels, project_id, type_id from group_issue_drafts where owner = $1")
         .bind(user.id)
         .fetch_optional(&state.pool)
         .await?
-        .map(|(group_id, title, body, labels, project_id)| GroupIssueDraft { group_id, title, body, labels, project_id });
+        .map(|(group_id, title, body, labels, project_id, type_id)| GroupIssueDraft { group_id, title, body, labels, project_id, type_id });
 
     Ok(Json(draft.unwrap_or_default()))
 }
@@ -414,9 +634,17 @@ pub async fn save_draft(State(state): State<AppState>, user: AuthUser, Json(draf
         crate::projects::find_owned(&state, project_id, user.id).await?;
     }
 
+    if let Some(type_id) = draft.type_id {
+        let owned: bool = sqlx::query_scalar("select exists(select 1 from group_issue_types t join groups g on g.id = t.group_id where t.id = $1 and g.owner = $2)").bind(type_id).bind(user.id).fetch_one(&state.pool).await?;
+
+        if !owned {
+            return Err(ApiError::not_found("That type"));
+        }
+    }
+
     sqlx::query(
-        "insert into group_issue_drafts (owner, group_id, title, body, labels, project_id) values ($1, $2, $3, $4, $5, $6)
-         on conflict (owner) do update set group_id = excluded.group_id, title = excluded.title, body = excluded.body, labels = excluded.labels, project_id = excluded.project_id, updated_at = now()",
+        "insert into group_issue_drafts (owner, group_id, title, body, labels, project_id, type_id) values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (owner) do update set group_id = excluded.group_id, title = excluded.title, body = excluded.body, labels = excluded.labels, project_id = excluded.project_id, type_id = excluded.type_id, updated_at = now()",
     )
     .bind(user.id)
     .bind(draft.group_id)
@@ -424,6 +652,7 @@ pub async fn save_draft(State(state): State<AppState>, user: AuthUser, Json(draf
     .bind(&body)
     .bind(&labels)
     .bind(draft.project_id)
+    .bind(draft.type_id)
     .execute(&state.pool)
     .await?;
 
@@ -444,32 +673,8 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
 
 pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request): Json<CreateGroupIssueRequest>) -> ApiResult<(StatusCode, Json<GroupIssue>)> {
     let group = crate::groups::find_owned(&state, request.group_id, user.id).await?;
-    let title = clean_title(&request.title)?;
-    let body = clean_body(&request.body)?;
-    let labels = clean_labels(&request.labels)?;
-
-    if let Some(project_id) = request.project_id {
-        crate::projects::find_owned(&state, project_id, user.id).await?;
-    }
-
-    let mut transaction = state.pool.begin().await?;
-    sqlx::query("select id from groups where id = $1 for update").bind(group.id).execute(&mut *transaction).await?;
-    let id = sqlx::query_scalar::<_, Uuid>(
-        "insert into group_issues (owner, group_id, number, title, body, labels, project_id, read_at)
-         values ($1, $2, coalesce((select max(number) from group_issues where group_id = $2), 0) + 1, $3, $4, $5, $6, now()) returning id",
-    )
-    .bind(user.id)
-    .bind(group.id)
-    .bind(&title)
-    .bind(&body)
-    .bind(&labels)
-    .bind(request.project_id)
-    .fetch_one(&mut *transaction)
-    .await?;
-    sqlx::query("delete from group_issue_drafts where owner = $1").bind(user.id).execute(&mut *transaction).await?;
-    transaction.commit().await?;
-
-    let issue = publish(&state, user.id, id).await?;
+    let opened = open(&state, user.id, group.id, &Actor::Person, NewIssue { title: request.title, body: request.body, labels: request.labels, project_id: request.project_id, type_id: request.type_id, status: IssueStatus::Reported, owner_conversation_id: None, release_estimate: None }).await?;
+    let issue = publish(&state, user.id, opened.id).await?;
 
     notify_assistants(&state, user.id, group.id, format!("The person opened issue #{} \"{}\" in {}. Read it with read_issue, and pick it up if it is yours.", issue.number, issue.title, group.name));
 
@@ -529,14 +734,47 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         sqlx::query("update group_issues set pinned_at = case when $2 then coalesce(pinned_at, now()) else null end where id = $1").bind(issue.id).bind(pinned).execute(&state.pool).await?;
     }
 
+    if let Some(type_id) = request.type_id {
+        set_type(&state, user.id, &issue, &actor, type_id).await?;
+    }
+
+    if let Some(collapsed) = request.collapsed {
+        sqlx::query("update group_issues set collapsed = $2 where id = $1").bind(issue.id).bind(collapsed).execute(&state.pool).await?;
+    }
+
+    Ok(Json(publish(&state, user.id, issue.id).await?))
+}
+
+pub async fn add_link(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<IssueLinkRequest>) -> ApiResult<Json<GroupIssue>> {
+    let issue = find(&state, user.id, id).await?;
+    let other = find(&state, user.id, request.issue_id).await?;
+
+    link(&state, user.id, &issue, &other, request.relation, &Actor::Person).await?;
+    publish(&state, user.id, other.id).await?;
+
+    Ok(Json(publish(&state, user.id, issue.id).await?))
+}
+
+pub async fn remove_link(State(state): State<AppState>, user: AuthUser, Path((id, relation, other_id)): Path<(Uuid, IssueRelation, Uuid)>) -> ApiResult<Json<GroupIssue>> {
+    let issue = find(&state, user.id, id).await?;
+    let other = find(&state, user.id, other_id).await?;
+
+    unlink(&state, user.id, &issue, &other, relation, &Actor::Person).await?;
+    publish(&state, user.id, other.id).await?;
+
     Ok(Json(publish(&state, user.id, issue.id).await?))
 }
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let issue = find(&state, user.id, id).await?;
+    let related = related(&state, issue.id).await?;
 
     sqlx::query("delete from group_issues where id = $1").bind(issue.id).execute(&state.pool).await?;
     state.publish(Some(user.id), StreamMessage::GroupIssueRemoved { issue_id: issue.id });
+
+    for neighbour in related {
+        publish(&state, user.id, neighbour).await?;
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -547,6 +785,20 @@ pub async fn read(State(state): State<AppState>, user: AuthUser, Path(id): Path<
     sqlx::query("update group_issues set read_at = greatest(updated_at, now()) where id = $1").bind(issue.id).execute(&state.pool).await?;
 
     Ok(Json(publish(&state, user.id, issue.id).await?))
+}
+
+pub async fn read_many(State(state): State<AppState>, user: AuthUser, Json(request): Json<ReadGroupIssuesRequest>) -> ApiResult<Json<Vec<GroupIssue>>> {
+    let marked: Vec<Uuid> = sqlx::query_scalar("update group_issues set read_at = greatest(updated_at, now()) where owner = $1 and id = any($2) returning id").bind(user.id).bind(&request.ids).fetch_all(&state.pool).await?;
+    let mut issues = Vec::new();
+
+    for id in marked {
+        let issue = find(&state, user.id, id).await?.to_proto()?;
+
+        state.publish(Some(user.id), StreamMessage::GroupIssue(issue.clone()));
+        issues.push(issue);
+    }
+
+    Ok(Json(issues))
 }
 
 pub async fn add_comment(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<IssueCommentRequest>) -> ApiResult<(StatusCode, Json<IssueEntry>)> {
