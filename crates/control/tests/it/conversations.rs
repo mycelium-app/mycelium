@@ -2742,3 +2742,30 @@ async fn after_a_session_failure_a_scheduled_wake_up_and_a_later_message_drain_i
     assert_eq!(events.iter().filter(|event| event["kind"] == "user_message" && !event["payload"]["redelivery_of"].is_null()).count(), 1, "only the returned message is a redelivery");
     assert!(queue(&server, id).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_turn_that_ends_after_its_session_was_reported_failed_leaves_the_chat_idle_and_drains_the_queue_once() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("first")).await;
+    link.expect_prompt().await;
+
+    assert_eq!(prompt(&server, id, "queued while busy").await, 204);
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "The agent exited with code -1.".into() }).await;
+    common::eventually("the unanswered message to return to the queue", || async { (queue(&server, id).await.len() == 2).then_some(()) }).await;
+    assert_eq!(status_of(&server, id).await, "failed");
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 4, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Here is the answer."}}}) }).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 5, stop_reason: "end_turn".into(), usage: None }).await;
+
+    let sent = loop {
+        match link.next().await {
+            ControlToNode::Prompt { text, .. } => break text,
+            ControlToNode::StartSession { .. } | ControlToNode::Ack { .. } => continue,
+            other => panic!("expected the queued message, got {other:?}"),
+        }
+    };
+    assert_eq!(sent, "queued while busy", "the answered message is not sent again");
+    common::eventually("the queue to empty", || async { queue(&server, id).await.is_empty().then_some(()) }).await;
+    assert_eq!(status_of(&server, id).await, "working");
+}

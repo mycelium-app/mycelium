@@ -970,14 +970,34 @@ pub(crate) async fn record(state: &AppState, node_id: Uuid, conversation_id: Uui
         }
     }
 
+    let failed = row.status == enum_text(&ConversationStatus::Failed);
+    let outlived_failure = match (failed, kind == EventKind::TurnEnd && event.is_some()) {
+        (true, true) => sqlx::query_scalar::<_, bool>(
+            "select exists (select 1 from events where conversation_id = $1 and kind = 'acp_update' and payload->'update'->>'sessionUpdate' in ('tool_call', 'agent_message_chunk')
+               and seq > (select coalesce(max(seq), 0) from events where conversation_id = $1 and kind = 'error'))",
+        )
+        .bind(conversation_id)
+        .fetch_one(&mut *tx)
+        .await?,
+        _ => false,
+    };
+    let answered_returns = match outlived_failure {
+        true => sqlx::query("delete from queued_prompts where conversation_id = $1 and returned_event is not null").bind(conversation_id).execute(&mut *tx).await?.rows_affected(),
+        false => 0,
+    };
+
     if event.is_some()
         && let Some(status) = transition
-        && row.status != enum_text(&ConversationStatus::Failed)
+        && (!failed || outlived_failure)
     {
         updated = Some(set_status(&mut tx, conversation_id, status).await?);
     }
 
     tx.commit().await?;
+
+    if answered_returns > 0 {
+        crate::store::publish_queue(state, row.owner, conversation_id).await?;
+    }
 
     let acknowledged = highest_node_seq(&state.pool, conversation_id).await?;
     state.hub.send(node_id, ControlToNode::Ack { conversation_id, seq: acknowledged });
