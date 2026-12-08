@@ -136,6 +136,13 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "POST /api/v1/group-issues/{id}/comments",
     "PATCH /api/v1/group-issues/{id}/comments/{entry_id}",
     "DELETE /api/v1/group-issues/{id}/comments/{entry_id}",
+    "POST /api/v1/group-issues/read",
+    "POST /api/v1/group-issues/{id}/links",
+    "DELETE /api/v1/group-issues/{id}/links/{relation}/{other_id}",
+    "POST /api/v1/group-issue-types",
+    "PUT /api/v1/group-issue-types/order",
+    "PATCH /api/v1/group-issue-types/{id}",
+    "DELETE /api/v1/group-issue-types/{id}",
 ];
 
 const SILENT_ROUTES: &[&str] = &[
