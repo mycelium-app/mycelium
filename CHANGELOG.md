@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.113
+
+- The control plane no longer hangs on a Postgres lock pile-up when several schedules are due at once. Claiming due schedules now commits before any run starts, and each run is recorded in its own short write, so no transaction is held open across a conversation start; the same shape is fixed in workflow rounds, runner continuation and virtual chat messages.
+
 ## v0.34.112
 
 - A turn end whose prompt was redelivered after a session failure, for example on a runner resume, no longer sends the watcher a second "finished its turn" notice: the notice is keyed on the logical message, so a re-run of the same prompt claims the same notification and both copies can no longer land in one delivery.
