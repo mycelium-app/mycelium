@@ -8,6 +8,7 @@ use crate::store::find_owned;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use mycelium_proto::api::ForgeKind;
 use mycelium_proto::link::{CommitOptions, ControlToNode, GitCommand, RowRange};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -299,6 +300,7 @@ pub async fn commit(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 
 async fn run_remote(state: &AppState, user: &AuthUser, id: Uuid, action: &str, force: bool) -> ApiResult<Json<Value>> {
     let row = find_owned(&state.pool, id, user.id).await?;
+    let mut token_forge = None;
     let command = if let Some(project_id) = row.project_id {
         let project = projects::find_owned(state, project_id, user.id).await?;
 
@@ -308,6 +310,7 @@ async fn run_remote(state: &AppState, user: &AuthUser, id: Uuid, action: &str, f
             let url = format!("{}/{repository}.git", forge.base_url);
 
             let allowed_urls = forge.approved_clone_urls(&state.http, repository).await?;
+            token_forge = Some((forges::parse_kind(&forge.kind)?, credentials.password.clone()));
 
             GitCommand::Remote { action: action.into(), force, url, allowed_urls, credentials }
         } else if action == "fetch" {
@@ -321,7 +324,24 @@ async fn run_remote(state: &AppState, user: &AuthUser, id: Uuid, action: &str, f
         GitCommand::Push { force }
     };
 
-    Ok(Json(relay(state, row.node_id, row.cwd, command).await?))
+    let relayed = relay(state, row.node_id, row.cwd, command).await;
+
+    match (relayed, token_forge) {
+        (Err(refused), Some((kind, token))) if refused.message().contains("error: 403") => {
+            let said = refused.message().replace(&token, "[redacted]");
+            let remote_lines = said.lines().filter_map(|line| line.trim().strip_prefix("remote:")).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>();
+            let reason = if remote_lines.is_empty() { said.trim().to_string() } else { remote_lines.join(" ") };
+            let name = forges::display_name(kind);
+            let fix = match kind {
+                ForgeKind::Github => "An owner of the organisation must approve Mycelium's token or app for it (organisation Settings, Personal access tokens or Third-party access). A fine-grained token must have that organisation as its resource owner and Contents read and write; a classic token needs the repo scope.",
+                ForgeKind::Gitlab => "The token needs the write_repository or api scope, and its account needs at least the Developer role in the project.",
+                ForgeKind::Forgejo => "The token needs read and write access to repository, and its account needs write access to the repository.",
+            };
+
+            Err(ApiError::conflict("forge_token_refused", format!("{name} refused Mycelium's token: {reason} {fix} Then {action} again, or give the checkout a credential of its own (an SSH remote or a credential helper) so Mycelium uses that instead.")))
+        }
+        (relayed, _) => Ok(Json(relayed?)),
+    }
 }
 
 pub async fn fetch(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {

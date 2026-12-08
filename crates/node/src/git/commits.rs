@@ -75,6 +75,20 @@ pub(super) fn remote(cwd: &Path, action: &str, force: bool, url: &str, allowed_u
     let configured = configured.trim();
     let push_url = git(cwd, &["remote", "get-url", "--push", "origin"], &[])?;
     let push_url = String::from_utf8_lossy(&push_url);
+    let contacted = if action == "push" { push_url.trim() } else { configured };
+    let has_own_credential = match reqwest::Url::parse(contacted) {
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {
+            let helper = git(cwd, &["config", "--get-urlmatch", "credential.helper", contacted], &[1]);
+
+            parsed.password().is_some() || helper.is_ok_and(|helper| !String::from_utf8_lossy(&helper).trim().is_empty())
+        }
+        _ => true,
+    };
+
+    if has_own_credential {
+        return if action == "push" { push(cwd, force) } else { changed(cwd, &[action], &[]) };
+    }
+
     let approved = |candidate: &str| candidate == url || allowed_urls.iter().any(|allowed| allowed == candidate);
 
     if !approved(configured) || (action == "push" && !approved(push_url.trim())) {
@@ -127,6 +141,7 @@ mod tests {
     fn forge_credentials_are_refused_when_origin_is_a_different_repository() {
         let dir = repository();
         git(dir.path(), &["remote", "add", "origin", "https://other.example/repo.git"], &[]).unwrap();
+        git(dir.path(), &["config", "credential.helper", ""], &[]).unwrap();
         let credentials = GitCredentials { username: "git".into(), password: "test-private-token".into() };
         let error = remote(dir.path(), "push", false, "https://forge.example/repo.git", &[], &credentials).unwrap_err().to_string();
         assert!(error.contains("remote has changed"));
@@ -134,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn pushing_with_forge_credentials_runs_no_hook_from_the_repository() {
+    fn a_push_with_the_repositorys_own_remote_never_hands_the_forge_token_to_its_hooks() {
         let origin = bare_origin_with_a_commit();
         let dir = clone_of(&origin);
         let url = format!("file://{}", origin.path().display());
@@ -149,11 +164,11 @@ mod tests {
 
         remote(dir.path(), "push", false, &url, &[], &credentials).unwrap();
 
-        assert!(!leaked.exists());
+        assert!(!std::fs::read_to_string(&leaked).unwrap().contains(&credentials.password));
     }
 
     #[test]
-    fn a_forges_approved_ssh_remote_uses_https_credentials_without_changing_its_configuration() {
+    fn an_approved_https_remote_without_a_credential_of_its_own_uses_the_forge_token_without_changing_its_configuration() {
         use std::io::{Read, Write};
 
         let dir = repository();
@@ -171,11 +186,39 @@ mod tests {
 
             received
         });
-        let ssh = "ssh://git@forge.example/repository.git";
-        git(dir.path(), &["remote", "add", "origin", ssh], &[]).unwrap();
-        assert!(remote(dir.path(), "fetch", false, &url, &[ssh.into()], &credentials).is_err());
+        let mirror = "https://mirror.example/repository.git";
+        git(dir.path(), &["remote", "add", "origin", mirror], &[]).unwrap();
+        git(dir.path(), &["config", "credential.helper", ""], &[]).unwrap();
+        assert!(remote(dir.path(), "fetch", false, &url, &[mirror.into()], &credentials).is_err());
         assert!(serving.join().unwrap());
-        assert_eq!(String::from_utf8(git(dir.path(), &["remote", "get-url", "origin"], &[]).unwrap()).unwrap().trim(), ssh);
+        assert_eq!(String::from_utf8(git(dir.path(), &["remote", "get-url", "origin"], &[]).unwrap()).unwrap().trim(), mirror);
+    }
+
+    #[test]
+    fn a_worktree_of_a_project_checkout_pushes_with_the_checkouts_own_remote_where_the_forge_token_is_refused() {
+        use std::io::Write;
+
+        let origin = bare_origin_with_a_commit();
+        let checkout = clone_of(&origin);
+        let worktrees = tempfile::tempdir().unwrap();
+        let worktree = worktrees.path().join("feature");
+        git(checkout.path(), &["worktree", "add", "-b", "feature", worktree.to_str().unwrap()], &[]).unwrap();
+        std::fs::write(worktree.join("b.txt"), "from the worktree\n").unwrap();
+        run(&worktree, GitCommand::StageAll).unwrap();
+        run(&worktree, GitCommand::Commit { message: "worktree change".into(), options: CommitOptions::default() }).unwrap();
+        let forge = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/example-org/backups.git", forge.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in forge.incoming() {
+                let _ = stream.unwrap().write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let credentials = GitCredentials { username: "x-access-token".into(), password: "test-private-token".into() };
+
+        remote(&worktree, "push", false, &url, &[origin.path().to_string_lossy().into()], &credentials).unwrap();
+
+        let pushed = String::from_utf8(git(origin.path(), &["log", "-1", "--format=%s", "feature"], &[]).unwrap()).unwrap();
+        assert_eq!(pushed.trim(), "worktree change");
     }
 
     #[test]

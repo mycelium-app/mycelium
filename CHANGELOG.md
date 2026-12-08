@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.114
+
+- Pushing or fetching from the Git panel of a project conversation, including one in a worktree of the project's checkout, uses the checkout's own remote and credentials (an SSH key or a credential helper), the same as the checkout itself, so a repository in an organisation that has not approved Mycelium's forge token no longer fails with a 403. Mycelium's forge token is only used when the checkout has no credential of its own for an HTTPS remote.
+- When the forge refuses Mycelium's token with a 403, the Git panel shows the forge's own reason and the step that fixes it (organisation approval of the token or app, the token's resource owner, or the missing scope) instead of a bare 403, with the token redacted.
+
 ## v0.34.113
 
 - The control plane no longer hangs on a Postgres lock pile-up when several schedules are due at once. Claiming due schedules now commits before any run starts, and each run is recorded in its own short write, so no transaction is held open across a conversation start; the same shape is fixed in workflow rounds, runner continuation and virtual chat messages.

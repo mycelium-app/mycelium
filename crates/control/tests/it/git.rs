@@ -408,3 +408,22 @@ async fn a_forge_projects_fetch_and_push_use_its_token_without_returning_it_to_t
 
     assert_eq!(asking.await.unwrap(), [(200, json!({})), (200, json!({}))]);
 }
+
+#[tokio::test]
+async fn a_push_the_forge_refuses_with_403_explains_the_forges_reason_and_how_to_fix_it() {
+    let server = Server::start().await;
+    let github = fake_github(json!([])).await;
+    let (mut link, id) = conversation_in_forge_project(&server, &github).await;
+    let user = server.user.clone();
+    let asking = tokio::spawn(async move { user.json(user.post(&format!("/api/v1/conversations/{id}/git/push")).json(&json!({}))).await });
+    let refusal = "remote: Permission to example-org/backups.git denied to sam.\nfatal: unable to access 'https://ghp_0123456789abcdefghijklmnopqrstuvwxyz@forge.example/example-org/backups.git/': The requested URL returned error: 403";
+
+    answer_next(&mut link, false, Value::Null, Some(refusal)).await;
+
+    let (status, body) = asking.await.unwrap();
+    let message = body["message"].as_str().unwrap();
+    assert_eq!((status, body["error"].as_str()), (409, Some("forge_token_refused")));
+    assert!(message.starts_with("GitHub refused Mycelium's token: Permission to example-org/backups.git denied to sam."), "{message}");
+    assert!(message.contains("approve Mycelium's token or app") && message.contains("resource owner") && message.contains("repo scope"), "{message}");
+    assert!(!message.contains("ghp_"), "{message}");
+}
