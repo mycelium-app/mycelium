@@ -3406,6 +3406,39 @@ pub enum IssueEntryKind {
     Title,
     Closed,
     Reopened,
+    Type,
+    Parent,
+    SubIssues,
+    BlockedBy,
+    Blocks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueRelation {
+    Parent,
+    SubIssue,
+    BlockedBy,
+    Blocks,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueRef {
+    pub id: Uuid,
+    pub group_id: Uuid,
+    pub number: i32,
+    pub title: String,
+    pub open: bool,
+    pub status: IssueStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueType {
+    pub id: Uuid,
+    pub group_id: Uuid,
+    pub name: String,
+    pub colour: String,
+    pub position: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3430,6 +3463,24 @@ pub struct GroupIssue {
     pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub pinned_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub type_id: Uuid,
+    #[serde(default)]
+    pub parent: Option<IssueRef>,
+    #[serde(default)]
+    pub blocked_by: Vec<IssueRef>,
+    #[serde(default)]
+    pub blocks: Vec<IssueRef>,
+    #[serde(default)]
+    pub sub_issues: i64,
+    #[serde(default)]
+    pub sub_issues_done: i64,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub author_conversation_id: Option<Uuid>,
+    #[serde(default)]
+    pub author_conversation_title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3471,6 +3522,8 @@ pub struct GroupIssueDraft {
     pub labels: Vec<String>,
     #[serde(default)]
     pub project_id: Option<Uuid>,
+    #[serde(default)]
+    pub type_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3483,6 +3536,8 @@ pub struct CreateGroupIssueRequest {
     pub labels: Vec<String>,
     #[serde(default)]
     pub project_id: Option<Uuid>,
+    #[serde(default)]
+    pub type_id: Option<Uuid>,
 }
 
 fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<Uuid>>, D::Error> {
@@ -3505,6 +3560,42 @@ pub struct UpdateGroupIssueRequest {
     pub project_id: Option<Option<Uuid>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueLinkRequest {
+    pub relation: IssueRelation,
+    pub issue_id: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadGroupIssuesRequest {
+    pub ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateIssueTypeRequest {
+    pub group_id: Uuid,
+    pub name: String,
+    pub colour: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateIssueTypeRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueTypeOrderRequest {
+    pub group_id: Uuid,
+    pub ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
