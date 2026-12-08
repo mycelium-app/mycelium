@@ -654,6 +654,21 @@ pub async fn wellness_assistant(State(state): State<AppState>, user: AuthUser) -
     Ok(Json(assistants::find_owned(&state, id, user.id).await?))
 }
 
+pub async fn reset_instructions(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<mycelium_proto::api::Assistant>> {
+    user.require_full_access()?;
+
+    let mut assistant = assistants::find_owned(&state, id, user.id).await?;
+    let Some(WELLNESS) = assistant.builtin_key.as_deref() else {
+        return Err(ApiError::conflict("no_default_instructions", format!("{} has no default instructions to go back to. Edit its instructions instead.", assistant.name)));
+    };
+
+    assistants::store_file(&state, id, assistants::INSTRUCTIONS_PATH, WELLNESS_INSTRUCTIONS.as_bytes()).await?;
+    assistant = assistants::publish(&state, user.id, id).await?;
+    assistant.instructions = Some(assistants::instructions_of(&state, id).await?);
+
+    Ok(Json(assistant))
+}
+
 pub async fn action_of_key(state: &AppState, owner: Uuid, key: &str) -> ApiResult<(Uuid, Uuid)> {
     let assistant_id = ensure_wellness(state, owner).await?;
     let action_id = sqlx::query_scalar::<_, Uuid>("select id from assistant_actions where assistant_id = $1 and builtin_key = $2").bind(assistant_id).bind(key).fetch_one(&state.pool).await?;
@@ -665,10 +680,4 @@ pub async fn is_wellness_conversation(state: &AppState, conversation_id: Uuid) -
     let wellness = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join assistants a on a.id = c.assistant_id where c.id = $1 and a.builtin_key = $2)").bind(conversation_id).bind(WELLNESS).fetch_one(&state.pool).await?;
 
     Ok(wellness)
-}
-
-pub async fn is_voice_conversation(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
-    let voice = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join assistants a on a.id = c.assistant_id where c.id = $1 and a.builtin_key = $2)").bind(conversation_id).bind(crate::voice::VOICE).fetch_one(&state.pool).await?;
-
-    Ok(voice)
 }

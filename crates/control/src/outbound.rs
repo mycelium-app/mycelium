@@ -10,7 +10,6 @@ use tower::{Layer, Service};
 use url::{Host, Url};
 
 pub const BODY_LIMIT: usize = 16 * 1024 * 1024;
-pub const AUDIO_LIMIT: usize = 64 * 1024 * 1024;
 pub const LINE_LIMIT: usize = 1024 * 1024;
 
 const REDIRECT_HOPS: usize = 5;

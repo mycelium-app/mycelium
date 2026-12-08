@@ -215,7 +215,7 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Pa
         groups::find_owned(&state, group_id, user.id).await?;
     }
 
-    let request = CreateAssistantRequest { name: found.name.clone(), description: found.description.clone(), group_id: found.group_id, instructions: found.instructions.clone(), preferences: None };
+    let request = CreateAssistantRequest { name: found.name.clone(), description: found.description.clone(), group_id: found.group_id, instructions: found.instructions.clone() };
     let created = assistants::create_for(&state, user.id, request).await?;
     let row = sqlx::query_as::<_, ChangeRow>(sqlx::AssertSqlSafe(format!("update assistant_changes set state = 'approved', assistant_id = $2, decided_at = now() where id = $1 returning {CHANGE_COLUMNS}"))).bind(id).bind(created.id).fetch_one(&state.pool).await?;
 

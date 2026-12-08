@@ -168,8 +168,6 @@ const SILENT_ROUTES: &[&str] = &[
     "POST /api/v1/conversations/{id}/attachments",
     "POST /api/v1/conversations/{id}/remote-images",
     "POST /api/v1/transcriptions",
-    "POST /api/v1/speech",
-    "PUT /api/v1/privacy",
     "PUT /api/v1/speech/choices/{purpose}",
     "PUT /api/v1/speech/local",
     "DELETE /api/v1/speech/local",
@@ -1819,18 +1817,18 @@ async fn an_artifact_and_its_comments_are_streamed_to_its_owner_as_they_change()
 }
 
 #[tokio::test]
-async fn resetting_voice_instructions_and_opening_a_screen_reach_the_stream() {
+async fn resetting_wellness_instructions_and_opening_a_screen_reach_the_stream() {
     let server = Server::start().await;
     let (_, token) = server.join("node", "laptop").await;
-    let (_, voice) = server.user.json(server.user.get("/api/v1/assistants/builtin/voice")).await;
-    let id = voice["id"].as_str().unwrap().to_string();
+    let (_, wellness) = server.user.json(server.user.get("/api/v1/assistants/builtin/wellness")).await;
+    let id = wellness["id"].as_str().unwrap().to_string();
     server.user.json(server.user.put(&format!("/api/v1/assistants/{id}/files/AGENTS.md")).header("content-type", "text/plain").body("Only talk about tea.")).await;
     let mut stream = server.user.stream().await;
     let (status, reset) = server.user.json(server.user.post(&format!("/api/v1/assistants/{id}/instructions/reset"))).await;
     assert_eq!(status, 200, "{reset}");
 
     let published = stream.until(|message| match message {
-        StreamMessage::Assistant(assistant) if assistant.builtin_key.as_deref() == Some("voice") => Some(assistant),
+        StreamMessage::Assistant(assistant) if assistant.builtin_key.as_deref() == Some("wellness") => Some(assistant),
         _ => None,
     })
     .await;

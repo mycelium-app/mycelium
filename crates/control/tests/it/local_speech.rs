@@ -80,16 +80,11 @@ async fn start(hub_state: Arc<Hub>, runner_state: Option<Arc<Runner>>) -> Server
         Some(state) => Some(serve(runner(state)).await),
         None => None,
     };
-    let server = Server::start_with(move |config| {
+    Server::start_with(move |config| {
         config.huggingface_url = hub_url;
         config.local_speech_url = runner_url;
     })
-    .await;
-    sqlx::query("delete from user_settings").execute(&server.pool).await.unwrap();
-    let (status, _) = server.user.json(server.user.put("/api/v1/experiments").json(&json!({"voice": true}))).await;
-    assert_eq!(status, 200);
-
-    server
+    .await
 }
 
 async fn choose_local(server: &Server, model_id: &str) -> (u16, Value) {
