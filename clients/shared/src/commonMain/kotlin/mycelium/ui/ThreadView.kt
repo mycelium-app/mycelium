@@ -764,6 +764,7 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                     }
                 }
                 is MarkdownBlock.Images -> ImagesBlock(block.images)
+                is MarkdownBlock.Files -> FilesBlock(block.files)
                 MarkdownBlock.Rule -> Hairline()
                 is MarkdownBlock.Table -> TableBlock(block, textStyle)
             }

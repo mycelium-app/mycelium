@@ -955,7 +955,11 @@ class Store(
         }
     }
 
-    suspend fun uploadIssueImage(file: PickedFile): String = imageMarkdown(file.name, api.uploadIssueImage(file.name, file.mediaType, file.bytes).sha256)
+    suspend fun uploadIssueFile(file: PickedFile, onProgress: (Int) -> Unit): String {
+        val uploaded = api.uploadIssueFile(file.name, file.mediaType, file.bytes, onProgress)
+
+        return if (isImage(uploaded.mediaType) && uploaded.mediaType != "image/svg+xml") imageMarkdown(file.name, uploaded.sha256) else fileMarkdown(file.name, uploaded.sha256, uploaded.mediaType, uploaded.size)
+    }
 
     suspend fun refreshAssistantChanges() {
         val changes = orNull { api.assistantChanges() } ?: return

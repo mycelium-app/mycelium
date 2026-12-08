@@ -42,6 +42,9 @@ import org.cef.CefClient
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefRendering
 import org.cef.handler.CefLifeSpanHandlerAdapter
+import org.cef.handler.CefDownloadHandlerAdapter
+import org.cef.callback.CefBeforeDownloadCallback
+import org.cef.callback.CefDownloadItem
 import javax.swing.SwingUtilities
 import org.cef.network.CefCookie
 import org.cef.network.CefCookieManager
@@ -125,6 +128,13 @@ private class JcefSession {
         it.addContextMenuHandler(host.contextMenu)
         it.addMessageRouter(reader.router)
         it.addMessageRouter(statuses.router)
+        it.addDownloadHandler(object : CefDownloadHandlerAdapter() {
+            override fun onBeforeDownload(browser: CefBrowser, item: CefDownloadItem, suggestedName: String, callback: CefBeforeDownloadCallback): Boolean {
+                callback.Continue(downloadTarget(suggestedName).path, false)
+
+                return true
+            }
+        })
         it.addLifeSpanHandler(object : CefLifeSpanHandlerAdapter() {
             override fun onAfterCreated(browser: CefBrowser) {
                 SwingUtilities.invokeLater { browserCreated = true }

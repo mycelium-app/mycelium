@@ -20,6 +20,11 @@ private val ExtensionMediaTypes = mapOf(
     "webp" to "image/webp",
     "svg" to "image/svg+xml",
     "pdf" to "application/pdf",
+    "mp4" to "video/mp4",
+    "m4v" to "video/mp4",
+    "webm" to "video/webm",
+    "ogv" to "video/ogg",
+    "mov" to "video/quicktime",
     "json" to "application/json",
     "md" to "text/markdown",
     "csv" to "text/csv",
@@ -57,6 +62,8 @@ fun mediaTypeOf(name: String, bytes: ByteArray, declared: String? = null): Strin
 
 fun isImage(mediaType: String): Boolean = mediaType.startsWith("image/")
 
+fun isPlayableVideo(mediaType: String): Boolean = mediaType in PlayableVideoTypes
+
 fun formatSize(bytes: Long): String {
     val megabyteTenths = bytes * 10 / (1024 * 1024)
 
@@ -73,6 +80,8 @@ fun attachmentProblem(file: PickedFile, alreadyAttached: Int): String? = when {
     file.bytes.size > MaxAttachmentBytes -> "${file.name} is larger than 20 MB. Choose a smaller file."
     else -> null
 }
+
+private val PlayableVideoTypes = setOf("video/mp4", "video/webm", "video/ogg", "video/quicktime")
 
 private val ProjectLogoMediaTypes = setOf("image/png", "image/jpeg", "image/webp")
 

@@ -40,6 +40,9 @@ private external fun goTo(url: String)
 @JsFun("(url) => { window.open(url, '_blank', 'noopener'); }")
 private external fun openTab(url: String)
 
+@JsFun("(url, name) => { const link = document.createElement('a'); link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove(); }")
+private external fun downloadLink(url: String, name: String)
+
 @JsFun("() => { window.close(); }")
 private external fun closeThisWindow()
 
@@ -256,6 +259,8 @@ private object WebPlatform : Platform {
     override fun navigate(url: String) = goTo(url)
 
     override fun openUrl(url: String) = openTab(url)
+
+    override fun download(url: String, name: String) = downloadLink(url, name)
 
     override fun closeWindow() = closeThisWindow()
 

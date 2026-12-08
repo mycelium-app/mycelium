@@ -297,7 +297,7 @@ private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>,
             AuthorAvatar(null)
 
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                MarkdownEditor(draft, { draft = it; error = null }, label = "Comment", upload = store::uploadIssueImage, placeholder = "Leave a comment")
+                MarkdownEditor(draft, { draft = it; error = null }, label = "Comment", upload = store::uploadIssueFile, placeholder = "Leave a comment")
 
                 error?.let { Label(it, style = Tokens.Type.MetaStrong, color = colors.statusFailed) }
 
@@ -362,7 +362,7 @@ private fun CommentEditor(store: Store, body: String, onCancel: () -> Unit, onSa
         AuthorAvatar(null)
 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            MarkdownEditor(edited, { edited = it }, label = "Edit comment", upload = store::uploadIssueImage)
+            MarkdownEditor(edited, { edited = it }, label = "Edit comment", upload = store::uploadIssueFile)
 
             Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 MyButton(onCancel, text = "Cancel", variant = ButtonVariant.Outline)

@@ -51,6 +51,7 @@ import mycelium.DeviceInfo
 import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
+import mycelium.state.PickedFile
 import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
@@ -84,6 +85,8 @@ private val EntriesWithAChoice = Entries.trimEnd().removeSuffix("]") + ",\n$Agen
 
 private const val DraftJson = """{"group_id":"g2","title":"Chips clip on the phone","body":"On the 360 the chips clip.","labels":["UX"]}"""
 
+private val UploadedSha = "c".repeat(64)
+
 private val Composer = issue("i14", 14, "Composer sheet has no edge in dark mode", listOf("UX", "Jackdaw"), "building", 2)
 
 private val IssuesJson = "[" + listOf(
@@ -99,11 +102,16 @@ private const val Entries = """[
 {"id":"e3","issue_id":"i14","kind":"branch","author":"Jackdaw owner","author_is_assistant":true,"to":"jackdaw-ux-reports","created_at":"2026-12-07T11:52:30Z"}
 ]"""
 
-private class IssuePlatform : Platform {
+private class IssuePlatform(private val connection: Connection? = null, private val picked: List<PickedFile> = emptyList()) : Platform {
     val preferences = ConcurrentHashMap<String, String>()
+    val downloads = CopyOnWriteArrayList<Pair<String, String>>()
     override val originUrl: String? = null
     override val signsInThroughTheBrowser = false
-    override fun loadConnection(): Connection? = null
+    override fun loadConnection(): Connection? = connection
+    override fun pickFiles(onPicked: (List<PickedFile>) -> Unit) = onPicked(picked)
+    override fun download(url: String, name: String) {
+        downloads += url to name
+    }
     override fun saveConnection(connection: Connection?) = Unit
     override fun device() = DeviceInfo("Desktop", "host", "linux", "x86_64")
     override fun approveCode(): String? = null
@@ -137,6 +145,7 @@ class GroupIssuesTest {
     private var typesJson = IssueTypes
     private var composerJson = Composer
     private var movedTo: String? = null
+    private var uploadGate = CompletableDeferred(Unit)
 
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -151,6 +160,14 @@ class GroupIssuesTest {
 
             if (path.endsWith("/artifact-images") && request.url.parameters["url"] == IssueBoard) {
                 return@MockEngine respond(testPng(640, 400), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+            }
+
+            if (path.endsWith("/group-issues/images") && request.method == HttpMethod.Post) {
+                uploadGate.await()
+                val name = request.url.parameters["name"].orEmpty()
+                val type = request.body.contentType?.toString() ?: "application/octet-stream"
+
+                return@MockEngine respond("""{"sha256":"$UploadedSha","name":"$name","media_type":"$type","size":${request.body.toByteArray().size}}""", HttpStatusCode.Created, json)
             }
 
             when {
@@ -298,6 +315,45 @@ class GroupIssuesTest {
         assertTrue(sent.none { it.first.endsWith("/read") })
     }
 
+
+    @Test
+    fun aFileAddedToACommentGoesInAsAChipThatDownloadsUnderItsName() {
+        val platform = IssuePlatform(Connection("https://mycelium.test", "token"), listOf(PickedFile("device-report.pdf", "application/pdf", ByteArray(2048))))
+        show(Route.Issue("i14"), platform)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Add files").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Comment") and hasText(UploadedSha, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Preview").performClick()
+        rule.onNodeWithContentDescription("Download device-report.pdf").performClick()
+
+        assertEquals(listOf("https://mycelium.test/api/v1/attachments/$UploadedSha?download=device-report.pdf" to "device-report.pdf"), platform.downloads.toList())
+    }
+
+    @Test
+    fun anUploadShowsItsProgressAndCancellingTakesItBackOut() {
+        uploadGate = CompletableDeferred()
+        show(Route.Issue("i14"), IssuePlatform(picked = listOf(PickedFile("device-report.pdf", "application/pdf", ByteArray(2048)))))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Add files").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Cancel upload of device-report.pdf").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals(0, rule.onAllNodes(hasContentDescription("Comment") and hasText("device-report.pdf", substring = true)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aVideoInACommentPlaysInThePlayerWithItsNameAndSize() {
+        show(Route.Issue("i14"), IssuePlatform(Connection("https://mycelium.test", "token")))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Comment").performTextInput("[composer-flicker.mp4](/api/v1/attachments/$UploadedSha \"video/mp4 4404020\")")
+        rule.onNodeWithText("Preview").performClick()
+
+        rule.onNodeWithContentDescription("Video: composer-flicker.mp4, 4.2 MB", useUnmergedTree = true).assertExists()
+    }
     @Test
     fun aCommentShowsAtOnceAndStaysWhenTheServerAccepts() {
         answers = CompletableDeferred()

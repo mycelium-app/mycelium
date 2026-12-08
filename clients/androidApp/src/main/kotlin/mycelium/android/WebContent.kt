@@ -1,7 +1,11 @@
 package mycelium.android
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.webkit.URLUtil
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -30,12 +34,30 @@ private fun setSessionCookie(url: String, token: String) {
     manager.flush()
 }
 
+fun enqueueDownload(context: Context, url: String, name: String, token: String?) {
+    val request = DownloadManager.Request(Uri.parse(url))
+        .setTitle(name)
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+
+    CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+
+    if (token != null) {
+        request.addRequestHeader("Authorization", "Bearer $token")
+    }
+
+    context.getSystemService(DownloadManager::class.java).enqueue(request)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun createWebView(context: Context): WebView = WebView(context).apply {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     webViewClient = WebViewClient()
+    setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+        enqueueDownload(context, url, URLUtil.guessFileName(url, contentDisposition, mimeType), null)
+    }
 }
 
 @Composable

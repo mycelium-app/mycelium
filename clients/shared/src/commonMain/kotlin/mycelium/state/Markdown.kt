@@ -21,6 +21,8 @@ sealed interface MarkdownBlock {
 
     data class Images(val images: List<InlineImageRef>) : MarkdownBlock
 
+    data class Files(val files: List<FileRef>) : MarkdownBlock
+
     data object Rule : MarkdownBlock
 }
 
@@ -29,6 +31,8 @@ const val ArtefactImagePrefix = "artifact:"
 const val AttachmentImagePrefix = "/api/v1/attachments/"
 
 data class InlineImageRef(val alt: String, val url: String, val host: String, val pageUrl: String?)
+
+data class FileRef(val name: String, val sha256: String, val mediaType: String, val size: Long)
 
 data class MarkdownListItem(val text: String, val checked: Boolean? = null, val children: List<MarkdownBlock> = emptyList())
 
@@ -45,6 +49,7 @@ private val FootnoteLine = Regex("^\\[\\^([^\\]\\s]+)]:\\s*(.*)$")
 private val TaskText = Regex("^\\[([ xX])](?:\\s+(.*))?$", RegexOption.DOT_MATCHES_ALL)
 private val RuleLine = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
 private val ImageMarkup = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+\"([^\"]*)\")?\\)")
+private val FileLine = Regex("^\\[([^\\]\\n]+)]\\(\\/api\\/v1\\/attachments\\/([0-9a-f]{64})\\s+\"([^\"\\s]+) (\\d+)\"\\)$")
 private val TableDivider = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
 
 private fun imageRefOf(match: MatchResult): InlineImageRef? {
@@ -61,6 +66,8 @@ private fun imageRefOf(match: MatchResult): InlineImageRef? {
 }
 
 private fun imageOnLine(line: String): InlineImageRef? = ImageMarkup.matchEntire(line.trim())?.let { imageRefOf(it) }
+
+private fun fileOnLine(line: String): FileRef? = FileLine.matchEntire(line.trim())?.let { match -> FileRef(match.groupValues[1].trim(), match.groupValues[2], match.groupValues[3], match.groupValues[4].toLong()) }
 
 private fun withoutImages(text: String): Pair<String, List<InlineImageRef>> {
     val lifted = mutableListOf<InlineImageRef>()
@@ -250,6 +257,12 @@ fun markdownBlocks(text: String): List<MarkdownBlock> {
                 blocks += MarkdownBlock.Images(gallery)
             }
 
+            fileOnLine(line) != null -> {
+                val files = generateSequence { lines.getOrNull(index)?.let(::fileOnLine)?.also { index++ } }.toList()
+
+                blocks += MarkdownBlock.Files(files)
+            }
+
             else -> {
                 val paragraph = mutableListOf<String>()
 
@@ -292,5 +305,5 @@ fun markdownImages(blocks: List<MarkdownBlock>): List<InlineImageRef> = blocks.f
 private fun startsBlock(line: String): Boolean {
     val trimmed = line.trimStart()
 
-    return trimmed.startsWith("```") || trimmed.startsWith(">") || FootnoteLine.matches(trimmed) || HeadingLine.matches(trimmed) || ListLine.matches(line) || RuleLine.matches(line) || imageOnLine(line) != null
+    return trimmed.startsWith("```") || trimmed.startsWith(">") || FootnoteLine.matches(trimmed) || HeadingLine.matches(trimmed) || ListLine.matches(line) || RuleLine.matches(line) || imageOnLine(line) != null || fileOnLine(line) != null
 }

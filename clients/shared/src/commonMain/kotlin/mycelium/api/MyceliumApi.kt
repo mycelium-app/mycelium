@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.onUpload
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -901,13 +902,14 @@ class MyceliumApi(
         call("/group-issues/$id/comments/$entryId") { client.delete(it) { authorise() } }
     }
 
-    suspend fun uploadIssueImage(name: String, mediaType: String, bytes: ByteArray): Attachment =
+    suspend fun uploadIssueFile(name: String, mediaType: String, bytes: ByteArray, onProgress: (Int) -> Unit): Attachment =
         call("/group-issues/images") {
             client.post(it) {
                 authorise()
                 parameter("name", name)
                 contentType(ContentType.parse(mediaType))
                 setBody(bytes)
+                onUpload { sent, total -> if (total != null && total > 0) onProgress((sent * 100 / total).toInt()) }
             }
         }.body()
 

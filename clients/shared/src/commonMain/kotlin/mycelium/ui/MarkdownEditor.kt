@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import mycelium.api.ApiException
 import mycelium.api.ControlPlaneUnreachable
@@ -50,10 +53,14 @@ import mycelium.state.isImage
 import mycelium.api.newClientId
 import mycelium.state.parsedMarkdown
 import mycelium.state.uploadingMarkdown
+import mycelium.state.uploadingFileMarkdown
+import mycelium.state.mediaTypeOf
 
 private const val WriteTab = "Write"
 private const val PreviewTab = "Preview"
 private val EditorMinHeight = 96.dp
+
+private data class EditorUpload(val key: String, val name: String, val percent: Int, val job: Job)
 
 fun wrappedSelection(value: TextFieldValue, mark: String): TextFieldValue {
     val start = value.selection.min
@@ -92,7 +99,7 @@ fun MarkdownEditor(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     label: String,
-    upload: suspend (PickedFile) -> String,
+    upload: suspend (PickedFile, (Int) -> Unit) -> String,
     modifier: Modifier = Modifier,
     placeholder: String = "",
     focus: FocusRequester = remember { FocusRequester() },
@@ -108,34 +115,39 @@ fun MarkdownEditor(
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
 
+    val uploads = remember { mutableStateListOf<EditorUpload>() }
+
     val addFiles: (List<PickedFile>) -> Unit = { files ->
         problem = null
 
-        for (file in files) {
-            if (!isImage(file.mediaType)) {
-                problem = "${file.name} is not an image. Choose a PNG, JPEG, GIF or WebP image."
-                continue
-            }
-
-            val placeholderText = uploadingMarkdown(file.name, newClientId())
+        for (picked in files) {
+            val file = PickedFile(picked.name, mediaTypeOf(picked.name, picked.bytes, picked.mediaType), picked.bytes)
+            val key = newClientId()
+            val placeholderText = if (isImage(file.mediaType)) uploadingMarkdown(file.name, key) else uploadingFileMarkdown(file.name, key)
 
             change(insertedAtCursor(current, placeholderText))
             tab = WriteTab
-            scope.launch {
+            val job = scope.launch {
                 val outcome = try {
-                    Result.success(upload(file))
+                    Result.success(upload(file) { percent -> uploads.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { uploads[it] = uploads[it].copy(percent = percent) } })
                 } catch (cancelled: CancellationException) {
+                    change(replacedOnce(current, placeholderText, ""))
+                    uploads.removeAll { it.key == key }
+
                     throw cancelled
                 } catch (failure: Exception) {
                     Result.failure(failure)
                 }
 
+                uploads.removeAll { it.key == key }
                 outcome.onSuccess { markdown -> change(replacedOnce(current, placeholderText, markdown)) }
                 outcome.onFailure { failure ->
                     change(replacedOnce(current, placeholderText, ""))
                     problem = "${file.name} could not be uploaded. ${(failure as? ApiException)?.message ?: ControlPlaneUnreachable}"
                 }
             }
+
+            uploads += EditorUpload(key, file.name, 0, job)
         }
     }
 
@@ -163,7 +175,7 @@ fun MarkdownEditor(
                 }
 
                 if (tab == WriteTab) {
-                    MyButton({ platform?.pickFiles(addFiles) }, icon = MyIcon.Image, description = "Add images", muted = true, size = ButtonSize.Sm)
+                    MyButton({ platform?.pickFiles(addFiles) }, icon = MyIcon.Image, description = "Add files", muted = true, size = ButtonSize.Sm)
                 }
             }
 
@@ -198,6 +210,14 @@ fun MarkdownEditor(
                             .semantics { contentDescription = label },
                     )
                 }
+
+                if (uploads.isNotEmpty()) {
+                    FlowRow(Modifier.fillMaxWidth().padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S3), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                        for (pending in uploads) {
+                            FileChip(pending.name, "Uploading, ${pending.percent}%", MyIcon.Close, "Cancel upload of ${pending.name}", { pending.job.cancel() }, uploading = true)
+                        }
+                    }
+                }
             } else {
                 Box(Modifier.fillMaxWidth().heightIn(min = minHeight).padding(Tokens.Space.S3)) {
                     if (value.text.isBlank()) {
@@ -211,7 +231,7 @@ fun MarkdownEditor(
             Hairline()
             Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S1_5), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MyIcon.Image, colors.textMuted, Tokens.Size.IconSm)
-                Label("Paste, drop or choose images. They go in where the cursor is.", style = Tokens.Type.Meta, color = colors.textMuted)
+                Label("Paste, drop or choose files. They go in where the cursor is.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
 

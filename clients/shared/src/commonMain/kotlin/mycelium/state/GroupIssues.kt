@@ -139,11 +139,17 @@ fun AppState.withIssueEntry(entry: IssueEntry): AppState {
 
 fun issueParticipants(entries: List<IssueEntry>): List<String> = entries.mapNotNull { it.author }.distinct()
 
-fun imageMarkdown(name: String, sha256: String): String = "![${name.replace(Regex("[\\[\\]\\n]"), " ")}]($AttachmentImagePrefix$sha256)"
+private fun linkText(name: String): String = name.replace(Regex("[\\[\\]\\n]"), " ")
+
+fun imageMarkdown(name: String, sha256: String): String = "![${linkText(name)}]($AttachmentImagePrefix$sha256)"
 
 const val UploadingImage = "uploading…"
 
-fun uploadingMarkdown(name: String, key: String): String = "![${name.replace(Regex("[\\[\\]\\n]"), " ")}]($UploadingImage#$key)"
+fun uploadingMarkdown(name: String, key: String): String = "![${linkText(name)}]($UploadingImage#$key)"
+
+fun fileMarkdown(name: String, sha256: String, mediaType: String, size: Long): String = "[${linkText(name)}]($AttachmentImagePrefix$sha256 \"$mediaType $size\")"
+
+fun uploadingFileMarkdown(name: String, key: String): String = "[${linkText(name)}]($UploadingImage#$key)"
 
 const val PendingPrefix = "pending:"
 

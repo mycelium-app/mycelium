@@ -125,6 +125,14 @@ private object DesktopPlatform : Platform {
         }
     }
 
+    override fun download(url: String, name: String) {
+        val token = loadConnection()?.token
+
+        Thread {
+            runCatching { saveDownload(url, name, token) }.onSuccess { revealPath(it.path) }
+        }.start()
+    }
+
     override fun localNodeId(): String? {
         val configured = System.getenv("MYCELIUM_NODE_CONFIG")?.let { File(it) }
         val home = System.getProperty("user.home")

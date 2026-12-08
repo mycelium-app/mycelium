@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +46,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.ktor.http.encodeURLParameter
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import mycelium.api.Attachment
@@ -56,6 +61,9 @@ import mycelium.state.mediaTypeOf
 import mycelium.state.decodeBase64
 import mycelium.state.formatSize
 import mycelium.state.isImage
+import mycelium.state.isPlayableVideo
+import mycelium.state.FileRef
+import mycelium.state.AttachmentImagePrefix
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
 class AttachmentControls(
@@ -256,7 +264,11 @@ fun MessageAttachments(files: List<Attachment>, images: List<ThreadImage>) {
             }
         }
 
-        for (file in files) {
+        for (video in files.filter { isPlayableVideo(it.mediaType) }) {
+            VideoAttachment(video.sha256, video.name, video.size)
+        }
+
+        for (file in files.filterNot { isPlayableVideo(it.mediaType) }) {
             Row(
                 Modifier
                     .border(Tokens.Size.Hairline, colors.border, ControlShape)
@@ -321,6 +333,80 @@ fun EnlargedImage(image: ThreadImage, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DisableSelection {
             ImageViewer(gallery, gallery.indexOfFirst { it.key == image.key }, onClose = onClose)
+        }
+    }
+}
+
+private val VideoMaxWidth = 560.dp
+private val PlayerBarHeight = 36.dp
+private const val VideoAspect = 16f / 9f
+
+fun attachmentDownloadUrl(baseUrl: String, sha256: String, name: String): String = "${baseUrl.trimEnd('/')}$AttachmentImagePrefix$sha256?download=${name.encodeURLParameter()}"
+
+@Composable
+fun FileChip(name: String, detail: String, action: MyIcon, actionDescription: String, onAction: () -> Unit, uploading: Boolean = false) {
+    val colors = MyTheme.colors
+
+    Row(
+        Modifier.background(colors.bgRaised, ControlShape).padding(start = Tokens.Space.S2_5, top = Tokens.Space.S1_5, end = Tokens.Space.S1_5, bottom = Tokens.Space.S1_5),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(MyIcon.File, colors.textMuted, Tokens.Size.IconSm)
+        Label(name, Modifier.weight(1f, fill = false), Tokens.Type.Ui, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Label(detail, style = Tokens.Type.Meta, color = if (uploading) colors.statusWorking else colors.textMuted, maxLines = 1)
+        MyButton(onAction, icon = action, description = actionDescription, size = ButtonSize.Sm, muted = true)
+    }
+}
+
+@Composable
+fun VideoAttachment(sha256: String, name: String, size: Long) {
+    val colors = MyTheme.colors
+    val platform = LocalPlatform.current ?: return
+    val connection = platform.loadConnection() ?: return
+    val theme = if (LocalAppearance.current.dark) "dark" else "light"
+    val url = "${connection.baseUrl.trimEnd('/')}$AttachmentImagePrefix$sha256/player?name=${name.encodeURLParameter()}&theme=$theme"
+
+    Column(Modifier.widthIn(max = VideoMaxWidth).fillMaxWidth().clip(BlockShape).background(colors.bgRaised).semantics(mergeDescendants = false) { contentDescription = "Video: $name, ${formatSize(size)}" }) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            platform.WebContent(url, connection.token, Modifier.fillMaxWidth().height(maxWidth / VideoAspect + PlayerBarHeight))
+        }
+
+        Row(Modifier.fillMaxWidth().padding(start = Tokens.Space.S2, end = Tokens.Space.S2, bottom = Tokens.Space.S1), horizontalArrangement = Arrangement.SpaceBetween) {
+            Label(name, Modifier.weight(1f, fill = false), Tokens.Type.Meta, colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Label(formatSize(size), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun DownloadableFile(sha256: String, name: String, size: Long) {
+    val platform = LocalPlatform.current
+
+    FileChip(name, formatSize(size), MyIcon.Download, "Download $name", {
+        val connection = platform?.loadConnection()
+
+        if (connection != null) {
+            platform.download(attachmentDownloadUrl(connection.baseUrl, sha256, name), name)
+        }
+    })
+}
+
+@Composable
+fun FilesBlock(files: List<FileRef>) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        for (video in files.filter { isPlayableVideo(it.mediaType) }) {
+            VideoAttachment(video.sha256, video.name, video.size)
+        }
+
+        val others = files.filterNot { isPlayableVideo(it.mediaType) }
+
+        if (others.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                for (file in others) {
+                    DownloadableFile(file.sha256, file.name, file.size)
+                }
+            }
         }
     }
 }

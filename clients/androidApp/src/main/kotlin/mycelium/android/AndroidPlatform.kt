@@ -185,6 +185,8 @@ class AndroidPlatform(private val context: Context, private val launchPicker: ()
         context.startActivity(intent)
     }
 
+    override fun download(url: String, name: String) = enqueueDownload(context, url, name, loadConnection()?.token)
+
     override fun openSignIn(url: String, onCancelled: () -> Unit) {
         waitingForSignIn = onCancelled
         launchSignIn(Uri.parse(url))

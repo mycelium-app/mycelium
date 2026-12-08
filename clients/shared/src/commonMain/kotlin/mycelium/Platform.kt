@@ -80,6 +80,8 @@ interface Platform {
 
     fun openUrl(url: String)
 
+    fun download(url: String, name: String) = openUrl(url)
+
     fun revealPath(path: String) = Unit
 
     fun localNodeId(): String? = null

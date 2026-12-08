@@ -2,6 +2,7 @@ package mycelium
 
 import mycelium.state.CalloutKind
 import mycelium.state.ColumnAlign
+import mycelium.state.FileRef
 import mycelium.state.Footnote
 import mycelium.state.InlineImageRef
 import mycelium.state.MarkdownBlock
@@ -240,5 +241,21 @@ class MarkdownTest {
 
         assertEquals("a.example.org", image.host)
         assertEquals("https://me@a.example.org:8443/h.png?x=1", image.url)
+    }
+
+    @Test
+    fun attachedFilesOnTheirOwnLinesBecomeOneFilesBlockBetweenTheText() {
+        val video = "a".repeat(64)
+        val log = "b".repeat(64)
+        val text = "Recording and log:\n[composer-flicker.mp4](/api/v1/attachments/$video \"video/mp4 4200000\")\n[jackdaw-console.log](/api/v1/attachments/$log \"text/plain 18000\")\nKeep it without the shadow."
+
+        assertEquals(
+            listOf(
+                MarkdownBlock.Paragraph("Recording and log:"),
+                MarkdownBlock.Files(listOf(FileRef("composer-flicker.mp4", video, "video/mp4", 4_200_000), FileRef("jackdaw-console.log", log, "text/plain", 18_000))),
+                MarkdownBlock.Paragraph("Keep it without the shadow."),
+            ),
+            markdownBlocks(text),
+        )
     }
 }
