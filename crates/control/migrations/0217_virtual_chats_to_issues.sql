@@ -28,9 +28,10 @@ begin
     from virtual_chats c
     join virtual_chat_groups m on m.chat_id = c.id;
 
-    insert into group_issues (id, owner, group_id, number, title, body, open, owner_conversation_id, created_at, updated_at, closed_at, read_at)
+    insert into group_issues (id, owner, group_id, number, title, body, open, owner_conversation_id, created_at, updated_at, closed_at, read_at, type_id)
     select n.issue_id, c.owner, n.group_id, n.number, left(c.title, 256), coalesce(c.description, ''), c.closed_at is null, n.conversation_id,
-           c.created_at, c.updated_at, c.closed_at, c.read_at
+           c.created_at, c.updated_at, c.closed_at, c.read_at,
+           (select t.id from group_issue_types t where t.group_id = n.group_id and t.name = 'Task')
     from virtual_chats c
     join virtual_chat_issues n on n.chat_id = c.id;
 
