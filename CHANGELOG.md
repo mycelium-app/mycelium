@@ -4,6 +4,21 @@
 
 - Pushing or fetching from the Git panel of a project conversation, including one in a worktree of the project's checkout, uses the checkout's own remote and credentials (an SSH key or a credential helper), the same as the checkout itself, so a repository in an organisation that has not approved Mycelium's forge token no longer fails with a 403. Mycelium's forge token is only used when the checkout has no credential of its own for an HTTPS remote.
 - When the forge refuses Mycelium's token with a 403, the Git panel shows the forge's own reason and the step that fixes it (organisation approval of the token or app, the token's resource owner, or the missing scope) instead of a bare 403, with the token redacted.
+- Issues have types. Every group starts with Bug, Feature and Task, existing issues become Task, and under Labels and types you can add, rename, recolour, reorder and delete types. The list shows each issue's type as a pill before its title, with a Type filter and a `type:` search keyword, and new issues need a type.
+- Issues can have sub-issues and blockers. The list is a tree that folds, a parent shows how many of its sub-issues are done, and a blocked issue shows an amber icon with "Blocked by #n". The issue page has a relations panel with Link issue.
+- An issue that changed since you last opened it shows a blue dot beside its bold title, and you can select several issues, or all of them, and mark them as read.
+- The issue row menu opens at the row, and on a phone each issue row shows its group and project again.
+- Agents can open issues with the new create_issue tool, and set an issue's type, parent and blockers with update_issue.
+- Virtual chats are gone. Each one became an issue in its assistant's group, with its messages as comments in order, and closed chats became closed issues.
+- The sidebar has Assistants, Workspaces and Chats tabs and a rail beside it with the sidebar toggle, New, Inbox, Issues, History, Apps and Artefacts, and at its foot Wellness, the usage bars, the light and dark switch, Activity and Settings. The usage card is a bar per account that opens the full card on hover.
+- History is no longer an experiment and always shows in the rail.
+- Voice is removed: the microphone, the voice card, the wake phrase and the Voice assistant. Dictation in the composer stays.
+- A chat paused at a usage limit resumes as soon as its account has room again, and Send now on a paused chat resumes it with that message or says why it cannot.
+- Message and start proposal cards show their real state and no longer stay pending after they are answered.
+- The composer keeps Attach, Teach me and goal together on the left and the pickers and Send on the right, at every width.
+- Queued messages sit at the end of the thread as dashed messages in the order they will send.
+- The walkthrough tool can cover the staged changes, one commit, or a branch or commit range, as well as the working tree, and the Walkthrough tab says which.
+- request_artifact_access refuses a request without a permission instead of filing it as a view request.
 
 ## v0.34.113
 
