@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.34.115
+
+- Issues and comments take any file, not only images. Paste, drop or choose files and they go in where the cursor is. While a file uploads, a chip under the text shows "Uploading, n%" with a button to cancel it.
+- An attached file shows as a chip with its name, size and a download button. A video plays inline in a player with play, time, seek, mute, full screen and download, with its name and size under it. Videos attached to chat messages play in the same player.
+- Downloads save to the Downloads folder in the desktop and Android apps and through the browser on the web.
+- The Project picker in the issue editor, and every other picker long enough to have a search field, opens with the search field focused.
+- When every account a chat can use is at its 5-hour limit, the chat waits for the earliest reset instead of switching back and forth between the accounts. A recorded limit now holds until a usage reading taken after it shows room.
+- A schedule held while its group is closed runs once the group opens again, instead of being skipped until its next time.
+
 ## v0.34.114
 
 - Pushing or fetching from the Git panel of a project conversation, including one in a worktree of the project's checkout, uses the checkout's own remote and credentials (an SSH key or a credential helper), the same as the checkout itself, so a repository in an organisation that has not approved Mycelium's forge token no longer fails with a 403. Mycelium's forge token is only used when the checkout has no credential of its own for an HTTPS remote.
