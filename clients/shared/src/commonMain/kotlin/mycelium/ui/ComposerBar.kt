@@ -1,6 +1,8 @@
 package mycelium.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -10,7 +12,7 @@ import mycelium.api.Conversation
 import mycelium.state.hasSession
 import mycelium.state.hasWorkspace
 
-enum class BarGroup { Tools, Pickers, Usage, Turn }
+enum class BarGroup { Tools, Status, Pickers, Usage, Turn }
 
 enum class BarControl(val group: BarGroup) {
     Attach(BarGroup.Tools),
@@ -23,7 +25,7 @@ enum class BarControl(val group: BarGroup) {
     Mode(BarGroup.Pickers),
     Settings(BarGroup.Pickers),
     Usage(BarGroup.Usage),
-    Stop(BarGroup.Turn),
+    Stop(BarGroup.Status),
     Send(BarGroup.Turn),
 }
 
@@ -84,17 +86,26 @@ fun List<BarControl>.inGroups(vararg groups: BarGroup): List<BarControl> = filte
 
 @Composable
 fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, render: @Composable (BarControl) -> Unit) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-        controls.inGroups(BarGroup.Tools).forEach { render(it) }
-
-        Row(
-            Modifier.weight(1f).horizontalScrollFaded(),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            controls.inGroups(BarGroup.Pickers).forEach { render(it) }
+    FlowRow(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+            controls.inGroups(BarGroup.Tools).forEach { render(it) }
         }
 
-        controls.inGroups(BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
+        Box(Modifier.weight(1f))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+            for (control in controls.inGroups(BarGroup.Status, BarGroup.Pickers, BarGroup.Usage, BarGroup.Turn)) {
+                if (control == BarControl.Model) {
+                    Box(Modifier.weight(1f, fill = false)) { render(control) }
+                } else {
+                    render(control)
+                }
+            }
+        }
     }
 }

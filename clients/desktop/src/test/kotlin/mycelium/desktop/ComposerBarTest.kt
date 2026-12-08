@@ -88,29 +88,31 @@ class ComposerBarTest {
     private fun conversation(agent: String = "claude", status: ConversationStatus = ConversationStatus.Done, scratch: Boolean = false, assistantId: String? = null) =
         Conversation("c1", "u", "n1", agent, "/work", "t", status, scratch = scratch, assistantId = assistantId, createdAt = Now, updatedAt = Now)
 
-    private fun showBar(conversation: Conversation, working: Boolean = false, settings: List<Setting> = emptyList()) {
+    private fun showBar(conversation: Conversation, working: Boolean = false, settings: List<Setting> = emptyList(), width: Int = 1200) {
         val chatModel = conversation.agent == "chat"
         val providers = listOf(ModelProvider("p1", "ollama", "Ollama", models = listOf("llama3"), createdAt = Now))
         val accounts = listOf(PickerAccount("account:sam", "claude", "sam@example.com", null, false, ""), PickerAccount("agent:claude:work", "claude", "work@example.com", null, false, ""))
 
         rule.setContent {
             MyceliumTheme(true) {
-                Composer(
-                    conversation = conversation, working = working, queue = emptyList(), onSend = {}, onStop = {},
-                    onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
-                    options = SessionOptions(listOf(Choice("default", "Default"), Choice("auto", "Auto")), "auto", listOf(Choice("opus", "Opus 5.5")), "opus", settings),
-                    commands = emptyList(), onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
-                    accountPicker = ModelPickerControls(
-                        label = if (chatModel) "llama3" else "Claude Opus 5.5",
-                        options = listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5"), ModelOption(null, "p1", "llama3", "llama3")),
-                        favourites = emptyList(), providers = providers, onPickModel = {}, onFavourite = { _, _ -> },
-                        accounts = accounts, onPickAccount = { _, done -> done(null) },
-                    ),
-                    goal = GoalControls(null, { _, _ -> }, {}, {}, {}, {}),
-                    dictation = SilentDictation,
-                    onTeachMe = {},
-                    usage = { MyButton({}, icon = MyIcon.Gauge, text = "38%", description = "Conversation usage: 38% of the context, $0.42") },
-                )
+                Box(Modifier.width(width.dp)) {
+                    Composer(
+                        conversation = conversation, working = working, queue = emptyList(), onSend = {}, onStop = {},
+                        onSendQueuedNow = {}, onEditQueued = {}, onRemoveQueued = {},
+                        options = SessionOptions(listOf(Choice("default", "Default"), Choice("auto", "Auto")), "auto", listOf(Choice("opus", "Opus 5.5")), "opus", settings),
+                        commands = emptyList(), onSetMode = {}, onSetModel = {}, onSetSetting = { _, _ -> }, onSearchFiles = { emptyList() },
+                        accountPicker = ModelPickerControls(
+                            label = if (chatModel) "llama3" else "Claude Opus 5.5",
+                            options = listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5"), ModelOption(null, "p1", "llama3", "llama3")),
+                            favourites = emptyList(), providers = providers, onPickModel = {}, onFavourite = { _, _ -> },
+                            accounts = accounts, onPickAccount = { _, done -> done(null) },
+                        ),
+                        goal = GoalControls(null, { _, _ -> }, {}, {}, {}, {}),
+                        dictation = SilentDictation,
+                        onTeachMe = {},
+                        usage = { MyButton({}, icon = MyIcon.Gauge, text = "38%", description = "Conversation usage: 38% of the context, $0.42") },
+                    )
+                }
             }
         }
     }
@@ -176,6 +178,35 @@ class ComposerBarTest {
         showBar(conversation(agent = "chat", assistantId = "a1"))
 
         assertBar("Attach files", "Dictate", "Teach me", "Model: ", "Conversation usage", "Send")
+    }
+
+    @Test
+    fun theToolsSitTogetherOnTheLeftAndThePickersAndSendTogetherOnTheRightWithoutStretching() {
+        showBar(conversation())
+        val attach = rule.onNode(described("Attach files")).getBoundsInRoot()
+        val goal = rule.onNode(described("Set a goal")).getBoundsInRoot()
+        val model = rule.onNode(described("Model: ")).getBoundsInRoot()
+        val mode = rule.onNode(described("Mode: ")).getBoundsInRoot()
+        val usage = rule.onNode(described("Conversation usage")).getBoundsInRoot()
+        val send = rule.onNode(described("Send")).getBoundsInRoot()
+
+        assertTrue(goal.left - attach.right < 120.dp, "the tools sit together: $attach $goal")
+        assertTrue(model.left - goal.right > 120.dp, "the pickers are on the right: $goal $model")
+        assertTrue(model.right - model.left < 180.dp, "the model picker is as wide as its label: $model")
+        assertTrue(mode.left - model.right < 12.dp && usage.left - mode.right < 12.dp && send.left - usage.right < 12.dp, "the right group sits together: $model $mode $usage $send")
+    }
+
+    @Test
+    fun atPhoneWidthNothingScrollsSidewaysAndEveryControlStaysInsideTheBar() {
+        showBar(conversation(), width = 360)
+
+        assertEquals(0, rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).fetchSemanticsNodes().size)
+
+        for (label in listOf("Attach files", "Set a goal", "Model: ", "Mode: ", "Conversation usage", "Send")) {
+            val bounds = rule.onNode(described(label)).getBoundsInRoot()
+
+            assertTrue(bounds.left >= 0.dp && bounds.right <= 360.dp, "$label at $bounds")
+        }
     }
 
     @Test

@@ -224,17 +224,6 @@ class ComposerStabilityTest {
     }
 
     @Test
-    fun theTouchOptionsButtonKeepsItsWidthWhateverTheModelIsCalled() {
-        val bar = showComposer(touch = true)
-        val options = rule.onNode(described("Conversation options")).box()
-
-        bar.model = "Claude Opus 5.5 on a very long account name"
-        rule.waitForIdle()
-
-        assertEquals(options, rule.onNode(described("Conversation options")).box())
-    }
-
-    @Test
     fun theUsageControlKeepsItsPlaceWhileItLoadsAndAsItsLabelGrows() {
         val replies = Channel<String>(Channel.UNLIMITED)
         val engine = MockEngine { respond(replies.receive(), HttpStatusCode.OK, Json) }
@@ -259,26 +248,6 @@ class ComposerStabilityTest {
         refresh = 1
         rule.waitUntil(5_000) { rule.onAllNodes(described("Conversation usage: 100%")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(loading, rule.onNodeWithTag("after").box())
-    }
-
-    @Test
-    fun theModelPickerKeepsItsWidthWhenAModelIsChosen() {
-        var label by mutableStateOf("Choose a model")
-
-        rule.setContent {
-            MyceliumTheme(true) {
-                Row {
-                    ModelPicker(ModelPickerControls(label, emptyList(), emptyList(), emptyList(), onPickModel = {}, onFavourite = { _, _ -> }))
-                    Box(Modifier.size(1.dp).testTag("after"))
-                }
-            }
-        }
-        val after = rule.onNodeWithTag("after").box()
-
-        label = "Opus"
-        rule.waitForIdle()
-
-        assertEquals(after, rule.onNodeWithTag("after").box())
     }
 
     @Test

@@ -533,7 +533,7 @@ fun Composer(
 
                         held.onToggle()
                     },
-                    text = (phase?.let(::voiceModeLabel) ?: "").takeIf { !LocalTouch.current },
+                    text = phase?.let(::voiceModeLabel).takeIf { !LocalTouch.current },
                     icon = MyIcon.AudioLines,
                     description = "Voice mode",
                     stateDescription = phase?.let { "On, ${voiceModeLabel(it)}" } ?: "Off",
@@ -559,7 +559,7 @@ fun Composer(
                 modes,
                 options.currentMode,
                 onSetMode,
-                reserve = (modes + fallbackModes(conversation.agent)).map { it.name },
+                reserve = modes.map { it.name },
                 footer = permissions?.let { OptionFooter("Permissions for this session", if (it.granted.isEmpty()) "None" else "${it.granted.size} approved", MyIcon.Key) { permissionsOpen = true } },
             )
             BarControl.Settings -> {
@@ -580,8 +580,8 @@ fun Composer(
                     variant = ButtonVariant.Outline,
                     iconColour = MyTheme.colors.statusWorking,
                 )
-            } else {
-                MyButton({ if (working) onStop() }, Modifier.keptHidden(!working), icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline, tooltip = "Stop the agent".takeIf { working })
+            } else if (working) {
+                MyButton(onStop, icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline)
             }
             BarControl.Send -> MyButton({ if (queueEdit == null) submit() }, Modifier.keptHidden(queueEdit != null), icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true, tooltip = (if (working) "Queue message" else "Send").takeIf { queueEdit == null })
         }
@@ -619,16 +619,16 @@ fun Composer(
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     field(Modifier.weight(1f).padding(start = Tokens.Space.S2))
-                    controls.inGroups(BarGroup.Turn).forEach { control(it) }
+                    controls.inGroups(BarGroup.Status, BarGroup.Turn).forEach { control(it) }
                 }
 
-                Row(Modifier.fillMaxWidth().horizontalScrollFaded(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     controls.inGroups(BarGroup.Tools).forEach { control(it) }
+                    Box(Modifier.weight(1f))
 
                     if (controls.inGroups(BarGroup.Pickers, BarGroup.Usage).isNotEmpty()) {
                         MyButton(
                             { optionsOpen = true },
-                            Modifier.width(Tokens.Size.AccountControl),
                             text = harnessChoices.joinToString(" · ").ifEmpty { "Options" },
                             icon = MyIcon.Sliders,
                             description = "Conversation options: ${harnessChoices.joinToString(", ")}",
