@@ -104,6 +104,7 @@ private const val ActionItemTerminalCols = 80
 private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
 private const val StableConnectionMillis = 10_000L
+private const val ProposalDecided = "proposal_not_proposed"
 private const val RecentConnectAttemptMillis = 5_000L
 private const val RecentlyHeardMillis = 5_000L
 private const val ConcurrentOpens = 3
@@ -1114,17 +1115,21 @@ class Store(
     }
 
     suspend fun approveAndConnectMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveAndConnectMessageProposal(proposal.id)
+        decidingMessage {
+            val sent = api.approveAndConnectMessageProposal(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
-        refreshConversationConnections()
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+            refreshConversationConnections()
+        }
     }
 
     suspend fun approveAndConnectGroupsMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveAndConnectGroups(proposal.id)
+        decidingMessage {
+            val sent = api.approveAndConnectGroups(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
-        refreshGroupConnections()
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+            refreshGroupConnections()
+        }
     }
 
     suspend fun refreshMessageProposals() {
@@ -1133,16 +1138,22 @@ class Store(
         mutableState.update { it.copy(messageProposals = proposals.associateBy { proposal -> proposal.id }) }
     }
 
-    suspend fun approveMessageProposal(proposal: MessageProposal) {
-        val sent = api.approveMessageProposal(proposal.id)
+    private suspend fun decidingMessage(decision: suspend () -> Unit) = refreshingWhenDecided(decision) { refreshMessageProposals() }
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+    suspend fun approveMessageProposal(proposal: MessageProposal) {
+        decidingMessage {
+            val sent = api.approveMessageProposal(proposal.id)
+
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (sent.id to sent)) }
+        }
     }
 
     suspend fun declineMessageProposal(proposal: MessageProposal) {
-        val declined = api.declineMessageProposal(proposal.id)
+        decidingMessage {
+            val declined = api.declineMessageProposal(proposal.id)
 
-        mutableState.update { it.copy(messageProposals = it.messageProposals + (declined.id to declined)) }
+            mutableState.update { it.copy(messageProposals = it.messageProposals + (declined.id to declined)) }
+        }
     }
 
     suspend fun refreshStartProposals() {
@@ -1151,23 +1162,43 @@ class Store(
         mutableState.update { it.copy(startProposals = proposals.associateBy { proposal -> proposal.id }) }
     }
 
-    suspend fun approveStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
-        val started = api.approveStartProposal(proposal.id, choices)
+    private suspend fun decidingStart(decision: suspend () -> Unit) = refreshingWhenDecided(decision) { refreshStartProposals() }
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+    private suspend fun refreshingWhenDecided(decision: suspend () -> Unit, refresh: suspend () -> Unit) {
+        try {
+            decision()
+        } catch (decided: ApiException) {
+            if (decided.code != ProposalDecided) {
+                throw decided
+            }
+
+            refresh()
+        }
+    }
+
+    suspend fun approveStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
+        decidingStart {
+            val started = api.approveStartProposal(proposal.id, choices)
+
+            mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+        }
     }
 
     suspend fun connectStartProposal(proposal: StartProposal, choices: Map<String, StartProposalChoice>) {
-        val started = api.approveAndConnectStartProposal(proposal.id, choices)
+        decidingStart {
+            val started = api.approveAndConnectStartProposal(proposal.id, choices)
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
-        refreshConversationConnections()
+            mutableState.update { it.copy(startProposals = it.startProposals + (started.id to started)) }
+            refreshConversationConnections()
+        }
     }
 
     suspend fun declineStartProposal(proposal: StartProposal) {
-        val declined = api.declineStartProposal(proposal.id)
+        decidingStart {
+            val declined = api.declineStartProposal(proposal.id)
 
-        mutableState.update { it.copy(startProposals = it.startProposals + (declined.id to declined)) }
+            mutableState.update { it.copy(startProposals = it.startProposals + (declined.id to declined)) }
+        }
     }
 
     suspend fun refreshArtifactAccessRequests() {

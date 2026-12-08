@@ -25,6 +25,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import mycelium.api.Event
+import mycelium.api.MessageProposal
+import mycelium.api.MyceliumJson
+import mycelium.api.StreamMessage
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.state.buildThread
@@ -64,6 +67,9 @@ class MessageProposalCardTest {
     val scopes = TestScopes()
 
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<HttpMethod, String>>()
+    private var listed = "proposed"
+    private var approveRefused = false
+    private lateinit var store: Store
 
     private fun show(groups: String = "", experiments: String = "{}", assistants: String = "[]") {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -78,13 +84,19 @@ class MessageProposalCardTest {
                 path.endsWith("/conversation-connections") -> "[]"
                 path.endsWith("/approve") -> proposal("sent")
                 path.endsWith("/decline") -> proposal("declined")
-                path.endsWith("/message-proposals") -> "[${proposal("proposed", groups)}]"
+                path.endsWith("/message-proposals") -> "[${proposal(listed, groups)}]"
                 else -> "{}"
+            }
+
+            if (approveRefused && path.endsWith("/approve")) {
+                listed = "declined"
+
+                return@MockEngine respond("""{"error":"proposal_not_proposed","message":"This proposal has already been decided."}""", HttpStatusCode.Conflict, json)
             }
 
             respond(body, HttpStatusCode.OK, json)
         }
-        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         val items = buildThread(sendToConversation())
         runBlocking {
             store.refreshExperiments()
@@ -185,5 +197,31 @@ class MessageProposalCardTest {
 
         rule.onNodeWithText("Send and connect").assertExists()
         rule.onNodeWithText("Send and connect groups").assertDoesNotExist()
+    }
+
+    @Test
+    fun aProposalWithdrawnWhileTheCardIsOpenStopsWaitingStraightAway() {
+        show()
+        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Don't send").fetchSemanticsNodes().isNotEmpty() }
+
+        store.receive(StreamMessage.MessageProposalChanged(MyceliumJson.decodeFromString(MessageProposal.serializer(), proposal("withdrawn"))))
+
+        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Withdrawn").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Waiting for approval").assertDoesNotExist()
+        rule.onNodeWithText("Send").assertDoesNotExist()
+        rule.onNodeWithText("Don't send").assertDoesNotExist()
+    }
+
+    @Test
+    fun aProposalAlreadyDecidedElsewhereShowsItsRealStateWhenSendFindsItDecided() {
+        approveRefused = true
+        show()
+        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Send").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithText("Send").performClick()
+
+        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Declined").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Don't send").assertDoesNotExist()
+        rule.onNodeWithText("This proposal has already been decided.").assertDoesNotExist()
     }
 }
