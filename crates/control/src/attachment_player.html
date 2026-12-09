@@ -109,7 +109,16 @@ svg.i{width:14px;height:14px}
     event.preventDefault();
     video.currentTime = Math.max(0, video.currentTime + step);
   });
-  video.addEventListener('error', () => document.body.classList.add('failed'));
+  const copy = '/api/v1/attachments/{sha256}/webm';
+  video.addEventListener('error', () => {
+    const unsupported = video.error && video.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
+    if (unsupported && video.getAttribute('src') !== copy && video.canPlayType('video/webm; codecs="vp9, opus"')) {
+      video.setAttribute('src', copy);
+      video.load();
+      return;
+    }
+    document.body.classList.add('failed');
+  });
   for (const type of ['timeupdate', 'durationchange', 'loadedmetadata', 'play', 'pause', 'ended', 'volumechange']) video.addEventListener(type, draw);
   draw();
 })();

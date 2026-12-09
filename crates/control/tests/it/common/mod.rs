@@ -423,6 +423,7 @@ impl Server {
             artifact_domain: None,
             artifact_host_token: None,
             typst_binary: "typst".into(),
+            ffmpeg_binary: "ffmpeg".into(),
             prometheus_url: None,
             browser_url: None,
             skip_migrations: false,

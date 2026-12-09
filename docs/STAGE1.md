@@ -70,6 +70,7 @@ release binaries are static musl.
 | `MYCELIUM_EDITOR_DIR` | `/usr/share/mycelium/editor` | The built Design editor, served at `/design/` to signed-in users (anyone else is sent to `/auth/login`) |
 | `MYCELIUM_ARTIFACT_DOMAIN` | empty | Domain the artifact host serves `https://{slug}.<domain>` on; an artifact's `url` is null without it |
 | `MYCELIUM_TYPST` | `typst` | The Typst compiler binary |
+| `MYCELIUM_FFMPEG` | `ffmpeg` | The ffmpeg binary that makes a WebM copy of a video a client cannot play |
 | `MYCELIUM_PROMETHEUS_URL` | empty | Base URL of the Prometheus that dashboard panels query. Empty answers 503 `datasource_unavailable` |
 | `MYCELIUM_ARTIFACT_HOST_TOKEN` | empty | Bearer token of the artifact host. Empty disables `/internal/artifacts/*` (404) |
 | `MYCELIUM_BROWSER_URL` | empty | DevTools endpoint of a headless browser, `http://host:9222` or `ws://`. Empty disables artifact snapshots |

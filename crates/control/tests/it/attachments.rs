@@ -243,3 +243,75 @@ async fn images_placed_between_sentences_keep_that_order_in_the_message_and_on_t
     assert_eq!((sent.as_str(), message["payload"]["text"].as_str().unwrap()), (text.as_str(), text.as_str()));
     assert_eq!(shas, [phone["sha256"].as_str().map(String::from), sheet["sha256"].as_str().map(String::from)]);
 }
+
+fn synthetic_h264_mp4() -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("synthetic-{}.mp4", Uuid::new_v4()));
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    bytes
+}
+
+fn codecs_of(webm: &[u8]) -> String {
+    use std::io::Write;
+
+    let mut probe = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    probe.stdin.take().unwrap().write_all(webm).unwrap();
+
+    String::from_utf8(probe.wait_with_output().unwrap().stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(",")
+}
+
+#[tokio::test]
+async fn an_h264_video_is_also_served_as_a_vp9_webm_copy_that_answers_range_requests() {
+    let server = Server::start().await;
+    let (_link, id) = started(&server).await;
+    let (_, video) = upload(&server.user, id, "clip.mp4", "video/mp4", synthetic_h264_mp4()).await;
+    let sha256 = video["sha256"].as_str().unwrap();
+
+    let copy = server.user.get(&format!("/api/v1/attachments/{sha256}/webm")).send().await.unwrap();
+    let (status, media_type) = (copy.status(), copy.headers()["content-type"].to_str().unwrap().to_string());
+    let bytes = copy.bytes().await.unwrap();
+    let part = server.user.get(&format!("/api/v1/attachments/{sha256}/webm")).header("range", "bytes=0-3").send().await.unwrap();
+
+    assert_eq!((status.as_u16(), media_type.as_str()), (200, "video/webm"));
+    assert_eq!(codecs_of(&bytes), "vp9,opus");
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.bytes().await.unwrap().as_ref(), &bytes[..4]);
+}
+
+#[tokio::test]
+async fn a_webm_copy_without_ffmpeg_says_to_download_the_video() {
+    let server = Server::start_with(|config| config.ffmpeg_binary = "/nonexistent/ffmpeg".into()).await;
+    let (_link, id) = started(&server).await;
+    let (_, video) = upload(&server.user, id, "clip.mp4", "video/mp4", synthetic_h264_mp4()).await;
+
+    let (status, body) = server.user.json(server.user.get(&format!("/api/v1/attachments/{}/webm", video["sha256"].as_str().unwrap()))).await;
+
+    assert_eq!((status, body["error"].as_str()), (503, Some("ffmpeg_unavailable")));
+}
+
+#[tokio::test]
+async fn a_webm_copy_of_bytes_that_are_not_a_video_is_refused_and_leaves_nothing_behind() {
+    let server = Server::start().await;
+    let (_link, id) = started(&server).await;
+    let (_, broken) = upload(&server.user, id, "broken.mp4", "video/mp4", b"0123456789".to_vec()).await;
+    let (_, log) = upload(&server.user, id, "console.log", "text/plain", b"log line".to_vec()).await;
+
+    let (status, body) = server.user.json(server.user.get(&format!("/api/v1/attachments/{}/webm", broken["sha256"].as_str().unwrap()))).await;
+    let refused = server.user.get(&format!("/api/v1/attachments/{}/webm", log["sha256"].as_str().unwrap())).send().await.unwrap().status();
+    let left = std::fs::read_dir(server.data_dir.join("attachment-webm")).map(|entries| entries.count()).unwrap_or(0);
+
+    assert_eq!((status, body["error"].as_str()), (422, Some("video_not_converted")));
+    assert_eq!((refused.as_u16(), left), (400, 0));
+}

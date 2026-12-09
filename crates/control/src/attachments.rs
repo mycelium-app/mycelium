@@ -21,6 +21,9 @@ const MAX_NAME_CHARACTERS: usize = 200;
 const FALLBACK_MEDIA_TYPE: &str = "application/octet-stream";
 const PLAYABLE_VIDEO_TYPES: [&str; 4] = ["video/mp4", "video/webm", "video/ogg", "video/quicktime"];
 const PLAYER_PAGE: &str = include_str!("attachment_player.html");
+const WEBM_MEDIA_TYPE: &str = "video/webm";
+const MOST_CONVERSION_TIME: std::time::Duration = std::time::Duration::from_secs(120);
+static CONVERSION_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[derive(Deserialize)]
 pub struct UploadQuery {
@@ -38,6 +41,10 @@ pub fn hex_digest(bytes: &[u8]) -> String {
 
 pub(crate) fn path_of(state: &AppState, sha256: &str) -> std::path::PathBuf {
     state.config.data_dir.join("attachments").join(sha256)
+}
+
+fn webm_path_of(state: &AppState, sha256: &str) -> std::path::PathBuf {
+    state.config.data_dir.join("attachment-webm").join(sha256)
 }
 
 fn clean_name(name: &str) -> String {
@@ -146,20 +153,77 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(sha256): Pa
         None => "attachment".to_string(),
     };
     let served_type = if shown_inline { media_type.as_str() } else { FALLBACK_MEDIA_TYPE };
+
+    Ok(served(bytes, served_type, &sha256, disposition, &headers))
+}
+
+pub async fn webm(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let media_type = owned_media_type(&state, user.id, &sha256).await?;
+
+    if !plays_inline(&media_type) {
+        return Err(ApiError::bad_request("not_a_video", "This attachment is not a video that plays here. Download it instead."));
+    }
+
+    let copy = webm_path_of(&state, &sha256);
+
+    if !copy.exists() {
+        convert_to_webm(&state, &sha256, &copy).await?;
+    }
+
+    let bytes = tokio::fs::read(&copy).await.map_err(ApiError::internal)?;
+
+    Ok(served(bytes, WEBM_MEDIA_TYPE, &format!("{sha256}.webm"), "inline".to_string(), &headers))
+}
+
+fn served(bytes: Vec<u8>, media_type: &str, etag: &str, disposition: String, headers: &HeaderMap) -> Response {
     let common = [
-        (header::CONTENT_TYPE, served_type.to_string()),
+        (header::CONTENT_TYPE, media_type.to_string()),
         (header::CACHE_CONTROL, "private, max-age=31536000, immutable".to_string()),
-        (header::ETAG, format!("\"{sha256}\"")),
+        (header::ETAG, format!("\"{etag}\"")),
         (header::CONTENT_DISPOSITION, disposition),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
         (header::ACCEPT_RANGES, "bytes".to_string()),
     ];
 
-    match requested_range(&headers, bytes.len()) {
-        Some((start, end)) => Ok((StatusCode::PARTIAL_CONTENT, common, [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", bytes.len()))], bytes[start..=end].to_vec()).into_response()),
-        None => Ok((common, bytes).into_response()),
+    match requested_range(headers, bytes.len()) {
+        Some((start, end)) => (StatusCode::PARTIAL_CONTENT, common, [(header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", bytes.len()))], bytes[start..=end].to_vec()).into_response(),
+        None => (common, bytes).into_response(),
     }
+}
+
+async fn convert_to_webm(state: &AppState, sha256: &str, copy: &std::path::Path) -> ApiResult<()> {
+    let _slot = CONVERSION_SLOTS.acquire().await.map_err(ApiError::internal)?;
+
+    if copy.exists() {
+        return Ok(());
+    }
+
+    let directory = copy.parent().ok_or_else(|| ApiError::internal("a WebM copy has no folder"))?;
+    tokio::fs::create_dir_all(&directory).await.map_err(ApiError::internal)?;
+    let partial = directory.join(format!("{sha256}.{}.partial", Uuid::new_v4()));
+    let mut command = tokio::process::Command::new(&state.config.ffmpeg_binary);
+
+    command
+        .args(["-nostdin", "-loglevel", "error", "-i"])
+        .arg(path_of(state, sha256))
+        .args(["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf", "34", "-c:a", "libopus", "-f", "webm"])
+        .arg(&partial)
+        .kill_on_drop(true);
+
+    let finished = tokio::time::timeout(MOST_CONVERSION_TIME, command.output()).await;
+    let outcome = match finished {
+        Err(_) => Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "video_conversion_timeout", "The video took longer than 2 minutes to convert. Download it to watch it.")),
+        Ok(Err(_)) => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ffmpeg_unavailable", "ffmpeg is not installed on the control plane, so this video cannot be converted to play here. Download it to watch it.")),
+        Ok(Ok(output)) if !output.status.success() => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "video_not_converted", "Mycelium could not convert this video to play here. Download it to watch it.")),
+        Ok(Ok(_)) => tokio::fs::rename(&partial, copy).await.map_err(ApiError::internal),
+    };
+
+    if outcome.is_err() {
+        let _ = tokio::fs::remove_file(&partial).await;
+    }
+
+    outcome
 }
 
 pub async fn player(State(state): State<AppState>, user: AuthUser, Path(sha256): Path<String>) -> ApiResult<Response> {
