@@ -231,10 +231,12 @@ async fn closing_the_agent_also_stops_the_processes_it_started() {
 async fn a_journal_that_cannot_be_written_stops_the_agent_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/dev/full", dir.path().join("journal.jsonl")).unwrap();
-    let keeper = start(dir.path(), "echo '{\"thinking\":true}'; sleep 60");
+    let attached = dir.path().join("attached");
+    let keeper = start(dir.path(), &format!("until [ -e {} ]; do sleep 0.01; done; echo '{{\"thinking\":true}}'; sleep 60", attached.display()));
 
     let mut client = Client::attach(dir.path(), 0).await;
     assert_eq!(client.next().await.unwrap(), json!({"live": true}));
+    std::fs::write(&attached, "").unwrap();
 
     let exit = tokio::time::timeout(Duration::from_secs(10), client.next()).await.expect("the agent kept running without a journal").unwrap();
 
