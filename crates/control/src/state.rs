@@ -288,6 +288,7 @@ pub struct Hub {
     chat_approvals: Mutex<HashMap<(Uuid, String), oneshot::Sender<String>>>,
     responses: Mutex<HashMap<(Uuid, String), PendingResponse>>,
     tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<()>>>,
+    session_starts: Mutex<HashMap<Uuid, std::time::Instant>>,
     pub(crate) mcp_sessions: Arc<crate::mcp_client::McpSessions>,
 }
 
@@ -583,6 +584,26 @@ impl Hub {
         nodes.get(&node_id).is_some_and(|connection| connection.sender.send(message).is_ok())
     }
 
+    pub fn start_session(&self, node_id: Uuid, start: ControlToNode) -> bool {
+        if let ControlToNode::StartSession { conversation_id, .. } = &start
+            && let Ok(mut starts) = self.session_starts.lock()
+        {
+            starts.insert(*conversation_id, std::time::Instant::now());
+        }
+
+        self.send(node_id, start)
+    }
+
+    pub fn forget_session_start(&self, conversation_id: Uuid) {
+        if let Ok(mut starts) = self.session_starts.lock() {
+            starts.remove(&conversation_id);
+        }
+    }
+
+    pub fn session_start_overdue(&self, conversation_id: Uuid, grace: Duration) -> bool {
+        self.session_starts.lock().is_ok_and(|starts| starts.get(&conversation_id).is_some_and(|requested| requested.elapsed() > grace))
+    }
+
     pub fn set_sessions(&self, node_id: Uuid, sessions: HashSet<Uuid>) {
         if let Ok(mut nodes) = self.nodes.lock()
             && let Some(connection) = nodes.get_mut(&node_id)
@@ -613,6 +634,8 @@ impl Hub {
     }
 
     pub fn remove_session(&self, node_id: Uuid, conversation_id: Uuid) -> bool {
+        self.forget_session_start(conversation_id);
+
         let Ok(mut nodes) = self.nodes.lock() else {
             return false;
         };

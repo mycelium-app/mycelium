@@ -593,9 +593,9 @@ impl Daemon {
             ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
-            ControlToNode::Prompt { conversation_id, prompt_id, text, attachments } => self.prompt(conversation_id, prompt_id, text, attachments),
+            ControlToNode::Prompt { conversation_id, prompt_id, text, attachments } => self.to_running_session(conversation_id, Command::Prompt { prompt_id, text, attachments }),
             ControlToNode::Steer { conversation_id, request_id, text, attachments } => self.steer(conversation_id, request_id, text, attachments),
-            ControlToNode::Cancel { conversation_id } => self.with_session(conversation_id, |session| session.command(Command::Cancel)),
+            ControlToNode::Cancel { conversation_id } => self.to_running_session(conversation_id, Command::Cancel),
             ControlToNode::PermissionResponse { conversation_id, request_id, outcome } => self.with_session(conversation_id, |session| session.command(Command::PermissionResponse { request_id, outcome })),
             ControlToNode::SetConfig { conversation_id, mode, model, config } => self.with_session(conversation_id, |session| session.command(Command::SetConfig { mode, model, config })),
             ControlToNode::CloseSession { conversation_id } => self.close_session(conversation_id),
@@ -887,11 +887,11 @@ impl Daemon {
         }
     }
 
-    fn prompt(&self, conversation_id: Uuid, prompt_id: Uuid, text: String, attachments: Vec<mycelium_proto::link::PromptAttachment>) {
+    fn to_running_session(&self, conversation_id: Uuid, command: Command) {
         let handle = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).cloned());
 
         match handle {
-            Some(handle) if !handle.ended() => handle.command(Command::Prompt { prompt_id, text, attachments }),
+            Some(handle) if !handle.ended() => handle.command(command),
             _ => {
                 let start_refused = self.refused_starts.lock().is_ok_and(|mut refused| refused.remove(&conversation_id));
 
@@ -1212,10 +1212,10 @@ impl Daemon {
 
         let mcp_in_claude_options = agent == AgentId::Claude && !uses_pods;
         let mut mcp_headers_file = None;
-        let mcp_server = if mcp_in_claude_options {
+        let mcp_servers = if mcp_in_claude_options {
             match self.config.save_mcp_headers(conversation_id, Uuid::new_v4(), &mcp_token) {
                 Ok(headers_file) => {
-                    let server = self.config.mcp_server_reading(&headers_file);
+                    let server = self.config.mcp_servers_reading(&headers_file);
                     mcp_headers_file = Some(headers_file);
 
                     server
@@ -1227,7 +1227,7 @@ impl Daemon {
                 }
             }
         } else {
-            self.config.mcp_server(&mcp_token)
+            self.config.mcp_servers(&mcp_token)
         };
 
         let launch = Launch {
@@ -1236,7 +1236,7 @@ impl Daemon {
             keeper_binary: self.options.keeper_binary.clone(),
             agent_command,
             agent_env: env,
-            mcp_server,
+            mcp_servers,
             mcp_in_claude_options,
             mcp_headers_file,
             instructions: instructions.filter(|_| agent == AgentId::Claude),

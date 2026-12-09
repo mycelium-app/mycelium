@@ -451,6 +451,40 @@ async fn steering_a_conversation_the_node_does_not_run_is_unsupported() {
 }
 
 #[tokio::test]
+async fn stopping_a_conversation_the_node_does_not_run_says_its_agent_is_not_running() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.send(ControlToNode::Cancel { conversation_id: Uuid::from_u128(405) });
+
+    let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
+    assert!(matches!(&failed, NodeToControl::SessionFailed { conversation_id, message, .. } if *conversation_id == Uuid::from_u128(405) && message == "The agent for this conversation is not running on this node."));
+}
+
+#[tokio::test]
+async fn stopping_a_conversation_whose_keeper_was_killed_says_its_agent_is_not_running() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let daemon = fixture.start_daemon();
+    let mut first = control.accept().await;
+    let conversation = Uuid::from_u128(33);
+    start_conversation(&mut first, conversation).await;
+
+    daemon.crash();
+    let _restarted = fixture.start_daemon();
+    let mut second = control.accept().await;
+    second.next_matching(is_hello).await;
+    common::kill_keepers(&fixture.config.sessions_dir());
+    second.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
+    second.send(ControlToNode::Cancel { conversation_id: conversation });
+
+    let failed = second.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
+    assert!(matches!(&failed, NodeToControl::SessionFailed { conversation_id, message, .. } if *conversation_id == conversation && message == "The agent for this conversation is not running on this node."));
+}
+
+#[tokio::test]
 async fn stop_ends_a_turn_the_agent_is_not_running_so_the_conversation_stops_working() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

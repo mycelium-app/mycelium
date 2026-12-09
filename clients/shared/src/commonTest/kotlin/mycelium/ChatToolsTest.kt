@@ -41,6 +41,12 @@ class ChatToolsTest {
     }
 
     @Test
+    fun anIntegrationToolFromTheIntegrationsServerIsShownAsFromMycelium() {
+        assertEquals(ChatToolName("mycelium", "wiki__fetch"), chatToolName("mcp__mycelium-integrations__wiki__fetch"))
+        assertEquals(ChatToolName("mycelium", "gitlab__get_issue"), chatToolName("mcp.mycelium-integrations.gitlab__get_issue"))
+    }
+
+    @Test
     fun codexMcpTitlesNameTheirServerAndHumanHeading() {
         assertEquals(ChatToolName("mycelium", "get_instructions"), chatToolName("mcp.mycelium.get_instructions"))
         assertEquals(ChatToolName("lab", "get_weather"), chatToolName("mcp.lab.get_weather"))

@@ -316,6 +316,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/device/{user_code}/deny", "device flow"),
     ("GET", "/api/v1/mcp", "/mcp itself"),
     ("POST", "/api/v1/mcp", "/mcp itself"),
+    ("GET", "/api/v1/mcp/integrations", "/mcp itself, for integration tools"),
+    ("POST", "/api/v1/mcp/integrations", "/mcp itself, for integration tools"),
     ("POST", "/api/v1/transcriptions", "audio upload"),
     ("GET", "/api/v1/stream", "client event stream/websocket"),
     ("ANY", "/api/{*unknown}", "404 fallback"),

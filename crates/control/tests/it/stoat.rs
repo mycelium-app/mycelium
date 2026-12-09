@@ -71,7 +71,7 @@ async fn stoat_tools_list_servers_read_search_and_send_messages() {
     let (base, stoat) = fake_stoat().await;
     add_stoat(&server, &base, "Stoat", TOKEN, "bot").await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = server.integration_tools(&token).await;
     let send = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "stoat__send_message").unwrap();
     assert!(send["description"].as_str().unwrap().contains("needs the person's approval"));
 

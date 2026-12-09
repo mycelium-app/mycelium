@@ -141,7 +141,7 @@ pub use forge_cache::FORGE_CACHE_TTL;
 pub use activity_sweep::conversation_sweeps;
 pub use routing::CONVERSATIONS_WAITING_FOR_A_NODE;
 pub use traces::recorder;
-pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, VERSION_CHECK_INTERVAL};
+pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, VERSION_CHECK_INTERVAL};
 
 use anyhow::Result;
 use axum::Router;
@@ -378,6 +378,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/memory-banks", get(memories::list_banks).post(memories::create_bank))
         .route("/api/v1/memory-banks/{id}", patch(memories::update_bank).delete(memories::delete_bank))
         .route("/api/v1/mcp", get(mcp::stream).post(mcp::handle))
+        .route("/api/v1/mcp/integrations", get(mcp::stream).post(mcp::handle))
         .route("/api/v1/mcp-session-tokens/revoke", post(mcp_tokens::revoke))
         .route("/api/v1/forges", get(forges::list).post(forges::connect))
         .route("/api/v1/forges/{id}", delete(forges::disconnect))

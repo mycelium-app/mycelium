@@ -643,6 +643,40 @@ async fn send_now_cancels_the_running_turn_then_sends_that_message_first() {
 }
 
 #[tokio::test]
+async fn a_send_now_whose_node_never_ends_the_turn_still_ends_it_and_sends_that_message() {
+    let server = Server::start_with(|config| config.stop_deadline = std::time::Duration::from_millis(200)).await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("long task")).await;
+    link.expect_prompt().await;
+
+    prompt(&server, id, "urgent").await;
+    let urgent = queue(&server, id).await[0]["id"].as_str().unwrap().to_string();
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/queue/{urgent}/send-now"))).await;
+    assert_eq!(status, 204);
+    assert_eq!(link.next().await, ControlToNode::Cancel { conversation_id: id });
+
+    assert_eq!(link.expect_prompt().await.1, "urgent");
+    assert!(server.events(id).await.iter().any(|event| event["kind"] == "turn_end" && event["payload"]["stop_reason"] == "cancelled"));
+}
+
+#[tokio::test]
+async fn a_stop_the_node_never_answers_ends_the_turn_so_the_conversation_stops_working() {
+    let server = Server::start_with(|config| config.stop_deadline = std::time::Duration::from_millis(200)).await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("long task")).await;
+    link.expect_prompt().await;
+
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/cancel"))).await;
+    assert_eq!(status, 204);
+    assert_eq!(link.next().await, ControlToNode::Cancel { conversation_id: id });
+
+    common::eventually("the stopped turn to end", || async {
+        (server.conversation(id).await["status"] == "review").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn queued_messages_arrive_as_one_prompt_when_the_turn_ends() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

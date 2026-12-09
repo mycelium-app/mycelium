@@ -11,8 +11,16 @@ use std::time::Duration;
 use uuid::Uuid;
 
 async fn mcp(server: &Server, token: &str, body: Value) -> Value {
+    mcp_at(server, "/api/v1/mcp", token, body).await
+}
+
+async fn integrations(server: &Server, token: &str, body: Value) -> Value {
+    mcp_at(server, "/api/v1/mcp/integrations", token, body).await
+}
+
+async fn mcp_at(server: &Server, path: &str, token: &str, body: Value) -> Value {
     let anonymous = server.anonymous();
-    let (status, body) = anonymous.json(anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {token}")).json(&body)).await;
+    let (status, body) = anonymous.json(anonymous.post(path).header("authorization", format!("Bearer {token}")).json(&body)).await;
     assert_eq!(status, 200, "{body}");
 
     body
@@ -84,21 +92,27 @@ async fn initialize_advertises_list_changed_and_issues_a_session_id() {
 }
 
 #[tokio::test]
-async fn tools_list_includes_a_connected_servers_tools_under_a_prefixed_name_and_calls_are_forwarded() {
+async fn integration_tools_are_listed_and_called_on_their_own_server_and_never_beside_myceliums_own_tools() {
     let server = Server::start().await;
     let (_, token) = server.join("node", "laptop").await;
     add_lab(&server).await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
-    assert!(names(&listed).contains(&"lab__get_weather".to_string()));
-    assert!(names(&listed).contains(&"recall".to_string()));
+    let own = names(&mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await);
+    let introduced = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
+    assert!(own.contains(&"recall".to_string()));
+    assert!(!own.contains(&"lab__get_weather".to_string()));
+    assert_eq!(introduced["result"]["serverInfo"]["name"], "mycelium-integrations");
+    assert_eq!(names(&listed), vec!["lab__get_weather".to_string()]);
 
     let tool = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "lab__get_weather").unwrap();
     assert!(tool["description"].as_str().unwrap().starts_with("Lab: Get the weather. Any text argument can be {\"file\""));
 
-    let called = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "lab__get_weather", "arguments": {"city": "Oslo"}}})).await;
+    let called = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "lab__get_weather", "arguments": {"city": "Oslo"}}})).await;
+    let own_tool = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "recall", "arguments": {"query": "build"}}})).await;
     assert_eq!(called["result"]["content"][0]["text"], "Sunny in Oslo");
     assert_eq!(called["result"]["isError"], false);
+    assert!(own_tool["error"]["message"].as_str().unwrap().starts_with("Unknown tool."), "{own_tool}");
 }
 
 #[tokio::test]
@@ -127,7 +141,7 @@ async fn a_tool_whose_input_schema_is_a_reference_is_listed_as_the_object_it_nam
     let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Notes", "url": format!("{base}/mcp")}))).await;
     assert_eq!(status, 201, "{added}");
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let tool = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "notes__create_note").unwrap();
     let schema = &tool["inputSchema"];
 
@@ -166,10 +180,9 @@ async fn a_tool_whose_input_schema_is_not_an_object_is_left_out_and_the_rest_are
     let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Notes", "url": format!("{base}/mcp")}))).await;
     assert_eq!(status, 201, "{added}");
 
-    let listed = names(&mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await);
+    let listed = names(&integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await);
 
     assert!(listed.contains(&"notes__create_note".to_string()));
-    assert!(listed.contains(&"recall".to_string()));
     assert!(!listed.contains(&"notes__broken_note".to_string()));
     assert!(!listed.contains(&"notes__typeless_note".to_string()));
 }
@@ -214,7 +227,7 @@ async fn a_session_that_lists_its_tools_gets_no_notice() {
     let mut link = server.online_node("laptop").await;
     let id = server.create_conversation(link.id, None).await.id;
     let token = session_token_from_start(&mut link).await;
-    let (status, _) = tools_with_header(&server, &token, None).await;
+    let (status, _) = tools_with_header(&server, "/api/v1/mcp", &token, None).await;
     assert_eq!(status, 200);
 
     tokio::time::sleep(Duration::from_millis(900)).await;
@@ -230,7 +243,7 @@ async fn workspace_agents_list_and_call_litellm_tools_through_mycelium() {
     let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Lab", "kind": "litellm", "url": base, "bearer_token": "sk-lite"}))).await;
     assert_eq!(status, 201, "{added}");
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let called = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "lab__get_weather", "arguments": {"city": "Oslo"}}})).await;
 
     assert!(names(&listed).contains(&"lab__get_weather".to_string()));
@@ -245,7 +258,7 @@ async fn renaming_a_server_changes_its_title_and_leaves_the_prefix_agents_use_al
     let (status, renamed) = server.user.json(server.user.patch(&format!("/api/v1/chat-tool-servers/{id}")).json(&json!({"name": "Weather"}))).await;
     assert_eq!((status, renamed["name"].clone()), (200, json!("Weather")));
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let called = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "lab__get_weather", "arguments": {"city": "Oslo"}}})).await;
     let (_, servers) = server.user.json(server.user.get("/api/v1/chat-tool-servers")).await;
 
@@ -265,7 +278,7 @@ async fn a_new_server_never_takes_the_prefix_a_renamed_one_still_uses() {
     assert_eq!(status, 201);
     let (_, token) = server.join("node", "laptop").await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
 
     assert!(names(&listed).contains(&"lab__get_weather".to_string()));
     assert!(names(&listed).contains(&"lab_2__get_weather".to_string()));
@@ -279,7 +292,7 @@ async fn a_disabled_server_is_left_out_and_calling_it_says_why() {
     let (status, _) = server.user.json(server.user.patch(&format!("/api/v1/chat-tool-servers/{id}")).json(&json!({"enabled": false}))).await;
     assert_eq!(status, 200);
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = integrations(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     assert!(!names(&listed).contains(&"lab__get_weather".to_string()));
 
     let called = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "lab__get_weather", "arguments": {}}})).await;
@@ -359,9 +372,9 @@ async fn session_token_from_start(link: &mut NodeLink) -> String {
     }
 }
 
-async fn tools_with_header(server: &Server, token: &str, named_conversation: Option<Uuid>) -> (u16, Value) {
+async fn tools_with_header(server: &Server, path: &str, token: &str, named_conversation: Option<Uuid>) -> (u16, Value) {
     let anonymous = server.anonymous();
-    let mut request = anonymous.http.post(format!("{}/api/v1/mcp", anonymous.base)).header("authorization", format!("Bearer {token}")).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let mut request = anonymous.http.post(format!("{}{path}", anonymous.base)).header("authorization", format!("Bearer {token}")).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
 
     if let Some(conversation) = named_conversation {
         request = request.header("x-mycelium-conversation", conversation.to_string());
@@ -388,7 +401,7 @@ async fn the_node_token_is_refused_on_the_mcp_endpoint() {
     let server = Server::start().await;
     let (_, token) = server.join("node", "laptop").await;
 
-    let (status, _) = tools_with_header(&server, &token, None).await;
+    let (status, _) = tools_with_header(&server, "/api/v1/mcp", &token, None).await;
     let anonymous = server.anonymous();
     let stream = anonymous.http.get(format!("{}/api/v1/mcp", anonymous.base)).header("authorization", format!("Bearer {token}")).header("accept", "text/event-stream").send().await.unwrap();
 
@@ -402,7 +415,7 @@ async fn a_started_session_is_given_a_token_that_works_on_the_mcp_endpoint() {
     server.create_conversation(link.id, None).await;
     let token = session_token_from_start(&mut link).await;
 
-    let (status, listed) = tools_with_header(&server, &token, None).await;
+    let (status, listed) = tools_with_header(&server, "/api/v1/mcp", &token, None).await;
 
     assert_eq!(status, 200, "{listed}");
     assert!(names(&listed).contains(&"recall".to_string()));
@@ -417,7 +430,7 @@ async fn a_session_token_ignores_the_conversation_a_request_names() {
     let own = session_token_from_start(&mut link).await;
     let (other_conversation, _) = conversation_of_another_user(&server, link.id).await;
 
-    let (_, listed) = tools_with_header(&server, &own, Some(other_conversation)).await;
+    let (_, listed) = tools_with_header(&server, "/api/v1/mcp/integrations", &own, Some(other_conversation)).await;
 
     assert!(names(&listed).contains(&"lab__get_weather".to_string()));
 }
@@ -429,7 +442,7 @@ async fn tools_act_for_the_conversations_owner_not_the_node_creator() {
     let link = server.online_node("laptop").await;
     let (_, other_token) = conversation_of_another_user(&server, link.id).await;
 
-    let (status, listed) = tools_with_header(&server, &other_token, None).await;
+    let (status, listed) = tools_with_header(&server, "/api/v1/mcp/integrations", &other_token, None).await;
 
     assert_eq!(status, 200, "{listed}");
     assert!(!names(&listed).contains(&"lab__get_weather".to_string()));

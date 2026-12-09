@@ -100,7 +100,7 @@ async fn zulip_tools_are_listed_under_the_integrations_name_and_calls_reach_zuli
     let base = serve(router).await;
     add_zulip(&server, &base, "Zulip").await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = server.integration_tools(&token).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
     let send = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "zulip__send_message").unwrap();
 
@@ -142,7 +142,7 @@ async fn a_switched_off_zulip_integration_refuses_calls_and_stays_out_of_the_too
     let (_, added) = add_zulip(&server, &base, "Zulip").await;
     server.user.json(server.user.patch(&format!("/api/v1/chat-tool-servers/{}", added["id"].as_str().unwrap())).json(&json!({"enabled": false}))).await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = server.integration_tools(&token).await;
     let called = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "zulip__list_channels", "arguments": {}}})).await;
 
     assert!(listed["result"]["tools"].as_array().unwrap().iter().all(|tool| !tool["name"].as_str().unwrap().starts_with("zulip__")));
@@ -483,7 +483,7 @@ async fn an_operator_zulip_search_is_not_given_here_is_refused_and_named() {
 async fn the_tool_descriptions_name_the_arguments_and_operators_agents_can_use() {
     let (server, token, _zulip, _node) = zulip_agent().await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = server.integration_tools(&token).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
     let described = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap().to_string();
 

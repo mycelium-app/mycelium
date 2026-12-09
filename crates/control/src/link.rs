@@ -227,7 +227,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
 
             Ok(())
         }
-        NodeToControl::TurnEnd { conversation_id, seq, stop_reason, usage } => turn_end(state, node_id, conversation_id, seq, stop_reason, usage).await,
+        NodeToControl::TurnEnd { conversation_id, seq, stop_reason, usage } => turn_end(state, node_id, conversation_id, Some(seq), stop_reason, usage).await,
         NodeToControl::SessionClosed { conversation_id } => {
             let ended = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("select {TURN_HAS_ENDED}"))).bind(conversation_id).fetch_one(&state.pool).await?;
 
@@ -617,7 +617,7 @@ async fn wait_for_a_free_session(state: &AppState, node_id: Uuid, conversation_i
     Ok(())
 }
 
-async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid, owner: Option<Uuid>, seq: Option<i64>, message: &str, limit: Option<crate::usage_limits::Detected>) -> ApiResult<()> {
+pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversation_id: Uuid, owner: Option<Uuid>, seq: Option<i64>, message: &str, limit: Option<crate::usage_limits::Detected>) -> ApiResult<()> {
     let resume_at = limit.as_ref().and_then(|limit| limit.resume_at);
     let resumes_on_another_account = limit.as_ref().is_some_and(|limit| limit.resumes_on_another_account);
     let limited_account = limit.as_ref().and_then(|limit| limit.account.clone());
@@ -921,6 +921,7 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
     }
 
     state.add_session(node_id, conversation_id).await?;
+    state.hub.forget_session_start(conversation_id);
     state.publish(Some(updated.owner), StreamMessage::Conversation(updated.to_proto()?));
     crate::conversations::spawn_branch_refresh(state, conversation_id);
 
@@ -1312,7 +1313,7 @@ async fn settle_background_work(state: &AppState, conversation_id: Uuid, from: C
     Ok(())
 }
 
-async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: i64, stop_reason: String, usage: Option<Value>) -> ApiResult<()> {
+pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: Option<i64>, stop_reason: String, usage: Option<Value>) -> ApiResult<()> {
     let keeps_working = stop_reason != "cancelled" && has_agents_out(state, conversation_id).await?;
     let asked = !keeps_working && waiting_on_person(state, conversation_id).await?;
     let status = match (keeps_working, asked) {
@@ -1320,7 +1321,7 @@ async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: i
         (false, true) => ConversationStatus::Input,
         (false, false) => ConversationStatus::Review,
     };
-    let inserted = record(state, node_id, conversation_id, Some(seq), EventKind::TurnEnd, json!({"stop_reason": stop_reason}), Some(status)).await?;
+    let inserted = record(state, node_id, conversation_id, seq, EventKind::TurnEnd, json!({"stop_reason": stop_reason}), Some(status)).await?;
 
     if !inserted {
         return Ok(());

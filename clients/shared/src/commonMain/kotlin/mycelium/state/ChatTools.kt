@@ -10,6 +10,9 @@ private const val MaxArgumentLength = 240
 private val chatToolTitle = Regex("^mcp__(.+?)__(.+)$")
 private val codexToolTitle = Regex("^mcp\\.([^.]+)\\.(.+)$")
 
+private const val OwnServer = "mycelium"
+private const val IntegrationsServer = "mycelium-integrations"
+
 private const val EnvironmentToolPrefix = "environment_"
 
 private val environmentToolHeadings = mapOf("launch" to "Open app")
@@ -32,8 +35,9 @@ fun chatToolName(title: String): ChatToolName? {
     }
 
     val parts = chatToolTitle.matchEntire(title)?.groupValues ?: codexToolTitle.matchEntire(title)?.groupValues ?: return null
+    val server = parts[1].takeUnless { it == IntegrationsServer } ?: OwnServer
 
-    return ChatToolName(parts[1], parts[2])
+    return ChatToolName(server, parts[2])
 }
 
 fun readableArguments(input: JsonObject?): List<Pair<String, String>> =

@@ -315,3 +315,46 @@ async fn sweeping_conversations_reads_only_the_candidates_events_however_long_th
         assert_eq!(before.events_rows_read, after.events_rows_read, "{named} reads more events as the history grows");
     }
 }
+
+async fn recovering_server() -> Server {
+    Server::start_with(|config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.lost_session_grace = Duration::from_millis(300);
+    })
+    .await
+}
+
+async fn wait_for_status(server: &Server, id: Uuid, status: &str) {
+    common::eventually("the conversation to reach the expected status", || async { (server.conversation(id).await["status"] == status).then_some(()) }).await;
+}
+
+async fn queued_texts(server: &Server, id: Uuid) -> Vec<String> {
+    let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/queue"))).await;
+
+    queue.as_array().unwrap().iter().map(|queued| queued["text"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_turn_whose_session_the_node_lost_in_a_restart_ends_and_puts_its_message_back_in_the_queue() {
+    let server = recovering_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = prompted_conversation(&server, &mut link).await;
+
+    link.hello(vec![]).await;
+    age_agent_activity(&server, id).await;
+
+    wait_for_status(&server, id, "failed").await;
+    assert_eq!(queued_texts(&server, id).await, vec!["run it".to_string()]);
+}
+
+#[tokio::test]
+async fn a_session_that_never_starts_after_it_was_requested_stops_the_conversation_working() {
+    let server = recovering_server().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("run it")).await;
+    link.expect_start_session().await;
+
+    age_agent_activity(&server, conversation.id).await;
+
+    wait_for_status(&server, conversation.id, "failed").await;
+}

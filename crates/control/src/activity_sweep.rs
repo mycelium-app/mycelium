@@ -1,9 +1,11 @@
 use crate::boot::run_while_ready;
+use crate::chats::CHAT_AGENT;
 use crate::error::ApiResult;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, ConversationRow, has_live_workflow_agent, turn_has_ended_of};
 use mycelium_proto::stream::StreamMessage;
 use std::time::Duration;
+use uuid::Uuid;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 const AGENT_QUIET_SECONDS: i32 = 30;
@@ -15,8 +17,8 @@ pub async fn sweep_regularly(state: AppState) {
 const CALL_RECORD_DAYS: i32 = 90;
 const MANAGED_IDLE_DAYS: i32 = 3;
 
-pub fn conversation_sweeps() -> [String; 3] {
-    [quiet_agents(), settled_turns(), idle_managed()]
+pub fn conversation_sweeps() -> [String; 4] {
+    [quiet_agents(), settled_turns(), idle_managed(), quiet_working(crate::config::LOST_SESSION_GRACE)]
 }
 
 fn quiet_agents() -> String {
@@ -81,6 +83,19 @@ fn idle_managed() -> String {
     )
 }
 
+fn quiet_working(grace: Duration) -> String {
+    format!(
+        "select candidate.id, candidate.node_id, candidate.owner, {} as ended from (
+             select id, node_id, owner from conversations
+             where status = 'working' and agent <> '{CHAT_AGENT}' and archived_at is null and resume_at is null
+               and (last_activity_at is null or last_activity_at < now() - make_interval(secs => {}))
+             offset 0
+         ) candidate",
+        turn_has_ended_of("candidate.id"),
+        grace.as_secs_f64(),
+    )
+}
+
 async fn sweep(state: &AppState) -> ApiResult<()> {
     sqlx::query("delete from integration_calls where at < now() - make_interval(days => $1)").bind(CALL_RECORD_DAYS).execute(&state.pool).await?;
     sqlx::query("delete from client_events where received_at < now() - make_interval(days => $1)").bind(crate::client_events::RETENTION_DAYS).execute(&state.pool).await?;
@@ -92,6 +107,23 @@ async fn sweep(state: &AppState) -> ApiResult<()> {
 
     for row in quiet.into_iter().chain(settled) {
         state.publish(Some(row.owner), StreamMessage::Conversation(row.to_proto()?));
+    }
+
+    let working = sqlx::query_as::<_, (Uuid, Uuid, Uuid, bool)>(sqlx::AssertSqlSafe(quiet_working(state.config.lost_session_grace))).fetch_all(&state.pool).await?;
+
+    for (conversation_id, node_id, owner, turn_ended) in working {
+        let lost = state.hub.is_online(node_id) && ((!turn_ended && !state.hub.has_session(node_id, conversation_id)) || state.hub.session_start_overdue(conversation_id, state.config.lost_session_grace));
+
+        if !lost {
+            continue;
+        }
+
+        tracing::warn!(conversation = %conversation_id, "the working conversation has no running session on its node, so the control plane ends its turn");
+        state.remove_session(node_id, conversation_id).await?;
+
+        if let Err(error) = crate::link::stop_for_failure(state, node_id, conversation_id, Some(owner), None, "The agent's session ended before it finished this turn and did not start again. Your messages are back in the queue: send them to start it again.", None).await {
+            tracing::warn!("could not end the turn of {conversation_id}, whose session is gone: {}", error.message());
+        }
     }
 
     let idle = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(idle_managed())).fetch_all(&state.pool).await?;

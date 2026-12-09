@@ -53,6 +53,33 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const TOOLS_CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
+pub const INTEGRATIONS_SERVER_PATH: &str = "/api/v1/mcp/integrations";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Own,
+    Integrations,
+}
+
+impl Surface {
+    fn server_name(self) -> &'static str {
+        match self {
+            Surface::Own => "mycelium",
+            Surface::Integrations => "mycelium-integrations",
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Surface {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Surface, Self::Rejection> {
+        match parts.uri.path().trim_end_matches('/') {
+            INTEGRATIONS_SERVER_PATH => Ok(Surface::Integrations),
+            _ => Ok(Surface::Own),
+        }
+    }
+}
 
 pub const WORKSPACE_ONLY_TOOLS: [&str; 2] = ["find_integration_tools", "call_integration_tool"];
 
@@ -268,7 +295,7 @@ pub fn tools_instructions() -> String {
         .collect();
 
     format!(
-        "You are running inside Mycelium, and its MCP server, mycelium, gives you these tools. They are MCP tools named mcp__mycelium__<name>, not skills. Your own memory features are off on purpose: use remember and recall instead.\n{}\n\n{COWORK_INSTRUCTIONS}",
+        "You are running inside Mycelium, and its MCP server, mycelium, gives you these tools. They are MCP tools named mcp__mycelium__<name>, not skills. Your own memory features are off on purpose: use remember and recall instead.\n{}\n\nThe person's integrations come from a second MCP server, mycelium-integrations, as tools named mcp__mycelium-integrations__<integration>__<tool>. They come and go as the person changes integrations; the mycelium tools above stay. A notice that mycelium-integrations tools are no longer available says nothing about the mycelium tools.\n\n{COWORK_INSTRUCTIONS}",
         lines.join("\n")
     )
 }
@@ -299,21 +326,21 @@ impl FromRequestParts<AppState> for AuthSession {
     }
 }
 
-pub async fn handle(State(state): State<AppState>, session: AuthSession, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
-    if request.get("method").and_then(Value::as_str) == Some("tools/list") {
+pub async fn handle(State(state): State<AppState>, session: AuthSession, surface: Surface, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
+    if request.get("method").and_then(Value::as_str) == Some("tools/list") && surface == Surface::Own {
         crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
     }
 
     let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
 
     if !streams || request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return respond(&state, session.node_id, Some(session.conversation_id), &headers, request).await;
+        return respond(&state, session.node_id, Some(session.conversation_id), surface, &headers, request).await;
     }
 
     let keep_alive = state.config.mcp_keep_alive;
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let answer = futures_util::stream::once(async move {
-        let response = match respond(&state, session.node_id, Some(session.conversation_id), &headers, request).await {
+        let response = match respond(&state, session.node_id, Some(session.conversation_id), surface, &headers, request).await {
             Ok(response) => response,
             Err(error) => error.into_response(),
         };
@@ -334,7 +361,7 @@ pub async fn handle(State(state): State<AppState>, session: AuthSession, headers
     Ok(Sse::new(answer).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
 }
 
-pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uuid>, headers: &HeaderMap, request: Value) -> ApiResult<Response> {
+pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uuid>, surface: Surface, headers: &HeaderMap, request: Value) -> ApiResult<Response> {
     let Some(id) = request.get("id").cloned() else {
         return Ok(StatusCode::ACCEPTED.into_response());
     };
@@ -345,12 +372,13 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
         "initialize" => {
             let version = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(DEFAULT_PROTOCOL_VERSION);
 
-            let mut response = reply(&id, json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": true}}, "serverInfo": {"name": "mycelium", "version": env!("CARGO_PKG_VERSION")}}));
+            let mut response = reply(&id, json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": true}}, "serverInfo": {"name": surface.server_name(), "version": env!("CARGO_PKG_VERSION")}}));
             response.headers_mut().insert("mcp-session-id", Uuid::new_v4().to_string().parse().map_err(crate::error::ApiError::internal)?);
 
             response
         }
         "ping" => reply(&id, json!({})),
+        "tools/list" if surface == Surface::Integrations => reply(&id, json!({"tools": servable(integration_tools::listed(&caller).await?)})),
         "tools/list" => {
             let mut tools = tool_definitions().as_array().cloned().unwrap_or_default();
             let learning = match caller.conversation().await? {
@@ -361,8 +389,6 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
             if !learning {
                 tools.retain(|tool| tool["name"].as_str() != Some("note_learned"));
             }
-
-            tools.extend(integration_tools::listed(&caller).await?);
 
             reply(&id, json!({"tools": servable(tools)}))
         }
@@ -380,7 +406,7 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
                 arguments = inner_arguments;
             }
 
-            let area = called.as_deref().and_then(area_of);
+            let area = called.as_deref().and_then(area_of).filter(|area| surface == Surface::Own || matches!(area, Area::ServerTools));
 
             match (called.as_deref(), area) {
                 (Some(tool), Some(area)) => {
@@ -433,7 +459,7 @@ pub async fn call_in_process(state: &AppState, node_id: Uuid, conversation_id: U
     }
 
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
-    let response = respond(state, node_id, Some(conversation_id), &headers, request).await?;
+    let response = respond(state, node_id, Some(conversation_id), Surface::Own, &headers, request).await?;
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.map_err(crate::error::ApiError::internal)?;
     let answer: Value = serde_json::from_slice(&bytes).map_err(crate::error::ApiError::internal)?;
 

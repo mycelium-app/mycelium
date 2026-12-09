@@ -320,7 +320,7 @@ async fn probing_an_app_that_refuses_client_registration_does_not_offer_oauth() 
 
 async fn listed_tools(server: &Server, node_token: &str) -> Vec<Value> {
     let anonymous = server.anonymous();
-    let (_, listed) = anonymous.json(anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {node_token}")).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).await;
+    let (_, listed) = anonymous.json(anonymous.post("/api/v1/mcp/integrations").header("authorization", format!("Bearer {node_token}")).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).await;
 
     listed["result"]["tools"].as_array().cloned().unwrap_or_default()
 }

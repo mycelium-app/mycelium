@@ -62,7 +62,7 @@ pub struct StartPlan {
     pub fork: bool,
     pub model: Option<String>,
     pub first_note: Option<String>,
-    pub mcp_server: Value,
+    pub mcp_servers: Vec<Value>,
     pub mcp_in_claude_options: bool,
     pub instructions: Option<String>,
 }
@@ -155,7 +155,7 @@ fn environment_tool_allowance(request: &Value) -> Option<String> {
     let own_environment_tool = names.into_iter().flatten().any(|name| {
         let tool = name.rsplit(['/', ' ']).next().unwrap_or(name).rsplit("__").next().unwrap_or(name);
 
-        name.contains("mycelium") && (tool.starts_with("environment_") || tool == "browser_task")
+        name.contains("mycelium") && !name.contains("mycelium-integrations") && (tool.starts_with("environment_") || tool == "browser_task")
     });
 
     if !own_environment_tool {
@@ -520,7 +520,7 @@ impl SessionState {
 
     fn start_session_request(&mut self, plan: &StartPlan) -> Action {
         let in_acp = self.http_mcp && !plan.mcp_in_claude_options;
-        let mcp_servers = if in_acp { json!([plan.mcp_server]) } else { json!([]) };
+        let mcp_servers = if in_acp { json!(plan.mcp_servers) } else { json!([]) };
         let mut params = json!({"cwd": plan.cwd, "mcpServers": mcp_servers});
 
         if let Some(instructions) = &plan.instructions {
@@ -528,7 +528,17 @@ impl SessionState {
         }
 
         if self.http_mcp && plan.mcp_in_claude_options {
-            params["_meta"]["claudeCode"] = json!({"options": {"mcpServers": {"mycelium": plan.mcp_server}}});
+            let servers: serde_json::Map<String, Value> = plan
+                .mcp_servers
+                .iter()
+                .filter_map(|server| {
+                    let mut options = server.as_object()?.clone();
+                    let name = options.remove("name")?;
+
+                    Some((name.as_str()?.to_string(), Value::Object(options)))
+                })
+                .collect();
+            params["_meta"]["claudeCode"] = json!({"options": {"mcpServers": servers}});
         }
 
         let Some(resume) = &plan.resume else {
@@ -838,7 +848,7 @@ mod tests {
     }
 
     fn plan(resume: Option<&str>) -> Option<StartPlan> {
-        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, first_note: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None })
+        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, instructions: None })
     }
 
     fn sent_frames(actions: &[Action]) -> Vec<Value> {
@@ -968,7 +978,7 @@ mod tests {
 
         let frames = sent_frames(&actions);
         assert_eq!(frames[0]["params"]["mcpServers"], json!([]));
-        assert_eq!(frames[0]["params"]["_meta"], json!({"systemPrompt": {"append": "Use British English."}, "claudeCode": {"options": {"mcpServers": {"mycelium": {"type": "http", "name": "mycelium"}}}}}));
+        assert_eq!(frames[0]["params"]["_meta"], json!({"systemPrompt": {"append": "Use British English."}, "claudeCode": {"options": {"mcpServers": {"mycelium": {"type": "http"}}}}}));
     }
 
     #[test]
@@ -1007,7 +1017,7 @@ mod tests {
 
     #[test]
     fn a_fork_asks_the_agent_to_fork_the_session_and_adopts_the_session_it_returns() {
-        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, first_note: None, mcp_server: json!({"type": "http", "name": "mycelium"}), mcp_in_claude_options: false, instructions: None });
+        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, instructions: None });
         let mut state = SessionState::new(conversation(), forking, 0);
         state.on_live();
 

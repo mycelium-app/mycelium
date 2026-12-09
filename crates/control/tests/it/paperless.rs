@@ -337,7 +337,7 @@ async fn two_paperless_accounts_get_their_own_tool_names_and_each_call_reaches_i
     second.queries.lock().unwrap().clear();
 
     let anonymous = server.anonymous();
-    let (_, listed) = anonymous.json(anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {}", node.token)).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).await;
+    let (_, listed) = anonymous.json(anonymous.post("/api/v1/mcp/integrations").header("authorization", format!("Bearer {}", node.token)).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
 
     call_on(&server, "paperless_bob", &node.token, "search_documents", json!({"query": "boiler"})).await;

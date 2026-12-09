@@ -97,7 +97,7 @@ async fn email_tools_list_read_and_search_mail_and_never_fetch_attachments() {
     let (imap, smtp, mail) = fake_mail().await;
     add_email(&server, imap, smtp, PASSWORD).await;
 
-    let listed = mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let listed = server.integration_tools(&token).await;
     let send = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "mail__send_message").unwrap();
     assert!(send["description"].as_str().unwrap().contains("needs the person's approval"));
 

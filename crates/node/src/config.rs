@@ -12,6 +12,7 @@ const NODE_TOKEN_PREFIX: &str = "myc_node_";
 pub const API_TOKEN_FILE: &str = "api-token";
 pub const MCP_HEADERS_PREFIX: &str = "mcp-headers";
 pub const MCP_HEADERS_FILE: &str = "mcp-headers.json";
+const MCP_SERVERS: [(&str, &str); 2] = [("mycelium", "/api/v1/mcp"), ("mycelium-integrations", "/api/v1/mcp/integrations")];
 pub const SSH_HOST_KEY_FILE: &str = "ssh_host_ed25519_key";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,20 +171,25 @@ impl NodeConfig {
         self.state_dir.join("sessions")
     }
 
-    pub fn mcp_server(&self, session_token: &str) -> Value {
+    pub fn mcp_servers(&self, session_token: &str) -> Vec<Value> {
         let base = self.control_plane.trim_end_matches('/');
 
-        json!({
-            "type": "http",
-            "name": "mycelium",
-            "url": format!("{base}/api/v1/mcp"),
-            "headers": [
-                {"name": "Authorization", "value": format!("Bearer {session_token}")},
-            ],
-        })
+        MCP_SERVERS
+            .iter()
+            .map(|(name, path)| {
+                json!({
+                    "type": "http",
+                    "name": name,
+                    "url": format!("{base}{path}"),
+                    "headers": [
+                        {"name": "Authorization", "value": format!("Bearer {session_token}")},
+                    ],
+                })
+            })
+            .collect()
     }
 
-    pub fn mcp_server_reading(&self, headers_file: &Path) -> Value {
+    pub fn mcp_servers_reading(&self, headers_file: &Path) -> Vec<Value> {
         let base = self.control_plane.trim_end_matches('/');
 
         #[cfg(unix)]
@@ -200,11 +206,7 @@ impl NodeConfig {
             format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
         };
 
-        json!({
-            "type": "http",
-            "url": format!("{base}/api/v1/mcp"),
-            "headersHelper": helper,
-        })
+        MCP_SERVERS.iter().map(|(name, path)| json!({"type": "http", "name": name, "url": format!("{base}{path}"), "headersHelper": helper})).collect()
     }
 
     pub fn connect_url(&self) -> Result<String> {
@@ -518,19 +520,16 @@ mod tests {
     }
 
     #[test]
-    fn the_mcp_server_carries_the_session_token_and_never_the_node_token() {
-        let server = sample().mcp_server("myc_session_example");
+    fn mycelium_tools_and_integration_tools_are_two_servers_carrying_the_session_token_and_never_the_node_token() {
+        let servers = sample().mcp_servers("myc_session_example");
+        let authorised = json!([{"name": "Authorization", "value": "Bearer myc_session_example"}]);
 
         assert_eq!(
-            server,
-            json!({
-                "type": "http",
-                "name": "mycelium",
-                "url": "https://mycelium.example/api/v1/mcp",
-                "headers": [
-                    {"name": "Authorization", "value": "Bearer myc_session_example"},
-                ],
-            })
+            servers,
+            vec![
+                json!({"type": "http", "name": "mycelium", "url": "https://mycelium.example/api/v1/mcp", "headers": authorised}),
+                json!({"type": "http", "name": "mycelium-integrations", "url": "https://mycelium.example/api/v1/mcp/integrations", "headers": authorised}),
+            ]
         );
     }
 
@@ -541,11 +540,11 @@ mod tests {
         config.state_dir = dir.path().to_path_buf();
 
         let headers_file = config.save_mcp_headers(Uuid::from_u128(5), Uuid::from_u128(6), "myc_session_example").unwrap();
-        let server = config.mcp_server_reading(&headers_file);
-        let helper = server["headersHelper"].as_str().unwrap();
+        let servers = Value::Array(config.mcp_servers_reading(&headers_file));
+        let helper = servers[1]["headersHelper"].as_str().unwrap();
         let printed = std::process::Command::new("sh").arg("-c").arg(helper).output().unwrap();
 
-        assert!(!server.to_string().contains("myc_session_example"), "{server}");
+        assert!(!servers.to_string().contains("myc_session_example"), "{servers}");
         assert_eq!(std::fs::metadata(&headers_file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(serde_json::from_slice::<Value>(&printed.stdout).unwrap(), json!({"Authorization": "Bearer myc_session_example"}));
     }

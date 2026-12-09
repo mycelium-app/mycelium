@@ -174,7 +174,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
 
         state.hub.secrets_fresh(conversation_id);
         let mcp_token = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
-        state.hub.send(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token });
+        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token });
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
@@ -425,7 +425,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     let instructions = instructions::session_layer(state, id).await?;
     let env = crate::assistants::secret_env(state, id).await?;
     let mcp_token = crate::mcp_tokens::mint(state, row.node_id, id).await?;
-    state.hub.send(row.node_id, ControlToNode::StartSession { conversation_id: id, agent: parse_enum(&row.agent)?, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token });
+    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent: parse_enum(&row.agent)?, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 
@@ -651,6 +651,8 @@ pub(crate) async fn send_queued_now(state: &AppState, owner: Uuid, id: Uuid, que
 
             return Err(node_offline());
         }
+
+        end_the_turn_if_the_node_does_not(state, row.node_id, id);
     }
 
     Ok(())
@@ -730,7 +732,28 @@ pub async fn stop(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
         return Err(node_offline());
     }
 
+    end_the_turn_if_the_node_does_not(state, row.node_id, id);
+
     Ok(())
+}
+
+fn end_the_turn_if_the_node_does_not(state: &AppState, node_id: Uuid, id: Uuid) {
+    let state = state.clone();
+
+    tokio::spawn(async move {
+        tokio::time::sleep(state.config.stop_deadline).await;
+        let ended = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("select {TURN_HAS_ENDED}"))).bind(id).fetch_one(&state.pool).await;
+
+        if !matches!(ended, Ok(false)) {
+            return;
+        }
+
+        tracing::warn!(conversation = %id, "the node did not end the turn after it was stopped, so the control plane ends it");
+
+        if let Err(error) = crate::link::turn_end(&state, node_id, id, None, "cancelled".to_string(), None).await {
+            tracing::warn!("could not end the stopped turn of {id}: {}", error.message());
+        }
+    });
 }
 
 pub async fn interrupt(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<bool> {

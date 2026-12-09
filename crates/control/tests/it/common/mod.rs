@@ -114,7 +114,7 @@ impl Client {
             return;
         };
 
-        if request.url().path() != "/api/v1/mcp" {
+        if !matches!(request.url().path(), "/api/v1/mcp" | "/api/v1/mcp/integrations") {
             return;
         }
 
@@ -445,6 +445,8 @@ impl Server {
             github_api_url: "http://127.0.0.1:1".into(),
             forge_cache_ttl: mycelium_control::FORGE_CACHE_TTL,
             steer_timeout: mycelium_control::STEER_TIMEOUT,
+            stop_deadline: mycelium_control::STOP_DEADLINE,
+            lost_session_grace: mycelium_control::LOST_SESSION_GRACE,
             tools_listing_grace: mycelium_control::TOOLS_LISTING_GRACE,
             database_pool_size: 30,
             database_acquire_timeout: std::time::Duration::from_secs(30),
@@ -550,6 +552,15 @@ impl Server {
         let node = sqlx::query_scalar::<_, Uuid>("select id from nodes where token_hash = $1").bind(hash(token.strip_prefix("myc_node_").unwrap())).fetch_one(&self.pool).await.unwrap();
 
         self.create_conversation(node, None).await.id
+    }
+
+    pub async fn integration_tools(&self, token: &str) -> Value {
+        let anonymous = self.anonymous();
+        let request = anonymous.post("/api/v1/mcp/integrations").header("authorization", format!("Bearer {token}")).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        let (status, body) = anonymous.json(request).await;
+        assert_eq!(status, 200, "{body}");
+
+        body
     }
 
     pub async fn agent_mcp(&self, token: &str, conversation_id: Uuid, body: Value) -> Value {
