@@ -415,6 +415,7 @@ impl Server {
             secret_key: Some(TEST_SECRET_KEY.into()),
             previous_secret_keys: Vec::new(),
             oidc: None,
+            token_exchange: Default::default(),
             dev_login: Some("dev@example.com".into()),
             allowed_emails: Vec::new(),
             operators: Vec::new(),

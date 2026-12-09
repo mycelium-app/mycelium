@@ -31,6 +31,7 @@ base64.workspace = true
 diffy.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+jsonwebtoken.workspace = true
 url.workspace = true
 semver.workspace = true
 croner.workspace = true

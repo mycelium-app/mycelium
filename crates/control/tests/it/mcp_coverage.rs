@@ -310,6 +310,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/auth/callback", "OAuth callback"),
     ("GET", "/novnc/{*path}", "static noVNC client for the environment viewer"),
     ("POST", "/auth/logout", "sign-out"),
+    ("POST", "/auth/token-exchange", "Platform apps such as Chats swap a Platform sign-in for a scoped Mycelium token from their server"),
     ("GET", "/api/v1/me", "auth identity of the browser session"),
     ("GET", "/api/v1/sessions", "browser/client sign-in sessions"),
     ("DELETE", "/api/v1/sessions/{id}", "browser/client sign-in sessions"),

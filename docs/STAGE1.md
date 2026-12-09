@@ -63,6 +63,8 @@ release binaries are static musl.
 | `MYCELIUM_OIDC_ISSUER` | required unless dev login | OIDC issuer URL |
 | `MYCELIUM_OIDC_CLIENT_ID` | required unless dev login | |
 | `MYCELIUM_OIDC_CLIENT_SECRET` | empty | Public clients use PKCE only |
+| `MYCELIUM_TOKEN_EXCHANGE_ISSUERS` | empty | Comma-separated OIDC issuer URLs whose access tokens `POST /auth/token-exchange` accepts, compared exactly with the token's `iss`. Empty turns the exchange off |
+| `MYCELIUM_TOKEN_EXCHANGE_CLIENT_IDS` | `chats` | Comma-separated client ids; a token is accepted when its `aud` or `azp` names one of them |
 | `MYCELIUM_DEV_LOGIN` | empty | An email; signs every browser in as that user. Refused unless `MYCELIUM_PUBLIC_URL` is `http://localhost` or `http://127.0.0.1` |
 | `MYCELIUM_ALLOWED_EMAILS` | empty | Comma-separated email addresses allowed to sign in through OIDC (case-insensitive, the provider must report the address as verified). Empty allows every account at the identity provider, and the control plane logs a warning at startup. The dev login ignores it |
 | `MYCELIUM_OPERATORS` | the first allowed email, or the dev login | Comma-separated email addresses of the people who can change the global instructions and where they come from, and run dashboard queries against Prometheus |

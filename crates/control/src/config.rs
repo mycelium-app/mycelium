@@ -21,6 +21,12 @@ pub const STREAM_CAPACITY: usize = 1024;
 pub const TRACE_KEPT_IN_FULL: Duration = Duration::from_millis(200);
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Debug, Clone, Default)]
+pub struct TokenExchangeConfig {
+    pub issuers: Vec<String>,
+    pub client_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct OidcConfig {
     pub issuer: String,
@@ -80,6 +86,7 @@ pub struct Config {
     pub secret_key: Option<String>,
     pub previous_secret_keys: Vec<String>,
     pub oidc: Option<OidcConfig>,
+    pub token_exchange: TokenExchangeConfig,
     pub dev_login: Option<String>,
     pub allowed_emails: Vec<String>,
     pub operators: Vec<String>,
@@ -190,6 +197,10 @@ impl Config {
             secret_key: optional(lookup, "MYCELIUM_SECRET_KEY"),
             previous_secret_keys: optional(lookup, "MYCELIUM_SECRET_KEY_PREVIOUS").map(|keys| keys.split(',').map(|key| key.trim().to_string()).filter(|key| !key.is_empty()).collect()).unwrap_or_default(),
             oidc,
+            token_exchange: TokenExchangeConfig {
+                issuers: optional(lookup, "MYCELIUM_TOKEN_EXCHANGE_ISSUERS").map(|issuers| issuers.split(',').map(|issuer| issuer.trim().to_string()).filter(|issuer| !issuer.is_empty()).collect()).unwrap_or_default(),
+                client_ids: optional(lookup, "MYCELIUM_TOKEN_EXCHANGE_CLIENT_IDS").unwrap_or_else(|| "chats".into()).split(',').map(|client| client.trim().to_string()).filter(|client| !client.is_empty()).collect(),
+            },
             dev_login,
             allowed_emails: optional(lookup, "MYCELIUM_ALLOWED_EMAILS").map(|emails| emails.split(',').map(|email| email.trim().to_lowercase()).filter(|email| !email.is_empty()).collect()).unwrap_or_default(),
             operators: optional(lookup, "MYCELIUM_OPERATORS").map(|emails| emails.split(',').map(|email| email.trim().to_lowercase()).filter(|email| !email.is_empty()).collect()).unwrap_or_default(),

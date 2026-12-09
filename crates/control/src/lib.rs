@@ -64,6 +64,7 @@ mod integration_proxy;
 mod integrations;
 mod issue_types;
 mod issue_views;
+mod token_exchange;
 mod issues;
 mod pulls;
 mod link;
@@ -142,7 +143,7 @@ pub use forge_cache::FORGE_CACHE_TTL;
 pub use activity_sweep::conversation_sweeps;
 pub use routing::CONVERSATIONS_WAITING_FOR_A_NODE;
 pub use traces::recorder;
-pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, VERSION_CHECK_INTERVAL};
+pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, VERSION_CHECK_INTERVAL};
 
 use anyhow::Result;
 use axum::Router;
@@ -226,6 +227,7 @@ fn router(state: AppState) -> Router {
         .route("/integrations/freeagent/callback", get(freeagent::callback))
         .route("/novnc/{*path}", get(novnc::serve))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/token-exchange", post(token_exchange::exchange))
         .route("/api/v1/me", get(auth::me))
         .route("/api/v1/workflows", get(workflows::list).post(workflows::create))
         .route("/api/v1/workflows/{id}", get(workflows::get))
