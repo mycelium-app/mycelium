@@ -9,8 +9,6 @@ import mycelium.api.ModelChoice
 import mycelium.state.sessionOpenOn
 import mycelium.state.awaitingPickUp
 import mycelium.state.withoutReturned
-import mycelium.state.virtualModeOf
-import mycelium.state.queueShown
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
 import mycelium.api.Routing
@@ -464,7 +462,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     val initialQueued = if (starting) queue.minByOrNull { it.position } else null
     val unexplainedFailure = ThreadItem.Failure("failed", "The agent stopped with an error.").takeIf { conversation.status == ConversationStatus.Failed && thread.none { it is ThreadItem.Failure } }
     val initialMessage = initialQueued?.let { ThreadItem.UserMessage("queued:${it.id}", it.text, files = it.attachments) }
-    val shownQueue = queueShown(queue, id in state.virtualModes).filter { it.id != initialQueued?.id }
+    val shownQueue = queue.filter { it.id != initialQueued?.id }
     val parksMessages = agentWorking || shownQueue.isNotEmpty()
     val parked = if (parksMessages) pending else emptyList()
     val outgoing = if (parksMessages) emptyList() else pending
@@ -706,8 +704,6 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     watchStatus = { watched -> state.conversations[watched]?.status },
                     onOpenWatch = onOpenConversation,
                     onStopWatch = { watch -> store.act { api.deleteWatch(watch.id) } },
-                    virtualMode = id in state.virtualModes,
-                    onVirtualMode = { store.toggleVirtualMode(id) },
                 )
 
                 if (elsewhere != null) {
@@ -784,9 +780,9 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
                 conversation.snoozedUntil?.let { until -> SnoozedLine(until, onWake = { store.snooze(conversation, null) }) }
 
-                CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions), LocalWorkToggle provides store::toggleWork, LocalVirtualSpeaker provides state.assistants.values.firstOrNull { it.conversationId == id }) {
+                CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions)) {
                     ThreadView(
-                        items = virtualModeOf(awaitingPickUp(withoutReturned(thread, queue), agentWorking), id in state.virtualModes, state.expandedWork) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
+                        items = awaitingPickUp(withoutReturned(thread, queue), agentWorking) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
                         outbox = outboxControls,
                         hasOlder = state.hasOlderEvents(id),
                         loadingOlder = id in state.loadingOlderEvents,
@@ -1024,8 +1020,6 @@ private fun ConversationHeader(
     watchStatus: (String) -> ConversationStatus?,
     onOpenWatch: (String) -> Unit,
     onStopWatch: (Watch) -> Unit,
-    virtualMode: Boolean,
-    onVirtualMode: () -> Unit,
 ) {
     val colors = MyTheme.colors
     var confirmingDelete by remember(conversation.id) { mutableStateOf(false) }
@@ -1197,8 +1191,6 @@ private fun ConversationHeader(
                     if (ideInMore && ide != null) {
                         MenuItem("Open in ${ide.main.label}", onClick = { menuOpen = false; ideMenuOpen = true }, hint = ide.where, leading = MyIcon.Code)
                     }
-
-                    MenuItem("Virtual mode", onClick = { menuOpen = false; onVirtualMode() }, checked = virtualMode, leading = MyIcon.Chat, description = "Virtual mode: ${if (virtualMode) "on" else "off"}")
 
                     if (slots != null) {
                         slots.menu { menuOpen = false }

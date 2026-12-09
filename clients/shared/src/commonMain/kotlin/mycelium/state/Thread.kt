@@ -195,10 +195,6 @@ sealed interface ThreadItem {
 
     data class TurnEnd(override val key: String, val stopReason: String) : ThreadItem
 
-    data class Worked(override val key: String, val tools: Int, val expanded: Boolean) : ThreadItem
-
-    data class FinalReply(override val key: String, val text: String) : ThreadItem
-
     data class Failure(override val key: String, val message: String, val limit: UsageLimitNote? = null, val signInRequired: Boolean = false) : ThreadItem
 
     data class Workflow(override val key: String, val progress: WorkflowProgress) : ThreadItem
@@ -858,90 +854,13 @@ private fun JsonObject.contentText(): String = (this["content"] as? JsonObject)?
 
 private val virtualMessageTool = Regex("mycelium[_.:/ -]+post_virtual_message\\b", RegexOption.IGNORE_CASE)
 
-data class VirtualPost(val text: String)
-
-fun virtualPost(call: ThreadItem.ToolCall): VirtualPost? {
+fun postedMessage(call: ThreadItem.ToolCall): String? {
     if (!virtualMessageTool.containsMatchIn(call.title)) {
         return null
     }
 
-    val text = call.input?.string("text")?.takeIf { it.isNotBlank() } ?: return null
-
-    return VirtualPost(text)
+    return call.input?.string("text")?.takeIf { it.isNotBlank() }
 }
-
-fun virtualModeOf(items: List<ThreadItem>, on: Boolean, expanded: Set<String>): List<ThreadItem> {
-    if (!on) {
-        return items
-    }
-
-    val shown = mutableListOf<ThreadItem>()
-    val run = mutableListOf<ThreadItem>()
-    var posted = false
-    var reply: ThreadItem.AgentMessage? = null
-    var replyShown = false
-
-    fun flush() {
-        if (run.isNotEmpty()) {
-            val key = "worked:${run.first().key}"
-            val open = key in expanded
-
-            shown += ThreadItem.Worked(key, run.count { it is ThreadItem.ToolCall }, open)
-
-            if (open) {
-                shown += run
-                replyShown = replyShown || run.any { it == reply }
-            }
-        }
-
-        run.clear()
-    }
-
-    for (item in items) {
-        when {
-            item is ThreadItem.UserMessage && !item.fromMycelium || item is ThreadItem.Permission || item is ThreadItem.Failure -> {
-                flush()
-                shown += item
-            }
-
-            item is ThreadItem.ToolCall && virtualPost(item) != null -> {
-                flush()
-                shown += item
-                posted = true
-            }
-
-            item is ThreadItem.TurnEnd -> {
-                flush()
-                val answer = reply
-
-                if (!posted && answer != null && !replyShown) {
-                    shown += ThreadItem.FinalReply("reply:${answer.key}", answer.text)
-                }
-
-                shown += item
-                posted = false
-                reply = null
-                replyShown = false
-            }
-
-            else -> {
-                run += item
-
-                when (item) {
-                    is ThreadItem.AgentMessage -> if (item.text.isNotBlank()) reply = item
-                    is ThreadItem.ToolCall -> reply = null
-                    else -> {}
-                }
-            }
-        }
-    }
-
-    flush()
-
-    return shown
-}
-
-fun queueShown(queue: List<mycelium.api.QueuedPrompt>, virtualMode: Boolean): List<mycelium.api.QueuedPrompt> = if (virtualMode) queue.filter { it.origin == null } else queue
 
 fun withoutReturned(items: List<ThreadItem>, queue: List<mycelium.api.QueuedPrompt>): List<ThreadItem> {
     val returned = queue.mapNotNull { queued -> queued.returnedSeq?.let { "e$it" } }.toSet()

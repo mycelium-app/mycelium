@@ -238,8 +238,9 @@ class AnnotationsTest {
     }
 
     @Test
-    fun theTextOfAVirtualMessageCanBeSelectedAndCopied() {
-        showMessage(item = ThreadItem.FinalReply("r1", "The retry delay is read from RESTORE_BACKOFF_MS"))
+    fun aStoredVirtualMessageShowsAsAnOrdinaryMessageThatCanBeSelectedAndCopied() {
+        val input = kotlinx.serialization.json.buildJsonObject { put("text", kotlinx.serialization.json.JsonPrimitive("The retry delay is read from RESTORE_BACKOFF_MS")) }
+        showMessage(item = ThreadItem.ToolCall("t1", "call1", "mcp__mycelium__post_virtual_message", "other", "", mycelium.state.ToolStatus.Done, null, "Shown to the person in this conversation.", input = input))
 
         dragAcrossTheMessage()
 

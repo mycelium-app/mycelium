@@ -99,8 +99,6 @@ data class AppState(
     val forgeRevision: Int = 0,
     val chatToolServers: List<mycelium.api.ChatToolServer> = emptyList(),
     val mentionTriggers: List<mycelium.api.MentionTrigger> = emptyList(),
-    val virtualModes: Set<String> = emptySet(),
-    val expandedWork: Set<String> = emptySet(),
     val apps: List<mycelium.api.AppSummary>? = null,
     val events: Map<String, List<Event>> = emptyMap(),
     val outlinePages: Map<String, OutlinePage> = emptyMap(),

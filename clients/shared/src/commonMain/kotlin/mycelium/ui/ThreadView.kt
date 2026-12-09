@@ -1,6 +1,6 @@
 package mycelium.ui
 
-import mycelium.state.virtualPost
+import mycelium.state.postedMessage
 
 import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalDensity
@@ -375,8 +375,6 @@ private fun ThreadRow(item: ThreadItem, onAnswer: (String, String) -> Unit, onSt
         is ThreadItem.Permission -> ToolApprovalCard(item, onAnswer)
         is ThreadItem.ResponseEdit -> ResponseEditorCard(item)
         is ThreadItem.TurnEnd -> Unit
-        is ThreadItem.Worked -> WorkedLine(item)
-        is ThreadItem.FinalReply -> VirtualBubble(LocalVirtualSpeaker.current, item.text)
         is ThreadItem.Failure -> if (item.limit != null) {
             UsageLimitCard(item.limit, agent, limitActions, item.message.removePrefix("Internal error: "))
         } else if (item.signInRequired && onSignIn != null && onDismissFailure != null) {
@@ -1093,10 +1091,10 @@ private fun ToolCall(call: ThreadItem.ToolCall, chat: Boolean) {
         return
     }
 
-    val posted = virtualPost(call)
+    val posted = postedMessage(call)
 
     if (posted != null) {
-        VirtualBubble(LocalVirtualSpeaker.current, posted.text)
+        AgentMessage(posted)
         return
     }
 

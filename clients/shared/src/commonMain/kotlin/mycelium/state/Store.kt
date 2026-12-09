@@ -1355,14 +1355,6 @@ class Store(
         shareChatToolServers(servers)
     }
 
-    fun toggleVirtualMode(conversationId: String) {
-        mutableState.update { it.copy(virtualModes = if (conversationId in it.virtualModes) it.virtualModes - conversationId else it.virtualModes + conversationId) }
-    }
-
-    fun toggleWork(key: String) {
-        mutableState.update { it.copy(expandedWork = if (key in it.expandedWork) it.expandedWork - key else it.expandedWork + key) }
-    }
-
     suspend fun refreshMentionTriggers() {
         val triggers = api.mentionTriggers()
 

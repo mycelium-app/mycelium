@@ -190,19 +190,16 @@ async fn the_virtual_chat_routes_are_gone() {
 }
 
 #[tokio::test]
-async fn the_virtual_chat_tools_are_not_listed_and_a_virtual_message_stays_in_the_conversation() {
+async fn no_virtual_chat_or_virtual_message_tool_is_listed_or_answers() {
     let rig = rig().await;
 
     let tools = rig.server.agent_mcp(&rig.link.token, rig.host, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
-    let posted = common::call_tool(&rig.server, &rig.link.token, rig.host, "post_virtual_message", json!({"text": "Calendar row B is handed over."})).await;
+    let posted = rig.server.agent_mcp(&rig.link.token, rig.host, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "post_virtual_message", "arguments": {"text": "Calendar row B is handed over."}}})).await;
 
-    for removed in ["list_virtual_chats", "read_virtual_chat", "create_virtual_chat", "rename_virtual_chat", "close_virtual_chat"] {
+    for removed in ["post_virtual_message", "list_virtual_chats", "read_virtual_chat", "create_virtual_chat", "rename_virtual_chat", "close_virtual_chat"] {
         assert!(!names.contains(&removed), "{removed} is still listed");
     }
 
-    let post_schema = tools["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == json!("post_virtual_message")).unwrap();
-    let todos_schema = tools["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == json!("set_todos")).unwrap();
-    assert_eq!((post_schema["inputSchema"]["properties"].get("chat"), todos_schema["inputSchema"]["properties"].get("chat")), (None, None));
-    assert_eq!(posted["content"][0]["text"], json!("Shown to the person in this conversation."));
+    assert!(posted["result"].is_null(), "post_virtual_message still answers: {posted}");
 }

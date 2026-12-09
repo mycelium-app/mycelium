@@ -242,7 +242,7 @@ class GroupIssuesTest {
                 path.endsWith("/conversations/$ManagerThread") -> ManagerConversation
                 path.endsWith("/conversations") -> "[$ManagerConversation]"
                 path.endsWith("/events") || path.endsWith("/queue") -> "[]"
-                path.endsWith("-requests") || path.endsWith("-proposals") || path.endsWith("/virtual-chats") || path.endsWith("/chat-tool-servers") -> "[]"
+                path.endsWith("-requests") || path.endsWith("-proposals") || path.endsWith("/chat-tool-servers") -> "[]"
                 else -> "{}"
             }
 

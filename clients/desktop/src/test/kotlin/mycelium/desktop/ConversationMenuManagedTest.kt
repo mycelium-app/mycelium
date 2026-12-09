@@ -70,6 +70,14 @@ class ConversationMenuManagedTest {
     }
 
     @Test
+    fun theHeaderMenuHasNoVirtualMode() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        showChat(listOf(assistant("a1", "Infrastructure", "g1")))
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Let Infrastructure manage this").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Virtual mode").assertCountEquals(0)
+    }
+
+    @Test
     fun theHeaderMenuLetsTheOnlyAssistantOfTheGroupManageTheConversation() = runDesktopComposeUiTest(width = 1440, height = 900) {
         showChat(listOf(assistant("a1", "Infrastructure", "g1"), assistant("a2", "Elsewhere", "g2")))
         saveShot("2.61-conversation-header-menu-let-an-assistant-manage-this")

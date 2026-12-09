@@ -25,7 +25,6 @@ mod server_tools;
 mod ssh_access;
 mod terminals;
 mod todos;
-mod virtual_messages;
 mod traces;
 mod workflows;
 
@@ -85,7 +84,6 @@ enum Area {
     BrowserTask,
     Terminals,
     Feed,
-    VirtualMessages,
     Issues,
 }
 
@@ -117,7 +115,6 @@ fn area_of(tool: &str) -> Option<Area> {
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" => Some(Area::Issues),
-        "post_virtual_message" => Some(Area::VirtualMessages),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
     }
@@ -151,7 +148,6 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::BrowserTask => browser_task::call(call).await,
         Area::Terminals => terminals::call(call).await,
         Area::Feed => feed::call(call).await,
-        Area::VirtualMessages => virtual_messages::call(call).await,
         Area::Issues => issues::call(call).await,
     }
 }
@@ -234,7 +230,6 @@ pub fn tool_definitions() -> Value {
         client_events::definitions(),
         traces::definitions(),
         todos::definitions(),
-        virtual_messages::definitions(),
         project_icon::definitions(),
         projects::definitions(),
         outline::definitions(),

@@ -48,7 +48,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "comment_on_issue",
-            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a virtual message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. You cannot edit or delete comments, and you cannot close or delete issues: those are the person's.",
+            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a chat message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. You cannot edit or delete comments, and you cannot close or delete issues: those are the person's.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

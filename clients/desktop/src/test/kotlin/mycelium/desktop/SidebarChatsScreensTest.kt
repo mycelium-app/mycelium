@@ -41,7 +41,7 @@ class SidebarChatsScreensTest {
     private val me = Me("u", "sam@example.com", "Sam")
 
     private fun store(): Store {
-        val store = Store(fakeApi(extra = mapOf("/assistants" to "[$Helper]", "-requests" to "[]", "-proposals" to "[]", "/virtual-chats" to "[]", "/chat-tool-servers" to "[]")), scopes.create())
+        val store = Store(fakeApi(extra = mapOf("/assistants" to "[$Helper]", "-requests" to "[]", "-proposals" to "[]", "/chat-tool-servers" to "[]")), scopes.create())
 
         runBlocking { store.refresh() }
 
