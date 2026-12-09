@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.121
+
+- The Issues list has a row of views above the search. "All open" and one view for each label that starts with "needs ", such as "Needs you" and "Needs testing", with its open count, come first, then your own saved views. Choosing a view fills in the search query, and a view shows as selected while the query matches it.
+- Save view saves the current query under a name you give. Saved views are stored on the control plane, so they show on every device. Right-click, long-press or press the menu key on a saved view to rename it, update it to the current filter or delete it. Deleting removes it at once and offers Undo. The built-in views have no menu, and the control plane refuses to rename, update or delete them.
+- Opening an issue and coming back to the list keeps the query, the selected view and the scroll position.
+
 ## v0.34.120
 
 - An H.264 MP4 in an issue, a comment or a chat message plays inline in the desktop app, in the comment Preview and once posted, and seeking works. The desktop app's built-in browser cannot decode H.264, so the control plane makes a VP9 WebM copy of the video the first time a player needs one and keeps it. A video that cannot be converted still shows the download message. The control plane image now includes ffmpeg; `MYCELIUM_FFMPEG` names another binary.
