@@ -295,7 +295,7 @@ pub fn tools_instructions() -> String {
         .collect();
 
     format!(
-        "You are running inside Mycelium, and its MCP server, mycelium, gives you these tools. They are MCP tools named mcp__mycelium__<name>, not skills. Your own memory features are off on purpose: use remember and recall instead.\n{}\n\nThe person's integrations come from a second MCP server, mycelium-integrations, as tools named mcp__mycelium-integrations__<integration>__<tool>. They come and go as the person changes integrations; the mycelium tools above stay. A notice that mycelium-integrations tools are no longer available says nothing about the mycelium tools.\n\n{COWORK_INSTRUCTIONS}",
+        "You are running inside Mycelium, and its MCP server, mycelium, gives you these tools. They are MCP tools named mcp__mycelium__<name>, not skills. Your own memory features are off on purpose: use remember and recall instead.\n{}\n\nThe person's integrations come from a second MCP server, mycelium-integrations, as tools named mcp__mycelium-integrations__<integration>__<tool>. They come and go as the person changes integrations; the mycelium tools above stay. A notice that mycelium-integrations tools are no longer available says nothing about the mycelium tools. The first time a session resumes after Mycelium v0.34.118, a notice can list a broad mcp__mycelium__* removal, because the integrations moved from the mycelium server to mycelium-integrations. Before concluding the mycelium tools are missing, load a specific one such as mcp__mycelium__set_todos with ToolSearch, or call it.\n\n{COWORK_INSTRUCTIONS}",
         lines.join("\n")
     )
 }

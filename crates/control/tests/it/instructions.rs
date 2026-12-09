@@ -857,6 +857,17 @@ async fn mycelium_tools_note_lists_every_tool_the_mcp_server_offers_only_while_t
     assert!(!off.unwrap().contains("mcp__mycelium__"));
 }
 
+#[tokio::test]
+async fn mycelium_tools_note_says_to_check_a_core_tool_before_concluding_they_are_missing() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+
+    let (_, note) = start_in_folder(&server, &mut link, "/anywhere").await;
+
+    let note = note.unwrap();
+    assert!(note.contains("broad mcp__mycelium__* removal") && note.contains("load a specific one such as mcp__mycelium__set_todos with ToolSearch, or call it"), "{note}");
+}
+
 async fn conversation_with_session(server: &Server, link: &mut NodeLink, cwd: &str) -> Uuid {
     let (conversation, _) = start_in_folder(server, link, cwd).await;
     link.start_session(conversation, "acp").await;
