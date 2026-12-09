@@ -27,7 +27,6 @@ const MAX_HOURS: i64 = 24;
 const LISTED: i64 = 100;
 const CALL_LOG_DAYS: i32 = 30;
 const PURGE_INTERVAL_SECONDS: i64 = 3600;
-static LAST_PURGE: AtomicI64 = AtomicI64::new(0);
 const TOKEN_LABEL: &str = "Agent access";
 
 const REQUEST_COLUMNS: &str = "id, conversation_id, scopes, hours, reason, state, created_at, decided_at, server_id, (select name from chat_tool_servers s where s.id = api_access_requests.server_id) as integration";
@@ -183,7 +182,7 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         tracing::warn!("could not log a call made with a scoped token: {error}");
     }
 
-    if !purge_is_due() {
+    if !purge_is_due(&state.hub.last_call_purge) {
         return response;
     }
 
@@ -210,11 +209,11 @@ fn conversation_in(path: &str) -> Option<Uuid> {
     path.strip_prefix("/api/v1/conversations/")?.split('/').next()?.parse().ok()
 }
 
-fn purge_is_due() -> bool {
+fn purge_is_due(last_purge: &AtomicI64) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let last = LAST_PURGE.load(Ordering::Relaxed);
+    let last = last_purge.load(Ordering::Relaxed);
 
-    now - last >= PURGE_INTERVAL_SECONDS && LAST_PURGE.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    now - last >= PURGE_INTERVAL_SECONDS && last_purge.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
 }
 
 async fn find_owned(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<RequestRow> {

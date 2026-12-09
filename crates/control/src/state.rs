@@ -290,6 +290,7 @@ pub struct Hub {
     tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<()>>>,
     session_starts: Mutex<HashMap<Uuid, std::time::Instant>>,
     pub(crate) mcp_sessions: Arc<crate::mcp_client::McpSessions>,
+    pub(crate) last_call_purge: std::sync::atomic::AtomicI64,
 }
 
 impl Hub {
