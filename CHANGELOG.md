@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.116
+
+- While an agent is working on a reply to an issue, the bottom of the timeline, above the comment box, shows a row with the working icon and "<agent> is replying…". Each agent replying has its own row, and a row leaves when that agent posts its comment or finishes without one. The rows are never saved to the timeline.
+
 ## v0.34.115
 
 - Issues and comments take any file, not only images. Paste, drop or choose files and they go in where the cursor is. While a file uploads, a chip under the text shows "Uploading, n%" with a button to cancel it.
