@@ -144,6 +144,9 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "PUT /api/v1/group-issue-types/order",
     "PATCH /api/v1/group-issue-types/{id}",
     "DELETE /api/v1/group-issue-types/{id}",
+    "POST /api/v1/issue-views",
+    "PATCH /api/v1/issue-views/{id}",
+    "DELETE /api/v1/issue-views/{id}",
 ];
 
 const SILENT_ROUTES: &[&str] = &[

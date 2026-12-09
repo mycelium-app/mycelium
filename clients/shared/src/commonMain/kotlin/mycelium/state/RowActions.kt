@@ -27,11 +27,15 @@ data class RowAction(val verb: RowVerb, val ids: Set<String>)
 
 data class RowFailure(val verb: RowVerb, val titles: Map<String, String>, val message: String, val noun: String = "conversation")
 
+data class RowUndo(val message: String, val undo: () -> Unit)
+
 class RowActions(private val scope: CoroutineScope) {
     private val mutablePending = MutableStateFlow<List<RowAction>>(emptyList())
     val pending: StateFlow<List<RowAction>> = mutablePending.asStateFlow()
     private val mutableFailure = MutableStateFlow<RowFailure?>(null)
     val failure: StateFlow<RowFailure?> = mutableFailure.asStateFlow()
+    private val mutableUndoable = MutableStateFlow<RowUndo?>(null)
+    val undoable: StateFlow<RowUndo?> = mutableUndoable.asStateFlow()
     private var retry: (() -> Unit)? = null
 
     fun run(verb: RowVerb, titles: Map<String, String>, noun: String = "conversation", action: suspend (String) -> Unit) {
@@ -65,6 +69,7 @@ class RowActions(private val scope: CoroutineScope) {
             if (refused.isNotEmpty()) {
                 val refusedTitles = titles.filterKeys { it in refused }
                 retry = { run(verb, refusedTitles, noun, action) }
+                mutableUndoable.value = null
                 mutableFailure.value = RowFailure(verb, refusedTitles, message.orEmpty(), noun)
             }
         }
@@ -77,6 +82,21 @@ class RowActions(private val scope: CoroutineScope) {
     fun dismiss() {
         mutableFailure.value = null
         retry = null
+    }
+
+    fun offerUndo(message: String, undo: () -> Unit) {
+        mutableUndoable.value = RowUndo(message, undo)
+    }
+
+    fun undo() {
+        val offered = mutableUndoable.value ?: return
+
+        mutableUndoable.value = null
+        offered.undo()
+    }
+
+    fun dismissUndo() {
+        mutableUndoable.value = null
     }
 }
 

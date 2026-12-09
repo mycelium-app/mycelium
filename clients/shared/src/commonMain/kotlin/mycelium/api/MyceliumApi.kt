@@ -894,6 +894,16 @@ class MyceliumApi(
         call("/group-issue-types/$id") { client.delete(it) { authorise(); moveTo?.let { target -> parameter("move_to", target) } } }
     }
 
+    suspend fun issueViews(): List<IssueView> = call("/issue-views") { client.get(it) { authorise() } }.body()
+
+    suspend fun createIssueView(request: CreateIssueViewRequest): IssueView = call("/issue-views") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun updateIssueView(id: String, request: UpdateIssueViewRequest): IssueView = call("/issue-views/$id") { client.patch(it) { authorise(); json(request) } }.body()
+
+    suspend fun deleteIssueView(id: String) {
+        call("/issue-views/$id") { client.delete(it) { authorise() } }
+    }
+
     suspend fun commentOnIssue(id: String, body: String): IssueEntry = call("/group-issues/$id/comments") { client.post(it) { authorise(); json(IssueCommentRequest(body)) } }.body()
 
     suspend fun editIssueComment(id: String, entryId: String, body: String): IssueEntry = call("/group-issues/$id/comments/$entryId") { client.patch(it) { authorise(); json(IssueCommentRequest(body)) } }.body()

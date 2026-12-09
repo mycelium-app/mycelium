@@ -83,6 +83,12 @@ fun withQualifier(text: String, key: String, value: String?): String {
 
 fun qualifierValue(text: String, key: String): String? = tokens(text).lastOrNull { it.key == key }?.value
 
+fun sameIssueQuery(first: String, second: String): Boolean {
+    val parts = { text: String -> tokens(text).map { it.text().lowercase() }.sorted() }
+
+    return parts(first) == parts(second)
+}
+
 fun issueMatches(query: IssueQuery, issue: GroupIssue, context: IssueContext): Boolean {
     val text = "${issue.title}\n${issue.body}".lowercase()
     val everyone = listOf(IssueAuthorYou) + context.participants
@@ -152,6 +158,9 @@ fun fileMarkdown(name: String, sha256: String, mediaType: String, size: Long): S
 fun uploadingFileMarkdown(name: String, key: String): String = "[${linkText(name)}]($UploadingImage#$key)"
 
 const val PendingPrefix = "pending:"
+const val BuiltInViewPrefix = "builtin:"
+const val NeedsLabelPrefix = "needs "
+const val NeedsViewPrefix = "${BuiltInViewPrefix}label:"
 
 fun AppState.restoringIssue(before: AppState, issueId: String, key: String): AppState {
     val issue = before.groupIssues[issueId]

@@ -109,6 +109,7 @@ fun ToastHost(store: Store, phone: Boolean, raised: Boolean) {
     val problem by store.problem.collectAsState()
     val retryable by store.retryable.collectAsState()
     val rowFailure by store.rowActions.failure.collectAsState()
+    val undoable by store.rowActions.undoable.collectAsState()
     val inset = if (phone) Tokens.Space.S2 else Tokens.Space.S4
     val clearance = if (raised) ComposerClearance else 0.dp
     val width = if (phone) Modifier.fillMaxWidth() else Modifier.widthIn(max = Tokens.Size.Menu * 1.4f)
@@ -121,6 +122,21 @@ fun ToastHost(store: Store, phone: Boolean, raised: Boolean) {
 
             rowFailure?.let { failure ->
                 ErrorToast(rowFailureMessage(failure), onDismiss = store.rowActions::dismiss, onRetry = store.rowActions::tryAgain)
+            }
+
+            undoable?.let { offered ->
+                Toast(
+                    MyIcon.Check,
+                    MyTheme.colors.textMuted,
+                    store.rowActions::dismissUndo,
+                    Modifier.semantics {
+                        contentDescription = offered.message
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    actions = { MyButton(store.rowActions::undo, text = "Undo", variant = ButtonVariant.Outline) },
+                ) {
+                    Label(offered.message)
+                }
             }
         }
     }

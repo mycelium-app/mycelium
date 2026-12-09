@@ -63,6 +63,7 @@ mod integration_policy;
 mod integration_proxy;
 mod integrations;
 mod issue_types;
+mod issue_views;
 mod issues;
 mod pulls;
 mod link;
@@ -505,6 +506,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/group-issue-types", get(issue_types::list).post(issue_types::create))
         .route("/api/v1/group-issue-types/order", put(issue_types::reorder))
         .route("/api/v1/group-issue-types/{id}", patch(issue_types::update).delete(issue_types::delete))
+        .route("/api/v1/issue-views", get(issue_views::list).post(issue_views::create))
+        .route("/api/v1/issue-views/{id}", patch(issue_views::update).delete(issue_views::delete))
         .route("/api/v1/group-issues/{id}/comments", post(group_issues::add_comment))
         .route("/api/v1/group-issues/{id}/comments/{entry_id}", patch(group_issues::edit_comment).delete(group_issues::delete_comment))
         .route("/api/v1/inbox/feed", get(inbox_feed::feed))

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
@@ -138,6 +139,8 @@ class GroupIssuesTest {
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
     private var answers = CompletableDeferred(Unit)
     private var refuseComments = false
+    private var refuseViews = false
+    private var viewsJson = """[{"id":"v1","name":"Calendar bugs","query":"is:open label:UX","position":0}]"""
     private val fetched = CopyOnWriteArrayList<String>()
     private var draftJson = "{}"
     private var projectsJson = "[]"
@@ -206,6 +209,25 @@ class GroupIssuesTest {
 
                     return@MockEngine respond(answer, HttpStatusCode.OK, json)
                 }
+                path.endsWith("/issue-views") && request.method == HttpMethod.Post -> {
+                    answers.await()
+                    val name = Regex("\"name\":\"([^\"]*)\"").find(String(request.body.toByteArray()))!!.groupValues[1]
+
+                    return@MockEngine if (refuseViews) {
+                        respond("""{"error":"busy","message":"The control plane is restarting."}""", HttpStatusCode.ServiceUnavailable, json)
+                    } else {
+                        respond("""{"id":"v2","name":"$name","query":"is:open","position":0}""", HttpStatusCode.Created, json)
+                    }
+                }
+                path.contains("/issue-views/") && request.method == HttpMethod.Delete -> {
+                    answers.await()
+
+                    return@MockEngine if (refuseViews) {
+                        respond("""{"error":"busy","message":"The control plane is restarting."}""", HttpStatusCode.ServiceUnavailable, json)
+                    } else {
+                        respond("", HttpStatusCode.NoContent)
+                    }
+                }
                 path.endsWith("/group-issue-types") && request.method == HttpMethod.Post -> {
                     val created = """{"id":"t4","group_id":"g2","name":"Chore","colour":"green","position":3}"""
                     typesJson = typesJson.removeSuffix("]") + ",$created]"
@@ -234,6 +256,7 @@ class GroupIssuesTest {
                 path.endsWith("/group-issues/i14") -> """{"issue":$composerJson,"entries":$entriesJson,"replying":$replyingJson}"""
                 path.endsWith("/group-issue-draft") -> draftJson
                 path.endsWith("/group-issue-types") -> typesJson
+                path.endsWith("/issue-views") -> viewsJson
                 path.endsWith("/projects") -> projectsJson
                 path.endsWith("/group-issues") -> issuesJson
                 path.endsWith("/groups") -> groupsJson
@@ -668,6 +691,122 @@ class GroupIssuesTest {
         rule.onNodeWithText("Jackdaw").assertExists()
         assertEquals(mycelium.api.GroupIssueDraft(groupId = "g2", projectId = "p1", typeId = "t3"), store.state.value.issueDraft)
         rule.waitUntil(5_000) { sent.any { it.first == "PUT /api/v1/group-issue-draft" && it.second.contains("\"project_id\":\"p1\"") } }
+    }
+
+    private val NeedsIssuesJson = "[" + listOf(
+        issue("i16", 16, "Notes page shows 500 Internal Error", listOf("bug", "needs you"), "building", 2, minute = 48),
+        Composer,
+        issue("i12", 12, "Location recorder: check the MQTT WebSocket upgrades", listOf("needs testing"), "reported", 1, minute = 5),
+    ).joinToString(",") + "]"
+
+    @Test
+    fun aNeedsViewFiltersTheListAndShowsSelectedOnlyWhileTheQueryMatches() {
+        issuesJson = NeedsIssuesJson
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("Needs you, 1 open").performClick()
+
+        rule.onNodeWithContentDescription("Search issues").assert(hasText("is:open label:\"needs you\""))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("Notes page shows 500 Internal Error").assertExists()
+        rule.onNodeWithContentDescription("Needs you, 1 open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        rule.onNodeWithContentDescription("All open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+
+        rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:\"needs you\" notes")
+
+        rule.onNodeWithContentDescription("Needs you, 1 open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+    }
+
+    @Test
+    fun saveViewSavesTheCurrentQueryUnderTheNameGiven() {
+        answers = CompletableDeferred()
+        show(Route.Issues)
+        rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:Health")
+
+        rule.onNodeWithContentDescription("Save view").performClick()
+        rule.onNodeWithText("Save").performClick()
+        rule.onNodeWithText("Enter a name for the view", substring = true).assertExists()
+        rule.onNodeWithContentDescription("View name").performTextInput("Health checks")
+        rule.onNodeWithText("Save").performClick()
+
+        rule.onNodeWithContentDescription("Health checks").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Saving"))
+        answers.complete(Unit)
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/issue-views" } }
+        assertEquals("""{"name":"Health checks","query":"is:open label:Health"}""", sent.last { it.first == "POST /api/v1/issue-views" }.second)
+    }
+
+    @Test
+    fun aBuiltInViewHasNoMenu() {
+        show(Route.Issues)
+
+        rule.onNodeWithContentDescription("All open").performMouseInput { rightClick() }
+
+        assertEquals(0, rule.onAllNodesWithText("Delete view").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun deletingASavedViewRemovesItAtOnceAndUndoRestoresIt() {
+        answers = CompletableDeferred()
+        show(Route.Issues)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Calendar bugs").performMouseInput { rightClick() }
+        rule.onNodeWithText("Delete view").performClick()
+
+        assertEquals(0, rule.onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().size)
+        answers.complete(Unit)
+        rule.waitUntil(5_000) { sent.any { it.first == "DELETE /api/v1/issue-views/v1" } }
+        rule.onNode(hasText("Undo") and hasAnyAncestor(hasContentDescription("Deleted view Calendar bugs"))).performClick()
+
+        rule.waitUntil(5_000) { sent.any { it.first == "POST /api/v1/issue-views" } }
+        assertEquals("""{"name":"Calendar bugs","query":"is:open label:UX","position":0}""", sent.last { it.first == "POST /api/v1/issue-views" }.second)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aRefusedDeleteRollsBackAndOffersRetry() {
+        refuseViews = true
+        show(Route.Issues)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Calendar bugs").performMouseInput { rightClick() }
+        rule.onNodeWithText("Delete view").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Could not delete Calendar bugs. The control plane is restarting.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Calendar bugs").assertExists()
+        assertEquals(0, rule.onAllNodesWithText("Undo").fetchSemanticsNodes().size)
+        rule.onNode(hasText("Retry") and hasAnyAncestor(hasContentDescription("Could not delete Calendar bugs", substring = true))).assertExists()
+    }
+
+    @Test
+    fun theSavedViewMenuOpensAtTheBottomOfAShortWindowAndItsLastItemWorks() = runDesktopComposeUiTest(width = 360, height = 230) {
+        val store = store()
+        setContent { CompositionLocalProvider(LocalTouch provides true) { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issues) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Calendar bugs").performMouseInput { rightClick() }
+        onNodeWithText("Delete view").assertIsDisplayed().performClick()
+
+        waitUntil(timeoutMillis = 5_000) { sent.any { it.first == "DELETE /api/v1/issue-views/v1" } }
+    }
+
+    @Test
+    fun returningFromAnIssueKeepsTheQueryAndScrollPosition() = runDesktopComposeUiTest(width = 1280, height = 560) {
+        issuesJson = "[" + (1..30).joinToString(",") { issue("n$it", 100 + it, "Long list issue $it", listOf("UX"), "reported", 0, minute = it) } + "," + Composer + "]"
+        val store = store()
+        setContent { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issues) } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Long list issue 1").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:UX")
+        onNodeWithText("Long list issue 1").performScrollTo()
+        onNodeWithText("Long list issue 1").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Back to issues").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Back to issues").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Long list issue 1").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Search issues").assert(hasText("is:open label:UX"))
+        onNodeWithText("Long list issue 1").assertIsDisplayed()
+        onNodeWithText("Long list issue 30").assertIsNotDisplayed()
     }
 
     private fun render(name: String, route: Route, width: Int, collapsed: Boolean = false, docked: Boolean = false, shows: String? = null, then: (ComposeUiTest.() -> Unit)? = null) = runDesktopComposeUiTest(width = width, height = 900) {

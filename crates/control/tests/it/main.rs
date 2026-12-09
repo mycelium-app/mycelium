@@ -51,6 +51,7 @@ mod join_tokens;
 mod integration_proxy;
 mod integration_sign_in;
 mod issues;
+mod issue_views;
 mod lastfm;
 mod learning;
 mod live;

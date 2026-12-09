@@ -58,6 +58,14 @@ data class IssueType(
 )
 
 @Serializable
+data class IssueView(
+    val id: String,
+    val name: String,
+    val query: String,
+    val position: Int = 0,
+)
+
+@Serializable
 data class GroupIssue(
     val id: String,
     @SerialName("group_id") val groupId: String,
@@ -173,6 +181,19 @@ data class CreateIssueTypeRequest(
 data class UpdateIssueTypeRequest(
     val name: String? = null,
     val colour: String? = null,
+)
+
+@Serializable
+data class CreateIssueViewRequest(
+    val name: String,
+    val query: String,
+    val position: Int? = null,
+)
+
+@Serializable
+data class UpdateIssueViewRequest(
+    val name: String? = null,
+    val query: String? = null,
 )
 
 @Serializable

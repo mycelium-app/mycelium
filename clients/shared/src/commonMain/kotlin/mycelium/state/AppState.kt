@@ -79,6 +79,7 @@ data class AppState(
     val issueComposer: IssueComposerView = IssueComposerView.Closed,
     val issueRedirects: Map<String, String> = emptyMap(),
     val issueTypes: Map<String, List<mycelium.api.IssueType>> = emptyMap(),
+    val issueViews: List<mycelium.api.IssueView> = emptyList(),
     val artifacts: Map<String, Artifact> = emptyMap(),
     val artifactAccessRequests: Map<String, ArtifactAccessRequest> = emptyMap(),
     val scheduleRuns: List<ScheduleRun> = emptyList(),
@@ -216,6 +217,7 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.IssueEntryChanged -> state.withIssueEntry(message.entry)
     is StreamMessage.IssueReplying -> state.copy(issueReplies = state.issueReplies + (message.issueId to message.replying))
     is StreamMessage.IssueTypesChanged -> state.copy(issueTypes = state.issueTypes + (message.groupId to message.types))
+    is StreamMessage.IssueViewsChanged -> state.copy(issueViews = message.views)
 
     is StreamMessage.ScheduleRemoved -> state.copy(schedules = state.schedules - message.scheduleId)
 

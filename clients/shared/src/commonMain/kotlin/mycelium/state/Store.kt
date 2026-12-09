@@ -4,6 +4,9 @@ import mycelium.api.LoginState
 import mycelium.api.CreateGroupIssueRequest
 import mycelium.api.GroupIssue
 import mycelium.api.GroupIssueDraft
+import mycelium.api.IssueView
+import mycelium.api.CreateIssueViewRequest
+import mycelium.api.UpdateIssueViewRequest
 import mycelium.api.IssueEntry
 import mycelium.api.IssueEntryKind
 import mycelium.api.UpdateGroupIssueRequest
@@ -923,6 +926,52 @@ class Store(
     suspend fun deleteIssueType(type: IssueType, moveTo: String?) {
         api.deleteIssueType(type.id, moveTo)
         refreshIssueTypes()
+    }
+
+    suspend fun refreshIssueViews() {
+        val views = api.issueViews()
+
+        mutableState.update { it.copy(issueViews = views) }
+    }
+
+    private fun issueViewAction(verb: RowVerb, key: String, name: String, apply: (List<IssueView>) -> List<IssueView>, undo: (List<IssueView>) -> List<IssueView>, request: suspend () -> Unit) {
+        rowActions.run(verb, mapOf(key to name), noun = "view") {
+            mutableState.update { it.copy(issueViews = apply(it.issueViews)) }
+
+            try {
+                request()
+            } catch (failure: Exception) {
+                mutableState.update { it.copy(issueViews = undo(it.issueViews)) }
+
+                throw failure
+            }
+        }
+    }
+
+    fun saveIssueView(name: String, query: String, position: Int? = null) {
+        val key = PendingPrefix + newClientId()
+        val shown = IssueView(key, name.trim(), query.trim(), position ?: ((mutableState.value.issueViews.maxOfOrNull { it.position } ?: -1) + 1))
+
+        issueViewAction(RowVerb.Update, key, shown.name, { views -> views + shown }, { views -> views.filterNot { it.id == key } }) {
+            val saved = api.createIssueView(CreateIssueViewRequest(shown.name, shown.query, position))
+
+            mutableState.update { state -> state.copy(issueViews = state.issueViews.filterNot { it.id == key || it.id == saved.id } + saved) }
+        }
+    }
+
+    fun updateIssueView(view: IssueView, name: String? = null, query: String? = null) {
+        val changed = view.copy(name = name?.trim() ?: view.name, query = query?.trim() ?: view.query)
+
+        issueViewAction(RowVerb.Update, view.id, view.name, { views -> views.map { if (it.id == view.id) changed else it } }, { views -> views.map { if (it.id == view.id) view else it } }) {
+            api.updateIssueView(view.id, UpdateIssueViewRequest(name?.trim(), query?.trim()))
+        }
+    }
+
+    fun deleteIssueView(view: IssueView) {
+        issueViewAction(RowVerb.Delete, view.id, view.name, { views -> views.filterNot { it.id == view.id } }, { views -> views + view }) {
+            api.deleteIssueView(view.id)
+        }
+        rowActions.offerUndo("Deleted view ${view.name}") { saveIssueView(view.name, view.query, view.position) }
     }
 
     fun deleteIssue(issue: GroupIssue, onDeleted: () -> Unit) {

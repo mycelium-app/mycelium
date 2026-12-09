@@ -1104,7 +1104,7 @@ fun RadioRow(chosen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null, multiple: Boolean = false) {
+fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null, multiple: Boolean = false, danger: Boolean = false) {
     val colors = MyTheme.colors
 
     Row(
@@ -1126,10 +1126,10 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
         leadingContent?.invoke()
 
         if (leading != null) {
-            Icon(leading, leadingColour ?: colors.textMuted)
+            Icon(leading, leadingColour ?: if (danger) colors.statusFailed else colors.textMuted)
         }
 
-        Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
+        Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else if (danger) colors.statusFailed else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
 
         if (meter != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
