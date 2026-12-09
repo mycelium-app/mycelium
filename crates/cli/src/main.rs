@@ -97,8 +97,31 @@ enum NodeCommand {
         join_token: Option<String>,
     },
     Status,
+    #[cfg(windows)]
+    /// Run this node as a Windows service, so it runs when nobody is signed in
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
     /// Sign this node in to Mistral Vibe with a Mistral account, through vibe-acp
     VibeSignIn,
+}
+
+#[cfg(windows)]
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install and start the service, and remove the task that starts the node at sign-in
+    Install {
+        /// The Windows account the service runs as, such as sam or ATLAS\sam; LocalService when left out
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Stop and remove the service
+    Uninstall,
+    /// Say whether the service is installed and running, and as whom
+    Status,
+    #[command(hide = true)]
+    Run,
 }
 
 #[tokio::main]
@@ -132,6 +155,13 @@ async fn main() -> Result<()> {
             mycelium_node::run().await
         }
         Command::Node { command: NodeCommand::Status } => mycelium_node::status().await,
+        #[cfg(windows)]
+        Command::Node { command: NodeCommand::Service { command } } => match command {
+            ServiceCommand::Install { account } => mycelium_node::service::install(account),
+            ServiceCommand::Uninstall => mycelium_node::service::uninstall(),
+            ServiceCommand::Status => mycelium_node::service::status(),
+            ServiceCommand::Run => mycelium_node::service::run(),
+        },
         Command::Node { command: NodeCommand::VibeSignIn } => mycelium_node::vibe_sign_in::run().await,
         Command::Keeper { dir, command } => mycelium_keeper::run(dir, command).await,
         #[cfg(windows)]

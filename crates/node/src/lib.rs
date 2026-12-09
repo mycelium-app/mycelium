@@ -29,6 +29,7 @@ pub mod resources;
 #[cfg(unix)]
 pub mod rfb;
 pub mod secrets_file;
+pub mod service;
 pub mod session;
 pub mod ssh;
 pub mod ssh_proxy;

@@ -7,6 +7,7 @@ $releases = if ($env:MYCELIUM_RELEASES) { $env:MYCELIUM_RELEASES } else { 'https
 $latest = if ($env:MYCELIUM_LATEST) { $env:MYCELIUM_LATEST } else { 'https://github.com/mycelium-app/mycelium/releases/latest/download/latest' }
 $asset = 'mycelium-windows-arm64.exe'
 $taskName = if ($env:MYCELIUM_TASK_NAME) { $env:MYCELIUM_TASK_NAME } else { 'Mycelium node' }
+$serviceName = 'MyceliumNode'
 
 function Fail([string]$message) {
     throw "mycelium install: $message"
@@ -64,6 +65,10 @@ function Install-Binary {
             }
         }
 
+        if (Test-NodeService) {
+            Stop-Service -Name $serviceName -ErrorAction SilentlyContinue
+        }
+
         Stop-Node
         Copy-Item -Force $source "$binary.new"
         if (Test-Path -PathType Leaf $binary) {
@@ -76,7 +81,7 @@ function Install-Binary {
     }
 }
 
-function Write-Runner {
+function Runner-Environment {
     $lines = @("`$env:MYCELIUM_NODE_CONFIG = $(Quote $nodeConfig)", "`$env:MYCELIUM_SUPERVISED = '1'")
     foreach ($name in 'MYCELIUM_CLAUDE_ACP', 'MYCELIUM_CODEX_ACP', 'MYCELIUM_VIBE_ACP') {
         $value = [System.Environment]::GetEnvironmentVariable($name)
@@ -85,6 +90,11 @@ function Write-Runner {
         }
     }
 
+    $lines
+}
+
+function Write-Runner {
+    $lines = @(Runner-Environment)
     $lines += "while (`$true) { & $(Quote $binary) node run; Start-Sleep -Seconds 3 }"
     Set-Content -Encoding UTF8 -Path $runner -Value $lines
 }
@@ -118,9 +128,64 @@ function Start-Node {
     Start-ScheduledTask -TaskName $taskName
 }
 
+function Test-NodeService {
+    [bool](Get-Service -Name $serviceName -ErrorAction SilentlyContinue)
+}
+
+function Read-ServiceChoice {
+    if ($env:MYCELIUM_SERVICE) {
+        return $env:MYCELIUM_SERVICE.ToLowerInvariant()
+    }
+
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) {
+        return 'no'
+    }
+
+    Write-Host 'The node can run as a Windows service, so it keeps running when nobody is signed in. Setting it up asks for administrator rights.'
+    $answer = Read-Host 'Type L to run it as LocalService, A to run it as your account (it asks for your Windows password), or press Enter to start it when you sign in'
+    switch -Regex ($answer.Trim()) {
+        '^[Ll]' { return 'localservice' }
+        '^[Aa]' { return 'account' }
+        default { return 'no' }
+    }
+}
+
+function Install-NodeService([string]$choice) {
+    $command = "& $(Quote $binary) node service install"
+    if ($choice -eq 'account') {
+        $command += " --account $(Quote ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name))"
+    }
+
+    $script = Join-Path $binDir 'service.ps1'
+    Set-Content -Encoding UTF8 -Path $script -Value (@(Runner-Environment) + $command + 'exit $LASTEXITCODE')
+    $process = Start-Process -FilePath 'powershell.exe' -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$script`"" -Verb RunAs -Wait -PassThru
+    Remove-Item -Force $script -ErrorAction SilentlyContinue
+
+    return $process.ExitCode -eq 0
+}
+
 Install-Binary
 Write-Runner
 if (Join-IfNeeded) {
+    if (Test-NodeService) {
+        if ((Get-Service -Name $serviceName).Status -ne 'Running') {
+            try { Start-Service -Name $serviceName } catch { Fail "the node service did not start. Start it from an administrator PowerShell with: Start-Service $serviceName" }
+        }
+
+        Write-Host 'Mycelium node service is running.'
+        return
+    }
+
+    $choice = Read-ServiceChoice
+    if ($choice -in 'localservice', 'account') {
+        if (Install-NodeService $choice) {
+            Write-Host 'Mycelium node is running as a Windows service.'
+            return
+        }
+
+        Write-Host 'The service was not set up. The node starts when you sign in instead.'
+    }
+
     Start-Node
     Write-Host 'Mycelium node is running.'
 }
