@@ -102,6 +102,7 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "POST /api/v1/imports",
     "DELETE /api/v1/terminals/{terminal_id}",
     "POST /api/v1/mcp",
+    "POST /api/v1/mcp/integrations",
     "PATCH /api/v1/memories/{id}",
     "DELETE /api/v1/memories/{id}",
     "PUT /api/v1/memories/{id}/bank",
