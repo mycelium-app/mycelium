@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.118
+
+- Integration tools come from a second MCP server, `mycelium-integrations`, so agents see them as `mcp__mycelium-integrations__<integration>__<tool>`. When an integration is switched off or leaves the group, Claude Code's notice names only that server, and agents no longer read it as Mycelium's own tools having gone. Claude, Codex and Vibe sessions get both servers.
+- Stop always ends a turn. When the node no longer runs the conversation's agent, it answers that the agent is not running instead of ignoring the Stop, and if a Stop or Send now gets no answer within 30 seconds, the control plane ends the turn itself and delivers the queue.
+- A conversation whose agent session ended mid-turn and did not start again, or whose session was asked to start and never did, stops working within two minutes on its own: it shows as failed with its messages back in the queue, instead of showing "Thinking" until someone presses Stop.
+- Choosing Use reset in the usage card opens the confirmation as its own dialog, which stays open while you move to it, and confirming uses the reset. The usage card no longer moves the rail buttons below it when it opens.
+
 ## v0.34.117
 
 - The control plane's background sweep, which moves finished turns to review and archives idle managed conversations, reads only the events of the conversations it is checking. It no longer scans the whole events table every 10 seconds, which had slowed every other request as the history grew. Waking the conversations that wait for a node that has come online reads the same way.
