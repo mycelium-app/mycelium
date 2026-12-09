@@ -2749,7 +2749,7 @@ async fn after_a_session_failure_a_scheduled_wake_up_and_a_later_message_drain_i
     assert_eq!(prompt(&server, id, "queued while busy").await, 204);
     link.send(NodeToControl::SessionFailed { conversation_id: id, seq: 3, message: "A turn is already running".into() }).await;
     common::eventually("the conversation to fail", || async { (status_of(&server, id).await == "failed").then_some(()) }).await;
-    common::eventually("the unanswered message to return to the queue", || async { (!queue(&server, id).await.is_empty()).then_some(()) }).await;
+    common::eventually("the unanswered message to return to the queue", || async { (queue(&server, id).await.len() == 2).then_some(()) }).await;
     let queued = queue(&server, id).await;
     let texts: Vec<&str> = queued.iter().map(|item| item["text"].as_str().unwrap()).collect();
     assert_eq!(texts, vec!["first", "queued while busy"], "{texts:?}");
