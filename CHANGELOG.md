@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.117
+
+- The control plane's background sweep, which moves finished turns to review and archives idle managed conversations, reads only the events of the conversations it is checking. It no longer scans the whole events table every 10 seconds, which had slowed every other request as the history grew. Waking the conversations that wait for a node that has come online reads the same way.
+- Virtual messages are gone: agents no longer have the post_virtual_message tool, and the Virtual mode item and virtual bubbles are gone from the conversation screen. Messages agents posted that way before still show, as ordinary agent messages.
+- A Windows node can run as a Windows service, so it keeps running with nobody signed in. `mycelium node service install` sets it up to run as LocalService, or as an account given with `--account`, `mycelium node service status` shows its state and `mycelium node service uninstall` removes it. The service restarts the node when it exits and replaces the scheduled task. The Windows installer offers to set the service up.
+
 ## v0.34.116
 
 - While an agent is working on a reply to an issue, the bottom of the timeline, above the comment box, shows a row with the working icon and "<agent> is replying…". Each agent replying has its own row, and a row leaves when that agent posts its comment or finishes without one. The rows are never saved to the timeline.
