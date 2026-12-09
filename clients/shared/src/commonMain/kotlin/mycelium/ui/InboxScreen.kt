@@ -517,6 +517,7 @@ private fun StatsColumn(store: Store, state: AppState, stats: InboxStats, onOpen
     val rate = stats.rate
     val accounts = agentAccounts(state.nodes.values).filter { it.windows.isNotEmpty() }
     val running = state.conversations.values.filter { it.status == ConversationStatus.Working && it.archivedAt == null }.sortedByDescending { it.updatedAt }
+    val resets = remember { UseResets() }
 
     Column(modifier.verticalScroll(rememberScrollState())) {
         ColumnHeading("Token spend")
@@ -553,7 +554,7 @@ private fun StatsColumn(store: Store, state: AppState, stats: InboxStats, onOpen
 
         for (account in accounts) {
             Box(Modifier.padding(horizontal = Tokens.Space.S4 - Tokens.Space.S1_5)) {
-                UsageBlock(account, thisChat = false, onUseReset = { target, key, creditId -> useBankedReset(store, target, key, creditId) })
+                UsageBlock(account, thisChat = false, resets = resets)
             }
         }
 
@@ -578,6 +579,8 @@ private fun StatsColumn(store: Store, state: AppState, stats: InboxStats, onOpen
                 perSecond?.let { Label("${formatCount(it)} tok/s", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1) }
             }
         }
+
+        UseResetDialog(resets) { target, key, creditId -> useBankedReset(store, target, key, creditId) }
     }
 }
 

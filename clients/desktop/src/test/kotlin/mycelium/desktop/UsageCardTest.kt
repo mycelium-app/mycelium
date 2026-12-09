@@ -3,6 +3,8 @@ package mycelium.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -52,6 +55,8 @@ import mycelium.api.ApiCost
 import mycelium.api.ModelProviderUsage
 import mycelium.api.OpenRouterSpend
 import mycelium.ui.UsageCard
+import mycelium.ui.UseResetDialog
+import mycelium.ui.UseResets
 import mycelium.api.MyceliumApi
 import mycelium.api.ResetCredit
 import mycelium.api.ResetCredits
@@ -116,6 +121,7 @@ class UsageCardTest {
                 path.endsWith("/nodes") -> if (openRouter) "[]" else nodes
                 path.endsWith("/conversations") -> UsageCardConversations
                 path.endsWith("/assistants") -> UsageCardAssistants
+                path.endsWith("/usage/resets") -> """{"outcome":"reset"}"""
                 else -> "{}"
             }
 
@@ -288,7 +294,7 @@ class UsageCardTest {
 
     @Test
     fun theUseResetButtonNamesTheAccountItResets() {
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(codexWithBankedResets() to false), onUseReset = { _, _, _ -> "reset" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(codexWithBankedResets() to false), { _, _, _ -> "reset" }) } }
 
         rule.onNodeWithContentDescription("Use a banked reset for work@example.com").assertIsDisplayed()
     }
@@ -307,7 +313,7 @@ class UsageCardTest {
     fun anAccountWithNoBankedResetsHasNoUseResetButton() {
         val account = AgentAccount("codex", "work@example.com", "device_auth", emptyList(), windows = listOf(UsageWindow("five_hour", 5.0)), resetCredits = ResetCredits(0))
 
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(account to false), onUseReset = { _, _, _ -> "reset" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(account to false), { _, _, _ -> "reset" }) } }
 
         rule.onNodeWithText("Use reset").assertDoesNotExist()
         rule.onNodeWithText("banked", substring = true).assertDoesNotExist()
@@ -317,7 +323,7 @@ class UsageCardTest {
     fun useResetAsksFirstAndCancelSpendsNothing() {
         val calls = mutableListOf<String>()
 
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(codexWithBankedResets() to false), onUseReset = { _, key, _ -> calls.add(key); "reset" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(codexWithBankedResets() to false), { _, key, _ -> calls.add(key); "reset" }) } }
         rule.onNodeWithText("Use reset").performClick()
 
         rule.onNodeWithText("Use a banked reset?").assertIsDisplayed()
@@ -331,7 +337,7 @@ class UsageCardTest {
     fun confirmingUseResetCallsItOnceAndShowsTheOutcome() {
         val calls = mutableListOf<String>()
 
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(codexWithBankedResets() to false), onUseReset = { _, key, _ -> calls.add(key); "reset" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(codexWithBankedResets() to false), { _, key, _ -> calls.add(key); "reset" }) } }
         rule.onNodeWithText("Use reset").performClick()
         rule.onAllNodesWithText("Use reset").onLast().performClick()
         rule.waitUntil { rule.onAllNodesWithText("Reset used.").fetchSemanticsNodes().isNotEmpty() }
@@ -346,7 +352,7 @@ class UsageCardTest {
 
         rule.setContent {
             MyceliumTheme(true) {
-                UsageCard(listOf(codexWithBankedResets() to false), onUseReset = { _, key, _ -> keys.add(key); if (keys.size == 1) error("Codex did not answer.") else "reset" })
+                ResettableUsageCard(listOf(codexWithBankedResets() to false), { _, key, _ -> keys.add(key); if (keys.size == 1) error("Codex did not answer.") else "reset" })
             }
         }
         rule.onNodeWithText("Use reset").performClick()
@@ -508,6 +514,38 @@ class UsageCardTest {
         rule.onNode(hasContentDescription("Usage") and SemanticsMatcher("announces five-hour use") { it.config.getOrNull(SemanticsProperties.StateDescription)?.contains("% of 5 hours") == true }).assertExists()
     }
 
+    @Test
+    fun movingFocusIntoTheUseResetConfirmationKeepsItOpenAndConfirmingUsesTheReset() {
+        showShell(nodes = UsageCardNodesWithBankedResets)
+
+        hoverUsage()
+        rule.onNodeWithContentDescription("Use a banked reset for team@example.org").performClick()
+        leaveUsage()
+        rule.onNodeWithText("Cancel").requestFocus()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Use a banked reset?").assertIsDisplayed()
+
+        rule.onAllNodesWithText("Use reset").onLast().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Use a banked reset?").fetchSemanticsNodes().isEmpty() }
+        hoverUsage()
+
+        rule.onNodeWithText("Reset used.").assertIsDisplayed()
+    }
+
+    @Test
+    fun hoveringTheUsageBarsMovesNothingElseInTheRail() {
+        showShell()
+        val others = listOf("Wellness & Learning", "Activity", "Settings")
+        val before = others.map { rule.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+
+        hoverUsage()
+        rule.onNodeWithText("This chat").assertIsDisplayed()
+
+        assertEquals(before, others.map { rule.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() })
+    }
+
     private fun hoverUsage() {
         rule.onNodeWithContentDescription("Usage").performMouseInput { moveTo(center) }
         rule.waitForIdle()
@@ -533,3 +571,16 @@ private fun androidx.compose.ui.test.SemanticsNodeInteraction.save(name: String)
     out.parentFile.mkdirs()
     out.writeBytes(png)
 }
+
+@Composable
+internal fun ResettableUsageCard(accounts: List<Pair<AgentAccount, Boolean>>, onUseReset: suspend (AgentAccount, String, String?) -> String) {
+    val resets = remember { UseResets() }
+
+    UsageCard(accounts, resets = resets)
+    UseResetDialog(resets, onUseReset)
+}
+
+private val UsageCardNodesWithBankedResets = UsageCardNodes.replace(
+    " {\"agent\":\"claude\",\"account\":\"quiet@example.org\"",
+    " {\"agent\":\"codex\",\"account\":\"team@example.org\",\"method\":\"device_auth\",\"state\":\"signed_in\",\"usage_read_at\":\"2099-01-01T10:00:00Z\",\"windows\":[{\"name\":\"five_hour\",\"used_percent\":5.0,\"resets_at\":\"2099-01-01T15:00:00Z\"}],\"reset_credits\":{\"available_count\":2}},\n {\"agent\":\"claude\",\"account\":\"quiet@example.org\"",
+)

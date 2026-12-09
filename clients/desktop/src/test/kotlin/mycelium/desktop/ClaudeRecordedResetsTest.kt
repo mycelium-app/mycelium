@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import mycelium.ui.MyTheme
 import mycelium.ui.MyceliumTheme
-import mycelium.ui.UsageCard
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -97,7 +96,7 @@ class ClaudeRecordedResetsTest {
 
     @Test
     fun aClaudeAccountShowsItsRecordedResetsWithTheSoonestExpiry() {
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(claudeWithRecordedResets() to false), onUseReset = { _, _, _ -> "marked" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(claudeWithRecordedResets() to false), { _, _, _ -> "marked" }) } }
 
         rule.onNodeWithText("2 banked, expires 13 Nov").assertIsDisplayed()
         rule.onNodeWithContentDescription("Use a banked reset for sam@example.com").assertIsDisplayed()
@@ -108,7 +107,7 @@ class ClaudeRecordedResetsTest {
     fun usingARecordedResetSaysItIsMarkedUsedInMyceliumAndSendsTheChosenReset() {
         val calls = CopyOnWriteArrayList<String?>()
 
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(claudeWithRecordedResets() to false), onUseReset = { _, _, creditId -> calls.add(creditId); "marked" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(claudeWithRecordedResets() to false), { _, _, creditId -> calls.add(creditId); "marked" }) } }
         rule.onNodeWithText("Use reset").performClick()
 
         rule.onNodeWithText("This marks the Fable reset as used in Mycelium. Use it in Claude's settings too.").assertIsDisplayed()
@@ -126,7 +125,7 @@ class ClaudeRecordedResetsTest {
         val credits = ResetCredits(1, RecordedCredits.credits!!.take(1))
         val account = claudeWithRecordedResets().copy(resetCredits = credits)
 
-        rule.setContent { MyceliumTheme(true) { UsageCard(listOf(account to false), onUseReset = { _, _, _ -> "marked" }) } }
+        rule.setContent { MyceliumTheme(true) { ResettableUsageCard(listOf(account to false), { _, _, _ -> "marked" }) } }
         rule.onNodeWithText("Use reset").performClick()
 
         rule.onAllNodesWithText("Which reset").assertCountEquals(0)

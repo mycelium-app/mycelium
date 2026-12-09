@@ -159,6 +159,7 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
     val touch = LocalTouch.current
     var open by remember { mutableStateOf(false) }
     var providerUsage by remember(store) { mutableStateOf(emptyList<ModelProviderUsage>()) }
+    val resets = remember { UseResets() }
 
     LaunchedEffect(overBars, focused, overCard) {
         if (overBars || focused || overCard) {
@@ -210,23 +211,25 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
                 }
             }
         }
-    }
 
-    if (open && !touch) {
-        val gap = with(LocalDensity.current) { Tokens.Space.S1.roundToPx() }
-        val current = viewedConversation(route, state)?.let { state.conversations[it] }
+        if (open && !touch && resets.pending == null) {
+            val gap = with(LocalDensity.current) { Tokens.Space.S1.roundToPx() }
+            val current = viewedConversation(route, state)?.let { state.conversations[it] }
 
-        Popup(popupPositionProvider = remember(gap) { BesideAnchor(gap) }, properties = PopupProperties(focusable = false)) {
-            Box(Modifier.width(Tokens.Size.Menu).hoverable(cardSource)) {
-                UsageCard(
-                    chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account),
-                    providers = providerUsage,
-                    currentProviderId = current?.providerId,
-                    onOpenHistory = { onRoute(Route.UsageHistory) },
-                    onUseReset = { account, key, creditId -> useBankedReset(store, account, key, creditId) },
-                )
+            Popup(popupPositionProvider = remember(gap) { BesideAnchor(gap) }, properties = PopupProperties(focusable = false)) {
+                Box(Modifier.width(Tokens.Size.Menu).hoverable(cardSource)) {
+                    UsageCard(
+                        chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account),
+                        providers = providerUsage,
+                        currentProviderId = current?.providerId,
+                        onOpenHistory = { onRoute(Route.UsageHistory) },
+                        resets = resets,
+                    )
+                }
             }
         }
+
+        UseResetDialog(resets) { account, key, creditId -> useBankedReset(store, account, key, creditId) }
     }
 }
 

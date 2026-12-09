@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +72,7 @@ fun UsageCard(
     providers: List<ModelProviderUsage> = emptyList(),
     currentProviderId: String? = null,
     onOpenHistory: (() -> Unit)? = null,
-    onUseReset: (suspend (AgentAccount, String, String?) -> String)? = null,
+    resets: UseResets? = null,
 ) {
     val colors = MyTheme.colors
     var now by remember { mutableStateOf(Clock.System.now()) }
@@ -111,7 +112,7 @@ fun UsageCard(
                 for ((account, thisChat) in reported) {
                     Hairline()
 
-                    UsageBlock(account, thisChat, onUseReset)
+                    UsageBlock(account, thisChat, resets)
                 }
             }
             val providerBlocks: @Composable () -> Unit = {
@@ -144,7 +145,7 @@ private fun Hinted(hint: String, modifier: Modifier = Modifier, content: @Compos
 }
 
 @Composable
-internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, onUseReset: (suspend (AgentAccount, String, String?) -> String)?) {
+internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, resets: UseResets?) {
     val platform = LocalPlatform.current
     val colors = MyTheme.colors
     val localDateTime: (Long) -> String? = { millis -> platform?.localDateTime(millis) }
@@ -236,84 +237,92 @@ internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, onUseReset: (s
         val banked = account.resetCredits?.takeIf { it.availableCount > 0 }
 
         if (banked != null) {
-            BankedResets(account, banked, localDateTime, onUseReset)
+            BankedResets(account, banked, localDateTime, resets)
         }
     }
 }
 
+@Stable
+class UseResets {
+    var pending by mutableStateOf<Pair<AgentAccount, ResetCredits>?>(null)
+    var outcome by mutableStateOf<Pair<AgentAccount, String>?>(null)
+}
+
 @OptIn(ExperimentalUuidApi::class)
 @Composable
-private fun BankedResets(account: AgentAccount, banked: ResetCredits, localDateTime: (Long) -> String?, onUseReset: (suspend (AgentAccount, String, String?) -> String)?) {
-    val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf<String?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    var outcome by remember { mutableStateOf<String?>(null) }
-    var working by remember { mutableStateOf(false) }
-
+private fun BankedResets(account: AgentAccount, banked: ResetCredits, localDateTime: (Long) -> String?, resets: UseResets?) {
     Row(Modifier.fillMaxWidth().height(Tokens.Size.ControlSm), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
         Hinted(bankedResetsSummary(banked, localDateTime), Modifier.weight(1f)) {
             Label(bankedResetsSummary(banked, localDateTime, brief = true), style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
         }
 
-        if (onUseReset != null) {
-            MyButton({ key = Uuid.random().toString() }, text = "Use reset", description = "Use a banked reset for ${account.label}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        if (resets != null) {
+            MyButton({ resets.pending = account to banked }, text = "Use reset", description = "Use a banked reset for ${account.label}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
     }
 
-    outcome?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted) }
+    resets?.outcome?.takeIf { (outcomeAccount, _) -> outcomeAccount == account }?.let { (_, outcome) -> Label(outcome, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted) }
+}
 
-    val attempt = key
+@OptIn(ExperimentalUuidApi::class)
+@Composable
+fun UseResetDialog(resets: UseResets, onUseReset: suspend (AgentAccount, String, String?) -> String) {
+    val (account, banked) = resets.pending ?: return
+    val platform = LocalPlatform.current
+    val localDateTime: (Long) -> String? = { millis -> platform?.localDateTime(millis) }
+    val scope = rememberCoroutineScope()
+    val attempt = remember(account) { Uuid.random().toString() }
+    var failure by remember(account) { mutableStateOf<String?>(null) }
+    var working by remember(account) { mutableStateOf(false) }
     val recorded = banked.credits.orEmpty().filter { it.manual }.sortedBy { it.expiresAt }
+    var chosen by remember(attempt) { mutableStateOf(recorded.firstOrNull()?.id) }
+    val chosenCredit = recorded.firstOrNull { it.id == chosen }
+    val options = recorded.map { credit -> credit.id to "${credit.title}, expires ${credit.expiresAt?.let(::instantOrNull)?.let { expiryDay(it, localDateTime) }}" }
+    val dismiss = { resets.pending = null }
 
-    if (onUseReset != null && attempt != null) {
-        var chosen by remember(attempt) { mutableStateOf(recorded.firstOrNull()?.id) }
-        val chosenCredit = recorded.firstOrNull { it.id == chosen }
-        val options = recorded.map { credit -> credit.id to "${credit.title}, expires ${credit.expiresAt?.let(::instantOrNull)?.let { expiryDay(it, localDateTime) }}" }
+    Dialog(onDismiss = dismiss) {
+        Label("Use a banked reset?", Modifier.semantics { heading() }, Tokens.Type.Title)
 
-        Dialog(onDismiss = { key = null; failure = null }) {
-            Label("Use a banked reset?", Modifier.semantics { heading() }, Tokens.Type.Title)
-
-            if (recorded.size > 1) {
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                    Label("Which reset", style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)
-                    Segmented(options.map { it.second }, options.first { it.first == chosen }.second, { label -> chosen = options.first { it.second == label }.first }, groupLabel = "Which reset")
-                }
+        if (recorded.size > 1) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                Label("Which reset", style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)
+                Segmented(options.map { it.second }, options.first { it.first == chosen }.second, { label -> chosen = options.first { it.second == label }.first }, groupLabel = "Which reset")
             }
+        }
 
-            if (chosenCredit != null) {
-                Label("This marks the ${chosenCredit.title} as used in Mycelium. Use it in Claude's settings too.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
-            } else {
-                Label("Codex resets the current usage limits for ${account.label}. You have ${banked.availableCount} banked. This cannot be undone.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
-            }
+        if (chosenCredit != null) {
+            Label("This marks the ${chosenCredit.title} as used in Mycelium. Use it in Claude's settings too.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        } else {
+            Label("Codex resets the current usage limits for ${account.label}. You have ${banked.availableCount} banked. This cannot be undone.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        }
 
-            failure?.let { ErrorBanner(it, onDismiss = { failure = null }) }
+        failure?.let { ErrorBanner(it, onDismiss = { failure = null }) }
 
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                MyButton({ key = null; failure = null }, text = "Cancel", muted = true)
-                MyButton(
-                    {
-                        if (!working) {
-                            working = true
-                            failure = null
-                            scope.launch {
-                                try {
-                                    outcome = resetOutcomeMessage(onUseReset(account, attempt, chosen))
-                                    key = null
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (problem: Exception) {
-                                    failure = if (chosenCredit != null) "Mycelium could not mark the reset as used. Try again." else problem.message ?: "Codex could not use the reset. Try again."
-                                }
-
-                                working = false
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            MyButton(dismiss, text = "Cancel", muted = true)
+            MyButton(
+                {
+                    if (!working) {
+                        working = true
+                        failure = null
+                        scope.launch {
+                            try {
+                                resets.outcome = account to resetOutcomeMessage(onUseReset(account, attempt, chosen))
+                                resets.pending = null
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (problem: Exception) {
+                                failure = if (chosenCredit != null) "Mycelium could not mark the reset as used. Try again." else problem.message ?: "Codex could not use the reset. Try again."
                             }
+
+                            working = false
                         }
-                    },
-                    text = if (chosenCredit != null) "Mark as used" else "Use reset",
-                    reserve = listOf("Mark as used", "Use reset"),
-                    variant = ButtonVariant.Primary,
-                )
-            }
+                    }
+                },
+                text = if (chosenCredit != null) "Mark as used" else "Use reset",
+                reserve = listOf("Mark as used", "Use reset"),
+                variant = ButtonVariant.Primary,
+            )
         }
     }
 }

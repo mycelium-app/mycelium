@@ -43,6 +43,7 @@ import mycelium.ui.ModelProvidersSettings
 import mycelium.ui.MyTheme
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.UsageCard
+import mycelium.ui.UseResets
 import org.junit.Rule
 
 private fun androidx.compose.ui.test.SemanticsNodeInteraction.save(name: String) {
@@ -80,7 +81,7 @@ class UsageApiScreenshotTest {
             MyceliumTheme(true) {
                 Box(Modifier.background(MyTheme.colors.bgPanel).padding(6.dp)) {
                     Box(Modifier.width(268.dp)) {
-                        UsageCard(accounts, providers = listOf(ModelProviderUsage("p1", "Anthropic", read, apiCost = ApiCost(6.4, 142.18, 1_200_000))), onOpenHistory = {}, onUseReset = { _, _, _ -> "reset" })
+                        UsageCard(accounts, providers = listOf(ModelProviderUsage("p1", "Anthropic", read, apiCost = ApiCost(6.4, 142.18, 1_200_000))), onOpenHistory = {}, resets = UseResets())
                     }
                 }
             }
