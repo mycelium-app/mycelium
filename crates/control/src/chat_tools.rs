@@ -110,6 +110,16 @@ fn text_content(text: &str) -> Value {
     json!([{"type": "content", "content": {"type": "text", "text": text}}])
 }
 
+pub fn listed_tools(names: &[&str]) -> String {
+    let listed = names.iter().take(LISTED_TOOLS_PER_SERVER).copied().collect::<Vec<_>>().join(", ");
+    let hidden = names.len().saturating_sub(LISTED_TOOLS_PER_SERVER);
+
+    match hidden {
+        0 => listed,
+        _ => format!("{listed}, and {hidden} more"),
+    }
+}
+
 impl Toolbox {
     pub async fn open(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<Toolbox> {
         let changes = state.hub.subscribe_tools(owner);
@@ -217,15 +227,7 @@ impl Toolbox {
 
         let lines: Vec<String> = servers
             .iter()
-            .map(|(server, names)| {
-                let listed = names.iter().take(LISTED_TOOLS_PER_SERVER).copied().collect::<Vec<_>>().join(", ");
-                let hidden = names.len().saturating_sub(LISTED_TOOLS_PER_SERVER);
-
-                match hidden {
-                    0 => format!("- {server}: {listed}"),
-                    _ => format!("- {server}: {listed}, and {hidden} more"),
-                }
-            })
+            .map(|(server, names)| format!("- {server}: {}", listed_tools(names)))
             .collect();
 
         format!("{TOOLS_INSTRUCTIONS}\n\nConnected tool servers, loaded with tool_search when needed:\n{}{cowork}", lines.join("\n"))

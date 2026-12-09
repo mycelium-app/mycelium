@@ -39,12 +39,19 @@ impl ServerRow {
     }
 
     pub fn access_block(&self, audience: Audience) -> Option<&'static str> {
-        match audience {
-            Audience { local: true, .. } if self.blocked.local => Some("Blocked for local models"),
-            Audience { local: false, .. } if self.blocked.cloud => Some("Blocked for cloud models"),
-            Audience { group: Some(group), .. } if self.blocked.groups.contains(&group) => Some("Blocked in this group"),
+        let model = match audience.local {
+            true if self.blocked.local => Some("Blocked for local models"),
+            false if self.blocked.cloud => Some("Blocked for cloud models"),
             _ => None,
-        }
+        };
+        let group = match (&self.blocked.chosen_groups, audience.group) {
+            (Some(_), None) => Some("Offered only in chosen groups"),
+            (Some(chosen), Some(group)) if !chosen.contains(&group) => Some("Blocked in this group"),
+            (None, Some(group)) if self.blocked.groups.contains(&group) => Some("Blocked in this group"),
+            _ => None,
+        };
+
+        model.or(group)
     }
 }
 
@@ -75,7 +82,10 @@ pub async fn check(State(state): State<AppState>, user: AuthUser, Query(query): 
                     true => server.access_block(audience),
                 };
 
-                IntegrationAccessAnswer { server_id: server.id, allowed: reason.is_none(), reason: reason.map(str::to_string) }
+                let tools = server.tool_list();
+                let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+
+                IntegrationAccessAnswer { server_id: server.id, name: server.name.clone(), description: crate::chat_tools::listed_tools(&names), allowed: reason.is_none(), reason: reason.map(str::to_string) }
             })
             .collect(),
     ))
@@ -113,12 +123,23 @@ async fn apply(state: &AppState, owner: Uuid, ids: &[Uuid], request: SetIntegrat
         }
     }
 
-    let statement = match request.allowed {
-        true => "delete from integration_blocks where server_id = any($1) and scope = $2 and group_id is not distinct from $3",
-        false => "insert into integration_blocks (server_id, scope, group_id) select unnest($1::uuid[]), $2, $3 on conflict do nothing",
+    let statements = match request.allowed {
+        true => [
+            "delete from integration_blocks where server_id = any($1) and scope = $2 and group_id is not distinct from $3",
+            "insert into integration_groups (server_id, group_id) select id, $3 from chat_tool_servers where id = any($1) and groups_chosen and $2 = 'group' on conflict do nothing",
+        ],
+        false => [
+            "insert into integration_blocks (server_id, scope, group_id) select id, $2, $3 from chat_tool_servers where id = any($1) and not ($2 = 'group' and groups_chosen) on conflict do nothing",
+            "delete from integration_groups where server_id = any($1) and $2 = 'group' and group_id = $3",
+        ],
     };
+    let mut transaction = state.pool.begin().await?;
 
-    sqlx::query(statement).bind(ids).bind(scope).bind(group).execute(&state.pool).await?;
+    for statement in statements {
+        sqlx::query(statement).bind(ids).bind(scope).bind(group).execute(&mut *transaction).await?;
+    }
+
+    transaction.commit().await?;
     state.hub.tools_changed(owner);
 
     Ok(())

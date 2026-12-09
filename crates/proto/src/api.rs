@@ -935,6 +935,8 @@ pub struct IntegrationBlocks {
     pub local: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_groups: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -954,6 +956,8 @@ pub struct SetIntegrationAccessRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntegrationAccessAnswer {
     pub server_id: Uuid,
+    pub name: String,
+    pub description: String,
     pub allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

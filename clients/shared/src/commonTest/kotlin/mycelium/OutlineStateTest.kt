@@ -22,8 +22,8 @@ class OutlineStateTest {
     private val engineering = OutlineDocumentNode("d-eng", "Engineering", "/doc/engineering-e1", listOf(onCall))
     private val norms = OutlineDocumentNode("d-norms", "Team norms", "/doc/team-norms-t1")
 
-    private fun server(id: String, app: String? = "outline", blocked: List<String> = emptyList(), enabled: Boolean = true) =
-        ChatToolServer(id, id, url = "https://docs.example.org/mcp", settings = app?.let { JsonObject(mapOf("app" to JsonPrimitive(it))) }, enabled = enabled, blocked = IntegrationBlocks(groups = blocked), createdAt = "2026-11-01T10:00:00Z")
+    private fun server(id: String, app: String? = "outline", blocked: List<String> = emptyList(), enabled: Boolean = true, chosen: List<String>? = null) =
+        ChatToolServer(id, id, url = "https://docs.example.org/mcp", settings = app?.let { JsonObject(mapOf("app" to JsonPrimitive(it))) }, enabled = enabled, blocked = IntegrationBlocks(groups = blocked, chosenGroups = chosen), createdAt = "2026-11-01T10:00:00Z")
 
     @Test
     fun aDocumentOpenedByAnAgentCarriesItsAccountDocumentAndCollection() {
@@ -34,9 +34,10 @@ class OutlineStateTest {
 
     @Test
     fun onlyEnabledOutlineAccountsNotBlockedInTheGroupAreOffered() {
-        val servers = listOf(server("everywhere"), server("ours", blocked = listOf("g2")), server("theirs", blocked = listOf("g1")), server("off", enabled = false), server("other", app = null))
+        val servers = listOf(server("everywhere"), server("ours", blocked = listOf("g2")), server("theirs", blocked = listOf("g1")), server("chosen", chosen = listOf("g1")), server("off", enabled = false), server("other", app = null))
 
-        assertEquals(listOf("everywhere", "ours"), outlineIntegrations(servers, "g1").map { it.id })
+        assertEquals(listOf("everywhere", "ours", "chosen"), outlineIntegrations(servers, "g1").map { it.id })
+        assertEquals(listOf("everywhere", "theirs"), outlineIntegrations(servers, "g2").map { it.id })
         assertEquals(listOf("everywhere", "ours", "theirs"), outlineIntegrations(servers, null).map { it.id })
     }
 

@@ -74,7 +74,7 @@ class IntegrationsRenderTest {
     fun theAccessViewRendersAt360And1280PixelsWide() {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val store = Store(MyceliumApi("https://mycelium.test", "token", MockEngine { request -> respond(if (request.url.encodedPath.endsWith("/groups")) "[$AcmeGroup]" else "[]", HttpStatusCode.OK, json) }), scopes.create())
-        val blocked = servers.map { if (it.id == "e1") it.copy(blocked = IntegrationBlocks(groups = listOf("g1"))) else if (it.id == "t1") it.copy(blocked = IntegrationBlocks(cloud = true)) else it }
+        val blocked = servers.map { if (it.id == "e1") it.copy(blocked = IntegrationBlocks(groups = listOf("g1"))) else if (it.id == "t1") it.copy(blocked = IntegrationBlocks(cloud = true)) else if (it.id == "z1") it.copy(blocked = IntegrationBlocks(chosenGroups = emptyList())) else it }
 
         for (width in listOf(360, 1280)) {
             val shot = renderAt("integrations-access-$width", dark = true, phone = width < 600, width = width) {

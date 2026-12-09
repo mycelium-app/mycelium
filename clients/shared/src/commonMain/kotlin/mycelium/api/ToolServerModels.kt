@@ -47,7 +47,7 @@ data class IntegrationCall(
 )
 
 @Serializable
-data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList())
+data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList(), @SerialName("chosen_groups") val chosenGroups: List<String>? = null)
 
 @Serializable
 data class AccessScope(val kind: String, @SerialName("group_id") val groupId: String? = null)

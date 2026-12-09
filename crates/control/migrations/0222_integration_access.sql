@@ -1,3 +1,8 @@
+alter table chat_tool_servers add column groups_chosen boolean not null default false;
+
+update chat_tool_servers s set groups_chosen = true
+where exists (select 1 from integration_groups g where g.server_id = s.id);
+
 create table integration_blocks (
     server_id uuid not null references chat_tool_servers(id) on delete cascade,
     scope text not null check (scope in ('cloud', 'local', 'group')),
@@ -5,12 +10,3 @@ create table integration_blocks (
     check ((scope = 'group') = (group_id is not null)),
     unique nulls not distinct (server_id, scope, group_id)
 );
-
-insert into integration_blocks (server_id, scope, group_id)
-select s.id, 'group', g.id
-from chat_tool_servers s
-join groups g on g.owner = s.owner
-where exists (select 1 from integration_groups m where m.server_id = s.id)
-  and not exists (select 1 from integration_groups m where m.server_id = s.id and m.group_id = g.id);
-
-drop table integration_groups;

@@ -30,6 +30,8 @@ import mycelium.api.GroupScope
 import mycelium.api.LocalModels
 import mycelium.state.RowVerb
 import mycelium.state.Store
+import mycelium.state.allows
+import mycelium.state.withAccess
 import mycelium.state.hiddenRows
 
 data class AccessPlace(val scope: AccessScope, val name: String, val icon: MyIcon)
@@ -37,18 +39,6 @@ data class AccessPlace(val scope: AccessScope, val name: String, val icon: MyIco
 fun accessPlaces(groups: List<mycelium.api.Group>): List<AccessPlace> =
     listOf(AccessPlace(AccessScope(CloudModels), "Cloud models", MyIcon.Sliders), AccessPlace(AccessScope(LocalModels), "Local models", MyIcon.Laptop)) +
         groups.sortedBy { it.name.lowercase() }.map { AccessPlace(AccessScope(GroupScope, it.id), it.name, MyIcon.Layers) }
-
-fun ChatToolServer.allows(scope: AccessScope): Boolean = when (scope.kind) {
-    CloudModels -> !blocked.cloud
-    LocalModels -> !blocked.local
-    else -> scope.groupId !in blocked.groups
-}
-
-fun ChatToolServer.withAccess(scope: AccessScope, allowed: Boolean): ChatToolServer = when (scope.kind) {
-    CloudModels -> copy(blocked = blocked.copy(cloud = !allowed))
-    LocalModels -> copy(blocked = blocked.copy(local = !allowed))
-    else -> copy(blocked = blocked.copy(groups = if (allowed) blocked.groups - scope.groupId.orEmpty() else (blocked.groups + scope.groupId.orEmpty()).distinct()))
-}
 
 private fun accessKey(server: ChatToolServer, scope: AccessScope): String = "access:${server.id}:${scope.kind}:${scope.groupId.orEmpty()}"
 
@@ -159,7 +149,7 @@ fun IntegrationAccess(store: Store, servers: List<ChatToolServer>, onUpdate: ((L
                     for ((name, server) in accounts) {
                         val on = server.allows(place.scope)
                         val saving = shownAfterDelay(accessKey(server, place.scope) in busy)
-                        val notIn = if (place.scope.kind == GroupScope) emptyList() else server.blocked.groups.mapNotNull { state.groups[it]?.name }.sortedBy { it.lowercase() }
+                        val notIn = if (place.scope.kind == GroupScope) emptyList() else state.groups.values.filter { !server.allows(AccessScope(GroupScope, it.id)) }.map { it.name }.sortedBy { it.lowercase() }
 
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {

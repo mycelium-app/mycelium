@@ -1121,6 +1121,72 @@ async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_a
     assert!(!shown);
     assert_eq!(status, 200);
     assert_eq!((answers[0]["allowed"].clone(), answers[0]["reason"].clone()), (json!(false), json!("Blocked for local models")));
+    assert_eq!(answers[0]["name"], json!("Lab"));
+    assert!(answers[0]["description"].as_str().unwrap().contains("get_weather"), "{answers}");
+    assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "description", "name", "reason", "server_id"]);
+}
+
+async fn new_group(server: &Server, name: &str) -> Uuid {
+    let (_, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": name}))).await;
+
+    group["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn an_account_limited_to_chosen_groups_before_the_migration_stays_limited_to_them() {
+    let rig = rig(vec![Reply::Say("Hello."), Reply::Say("Hello."), Reply::Say("Hello."), Reply::Say("Hello.")]).await;
+    let pool = &rig.server.pool;
+    let lab: Uuid = rig.lab().await.parse().unwrap();
+    let chosen = new_group(&rig.server, "acme").await;
+    let other = new_group(&rig.server, "home").await;
+    sqlx::query("drop table integration_blocks").execute(pool).await.unwrap();
+    sqlx::query("alter table chat_tool_servers drop column groups_chosen").execute(pool).await.unwrap();
+    sqlx::query("insert into integration_groups (server_id, group_id) values ($1, $2)").bind(lab).bind(chosen).execute(pool).await.unwrap();
+    sqlx::raw_sql(include_str!("../../migrations/0222_integration_access.sql")).execute(pool).await.unwrap();
+    let later = new_group(&rig.server, "wellness").await;
+    let mut offered = Vec::new();
+
+    for (index, place) in [Some(chosen), Some(other), Some(later), None].into_iter().enumerate() {
+        let (_, chat) = rig.server.user.json(rig.server.user.post("/api/v1/chats").json(&json!({"provider_id": rig.provider["id"]}))).await;
+        let id = chat["id"].as_str().unwrap().to_string();
+        let folder = format!("/work/chat-{index}");
+
+        if let Some(place) = place {
+            sqlx::query("insert into group_folders (group_id, prefix) values ($1, $2)").bind(place).bind(&folder).execute(pool).await.unwrap();
+        }
+
+        sqlx::query("update conversations set cwd = $2 where id = $1").bind(id.parse::<Uuid>().unwrap()).bind(&folder).execute(pool).await.unwrap();
+        rig.say(&id, "What can you reach?").await;
+        rig.turns_ended(&id, 1).await;
+        offered.push(rig.model.request(index)["messages"][0]["content"].as_str().unwrap().contains("- Lab:"));
+    }
+
+    let (_, answers) = rig.server.user.json(rig.server.user.get("/api/v1/chat-tool-servers/access")).await;
+    let (_, servers) = rig.server.user.json(rig.server.user.get("/api/v1/chat-tool-servers")).await;
+
+    assert_eq!(offered, [true, false, false, false]);
+    assert_eq!((answers[0]["allowed"].clone(), answers[0]["reason"].clone()), (json!(false), json!("Offered only in chosen groups")));
+    assert_eq!(servers[0]["blocked"]["chosen_groups"], json!([chosen]));
+}
+
+#[tokio::test]
+async fn allowing_a_group_for_an_account_limited_to_chosen_groups_adds_it_and_blocking_removes_it() {
+    let rig = rig(vec![]).await;
+    let pool = &rig.server.pool;
+    let lab = rig.lab().await;
+    let acme = new_group(&rig.server, "acme").await;
+    let home = new_group(&rig.server, "home").await;
+    sqlx::query("update chat_tool_servers set groups_chosen = true where id = $1").bind(lab.parse::<Uuid>().unwrap()).execute(pool).await.unwrap();
+    sqlx::query("insert into integration_groups (server_id, group_id) values ($1, $2)").bind(lab.parse::<Uuid>().unwrap()).bind(acme).execute(pool).await.unwrap();
+    let access = format!("/api/v1/chat-tool-servers/{lab}/access");
+
+    let (_, added) = rig.server.user.json(rig.server.user.put(&access).json(&json!({"scope": {"kind": "group", "group_id": home}, "allowed": true}))).await;
+    let (_, removed) = rig.server.user.json(rig.server.user.put(&access).json(&json!({"scope": {"kind": "group", "group_id": acme}, "allowed": false}))).await;
+    let mut both = vec![acme, home];
+    both.sort();
+
+    assert_eq!(added["blocked"], json!({"chosen_groups": both}));
+    assert_eq!(removed["blocked"], json!({"chosen_groups": [home]}));
 }
 
 #[tokio::test]

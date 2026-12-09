@@ -73,7 +73,7 @@ impl KnownApp {
 pub fn known_app(id: &str) -> Option<&'static KnownApp> {
     KNOWN_APPS.iter().find(|app| app.id == id)
 }
-pub const SERVER_COLUMNS: &str = "id, name, tool_prefix, kind, url, account, settings, bearer_token, oauth_refresh_token, oauth_expires_at, oauth_failed_at, oauth, enabled, tools, created_at, token_expires_at, last_used_at, last_error, policy, session_key, forge_id";
+pub const SERVER_COLUMNS: &str = "id, name, tool_prefix, kind, url, account, settings, bearer_token, oauth_refresh_token, oauth_expires_at, oauth_failed_at, oauth, enabled, tools, created_at, token_expires_at, last_used_at, last_error, policy, session_key, forge_id, groups_chosen";
 
 #[derive(sqlx::FromRow, Clone)]
 pub struct ServerRow {
@@ -98,6 +98,7 @@ pub struct ServerRow {
     pub policy: sqlx::types::Json<IntegrationPolicy>,
     pub session_key: Option<Sealed>,
     pub forge_id: Option<Uuid>,
+    pub groups_chosen: bool,
     #[sqlx(skip)]
     pub blocked: IntegrationBlocks,
 }
@@ -247,7 +248,13 @@ pub async fn list_owned(state: &AppState, owner: Uuid) -> ApiResult<Vec<ServerRo
     let mut rows = sqlx::query_as::<_, ServerRow>(sqlx::AssertSqlSafe(format!("select {SERVER_COLUMNS} from chat_tool_servers where owner = $1 order by created_at, id"))).bind(owner).fetch_all(&state.pool).await?;
     let blocks = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select b.server_id, b.scope, b.group_id from integration_blocks b join chat_tool_servers s on s.id = b.server_id where s.owner = $1 order by b.group_id").bind(owner).fetch_all(&state.pool).await?;
 
+    let chosen = sqlx::query_as::<_, (Uuid, Uuid)>("select g.server_id, g.group_id from integration_groups g join chat_tool_servers s on s.id = g.server_id where s.owner = $1 and s.groups_chosen order by g.group_id").bind(owner).fetch_all(&state.pool).await?;
+
     for row in &mut rows {
+        if row.groups_chosen {
+            row.blocked.chosen_groups = Some(chosen.iter().filter(|(server, _)| *server == row.id).map(|(_, group)| *group).collect());
+        }
+
         for (_, scope, group) in blocks.iter().filter(|(server, _, _)| *server == row.id) {
             match (scope.as_str(), group) {
                 ("cloud", _) => row.blocked.cloud = true,
