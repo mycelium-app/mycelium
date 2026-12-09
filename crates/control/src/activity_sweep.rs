@@ -15,44 +15,45 @@ pub async fn sweep_regularly(state: AppState) {
 const CALL_RECORD_DAYS: i32 = 90;
 const MANAGED_IDLE_DAYS: i32 = 3;
 
-async fn sweep(state: &AppState) -> ApiResult<()> {
-    sqlx::query("delete from integration_calls where at < now() - make_interval(days => $1)").bind(CALL_RECORD_DAYS).execute(&state.pool).await?;
-    sqlx::query("delete from client_events where received_at < now() - make_interval(days => $1)").bind(crate::client_events::RETENTION_DAYS).execute(&state.pool).await?;
-    sqlx::query("delete from trace_spans where started_at < now() - make_interval(hours => $1)").bind(crate::traces::RETENTION_HOURS).execute(&state.pool).await?;
-    sqlx::query("delete from trace_spans where id < (select id from trace_spans order by id desc offset $1 - 1 limit 1)").bind(crate::traces::LARGEST_STORE).execute(&state.pool).await?;
+pub fn conversation_sweeps() -> [String; 3] {
+    [quiet_agents(), settled_turns(), idle_managed()]
+}
 
-    let quiet = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
+fn quiet_agents() -> String {
+    format!(
         "update conversations set agent_active = false
-         where agent_active and (last_activity_at is null or last_activity_at < now() - make_interval(secs => {AGENT_QUIET_SECONDS})) and {}
+         where id in (
+             select candidate.id from (select id from conversations where agent_active and (last_activity_at is null or last_activity_at < now() - make_interval(secs => {AGENT_QUIET_SECONDS})) offset 0) candidate
+             where {})
          returning {CONVERSATION_COLUMNS}",
-        turn_has_ended_of("conversations.id"),
-    )))
-    .fetch_all(&state.pool)
-    .await?;
+        turn_has_ended_of("candidate.id"),
+    )
+}
 
-    let settled = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
+fn settled_turns() -> String {
+    format!(
         "update conversations set status = 'review', updated_at = now()
-         where status = 'working' and not agent_active
-           and exists (select 1 from events where conversation_id = conversations.id and kind = 'user_message')
-           and {} and not {}
+         where id in (
+             select candidate.id from (select id from conversations where status = 'working' and not agent_active offset 0) candidate
+             where (select max(seq) from events where conversation_id = candidate.id and kind = 'user_message') is not null
+               and {} and not {})
          returning {CONVERSATION_COLUMNS}",
-        turn_has_ended_of("conversations.id"),
-        has_live_workflow_agent("conversations.id"),
-    )))
-    .fetch_all(&state.pool)
-    .await?;
+        turn_has_ended_of("candidate.id"),
+        has_live_workflow_agent("candidate.id"),
+    )
+}
 
-    for row in quiet.into_iter().chain(settled) {
-        state.publish(Some(row.owner), StreamMessage::Conversation(row.to_proto()?));
-    }
-
-    let idle = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(
+fn idle_managed() -> String {
+    format!(
         "update conversations set archived_at = now(), agent_active = false where id in (
-         select c.id from conversations c, lateral (select now() - make_interval(days => $1) as cutoff) since
-         where c.managed_by is not null and c.archived_at is null and c.flagged_at is null and c.pinned_at is null and c.snoozed_until is null and c.resume_at is null
-           and c.status not in ('working', 'input') and not c.agent_active
-           and c.updated_at < since.cutoff and coalesce(c.last_activity_at, c.created_at) < since.cutoff
-           and coalesce((select e.created_at from events e where e.conversation_id = c.id order by e.seq desc limit 1), c.created_at) < since.cutoff
+         select c.id from (
+             select id, created_at, since.cutoff from conversations, lateral (select now() - make_interval(days => {MANAGED_IDLE_DAYS}) as cutoff) since
+             where managed_by is not null and archived_at is null and flagged_at is null and pinned_at is null and snoozed_until is null and resume_at is null
+               and status not in ('working', 'input') and not agent_active
+               and updated_at < since.cutoff and coalesce(last_activity_at, created_at) < since.cutoff
+             offset 0
+         ) c
+         where coalesce((select e.created_at from events e where e.conversation_id = c.id order by e.seq desc limit 1), c.created_at) < c.cutoff
            and not {}
            and not exists (
                select 1 from events request where request.conversation_id = c.id and request.kind in ('permission_request', 'review_request')
@@ -77,10 +78,23 @@ async fn sweep(state: &AppState) -> ApiResult<()> {
          for update of c skip locked)
          returning {CONVERSATION_COLUMNS}",
         has_live_workflow_agent("c.id"),
-    )))
-    .bind(MANAGED_IDLE_DAYS)
-    .fetch_all(&state.pool)
-    .await?;
+    )
+}
+
+async fn sweep(state: &AppState) -> ApiResult<()> {
+    sqlx::query("delete from integration_calls where at < now() - make_interval(days => $1)").bind(CALL_RECORD_DAYS).execute(&state.pool).await?;
+    sqlx::query("delete from client_events where received_at < now() - make_interval(days => $1)").bind(crate::client_events::RETENTION_DAYS).execute(&state.pool).await?;
+    sqlx::query("delete from trace_spans where started_at < now() - make_interval(hours => $1)").bind(crate::traces::RETENTION_HOURS).execute(&state.pool).await?;
+    sqlx::query("delete from trace_spans where id < (select id from trace_spans order by id desc offset $1 - 1 limit 1)").bind(crate::traces::LARGEST_STORE).execute(&state.pool).await?;
+
+    let quiet = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(quiet_agents())).fetch_all(&state.pool).await?;
+    let settled = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(settled_turns())).fetch_all(&state.pool).await?;
+
+    for row in quiet.into_iter().chain(settled) {
+        state.publish(Some(row.owner), StreamMessage::Conversation(row.to_proto()?));
+    }
+
+    let idle = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(idle_managed())).fetch_all(&state.pool).await?;
 
     for row in idle {
         if let Err(error) = crate::conversations::put_away(state, &row).await {

@@ -203,3 +203,102 @@ async fn archiving_a_conversation_clears_agent_active() {
 
     assert_eq!(server.conversation(id).await["agent_active"], false);
 }
+
+async fn add_history(tx: &mut sqlx::PgConnection, owner: Uuid, node: Uuid, conversations: i32) {
+    sqlx::query(
+        "with added as (
+             insert into conversations (owner, node_id, agent, cwd, title, status, created_at, updated_at)
+             select $1, $2, 'claude', '/work/app', 'History', 'done', now() - interval '30 days', now() - interval '30 days' from generate_series(1, $3)
+             returning id
+         )
+         insert into events (conversation_id, seq, kind, payload, created_at)
+         select added.id, turn.seq,
+                case when turn.seq % 20 = 1 then 'user_message' when turn.seq % 20 = 0 then 'turn_end' when turn.seq % 50 = 7 then 'permission_request' when turn.seq % 50 = 8 then 'permission_resolved'
+                     when turn.seq % 50 = 9 then 'review_request' when turn.seq % 50 = 10 then 'review_resolved' when turn.seq % 30 = 3 then 'workflow' else 'acp_update' end,
+                jsonb_build_object('request_id', turn.seq::text, 'line', jsonb_build_object('type', 'started', 'agentId', 'agent-' || turn.seq), 'update', jsonb_build_object('sessionUpdate', 'agent_message_chunk', 'content', jsonb_build_object('text', repeat('history ', 200)))),
+                now() - interval '30 days'
+         from added, generate_series(1, 60) as turn(seq)",
+    )
+    .bind(owner)
+    .bind(node)
+    .bind(conversations)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("analyze conversations, events").execute(&mut *tx).await.unwrap();
+}
+
+async fn add_sweep_candidates(tx: &mut sqlx::PgConnection, owner: Uuid, node: Uuid) {
+    sqlx::query(
+        "with manager as (select id from conversations where owner = $1 limit 1),
+              added as (
+             insert into conversations (owner, node_id, agent, cwd, title, status, agent_active, last_activity_at, managed_by, created_at, updated_at)
+             select $1, $2, 'claude', '/work/app', 'Candidate', case when n % 3 = 0 then 'working' when n % 3 = 1 then 'review' else 'done' end, n % 3 = 1, now() - interval '10 days',
+                    case when n % 3 = 2 then (select id from manager) end, now() - interval '10 days', now() - interval '10 days'
+             from generate_series(1, 30) as n
+             returning id
+         )
+         insert into events (conversation_id, seq, kind, payload, created_at)
+         select added.id, turn.seq, case turn.seq when 1 then 'user_message' when 3 then 'turn_end' else 'acp_update' end, '{}', now() - interval '10 days'
+         from added, generate_series(1, 3) as turn(seq)",
+    )
+    .bind(owner)
+    .bind(node)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+}
+
+fn plan_nodes(plan: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let children = plan["Plans"].as_array().into_iter().flatten().flat_map(plan_nodes);
+
+    std::iter::once(plan).chain(children).collect()
+}
+
+struct SweepPlan {
+    cost: f64,
+    scans_events: bool,
+    events_rows_read: i64,
+}
+
+async fn explain_sweeps(tx: &mut sqlx::PgConnection) -> Vec<SweepPlan> {
+    let mut plans = Vec::new();
+
+    for statement in mycelium_control::conversation_sweeps() {
+        sqlx::query("savepoint explained").execute(&mut *tx).await.unwrap();
+        let explained = sqlx::query_scalar::<_, serde_json::Value>(sqlx::AssertSqlSafe(format!("explain (analyze, format json) {statement}"))).fetch_one(&mut *tx).await.unwrap();
+        sqlx::query("rollback to savepoint explained").execute(&mut *tx).await.unwrap();
+        let plan = &explained[0]["Plan"];
+        let on_events: Vec<_> = plan_nodes(plan).into_iter().filter(|node| node["Relation Name"] == "events").collect();
+        let rows = |node: &serde_json::Value, field: &str| node[field].as_f64().unwrap_or_default();
+
+        plans.push(SweepPlan {
+            cost: rows(plan, "Total Cost"),
+            scans_events: on_events.iter().any(|node| node["Node Type"] == "Seq Scan"),
+            events_rows_read: on_events.iter().map(|node| ((rows(node, "Actual Rows") + rows(node, "Rows Removed by Filter")) * rows(node, "Actual Loops")) as i64).sum(),
+        });
+    }
+
+    plans
+}
+
+#[tokio::test]
+async fn sweeping_conversations_reads_only_the_candidates_events_however_long_the_history() {
+    let server = Server::start().await;
+    let link = server.online_node("laptop").await;
+    let owner = server.create_conversation(link.id, None).await.owner;
+    let mut tx = server.pool.begin().await.unwrap();
+    add_history(&mut tx, owner, link.id, 2000).await;
+    add_sweep_candidates(&mut tx, owner, link.id).await;
+    let jit_above_cost = sqlx::query_scalar::<_, String>("show jit_above_cost").fetch_one(&mut *tx).await.unwrap().parse::<f64>().unwrap();
+
+    let before = explain_sweeps(&mut tx).await;
+    add_history(&mut tx, owner, link.id, 2000).await;
+    let after = explain_sweeps(&mut tx).await;
+
+    for (statement, (before, after)) in before.iter().zip(&after).enumerate() {
+        assert!(!before.scans_events && !after.scans_events, "sweep {statement} scans every event");
+        assert!(after.cost < jit_above_cost, "sweep {statement} is planned to cost {}, above jit_above_cost", after.cost);
+        assert_eq!(before.events_rows_read, after.events_rows_read, "sweep {statement} reads more events as the history grows");
+    }
+}
