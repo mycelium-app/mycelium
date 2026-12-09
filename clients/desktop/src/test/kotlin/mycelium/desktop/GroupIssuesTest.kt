@@ -441,7 +441,7 @@ class GroupIssuesTest {
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Could not comment on #14 Composer sheet has no edge in dark mode. The control plane is restarting.", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, rule.onAllNodesWithText("Check the chips on the 360 too.").fetchSemanticsNodes().size)
-        rule.onNode(hasText("Retry") and hasAnyAncestor(hasContentDescription("Could not comment on #14", substring = true))).assertExists()
+        rule.onNode(hasText("Try again") and hasAnyAncestor(hasContentDescription("Could not comment on #14", substring = true))).assertExists()
     }
 
     @Test
@@ -775,7 +775,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Could not delete Calendar bugs. The control plane is restarting.").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Calendar bugs").assertExists()
         assertEquals(0, rule.onAllNodesWithText("Undo").fetchSemanticsNodes().size)
-        rule.onNode(hasText("Retry") and hasAnyAncestor(hasContentDescription("Could not delete Calendar bugs", substring = true))).assertExists()
+        rule.onNode(hasText("Try again") and hasAnyAncestor(hasContentDescription("Could not delete Calendar bugs", substring = true))).assertExists()
     }
 
     @Test

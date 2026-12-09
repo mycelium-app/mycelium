@@ -213,7 +213,7 @@ class HistorySelectionTest {
 
         refused.clear()
         patched.clear()
-        rule.onNodeWithText("Retry").performClick()
+        rule.onNodeWithText("Try again").performClick()
 
         rule.waitUntil(5_000) { !opens("Scratch notes") }
         assertEquals(listOf("c2"), patched.toList())
@@ -255,7 +255,7 @@ class HistorySelectionTest {
         assertEquals(setOf("c1", "c2"), deleted.toSet())
         assertEquals(false, opens("Plan the rollout"))
         assertEquals(true, opens("Scratch notes"))
-        rule.onNodeWithText("Retry").assertExists()
+        rule.onNodeWithText("Try again").assertExists()
     }
 
     private fun render(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {

@@ -98,7 +98,7 @@ fun ErrorToast(message: String, onDismiss: () -> Unit, modifier: Modifier = Modi
             liveRegion = LiveRegionMode.Assertive
         },
         tone = ToastTone.Error,
-        actions = onRetry?.let { retry -> { MyButton(retry, text = "Retry", description = "Retry", variant = ButtonVariant.Outline) } },
+        actions = onRetry?.let { retry -> { MyButton(retry, text = "Try again", description = "Try again", variant = ButtonVariant.Outline) } },
     ) {
         Label(message)
     }

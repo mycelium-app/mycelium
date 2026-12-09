@@ -56,7 +56,7 @@ class ToastTest {
 
         rule.waitUntil(5_000) { toastCount() > 0 }
         rule.onNodeWithContentDescription("Error: $failure").assertIsDisplayed()
-        rule.onNodeWithText("Retry").assertIsDisplayed()
+        rule.onNodeWithText("Try again").assertIsDisplayed()
 
         rule.onNodeWithContentDescription("Dismiss").performClick()
 
@@ -75,7 +75,7 @@ class ToastTest {
             }
         }
 
-        rule.onNodeWithText("Retry").performClick()
+        rule.onNodeWithText("Try again").performClick()
         rule.onNodeWithText("Start break").performClick()
         rule.onNodeWithText("Snooze").performClick()
 
