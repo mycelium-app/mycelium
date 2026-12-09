@@ -110,6 +110,13 @@ data class IssueEntry(
 data class GroupIssueDetail(
     val issue: GroupIssue,
     val entries: List<IssueEntry> = emptyList(),
+    val replying: List<IssueReplier> = emptyList(),
+)
+
+@Serializable
+data class IssueReplier(
+    @SerialName("conversation_id") val conversationId: String,
+    val name: String,
 )
 
 @Serializable

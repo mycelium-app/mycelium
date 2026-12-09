@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +43,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
@@ -50,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import mycelium.api.Assistant
 import mycelium.api.GroupIssue
 import mycelium.api.IssueEntry
+import mycelium.api.IssueReplier
 import mycelium.api.IssueEntryKind
 import mycelium.api.IssueStatus
 import mycelium.api.UpdateGroupIssueRequest
@@ -211,13 +215,13 @@ private fun IssueBody(store: Store, state: AppState, issue: GroupIssue, entries:
                 BoxWithConstraints {
                     if (touch || maxWidth < TwoColumnsFrom) {
                         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-                            Timeline(store, issue, entries, busy, commentBoxPlacement)
+                            Timeline(store, issue, entries, state.issueReplies[issue.id].orEmpty(), busy, commentBoxPlacement)
                             IssueSide(store, state, issue, entries, onDeleted, onOpenConversation, onOpenIssue)
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
                             Column(Modifier.weight(1f)) {
-                                Timeline(store, issue, entries, busy, commentBoxPlacement)
+                                Timeline(store, issue, entries, state.issueReplies[issue.id].orEmpty(), busy, commentBoxPlacement)
                             }
 
                             Column(Modifier.width(SideColumnWidth)) {
@@ -264,7 +268,7 @@ private fun OpenStatePill(open: Boolean) {
 private val RoundedPill = androidx.compose.foundation.shape.RoundedCornerShape(Tokens.Radius.Full)
 
 @Composable
-private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>, busy: Set<String>, commentBox: Modifier) {
+private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>, replying: List<IssueReplier>, busy: Set<String>, commentBox: Modifier) {
     val colors = MyTheme.colors
     var draft by remember(issue.id) { mutableStateOf(TextFieldValue("")) }
     var error by remember(issue.id) { mutableStateOf<String?>(null) }
@@ -290,6 +294,10 @@ private fun Timeline(store: Store, issue: GroupIssue, entries: List<IssueEntry>,
                 } else {
                     EventEntry(entry)
                 }
+            }
+
+            for (replier in replying) {
+                ReplyingEntry(replier)
             }
         }
 
@@ -462,76 +470,92 @@ private fun EventEntry(entry: IssueEntry) {
         }
     }
 
-    Row(Modifier.padding(start = TimelineRail - Tokens.Size.ControlSm / 2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(Tokens.Size.ControlSm).background(colors.bgSelected, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, colors.textMuted, Tokens.Size.IconSm)
-        }
+    TimelineEvent(icon, colors.textMuted) {
+        strong(who)
 
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically) {
-            strong(who)
-
-            when (entry.kind) {
-                IssueEntryKind.Status -> {
-                    muted("moved this from")
-                    statusOf(entry.from)?.let { IssueStatusPill(it) }
-                    muted("to")
-                    statusOf(entry.to)?.let { IssueStatusPill(it) }
-                }
-                IssueEntryKind.Labels -> {
-                    if (entry.added.isNotEmpty()) {
-                        muted("added")
-                        entry.added.forEach { IssueLabel(it) }
-                    }
-
-                    if (entry.removed.isNotEmpty()) {
-                        muted(if (entry.added.isEmpty()) "removed" else "and removed")
-                        entry.removed.forEach { IssueLabel(it) }
-                    }
-                }
-                IssueEntryKind.Branch -> {
-                    muted("linked branch")
-                    Label(entry.to.orEmpty(), style = Tokens.Type.Code, color = colors.text)
-                }
-                IssueEntryKind.Owner -> {
-                    muted("made")
-                    strong(entry.to.orEmpty())
-                    muted("the owner")
-                }
-                IssueEntryKind.Estimate -> if (entry.to == null) muted("cleared the release estimate") else {
-                    muted("set the release estimate to")
-                    strong(entry.to.orEmpty())
-                }
-                IssueEntryKind.Project -> if (entry.to == null) muted("removed the project") else {
-                    muted("moved this to")
-                    strong(entry.to.orEmpty())
-                }
-                IssueEntryKind.Title -> {
-                    muted("changed the title to")
-                    strong(entry.to.orEmpty())
-                }
-                IssueEntryKind.Closed -> muted("closed this")
-                IssueEntryKind.Reopened -> muted("reopened this")
-                IssueEntryKind.Type -> {
-                    muted("changed the type from")
-                    strong(entry.from.orEmpty())
-                    muted("to")
-                    strong(entry.to.orEmpty())
-                }
-                IssueEntryKind.Parent -> if (entry.to == null) {
-                    muted("took this out of")
-                    strong(entry.from.orEmpty())
-                } else {
-                    muted("made this a sub-issue of")
-                    strong(entry.to.orEmpty())
-                }
-                IssueEntryKind.SubIssues -> linkChanges("added sub-issue", "removed sub-issue")
-                IssueEntryKind.BlockedBy -> linkChanges("marked this blocked by", "removed blocked by")
-                IssueEntryKind.Blocks -> linkChanges("marked this as blocking", "removed blocking")
-                IssueEntryKind.Comment -> Unit
+        when (entry.kind) {
+            IssueEntryKind.Status -> {
+                muted("moved this from")
+                statusOf(entry.from)?.let { IssueStatusPill(it) }
+                muted("to")
+                statusOf(entry.to)?.let { IssueStatusPill(it) }
             }
+            IssueEntryKind.Labels -> {
+                if (entry.added.isNotEmpty()) {
+                    muted("added")
+                    entry.added.forEach { IssueLabel(it) }
+                }
 
-            muted("· ${utcStamp(entry.createdAt)}")
+                if (entry.removed.isNotEmpty()) {
+                    muted(if (entry.added.isEmpty()) "removed" else "and removed")
+                    entry.removed.forEach { IssueLabel(it) }
+                }
+            }
+            IssueEntryKind.Branch -> {
+                muted("linked branch")
+                Label(entry.to.orEmpty(), style = Tokens.Type.Code, color = colors.text)
+            }
+            IssueEntryKind.Owner -> {
+                muted("made")
+                strong(entry.to.orEmpty())
+                muted("the owner")
+            }
+            IssueEntryKind.Estimate -> if (entry.to == null) muted("cleared the release estimate") else {
+                muted("set the release estimate to")
+                strong(entry.to.orEmpty())
+            }
+            IssueEntryKind.Project -> if (entry.to == null) muted("removed the project") else {
+                muted("moved this to")
+                strong(entry.to.orEmpty())
+            }
+            IssueEntryKind.Title -> {
+                muted("changed the title to")
+                strong(entry.to.orEmpty())
+            }
+            IssueEntryKind.Closed -> muted("closed this")
+            IssueEntryKind.Reopened -> muted("reopened this")
+            IssueEntryKind.Type -> {
+                muted("changed the type from")
+                strong(entry.from.orEmpty())
+                muted("to")
+                strong(entry.to.orEmpty())
+            }
+            IssueEntryKind.Parent -> if (entry.to == null) {
+                muted("took this out of")
+                strong(entry.from.orEmpty())
+            } else {
+                muted("made this a sub-issue of")
+                strong(entry.to.orEmpty())
+            }
+            IssueEntryKind.SubIssues -> linkChanges("added sub-issue", "removed sub-issue")
+            IssueEntryKind.BlockedBy -> linkChanges("marked this blocked by", "removed blocked by")
+            IssueEntryKind.Blocks -> linkChanges("marked this as blocking", "removed blocking")
+            IssueEntryKind.Comment -> Unit
         }
+
+        muted("· ${utcStamp(entry.createdAt)}")
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimelineEvent(icon: MyIcon, tint: Color, modifier: Modifier = Modifier, content: @Composable FlowRowScope.() -> Unit) {
+    Row(modifier.padding(start = TimelineRail - Tokens.Size.ControlSm / 2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(Tokens.Size.ControlSm).background(MyTheme.colors.bgSelected, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, tint, Tokens.Size.IconSm)
+        }
+
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5), itemVerticalAlignment = Alignment.CenterVertically, content = content)
+    }
+}
+
+@Composable
+private fun ReplyingEntry(replier: IssueReplier) {
+    val colors = MyTheme.colors
+
+    TimelineEvent(MyIcon.Working, colors.statusWorking, Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        Label(replier.name, style = Tokens.Type.Ui, color = colors.text)
+        Label("is replying…", style = Tokens.Type.Ui, color = colors.textMuted)
     }
 }
 

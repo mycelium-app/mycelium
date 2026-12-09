@@ -49,8 +49,10 @@ import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
+import mycelium.api.IssueReplier
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
+import mycelium.api.StreamMessage
 import mycelium.state.PickedFile
 import mycelium.state.Store
 import mycelium.ui.LocalTouch
@@ -141,6 +143,7 @@ class GroupIssuesTest {
     private var projectsJson = "[]"
     private var groupsJson = IssueGroups
     private var entriesJson = Entries
+    private var replyingJson = "[]"
     private var issuesJson = IssuesJson
     private var typesJson = IssueTypes
     private var composerJson = Composer
@@ -228,7 +231,7 @@ class GroupIssuesTest {
             val body = when {
                 path.endsWith("/group-issues/i14/read") -> composerJson
                 path.endsWith("/group-issues/i20") -> """{"issue":${issue("i20", 17, "Chips clip on the phone", emptyList(), "reported", 0)},"entries":[]}"""
-                path.endsWith("/group-issues/i14") -> """{"issue":$composerJson,"entries":$entriesJson}"""
+                path.endsWith("/group-issues/i14") -> """{"issue":$composerJson,"entries":$entriesJson,"replying":$replyingJson}"""
                 path.endsWith("/group-issue-draft") -> draftJson
                 path.endsWith("/group-issue-types") -> typesJson
                 path.endsWith("/projects") -> projectsJson
@@ -289,6 +292,39 @@ class GroupIssuesTest {
 
         rule.onNodeWithText("/ #14 Composer sheet has no edge in dark mode").assertExists()
         rule.onNodeWithContentDescription("#14 Composer sheet has no edge in dark mode").assertExists()
+    }
+
+    private fun replyRow(name: String) = rule.onAllNodes(hasText(name) and hasText("is replying…"))
+
+    @Test
+    fun anAgentReplyingShowsAWorkingRowAfterTheLastEntryAndAboveTheCommentBox() {
+        replyingJson = """[{"conversation_id":"c-jackdaw","name":"Jackdaw owner"}]"""
+        show(Route.Issue("i14"))
+
+        rule.waitUntil(5_000) { replyRow("Jackdaw owner").fetchSemanticsNodes().isNotEmpty() }
+        val row = replyRow("Jackdaw owner").fetchSemanticsNodes().single().boundsInRoot
+        val branch = rule.onNodeWithText("jackdaw-ux-reports").fetchSemanticsNode().boundsInRoot
+        val comment = rule.onNodeWithContentDescription("Comment").fetchSemanticsNode().boundsInRoot
+
+        assertTrue(row.top >= branch.bottom && row.bottom <= comment.top, "the row sits between the last entry and the comment box")
+    }
+
+    @Test
+    fun eachReplyingAgentHasItsOwnRowThatClearsWhenItStopsReplying() {
+        val store = show(Route.Issue("i14"))
+        val jackdaw = IssueReplier("c-jackdaw", "Jackdaw owner")
+        val manager = IssueReplier("c-manager", "Project Manager")
+
+        store.receive(StreamMessage.IssueReplying("i14", listOf(jackdaw, manager)))
+        rule.waitUntil(5_000) { replyRow("Project Manager").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, replyRow("Jackdaw owner").fetchSemanticsNodes().size)
+
+        store.receive(StreamMessage.IssueReplying("i14", listOf(manager)))
+        rule.waitUntil(5_000) { replyRow("Jackdaw owner").fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, replyRow("Project Manager").fetchSemanticsNodes().size)
+
+        store.receive(StreamMessage.IssueReplying("i14", emptyList()))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("is replying…", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

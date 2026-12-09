@@ -742,7 +742,7 @@ class Store(
     suspend fun refreshGroupIssue(id: String) {
         val detail = api.groupIssue(id)
 
-        mutableState.update { it.copy(groupIssues = it.groupIssues + (id to detail.issue), issueEntries = it.issueEntries + (id to detail.entries)) }
+        mutableState.update { it.copy(groupIssues = it.groupIssues + (id to detail.issue), issueEntries = it.issueEntries + (id to detail.entries), issueReplies = it.issueReplies + (id to detail.replying)) }
     }
 
     fun markIssueRead(issue: GroupIssue) {
