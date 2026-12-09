@@ -7,11 +7,12 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
-use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, GroupIssueDraft, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueLinkRequest, IssueRef, IssueRelation, IssueStatus, PromptRequest, ReadGroupIssuesRequest, UpdateGroupIssueRequest};
+use mycelium_proto::api::{CreateGroupIssueRequest, GroupIssue, GroupIssueDetail, GroupIssueDraft, IssueCommentRequest, IssueEntry, IssueEntryKind, IssueReplier, IssueLinkRequest, IssueRef, IssueRelation, IssueStatus, PromptRequest, ReadGroupIssuesRequest, UpdateGroupIssueRequest};
 use mycelium_proto::conversation::Attachment;
 use mycelium_proto::stream::StreamMessage;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Jsonb;
+use std::sync::PoisonError;
 use uuid::Uuid;
 
 pub const LONGEST_TITLE: usize = 256;
@@ -351,11 +352,69 @@ pub async fn comment(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Ac
 
     publish(state, owner, issue.id).await?;
 
+    if let Actor::Agent { conversation_id, .. } = actor {
+        end_reply(state, *conversation_id, Some(issue.id));
+    }
+
     if matches!(actor, Actor::Person) {
         notify_assistants(state, owner, issue.group_id, format!("The person commented on issue #{} \"{}\". Read it with read_issue and reply with comment_on_issue if it is for you.", issue.number, issue.title));
     }
 
     Ok(entry)
+}
+
+#[derive(Debug, Clone)]
+pub struct IssueReply {
+    owner: Uuid,
+    issue_id: Uuid,
+    name: String,
+}
+
+pub async fn start_reply(state: &AppState, owner: Uuid, issue: &IssueRow, entries: &[IssueEntry], actor: &Actor) -> ApiResult<()> {
+    let Actor::Agent { conversation_id, name, .. } = actor else {
+        return Ok(());
+    };
+    let awaits_reply = entries.iter().rev().find(|entry| entry.kind == IssueEntryKind::Comment).is_some_and(|entry| entry.author_conversation_id.is_none());
+    let working = sqlx::query_scalar::<_, bool>("select status = 'working' or agent_active from conversations where id = $1").bind(conversation_id).fetch_optional(&state.pool).await?.unwrap_or(false);
+
+    if !awaits_reply || !working {
+        return Ok(());
+    }
+
+    let moved = state.issue_replies.lock().unwrap_or_else(PoisonError::into_inner).insert(*conversation_id, IssueReply { owner, issue_id: issue.id, name: name.clone() });
+
+    if let Some(earlier) = moved.filter(|earlier| earlier.issue_id != issue.id) {
+        publish_replies(state, earlier.owner, earlier.issue_id);
+    }
+
+    publish_replies(state, owner, issue.id);
+
+    Ok(())
+}
+
+pub fn end_reply(state: &AppState, conversation_id: Uuid, issue_id: Option<Uuid>) {
+    let ended = {
+        let mut replies = state.issue_replies.lock().unwrap_or_else(PoisonError::into_inner);
+        let matches = replies.get(&conversation_id).is_some_and(|reply| issue_id.is_none_or(|issue_id| reply.issue_id == issue_id));
+
+        if matches { replies.remove(&conversation_id) } else { None }
+    };
+
+    if let Some(reply) = ended {
+        publish_replies(state, reply.owner, reply.issue_id);
+    }
+}
+
+pub fn repliers(state: &AppState, issue_id: Uuid) -> Vec<IssueReplier> {
+    let replies = state.issue_replies.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut replying: Vec<IssueReplier> = replies.iter().filter(|(_, reply)| reply.issue_id == issue_id).map(|(conversation_id, reply)| IssueReplier { conversation_id: *conversation_id, name: reply.name.clone() }).collect();
+    replying.sort();
+
+    replying
+}
+
+fn publish_replies(state: &AppState, owner: Uuid, issue_id: Uuid) {
+    state.publish(Some(owner), StreamMessage::IssueReplying { issue_id, replying: repliers(state, issue_id) });
 }
 
 pub async fn set_status(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Actor, status: IssueStatus) -> ApiResult<()> {
@@ -679,7 +738,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 pub async fn show(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<GroupIssueDetail>> {
     let issue = find(&state, user.id, id).await?;
 
-    Ok(Json(GroupIssueDetail { entries: entries(&state, issue.id).await?, issue: issue.to_proto()? }))
+    Ok(Json(GroupIssueDetail { entries: entries(&state, issue.id).await?, replying: repliers(&state, issue.id), issue: issue.to_proto()? }))
 }
 
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<UpdateGroupIssueRequest>) -> ApiResult<Json<GroupIssue>> {

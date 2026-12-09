@@ -397,6 +397,8 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     match call.tool {
         "read_issue" => {
             let entries = group_issues::entries(state, issue.id).await?;
+            let actor = Actor::agent(state, conversation_id).await?;
+            group_issues::start_reply(state, owner, &issue, &entries, &actor).await?;
             let types = crate::issue_types::in_group(state, group_id).await?;
             let mut parts = vec![
                 format!("Issue #{} \"{}\" · {}", issue.number, issue.title, summary(&issue, &group_name, &types)?),

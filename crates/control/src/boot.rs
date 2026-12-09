@@ -42,6 +42,7 @@ pub fn new_state(config: Config) -> Result<AppState> {
         http_public,
         forge_cache,
         apps_refreshes: Arc::default(),
+        issue_replies: Arc::default(),
     })
 }
 

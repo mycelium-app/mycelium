@@ -6,6 +6,7 @@ use crate::store::publish_node;
 use crate::versions::LatestVersions;
 use mycelium_proto::api::{CpuPoint, MoveProgress, MoveState, NodeResources, OAuthSignInState, OAuthSignInStatus};
 use mycelium_proto::link::{ControlToNode, FolderFile, ResourceSample};
+use mycelium_proto::conversation::ConversationStatus;
 use serde_json::Value;
 use mycelium_proto::stream::StreamMessage;
 use sha2::{Digest, Sha256};
@@ -894,6 +895,7 @@ pub struct AppState {
     pub http_public: reqwest::Client,
     pub forge_cache: Arc<ForgeCache>,
     pub apps_refreshes: Arc<Mutex<HashMap<Uuid, crate::coolify::AppsRefresh>>>,
+    pub issue_replies: Arc<Mutex<HashMap<Uuid, crate::group_issues::IssueReply>>>,
 }
 
 impl AppState {
@@ -907,6 +909,13 @@ impl AppState {
     }
 
     pub fn publish(&self, owner: Option<Uuid>, message: StreamMessage) {
+        if let StreamMessage::Conversation(conversation) = &message
+            && conversation.status != ConversationStatus::Working
+            && !conversation.agent_active
+        {
+            crate::group_issues::end_reply(self, conversation.id, None);
+        }
+
         let _ = self.stream.send(Streamed { owner, message });
     }
 

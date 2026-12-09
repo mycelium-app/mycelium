@@ -3490,6 +3490,14 @@ pub struct IssueEntry {
 pub struct GroupIssueDetail {
     pub issue: GroupIssue,
     pub entries: Vec<IssueEntry>,
+    #[serde(default)]
+    pub replying: Vec<IssueReplier>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct IssueReplier {
+    pub conversation_id: Uuid,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

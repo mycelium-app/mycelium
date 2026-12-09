@@ -545,6 +545,7 @@ only the person who owns the conversation or started the sign-in; the rest reach
 | Artifact comment added or resolved | `artifact_comment` (the comment) | owner |
 | Issue opened, edited, closed, reopened, relabelled, moved, read, or a comment added, edited or deleted | `group_issue` (the issue), and `issue_entry` (the comment or event) for each timeline entry | owner |
 | Issue deleted | `group_issue_removed` (`{issue_id}`) | owner |
+| An agent starts or stops replying to an issue: it read the issue with `read_issue` during a running turn while the newest comment is the person's, and stops when it comments on that issue or its conversation stops working | `issue_replying` (`{issue_id, replying: [{conversation_id, name}]}`, everyone replying now; never stored, and `GET /api/v1/group-issues/{id}` returns the same `replying` list) | owner |
 | API access requested, approved or declined | `api_access_request` (the request, never the token) | owner |
 | SSH access requested, approved, declined or revoked | `ssh_access_request` (the request, never the token) | owner |
 | An instruction edit proposed by an agent, approved, declined or superseded, or its layer saved while it waits | `instruction_proposal` (the proposal) | the owner |

@@ -24,11 +24,15 @@ async fn detail(client: &Client, id: &str) -> Value {
     detail
 }
 
+async fn claim_work(server: &Server, group: &str) {
+    let (status, claimed) = server.user.json(server.user.post(&format!("/api/v1/groups/{group}/folders")).json(&json!({"prefix": "/work"}))).await;
+    assert_eq!(status, 201, "{claimed}");
+}
+
 async fn agent_in(server: &Server, group: &str) -> (NodeLink, Uuid) {
     let link = server.online_node("atlas").await;
     let conversation = server.create_conversation(link.id, None).await.id;
-    let (status, claimed) = server.user.json(server.user.post(&format!("/api/v1/groups/{group}/folders")).json(&json!({"prefix": "/work"}))).await;
-    assert_eq!(status, 201, "{claimed}");
+    claim_work(server, group).await;
 
     (link, conversation)
 }
@@ -534,4 +538,64 @@ async fn an_agent_sets_the_type_parent_and_blockers_of_an_issue() {
     assert_eq!((moved["isError"].clone(), text(&moved)), (json!(false), "Changed type Bug, parent, blocked by #2 on #3.".to_string()));
     assert_eq!((unknown["isError"].clone(), text(&unknown)), (json!(true), "Nothing was changed. slop has no type called Epic. Its types are Bug, Feature, Task.".to_string()));
     assert_eq!((shown["issue"]["type_id"].as_str(), shown["issue"]["parent"]["number"].clone(), shown["issue"]["blocked_by"][0]["number"].clone()), (Some(type_named(&types, "Bug")), json!(1), json!(2)));
+}
+
+async fn replying(server: &Server, id: &str) -> Vec<String> {
+    let shown = detail(&server.user, id).await;
+
+    shown["replying"].as_array().unwrap().iter().map(|replier| replier["conversation_id"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn each_agent_reading_an_issue_that_awaits_a_reply_shows_as_replying_until_it_comments_or_its_turn_ends() {
+    let server = crate::watches::fast().await;
+    let slop = group(&server.user, "slop").await;
+    let mut link = server.online_node("atlas").await;
+    claim_work(&server, &slop).await;
+    let first = crate::watches::begun(&server, &mut link, "Answer the issue").await;
+    let second = crate::watches::begun(&server, &mut link, "Answer it too").await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    let id = issue["id"].as_str().unwrap();
+    server.user.json(server.user.post(&format!("/api/v1/group-issues/{id}/comments")).json(&json!({"body": "Check the 360 too."}))).await;
+    let mut stream = server.user.stream().await;
+
+    call_tool(&server, &link.token, first, "read_issue", json!({"number": 1})).await;
+    let streamed = stream.until(|message| match message {
+        mycelium_proto::stream::StreamMessage::IssueReplying { issue_id, replying } if issue_id.to_string() == id => Some(replying),
+        _ => None,
+    }).await;
+    call_tool(&server, &link.token, second, "read_issue", json!({"number": 1})).await;
+    let both = replying(&server, id).await;
+
+    call_tool(&server, &link.token, first, "comment_on_issue", json!({"number": 1, "body": "The 360 is fine."})).await;
+    let after_comment = replying(&server, id).await;
+
+    crate::watches::end_turn(&mut link, second, 1).await;
+    let after_turn = replying(&server, id).await;
+    let kinds: Vec<String> = detail(&server.user, id).await["entries"].as_array().unwrap().iter().map(|entry| entry["kind"].as_str().unwrap().to_string()).collect();
+
+    assert_eq!(streamed.iter().map(|replier| replier.conversation_id).collect::<Vec<_>>(), [first]);
+    let mut expected = vec![first.to_string(), second.to_string()];
+    expected.sort();
+    assert_eq!(both, expected);
+    assert_eq!(after_comment, [second.to_string()]);
+    assert!(after_turn.is_empty(), "{after_turn:?}");
+    assert_eq!(kinds, ["comment", "comment"]);
+}
+
+#[tokio::test]
+async fn an_agent_reading_an_issue_whose_last_comment_is_its_own_is_not_replying() {
+    let server = crate::watches::fast().await;
+    let slop = group(&server.user, "slop").await;
+    let mut link = server.online_node("atlas").await;
+    claim_work(&server, &slop).await;
+    let agent = crate::watches::begun(&server, &mut link, "Sweep the issues").await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    let id = issue["id"].as_str().unwrap();
+    server.user.json(server.user.post(&format!("/api/v1/group-issues/{id}/comments")).json(&json!({"body": "Check the 360 too."}))).await;
+    call_tool(&server, &link.token, agent, "comment_on_issue", json!({"number": 1, "body": "The 360 is fine."})).await;
+
+    call_tool(&server, &link.token, agent, "read_issue", json!({"number": 1})).await;
+
+    assert!(replying(&server, id).await.is_empty());
 }
