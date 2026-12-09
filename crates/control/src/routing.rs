@@ -16,6 +16,13 @@ const FIVE_HOUR: &str = "five_hour";
 const SEVEN_DAY: &str = "seven_day";
 const FULL: f64 = 100.0;
 const UNKNOWN: f64 = -1.0;
+pub const CONVERSATIONS_WAITING_FOR_A_NODE: &str = "select c.id, c.owner from (
+         select c.id, c.owner, c.resume_at from conversations c join nodes n on n.id = $1 and c.owner = n.created_by where c.archived_at is null and ((c.routing is null and c.node_id = $1 and c.resume_at > now()) or c.routing is not null
+           and (c.resume_at > now() or (c.status = 'failed' and c.resume_at is null and c.parent_id is null and c.limit_resumes < $2)))
+         offset 0
+     ) c
+     where c.resume_at > now() or (coalesce((select s.on_usage_limit from user_settings s where s.owner = c.owner), 'resume') = 'resume' and exists (select 1 from events e where e.conversation_id = c.id and e.kind = 'error' and e.payload ? 'usage_limit'
+         and e.seq > coalesce((select max(u.seq) from events u where u.conversation_id = c.id and u.kind = 'user_message'), 0)))";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Usage {
@@ -504,16 +511,7 @@ pub async fn next_free_at(state: &AppState, owner: Uuid, conversation_id: Uuid) 
 }
 
 pub async fn wake_waiting(state: &AppState, node_id: Uuid) -> ApiResult<()> {
-    let waiting = sqlx::query_as::<_, (Uuid, Uuid)>(
-        "select c.id, c.owner from conversations c join nodes n on n.id = $1 and c.owner = n.created_by where c.archived_at is null and ((c.routing is null and c.node_id = $1 and c.resume_at > now()) or c.routing is not null
-           and (c.resume_at > now() or (c.status = 'failed' and c.resume_at is null and c.parent_id is null and c.limit_resumes < $2
-                and coalesce((select s.on_usage_limit from user_settings s where s.owner = c.owner), 'resume') = 'resume' and exists (select 1 from events e where e.conversation_id = c.id and e.kind = 'error' and e.payload ? 'usage_limit'
-                and e.seq > coalesce((select max(u.seq) from events u where u.conversation_id = c.id and u.kind = 'user_message'), 0)))))",
-    )
-    .bind(node_id)
-    .bind(crate::usage_limits::AUTOMATIC_RESUME_CAP)
-    .fetch_all(&state.pool)
-    .await?;
+    let waiting = sqlx::query_as::<_, (Uuid, Uuid)>(CONVERSATIONS_WAITING_FOR_A_NODE).bind(node_id).bind(crate::usage_limits::AUTOMATIC_RESUME_CAP).fetch_all(&state.pool).await?;
 
     for (id, owner) in waiting {
         let row = find_owned(&state.pool, id, owner).await?;

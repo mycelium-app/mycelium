@@ -232,14 +232,14 @@ async fn add_sweep_candidates(tx: &mut sqlx::PgConnection, owner: Uuid, node: Uu
     sqlx::query(
         "with manager as (select id from conversations where owner = $1 limit 1),
               added as (
-             insert into conversations (owner, node_id, agent, cwd, title, status, agent_active, last_activity_at, managed_by, created_at, updated_at)
-             select $1, $2, 'claude', '/work/app', 'Candidate', case when n % 3 = 0 then 'working' when n % 3 = 1 then 'review' else 'done' end, n % 3 = 1, now() - interval '10 days',
-                    case when n % 3 = 2 then (select id from manager) end, now() - interval '10 days', now() - interval '10 days'
-             from generate_series(1, 30) as n
+             insert into conversations (owner, node_id, agent, cwd, title, status, agent_active, last_activity_at, managed_by, routing, created_at, updated_at)
+             select $1, $2, 'claude', '/work/app', 'Candidate', (array['working', 'review', 'done', 'failed'])[n % 4 + 1], n % 4 = 1, now() - interval '10 days',
+                    case when n % 4 = 2 then (select id from manager) end, case when n % 4 = 3 then 'any_model' end, now() - interval '10 days', now() - interval '10 days'
+             from generate_series(1, 40) as n
              returning id
          )
          insert into events (conversation_id, seq, kind, payload, created_at)
-         select added.id, turn.seq, case turn.seq when 1 then 'user_message' when 3 then 'turn_end' else 'acp_update' end, '{}', now() - interval '10 days'
+         select added.id, turn.seq, case turn.seq when 1 then 'user_message' when 2 then 'error' else 'turn_end' end, jsonb_build_object('usage_limit', true), now() - interval '10 days'
          from added, generate_series(1, 3) as turn(seq)",
     )
     .bind(owner)
@@ -255,31 +255,38 @@ fn plan_nodes(plan: &serde_json::Value) -> Vec<&serde_json::Value> {
     std::iter::once(plan).chain(children).collect()
 }
 
-struct SweepPlan {
+struct Plan {
     cost: f64,
     scans_events: bool,
     events_rows_read: i64,
 }
 
-async fn explain_sweeps(tx: &mut sqlx::PgConnection) -> Vec<SweepPlan> {
-    let mut plans = Vec::new();
+async fn explain(tx: &mut sqlx::PgConnection, statement: &str, node: Uuid) -> Plan {
+    sqlx::query("savepoint explained").execute(&mut *tx).await.unwrap();
+    let mut query = sqlx::query_scalar::<_, serde_json::Value>(sqlx::AssertSqlSafe(format!("explain (analyze, format json) {statement}")));
 
-    for statement in mycelium_control::conversation_sweeps() {
-        sqlx::query("savepoint explained").execute(&mut *tx).await.unwrap();
-        let explained = sqlx::query_scalar::<_, serde_json::Value>(sqlx::AssertSqlSafe(format!("explain (analyze, format json) {statement}"))).fetch_one(&mut *tx).await.unwrap();
-        sqlx::query("rollback to savepoint explained").execute(&mut *tx).await.unwrap();
-        let plan = &explained[0]["Plan"];
-        let on_events: Vec<_> = plan_nodes(plan).into_iter().filter(|node| node["Relation Name"] == "events").collect();
-        let rows = |node: &serde_json::Value, field: &str| node[field].as_f64().unwrap_or_default();
-
-        plans.push(SweepPlan {
-            cost: rows(plan, "Total Cost"),
-            scans_events: on_events.iter().any(|node| node["Node Type"] == "Seq Scan"),
-            events_rows_read: on_events.iter().map(|node| ((rows(node, "Actual Rows") + rows(node, "Rows Removed by Filter")) * rows(node, "Actual Loops")) as i64).sum(),
-        });
+    if statement.contains("$1") {
+        query = query.bind(node).bind(3);
     }
 
-    plans
+    let explained = query.fetch_one(&mut *tx).await.unwrap();
+    sqlx::query("rollback to savepoint explained").execute(&mut *tx).await.unwrap();
+    let plan = &explained[0]["Plan"];
+    let on_events: Vec<_> = plan_nodes(plan).into_iter().filter(|node| node["Relation Name"] == "events").collect();
+    let value = |node: &serde_json::Value, field: &str| node[field].as_f64().unwrap_or_default();
+
+    Plan {
+        cost: value(plan, "Total Cost"),
+        scans_events: on_events.iter().any(|node| node["Node Type"] == "Seq Scan"),
+        events_rows_read: on_events.iter().map(|node| ((value(node, "Actual Rows") + value(node, "Rows Removed by Filter")) * value(node, "Actual Loops")) as i64).sum(),
+    }
+}
+
+fn recurring_statements() -> Vec<String> {
+    let mut statements = mycelium_control::conversation_sweeps().to_vec();
+    statements.push(mycelium_control::CONVERSATIONS_WAITING_FOR_A_NODE.to_string());
+
+    statements
 }
 
 #[tokio::test]
@@ -291,14 +298,20 @@ async fn sweeping_conversations_reads_only_the_candidates_events_however_long_th
     add_history(&mut tx, owner, link.id, 2000).await;
     add_sweep_candidates(&mut tx, owner, link.id).await;
     let jit_above_cost = sqlx::query_scalar::<_, String>("show jit_above_cost").fetch_one(&mut *tx).await.unwrap().parse::<f64>().unwrap();
+    let mut before = Vec::new();
 
-    let before = explain_sweeps(&mut tx).await;
+    for statement in recurring_statements() {
+        before.push(explain(&mut tx, &statement, link.id).await);
+    }
+
     add_history(&mut tx, owner, link.id, 2000).await;
-    let after = explain_sweeps(&mut tx).await;
 
-    for (statement, (before, after)) in before.iter().zip(&after).enumerate() {
-        assert!(!before.scans_events && !after.scans_events, "sweep {statement} scans every event");
-        assert!(after.cost < jit_above_cost, "sweep {statement} is planned to cost {}, above jit_above_cost", after.cost);
-        assert_eq!(before.events_rows_read, after.events_rows_read, "sweep {statement} reads more events as the history grows");
+    for (statement, before) in recurring_statements().iter().zip(before) {
+        let after = explain(&mut tx, statement, link.id).await;
+        let named = statement.split_whitespace().take(8).collect::<Vec<_>>().join(" ");
+
+        assert!(!before.scans_events && !after.scans_events, "{named} scans every event");
+        assert!(after.cost < jit_above_cost, "{named} is planned to cost {}, above jit_above_cost", after.cost);
+        assert_eq!(before.events_rows_read, after.events_rows_read, "{named} reads more events as the history grows");
     }
 }
