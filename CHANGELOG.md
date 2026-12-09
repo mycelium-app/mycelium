@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.120
+
+- An H.264 MP4 in an issue, a comment or a chat message plays inline in the desktop app, in the comment Preview and once posted, and seeking works. The desktop app's built-in browser cannot decode H.264, so the control plane makes a VP9 WebM copy of the video the first time a player needs one and keeps it. A video that cannot be converted still shows the download message. The control plane image now includes ffmpeg; `MYCELIUM_FFMPEG` names another binary.
+
 ## v0.34.119
 
 - Agents are told that the first time a session resumes after v0.34.118, a notice can say a broad set of mcp__mycelium__* tools are no longer available, because the integrations moved to the mycelium-integrations server. Before concluding Mycelium's own tools are missing, they load or call a specific one, such as set_todos.
