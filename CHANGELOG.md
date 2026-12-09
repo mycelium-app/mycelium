@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.119
+
+- Agents are told that the first time a session resumes after v0.34.118, a notice can say a broad set of mcp__mycelium__* tools are no longer available, because the integrations moved to the mycelium-integrations server. Before concluding Mycelium's own tools are missing, they load or call a specific one, such as set_todos.
+
 ## v0.34.118
 
 - Integration tools come from a second MCP server, `mycelium-integrations`, so agents see them as `mcp__mycelium-integrations__<integration>__<tool>`. When an integration is switched off or leaves the group, Claude Code's notice names only that server, and agents no longer read it as Mycelium's own tools having gone. Claude, Codex and Vibe sessions get both servers.
