@@ -17,6 +17,7 @@ import mycelium.ui.Label
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -154,11 +155,10 @@ class HeaderStabilityTest {
     }
 
     private fun startWatching(store: Store) {
-        val before = requests.count { it.endsWith("/c1/watches") }
 
         watches += TimerWatch
         store.receive(StreamMessage.WatchesChanged("c1"))
-        compose.waitUntil(5_000) { requests.count { it.endsWith("/c1/watches") } > before }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Watching 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
     }
 
