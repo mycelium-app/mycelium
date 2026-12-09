@@ -1,5 +1,6 @@
 use super::call::{ToolCall, ToolReply};
 use crate::error::ApiResult;
+use crate::integration_access::Audience;
 use serde_json::{Value, json};
 
 pub fn definitions() -> Value {
@@ -31,10 +32,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         return Ok(ToolReply::text("Open a page from a conversation.", true));
     };
     let owner = caller.owner().await?;
-    let group = caller.group_id().await?;
+    let audience = Audience::new(caller.group_id().await?, caller.model_class().await?);
     let integration = arguments.get("integration").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty());
 
-    Ok(match crate::open_outline::open(state, owner, conversation_id, group, document, integration).await? {
+    Ok(match crate::open_outline::open(state, owner, conversation_id, audience, document, integration).await? {
         Ok(text) => ToolReply::text(&text, false),
         Err(message) => ToolReply::text(&message, true),
     })

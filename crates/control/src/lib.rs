@@ -59,6 +59,7 @@ mod instructions;
 mod email;
 mod environments;
 mod exercises;
+mod integration_access;
 mod integration_policy;
 mod integration_proxy;
 mod integrations;
@@ -419,6 +420,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/model-providers/{id}/refresh", post(model_providers::refresh))
         .route("/api/v1/chat-tool-servers", get(chat_tool_servers::list).post(chat_tool_servers::create))
         .route("/api/v1/chat-tool-servers/oauth", post(mcp_oauth::start))
+        .route("/api/v1/chat-tool-servers/access", get(integration_access::check).put(integration_access::set_all))
         .route("/api/v1/chat-tool-servers/probe", post(chat_tool_setup::probe))
         .route("/api/v1/chat-tool-servers/test", post(chat_tool_setup::test))
         .route("/api/v1/chat-tool-servers/caldav-test", post(caldav::test))
@@ -438,7 +440,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/app-deployments/{uuid}", get(coolify::deployment))
         .route("/api/v1/chat-tool-servers/{id}", patch(chat_tool_servers::patch).delete(chat_tool_servers::delete))
         .route("/api/v1/chat-tool-servers/{id}/refresh", post(chat_tool_servers::refresh))
-        .route("/api/v1/chat-tool-servers/{id}/groups", put(chat_tool_servers::set_groups))
+        .route("/api/v1/chat-tool-servers/{id}/access", put(integration_access::set))
         .route("/api/v1/chat-tool-servers/{id}/lastfm-sign-in", post(lastfm::start_sign_in).delete(lastfm::sign_out))
         .route("/api/v1/chat-tool-servers/{id}/freeagent-sign-in", post(freeagent::start_sign_in).delete(freeagent::sign_out))
         .route("/api/v1/chat-tool-servers/{id}/api-access", get(integration_proxy::grants))

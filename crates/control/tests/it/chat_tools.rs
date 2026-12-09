@@ -1073,28 +1073,60 @@ async fn call_is_recorded_with_decision_and_provider() {
 }
 
 #[tokio::test]
-async fn ungrouped_conversation_gets_only_all_groups_integrations() {
+async fn an_account_blocked_for_cloud_models_is_hidden_from_a_cloud_model_chat_until_allowed() {
     let rig = rig(vec![Reply::Say("Hello."), Reply::Say("Hello.")]).await;
-    let (_, group) = rig.server.user.json(rig.server.user.post("/api/v1/groups").json(&json!({"name": "acme"}))).await;
-    let (status, limited) = rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/groups", rig.lab().await)).json(&json!({"groups": [group["id"]]}))).await;
+    let access = format!("/api/v1/chat-tool-servers/{}/access", rig.lab().await);
+    let (status, blocked) = rig.server.user.json(rig.server.user.put(&access).json(&json!({"scope": {"kind": "cloud"}, "allowed": false}))).await;
     let id = rig.chat("What can you reach?").await;
     rig.turns_ended(&id, 1).await;
     let hidden = rig.model.request(0)["messages"][0]["content"].as_str().unwrap().contains("- Lab:");
-    let (restored, _) = rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/groups", rig.lab().await)).json(&json!({"groups": []}))).await;
+    let (restored, allowed) = rig.server.user.json(rig.server.user.put(&access).json(&json!({"scope": {"kind": "cloud"}, "allowed": true}))).await;
     let other = rig.chat("And now?").await;
     rig.turns_ended(&other, 1).await;
     let shown = rig.model.request(1)["messages"][0]["content"].as_str().unwrap().contains("- Lab:");
 
     assert_eq!((status, restored), (200, 200));
-    assert_eq!(limited["groups"], json!([group["id"]]));
+    assert_eq!((blocked["blocked"].clone(), allowed["blocked"].clone()), (json!({"cloud": true}), json!({})));
     assert!(!hidden);
     assert!(shown);
 }
 
 #[tokio::test]
+async fn blocking_local_models_or_another_group_leaves_an_ungrouped_cloud_chat_its_tools() {
+    let rig = rig(vec![Reply::Say("Hello.")]).await;
+    let (_, group) = rig.server.user.json(rig.server.user.post("/api/v1/groups").json(&json!({"name": "acme"}))).await;
+    let (_, everything) = rig.server.user.json(rig.server.user.put("/api/v1/chat-tool-servers/access").json(&json!({"scope": {"kind": "local"}, "allowed": false}))).await;
+    rig.server.user.json(rig.server.user.put("/api/v1/chat-tool-servers/access").json(&json!({"scope": {"kind": "group", "group_id": group["id"]}, "allowed": false}))).await;
+    let id = rig.chat("What can you reach?").await;
+    rig.turns_ended(&id, 1).await;
+    let shown = rig.model.request(0)["messages"][0]["content"].as_str().unwrap().contains("- Lab:");
+    let (_, answers) = rig.server.user.json(rig.server.user.get("/api/v1/chat-tool-servers/access?agent=claude")).await;
+
+    assert!(everything.as_array().unwrap().iter().all(|server| server["blocked"]["local"] == json!(true)));
+    assert!(shown);
+    assert_eq!(answers[0]["allowed"], json!(true));
+}
+
+#[tokio::test]
+async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_and_reported_as_blocked() {
+    let rig = rig(vec![Reply::Say("Hello.")]).await;
+    let provider = rig.provider["id"].as_str().unwrap().to_string();
+    rig.server.user.json(rig.server.user.patch(&format!("/api/v1/model-providers/{provider}")).json(&json!({"model_class": "private"}))).await;
+    rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/access", rig.lab().await)).json(&json!({"scope": {"kind": "local"}, "allowed": false}))).await;
+    let id = rig.chat("What can you reach?").await;
+    rig.turns_ended(&id, 1).await;
+    let shown = rig.model.request(0)["messages"][0]["content"].as_str().unwrap().contains("- Lab:");
+    let (status, answers) = rig.server.user.json(rig.server.user.get(&format!("/api/v1/chat-tool-servers/access?provider_id={provider}&model=qwen"))).await;
+
+    assert!(!shown);
+    assert_eq!(status, 200);
+    assert_eq!((answers[0]["allowed"].clone(), answers[0]["reason"].clone()), (json!(false), json!("Blocked for local models")));
+}
+
+#[tokio::test]
 async fn a_group_that_is_not_yours_is_refused_and_a_past_expiry_is_refused() {
     let rig = rig(vec![]).await;
-    let (status, error) = rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/groups", rig.lab().await)).json(&json!({"groups": [uuid::Uuid::new_v4()]}))).await;
+    let (status, error) = rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/access", rig.lab().await)).json(&json!({"scope": {"kind": "group", "group_id": uuid::Uuid::new_v4()}, "allowed": false}))).await;
     let (past, past_error) = rig.patch_lab(json!({"token_expires_at": "2020-01-01T00:00:00Z"})).await;
 
     assert_eq!((status, error["message"].clone()), (400, json!("Choose a group you own.")));

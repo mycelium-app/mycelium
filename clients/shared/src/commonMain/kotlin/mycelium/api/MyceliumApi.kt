@@ -456,8 +456,11 @@ class MyceliumApi(
     suspend fun refreshChatToolServer(id: String): ChatToolServer =
         call("/chat-tool-servers/$id/refresh") { client.post(it) { authorise() } }.body()
 
-    suspend fun setChatToolServerGroups(id: String, groups: List<String>): ChatToolServer =
-        call("/chat-tool-servers/$id/groups") { client.put(it) { authorise(); json(SetIntegrationGroupsRequest(groups)) } }.body()
+    suspend fun setIntegrationAccess(id: String, scope: AccessScope, allowed: Boolean): ChatToolServer =
+        call("/chat-tool-servers/$id/access") { client.put(it) { authorise(); json(SetIntegrationAccessRequest(scope, allowed)) } }.body()
+
+    suspend fun setAllIntegrationAccess(scope: AccessScope, allowed: Boolean): List<ChatToolServer> =
+        call("/chat-tool-servers/access") { client.put(it) { authorise(); json(SetIntegrationAccessRequest(scope, allowed)) } }.body()
 
     suspend fun outlineCollections(server: String): List<OutlineCollection> =
         call("/integrations/$server/proxy/collections.list") { client.post(it) { authorise(); json(OutlineCollectionsRequest(OutlineCollectionsLimit)) } }.body<OutlineAnswer<OutlineCollection>>().data

@@ -47,7 +47,17 @@ data class IntegrationCall(
 )
 
 @Serializable
-data class SetIntegrationGroupsRequest(val groups: List<String>)
+data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList())
+
+@Serializable
+data class AccessScope(val kind: String, @SerialName("group_id") val groupId: String? = null)
+
+const val CloudModels = "cloud"
+const val LocalModels = "local"
+const val GroupScope = "group"
+
+@Serializable
+data class SetIntegrationAccessRequest(val scope: AccessScope, val allowed: Boolean)
 
 @Serializable
 data class ChatToolServer(
@@ -69,7 +79,7 @@ data class ChatToolServer(
     @SerialName("last_used_at") val lastUsedAt: String? = null,
     @SerialName("last_error") val lastError: String? = null,
     val policy: IntegrationPolicy = IntegrationPolicy(),
-    val groups: List<String> = emptyList(),
+    val blocked: IntegrationBlocks = IntegrationBlocks(),
 )
 
 @Serializable

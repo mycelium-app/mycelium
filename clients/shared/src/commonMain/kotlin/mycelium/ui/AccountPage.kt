@@ -27,9 +27,6 @@ import mycelium.state.Choice
 import mycelium.state.Store
 
 private const val Approvals = "Approvals"
-private const val Availability = "Availability"
-private const val AllGroups = "All groups"
-private const val ChosenGroups = "Chosen groups"
 private const val NoExpiry = "none"
 private const val CustomDate = "custom"
 
@@ -61,7 +58,6 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
     var calendarsFailure by remember(account.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(account.id, live.integrationsRevision) {
-        store.refreshGroups()
         store.act { grants = store.api.integrationApiGrants(account.id) }
     }
 
@@ -89,7 +85,7 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
             IntegrationStatus(accountState(account), statusWords(integration.copy(accounts = listOf(account))))
         }
 
-        TabRow(listOf(Overview, Approvals, Availability, Usage), tab, { tab = it }, "Account sections")
+        TabRow(listOf(Overview, Approvals, Usage), tab, { tab = it }, "Account sections")
 
         when (tab) {
             Overview -> {
@@ -181,20 +177,6 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
 
             Approvals -> ApprovalsSummary(account) { changing = "approvals" }
 
-            Availability -> {
-                Section("Available to") {
-                    if (account.groups.isEmpty()) {
-                        Label(AllGroups, color = colors.textMuted)
-                    }
-
-                    for (id in account.groups) {
-                        Label(live.groups[id]?.name ?: "A group")
-                    }
-                }
-
-                Row { MyButton({ changing = "availability" }, text = "Change availability", variant = ButtonVariant.Outline) }
-            }
-
             else -> IntegrationUsage(store, integration.copy(accounts = listOf(account)), { actions.onOpenActivity(integration) }, onOpenConversation)
         }
     }
@@ -220,10 +202,6 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
             patch(PatchChatToolServerRequest(policy = policy))
         }
 
-        "availability" -> ChangeAvailabilityDialog(store, account, { changing = null }) { groups ->
-            changing = null
-            store.act { actions.onReplace(store.api.setChatToolServerGroups(account.id, groups)) }
-        }
     }
 
     renamed?.let { name ->
@@ -383,38 +361,3 @@ private fun ReplaceTokenDialog(noun: String, onDismiss: () -> Unit, onSave: (Pat
     }
 }
 
-@Composable
-private fun ChangeAvailabilityDialog(store: Store, account: ChatToolServer, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
-    val colors = MyTheme.colors
-    val live by store.state.collectAsState()
-    var chosenMode by remember { mutableStateOf(account.groups.isNotEmpty()) }
-    var chosen by remember { mutableStateOf(account.groups.toSet()) }
-    val groups = live.groups.values.sortedBy { it.name.lowercase() }
-
-    Dialog(onDismiss) {
-        Label("Change availability", Modifier.semantics { heading() }, Tokens.Type.Title)
-        Segmented(listOf(AllGroups, ChosenGroups), if (chosenMode) ChosenGroups else AllGroups, { chosenMode = it == ChosenGroups }, "Available to")
-
-        if (chosenMode) {
-            if (groups.isEmpty()) {
-                Label("You have no groups yet. Create one in Settings, Groups.", style = Tokens.Type.Meta, color = colors.textMuted)
-            }
-
-            for (group in groups) {
-                val on = group.id in chosen
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(on, "Available in ${group.name}", { chosen = if (on) chosen - group.id else chosen + group.id }, checkedState = "On", uncheckedState = "Off")
-                    Label(group.name, maxLines = 1)
-                }
-            }
-
-            Label("Choose at least one group. With none chosen, every group can use it.", style = Tokens.Type.Meta, color = colors.textMuted)
-        }
-
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            MyButton(onDismiss, text = "Cancel", muted = true)
-            MyButton({ onSave(if (chosenMode) chosen.toList() else emptyList()) }, text = "Save", variant = ButtonVariant.Outline)
-        }
-    }
-}

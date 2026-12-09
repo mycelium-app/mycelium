@@ -3,6 +3,7 @@ use crate::error::ApiResult;
 use crate::integration_proxy::api_base;
 use crate::state::AppState;
 use crate::store::append_event;
+use crate::integration_access::Audience;
 use mycelium_proto::conversation::EventKind;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::json;
@@ -36,9 +37,9 @@ fn choose<'a>(outlines: &[&'a ServerRow], integration: Option<&str>) -> Result<&
     }
 }
 
-pub async fn open(state: &AppState, owner: Uuid, conversation_id: Uuid, group: Option<Uuid>, document: &str, integration: Option<&str>) -> ApiResult<Result<String, String>> {
+pub async fn open(state: &AppState, owner: Uuid, conversation_id: Uuid, audience: Audience, document: &str, integration: Option<&str>) -> ApiResult<Result<String, String>> {
     let servers = list_owned(state, owner).await?;
-    let outlines: Vec<&ServerRow> = servers.iter().filter(|server| server.enabled && server.in_group(group) && api_base(server).is_some()).collect();
+    let outlines: Vec<&ServerRow> = servers.iter().filter(|server| server.enabled && server.allows(audience) && api_base(server).is_some()).collect();
     let server = match choose(&outlines, integration) {
         Ok(server) => server,
         Err(message) => return Ok(Err(message)),

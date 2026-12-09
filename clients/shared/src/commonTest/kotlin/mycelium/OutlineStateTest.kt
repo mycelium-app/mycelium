@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mycelium.api.ChatToolServer
 import mycelium.api.Event
+import mycelium.api.IntegrationBlocks
 import mycelium.api.OutlineDocumentNode
 import mycelium.state.OutlinePage
 import mycelium.state.outlineAncestors
@@ -21,8 +22,8 @@ class OutlineStateTest {
     private val engineering = OutlineDocumentNode("d-eng", "Engineering", "/doc/engineering-e1", listOf(onCall))
     private val norms = OutlineDocumentNode("d-norms", "Team norms", "/doc/team-norms-t1")
 
-    private fun server(id: String, app: String? = "outline", groups: List<String> = emptyList(), enabled: Boolean = true) =
-        ChatToolServer(id, id, url = "https://docs.example.org/mcp", settings = app?.let { JsonObject(mapOf("app" to JsonPrimitive(it))) }, enabled = enabled, groups = groups, createdAt = "2026-11-01T10:00:00Z")
+    private fun server(id: String, app: String? = "outline", blocked: List<String> = emptyList(), enabled: Boolean = true) =
+        ChatToolServer(id, id, url = "https://docs.example.org/mcp", settings = app?.let { JsonObject(mapOf("app" to JsonPrimitive(it))) }, enabled = enabled, blocked = IntegrationBlocks(groups = blocked), createdAt = "2026-11-01T10:00:00Z")
 
     @Test
     fun aDocumentOpenedByAnAgentCarriesItsAccountDocumentAndCollection() {
@@ -32,11 +33,11 @@ class OutlineStateTest {
     }
 
     @Test
-    fun onlyEnabledOutlineAccountsAvailableToTheGroupAreOffered() {
-        val servers = listOf(server("everywhere"), server("ours", groups = listOf("g1")), server("theirs", groups = listOf("g2")), server("off", enabled = false), server("other", app = null))
+    fun onlyEnabledOutlineAccountsNotBlockedInTheGroupAreOffered() {
+        val servers = listOf(server("everywhere"), server("ours", blocked = listOf("g2")), server("theirs", blocked = listOf("g1")), server("off", enabled = false), server("other", app = null))
 
         assertEquals(listOf("everywhere", "ours"), outlineIntegrations(servers, "g1").map { it.id })
-        assertEquals(listOf("everywhere"), outlineIntegrations(servers, null).map { it.id })
+        assertEquals(listOf("everywhere", "ours", "theirs"), outlineIntegrations(servers, null).map { it.id })
     }
 
     @Test

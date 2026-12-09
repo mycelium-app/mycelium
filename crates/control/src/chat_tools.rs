@@ -7,7 +7,8 @@ use crate::mcp_client::{McpConnection, McpError};
 use crate::response_editor;
 use crate::model_providers::{ToolCall, ToolDefinition, ToolResult};
 use crate::state::AppState;
-use crate::store::{CONVERSATION_GROUP_SQL, append_event, set_status};
+use crate::integration_access::Audience;
+use crate::store::{append_event, set_status};
 use mycelium_proto::api::{IntegrationStatus, ToolKind};
 use mycelium_proto::conversation::{ConversationStatus, EventKind};
 use mycelium_proto::stream::StreamMessage;
@@ -128,10 +129,10 @@ impl Toolbox {
             .collect();
         let mut loaded: BTreeSet<String> = tools.iter().map(|tool| tool.name.clone()).collect();
 
-        let group = sqlx::query_scalar::<_, Option<Uuid>>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_GROUP_SQL} from conversations where id = $1"))).bind(conversation_id).fetch_one(&state.pool).await?;
+        let audience = Audience::of_conversation(state, conversation_id).await?;
         let provider = sqlx::query_scalar::<_, String>("select p.name from conversations c join model_providers p on p.id = c.provider_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
-        for server in list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.in_group(group)) {
+        for server in list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.allows(audience)) {
             for stored in server.tool_list() {
                 let source = match server.integration() {
                     Some(_) => Source::BuiltIn { server: Box::new(server.clone()) },

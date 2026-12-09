@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.ChatToolServer
@@ -191,8 +192,9 @@ private fun CardGrid(items: List<Integration>, actions: IntegrationActions) {
 }
 
 @Composable
-fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions, onAdd: () -> Unit, onActivity: () -> Unit) {
+fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions, onAdd: () -> Unit, onActivity: () -> Unit, access: @Composable () -> Unit) {
     val colors = MyTheme.colors
+    var showingAccess by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(AllCategories) }
     var status by remember { mutableStateOf(AnyStatus) }
@@ -218,6 +220,17 @@ fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions,
                 Label("Connect mail, chat, documents or any MCP server so agents and chats can use them. Every call asks first unless you say otherwise.", style = Tokens.Type.Meta, color = colors.textMuted)
                 Row { MyButton(onAdd, text = "Add your first integration", variant = ButtonVariant.Outline) }
             }
+
+            return@Column
+        }
+
+        Row(Modifier.semantics { contentDescription = "View" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+            MyButton({ showingAccess = false }, text = "Integrations", size = ButtonSize.Sm, selected = !showingAccess, muted = showingAccess, stateDescription = if (showingAccess) "Not selected" else "Selected")
+            MyButton({ showingAccess = true }, text = "Access", size = ButtonSize.Sm, selected = showingAccess, muted = !showingAccess, stateDescription = if (showingAccess) "Selected" else "Not selected")
+        }
+
+        if (showingAccess) {
+            access()
 
             return@Column
         }

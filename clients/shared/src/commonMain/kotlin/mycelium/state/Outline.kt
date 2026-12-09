@@ -18,7 +18,7 @@ fun outlinePageFrom(event: Event): OutlinePage? {
 }
 
 fun outlineIntegrations(servers: List<ChatToolServer>, groupId: String?): List<ChatToolServer> =
-    servers.filter { server -> server.enabled && server.settings?.get("app")?.jsonPrimitive?.content == "outline" && (server.groups.isEmpty() || groupId in server.groups) }
+    servers.filter { server -> server.enabled && server.settings?.get("app")?.jsonPrimitive?.content == "outline" && groupId !in server.blocked.groups }
 
 fun outlineRows(nodes: List<OutlineDocumentNode>, expanded: Set<String>, level: Int = 1): List<OutlineRow> = nodes.flatMap { node ->
     val open = node.id in expanded

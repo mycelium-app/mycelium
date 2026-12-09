@@ -4,6 +4,7 @@ use crate::chat_tools;
 use crate::error::ApiResult;
 use crate::mcp_client::{McpConnection, McpError};
 use crate::response_editor;
+use crate::integration_access::Audience;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
@@ -17,8 +18,8 @@ pub fn definitions() -> Value {
 pub async fn listed(caller: &Caller<'_>) -> ApiResult<Vec<Value>> {
     let state = caller.state;
     let owner = caller.owner().await?;
-    let group = caller.group_id().await?;
-    let servers: Vec<_> = list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.in_group(group)).collect();
+    let audience = Audience::new(caller.group_id().await?, caller.model_class().await?);
+    let servers: Vec<_> = list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.allows(audience)).collect();
     let http = &state.http;
     let fetched = join_all(servers.iter().filter(|server| server.integration().is_none()).map(|server| async move {
         let token = match bearer(state, server).await {

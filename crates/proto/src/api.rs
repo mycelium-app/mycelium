@@ -927,9 +927,36 @@ pub struct IntegrationCall {
     pub at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetIntegrationGroupsRequest {
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationBlocks {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AccessScope {
+    Cloud,
+    Local,
+    Group { group_id: Uuid },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetIntegrationAccessRequest {
+    pub scope: AccessScope,
+    pub allowed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IntegrationAccessAnswer {
+    pub server_id: Uuid,
+    pub allowed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -960,7 +987,7 @@ pub struct ChatToolServer {
     #[serde(default)]
     pub policy: IntegrationPolicy,
     #[serde(default)]
-    pub groups: Vec<Uuid>,
+    pub blocked: IntegrationBlocks,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signed_in: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1042,8 +1069,6 @@ pub struct CreateChatToolServerRequest {
     pub token_expires_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<IntegrationPolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub groups: Option<Vec<Uuid>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_from: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

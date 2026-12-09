@@ -15,12 +15,14 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.serialization.builtins.ListSerializer
 import mycelium.api.ChatToolServer
+import mycelium.api.IntegrationBlocks
 import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
 import mycelium.state.Store
 import mycelium.ui.AccountPage
 import mycelium.ui.DecisionsSettings
 import mycelium.ui.SetupFlow
+import mycelium.ui.IntegrationAccess
 import mycelium.ui.IntegrationActions
 import mycelium.ui.IntegrationPage
 import mycelium.ui.IntegrationsCatalogue
@@ -60,10 +62,28 @@ class IntegrationsRenderTest {
 
         for (phone in listOf(false, true)) {
             for (dark in listOf(true, false)) {
-                assertTrue(screen("integrations-home", dark, phone) { IntegrationsHome(servers, actions, {}, {}) }.length() > 5_000)
+                assertTrue(screen("integrations-home", dark, phone) { IntegrationsHome(servers, actions, {}, {}) {} }.length() > 5_000)
+                assertTrue(screen("integrations-access", dark, phone) { IntegrationAccess(store, servers) {} }.length() > 5_000)
                 assertTrue(screen("integrations-catalogue", dark, phone) { IntegrationsCatalogue(integrationsOf(servers), emptyList(), {}, {}, {}, {}) }.length() > 5_000)
                 assertTrue(screen("integrations-page", dark, phone) { IntegrationPage(store, integrationsOf(servers).first { it.name == "Email" }, pageActions) {} }.length() > 5_000)
             }
+        }
+    }
+
+    @Test
+    fun theAccessViewRendersAt360And1280PixelsWide() {
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val store = Store(MyceliumApi("https://mycelium.test", "token", MockEngine { request -> respond(if (request.url.encodedPath.endsWith("/groups")) "[$AcmeGroup]" else "[]", HttpStatusCode.OK, json) }), scopes.create())
+        val blocked = servers.map { if (it.id == "e1") it.copy(blocked = IntegrationBlocks(groups = listOf("g1"))) else if (it.id == "t1") it.copy(blocked = IntegrationBlocks(cloud = true)) else it }
+
+        for (width in listOf(360, 1280)) {
+            val shot = renderAt("integrations-access-$width", dark = true, phone = width < 600, width = width) {
+                Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(16.dp)) {
+                    Column(Modifier.widthIn(max = Tokens.Size.Page)) { IntegrationAccess(store, blocked) {} }
+                }
+            }
+
+            assertTrue(shot.length() > 5_000)
         }
     }
 

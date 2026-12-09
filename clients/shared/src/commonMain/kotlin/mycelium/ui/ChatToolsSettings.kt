@@ -228,7 +228,7 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
                 ),
                 { view = IntegrationsView.Catalogue },
                 { view = IntegrationsView.Activity(null) },
-            )
+            ) { IntegrationAccess(store, servers) { transform -> servers = transform(servers) } }
 
             IntegrationsView.Catalogue -> IntegrationsCatalogue(
                 integrations,

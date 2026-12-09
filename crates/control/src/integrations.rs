@@ -261,10 +261,6 @@ impl ServerRow {
         }
     }
 
-    pub fn in_group(&self, group: Option<uuid::Uuid>) -> bool {
-        self.groups.is_empty() || group.is_some_and(|group| self.groups.contains(&group))
-    }
-
     pub fn effective(&self, tool: &str, input: &Value) -> Effective {
         let kind = match (self.integration(), tool) {
             (Some(Integration::Coolify | Integration::FreeAgent | Integration::Paperless), "api") if coolify::api_reads(input) => ToolKind::Read,

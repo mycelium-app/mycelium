@@ -8,7 +8,7 @@ use crate::state::AppState;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use mycelium_proto::api::{ApprovalPreset, ChatToolInfo, ChatToolServer, CreateChatToolServerRequest, IntegrationCall, IntegrationPolicy, PatchChatToolServerRequest, SetIntegrationGroupsRequest, ToolKind};
+use mycelium_proto::api::{ApprovalPreset, ChatToolInfo, ChatToolServer, CreateChatToolServerRequest, IntegrationBlocks, IntegrationCall, IntegrationPolicy, PatchChatToolServerRequest, ToolKind};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -99,7 +99,7 @@ pub struct ServerRow {
     pub session_key: Option<Sealed>,
     pub forge_id: Option<Uuid>,
     #[sqlx(skip)]
-    pub groups: Vec<Uuid>,
+    pub blocked: IntegrationBlocks,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -171,7 +171,7 @@ impl ServerRow {
             last_used_at: self.last_used_at,
             last_error: self.last_error.clone(),
             policy: self.policy.0.clone(),
-            groups: self.groups.clone(),
+            blocked: self.blocked.clone(),
             signed_in: self.session_key.is_some(),
             forge_id: self.forge_id,
         }
@@ -245,10 +245,17 @@ async fn reload(state: &AppState, row: &ServerRow) -> ApiResult<ServerRow> {
 
 pub async fn list_owned(state: &AppState, owner: Uuid) -> ApiResult<Vec<ServerRow>> {
     let mut rows = sqlx::query_as::<_, ServerRow>(sqlx::AssertSqlSafe(format!("select {SERVER_COLUMNS} from chat_tool_servers where owner = $1 order by created_at, id"))).bind(owner).fetch_all(&state.pool).await?;
-    let memberships = sqlx::query_as::<_, (Uuid, Uuid)>("select g.server_id, g.group_id from integration_groups g join chat_tool_servers s on s.id = g.server_id where s.owner = $1 order by g.group_id").bind(owner).fetch_all(&state.pool).await?;
+    let blocks = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select b.server_id, b.scope, b.group_id from integration_blocks b join chat_tool_servers s on s.id = b.server_id where s.owner = $1 order by b.group_id").bind(owner).fetch_all(&state.pool).await?;
 
     for row in &mut rows {
-        row.groups = memberships.iter().filter(|(server, _)| *server == row.id).map(|(_, group)| *group).collect();
+        for (_, scope, group) in blocks.iter().filter(|(server, _, _)| *server == row.id) {
+            match (scope.as_str(), group) {
+                ("cloud", _) => row.blocked.cloud = true,
+                ("local", _) => row.blocked.local = true,
+                (_, Some(group)) => row.blocked.groups.push(*group),
+                _ => {}
+            }
+        }
     }
 
     Ok(rows)
@@ -306,21 +313,6 @@ fn check_expiry(expires_at: Option<chrono::DateTime<chrono::Utc>>) -> ApiResult<
         Some(expires_at) if expires_at <= chrono::Utc::now() => Err(ApiError::bad_request("expiry_in_past", "Choose an expiry date in the future.")),
         _ => Ok(()),
     }
-}
-
-async fn replace_groups(state: &AppState, owner: Uuid, id: Uuid, groups: &[Uuid]) -> ApiResult<()> {
-    let owned = sqlx::query_scalar::<_, i64>("select count(*) from groups where owner = $1 and id = any($2)").bind(owner).bind(groups).fetch_one(&state.pool).await?;
-
-    if owned != groups.iter().collect::<std::collections::BTreeSet<_>>().len() as i64 {
-        return Err(ApiError::bad_request("group_invalid", "Choose a group you own."));
-    }
-
-    let mut tx = state.pool.begin().await?;
-    sqlx::query("delete from integration_groups where server_id = $1").bind(id).execute(&mut *tx).await?;
-    sqlx::query("insert into integration_groups (server_id, group_id) select $1, unnest($2::uuid[]) on conflict do nothing").bind(id).bind(groups).execute(&mut *tx).await?;
-    tx.commit().await?;
-
-    Ok(())
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ChatToolServer>>> {
@@ -463,10 +455,6 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
         state.hub.cancel_oauth(sign_in, user.id);
     }
 
-    if let Some(groups) = &request.groups {
-        replace_groups(&state, user.id, row.id, groups).await?;
-    }
-
     state.hub.tools_changed(user.id);
 
     Ok((StatusCode::CREATED, Json(reloaded(&state, user.id, row.id).await?)))
@@ -500,14 +488,6 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     state.hub.tools_changed(user.id);
 
     Ok(Json(reloaded(&state, user.id, row.id).await?))
-}
-
-pub async fn set_groups(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<SetIntegrationGroupsRequest>) -> ApiResult<Json<ChatToolServer>> {
-    reloaded(&state, user.id, id).await?;
-    replace_groups(&state, user.id, id, &request.groups).await?;
-    state.hub.tools_changed(user.id);
-
-    Ok(Json(reloaded(&state, user.id, id).await?))
 }
 
 pub async fn reloaded(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<ChatToolServer> {
