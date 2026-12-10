@@ -1,5 +1,14 @@
 package mycelium.desktop
 
+import mycelium.ui.LocalTouch
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -63,6 +72,38 @@ class NewArtifactTest {
         rule.onNodeWithText("There is a problem").assertExists()
         assertEquals(true, rule.onAllNodesWithText("Enter a name for the design system").fetchSemanticsNodes().isNotEmpty())
         assertEquals(emptyList(), posts.toList())
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun theNameProblemShowsOnAPhoneAndOnDesktop() {
+        for ((width, height, touch) in listOf(Triple(390, 844, true), Triple(1280, 800, false))) {
+            runDesktopComposeUiTest(width, height) {
+                val store = store()
+                setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalTouch provides touch) { NewArtifactDialog(store, emptyList(), emptyList(), onCreated = {}, onDismiss = {}) } } }
+
+                onNodeWithContentDescription("Design system. Tokens, type and components").performClick()
+                val create = onNodeWithText("Create")
+
+                if (touch) {
+                    create.performScrollTo()
+                }
+
+                create.performClick()
+                val summary = onNodeWithText("There is a problem")
+
+                if (touch) {
+                    summary.performScrollTo()
+                }
+
+                summary.assertIsDisplayed()
+
+                val png = org.jetbrains.skia.Image.makeFromBitmap(onAllNodes(isRoot()).onLast().captureToImage().asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes
+                val out = java.io.File("build/screens/new-artefact-name-problem-$width.png")
+                out.parentFile.mkdirs()
+                out.writeBytes(png)
+            }
+        }
     }
 
     @Test

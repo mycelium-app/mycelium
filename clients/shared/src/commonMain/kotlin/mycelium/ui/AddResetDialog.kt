@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,10 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.time.Clock
@@ -123,10 +120,7 @@ fun AddResetDialog(store: Store, agent: String, account: String, onDismiss: () -
         }
 
         if (problems.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).focusRequester(summaryFocus).focusable().semantics { liveRegion = LiveRegionMode.Assertive },
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-            ) {
+            ErrorSummary(Modifier.focusRequester(summaryFocus).focusable()) {
                 Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
 
                 for ((problem, focus) in problems) {

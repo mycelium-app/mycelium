@@ -634,10 +634,7 @@ fun SetupFlow(
                     Label("Create one in your calendar provider's security settings. Stored on the control plane, never shown to agents.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else {
                     if (clientIdProblem != null && method == SignIn) {
-                        Column(
-                            Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).focusRequester(summaryFocus).focusable().semantics { liveRegion = LiveRegionMode.Assertive },
-                            verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-                        ) {
+                        ErrorSummary(Modifier.focusRequester(summaryFocus).focusable()) {
                             Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
                             Label(clientIdProblem.orEmpty(), Modifier.clickable(role = Role.Button) { runCatching { clientIdFocus.requestFocus() } }, Tokens.Type.Ui, colors.statusFailed, decoration = LabelDecoration.Underline)
                         }

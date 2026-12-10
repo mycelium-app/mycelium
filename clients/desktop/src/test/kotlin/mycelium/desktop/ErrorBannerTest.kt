@@ -1,5 +1,8 @@
 package mycelium.desktop
 
+import mycelium.ui.Tokens
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +43,17 @@ class ErrorBannerTest {
 
         rule.onNodeWithContentDescription("Retry").performClick()
         assertEquals(1, retries)
+    }
+
+    @Test
+    fun theAlertStandsOutByItsSurfaceWithoutABorder() {
+        rule.setContent { MyceliumTheme(true) { ErrorBanner("Could not load the folders.", onDismiss = {}) } }
+
+        val pixels = rule.onNodeWithContentDescription("Error: Could not load the folders.").captureToImage().toPixelMap()
+        val middle = pixels.height / 2
+
+        assertEquals(Tokens.Dark.bgFailed, pixels[0, middle])
+        assertEquals(Tokens.Dark.bgFailed, pixels[pixels.width - 1, middle])
     }
 
     @Test

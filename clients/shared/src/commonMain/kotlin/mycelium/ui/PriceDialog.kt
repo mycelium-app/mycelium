@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -14,9 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import mycelium.api.AccountPrice
 import mycelium.api.Price
@@ -66,10 +63,7 @@ fun PriceDialog(store: Store, agent: String, account: String, current: AccountPr
         Label("Your price for $account, ${agentName(agent)}", Modifier.semantics { heading() }, Tokens.Type.Title)
 
         amountProblem?.let { problem ->
-            Column(
-                Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-            ) {
+            ErrorSummary {
                 Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
                 MyButton({ runCatching { amountFocus.requestFocus() } }, text = problem, variant = ButtonVariant.Ghost, description = "Go to Amount: $problem")
             }

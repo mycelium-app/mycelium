@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -15,10 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import mycelium.api.Artifact
 import mycelium.api.ArtifactKinds
@@ -74,10 +71,7 @@ fun NewArtifactDialog(store: Store, projects: Collection<Project>, artifacts: Co
         Label("New artefact", Modifier.semantics { heading() }, Tokens.Type.Title)
 
         nameProblem?.let { problem ->
-            Column(
-                Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-            ) {
+            ErrorSummary {
                 Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
                 MyButton({ runCatching { nameFocus.requestFocus() } }, text = problem, variant = ButtonVariant.Ghost, description = "Go to Name: $problem")
             }

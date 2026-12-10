@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,10 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import mycelium.api.ModelProvider
 import mycelium.api.UpdateModelProviderRequest
@@ -55,10 +52,7 @@ fun AdminKeyDialog(store: Store, provider: ModelProvider, onSaved: (ModelProvide
         Label("Admin API key for ${provider.name}", Modifier.semantics { heading() }, Tokens.Type.Title)
 
         problem?.let { found ->
-            Column(
-                Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.statusFailed, ControlShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
-            ) {
+            ErrorSummary {
                 Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.UiStrong, colors.statusFailed)
                 Label(found, Modifier.clickable(role = Role.Button) { runCatching { keyFocus.requestFocus() } }, Tokens.Type.Ui, colors.statusFailed, decoration = LabelDecoration.Underline)
             }

@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -175,10 +174,7 @@ fun BreakScreen(store: Store, platform: Platform?) {
         ) {
             Column(Modifier.widthIn(max = Tokens.Size.Popover).fillMaxWidth().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                 noteProblem?.let { problem ->
-                    Column(
-                        Modifier.fillMaxWidth().border(Tokens.Size.Hairline * 2, colors.statusFailed, BlockShape).padding(Tokens.Space.S3).semantics { liveRegion = LiveRegionMode.Assertive },
-                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-                    ) {
+                    ErrorSummary {
                         Label("There is a problem", Modifier.semantics { heading() }, Tokens.Type.Title)
                         MyButton({ runCatching { noteField.requestFocus() } }, text = problem, variant = ButtonVariant.Ghost)
                     }

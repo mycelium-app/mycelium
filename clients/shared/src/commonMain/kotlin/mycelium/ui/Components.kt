@@ -1238,14 +1238,26 @@ fun ReconnectingBanner(modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun ErrorSummary(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(MyTheme.colors.bgFailed, ControlShape)
+            .padding(Tokens.Space.S3)
+            .semantics { liveRegion = LiveRegionMode.Assertive },
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+        content = content,
+    )
+}
+
+@Composable
 fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, actions: (@Composable RowScope.() -> Unit)? = null) {
     val colors = MyTheme.colors
 
     Column(
         modifier
             .fillMaxWidth()
-            .background(colors.bgPanel, ControlShape)
-            .border(Tokens.Size.Hairline, colors.statusFailed, ControlShape)
+            .background(colors.bgFailed, ControlShape)
             .padding(start = Tokens.Space.S3, top = Tokens.Space.S1, end = Tokens.Space.S1, bottom = Tokens.Space.S2)
             .semantics {
                 contentDescription = "Error: $message${detail?.let { ". $it" }.orEmpty()}"
