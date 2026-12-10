@@ -1371,6 +1371,7 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
     match sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await {
         Ok(owner) => {
             crate::moves::turn_ended(state, owner, conversation_id).await;
+            crate::continuation::apply_pending_runner(state, owner, conversation_id).await;
             crate::assistants::workspace_turn_ended(state, owner, node_id, conversation_id);
         }
         Err(error) => tracing::warn!("could not find the owner of {conversation_id} after its turn: {error}"),

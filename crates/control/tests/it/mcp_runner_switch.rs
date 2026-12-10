@@ -141,7 +141,8 @@ async fn switching_requires_a_writable_managed_conversation_and_an_eligible_runn
     assert!(switch(&server, &caller, target, json!({"agent": "codex"})).await.unwrap_err().contains("you manage"));
     managed_by(&server, Some(caller.0), target).await;
     sqlx::query("update conversations set status = 'input' where id = $1").bind(target).execute(&server.pool).await.unwrap();
-    assert!(switch(&server, &caller, target, json!({"agent": "codex"})).await.unwrap_err().contains("busy"));
+    assert_eq!(switch(&server, &caller, target, json!({"agent": "codex"})).await.unwrap()["pending"], true);
+    sqlx::query("update conversations set pending_runner = null where id = $1").bind(target).execute(&server.pool).await.unwrap();
     sqlx::query("update conversations set status = 'done' where id = $1").bind(target).execute(&server.pool).await.unwrap();
 
     assert!(switch(&server, &caller, target, json!({"agent": "vibe"})).await.unwrap_err().contains("unavailable"));
@@ -237,4 +238,69 @@ async fn picking_an_account_whose_latest_reading_shows_room_works_when_its_refus
 
     let switched = switch(&server, &caller, target, json!({"agent": "claude", "account": "backup@example.com"})).await.unwrap();
     assert_eq!(switched["account"], "backup@example.com");
+}
+
+#[tokio::test]
+async fn a_switch_asked_for_during_a_turn_waits_for_the_turn_to_end_and_the_latest_request_wins() {
+    let server = Server::start().await;
+    let caller = manager(&server).await;
+    let mut link = with_runners(&server).await;
+    let (status, conversation) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({
+        "node_id": link.id, "agent": "claude", "account": "backup@example.com", "cwd": "/work/app", "title": "Fix app", "prompt": "Fix the app",
+    }))).await;
+    assert_eq!(status, 201, "{conversation}");
+    let id: Uuid = serde_json::from_value(conversation["id"].clone()).unwrap();
+    link.expect_start_session().await;
+    link.start_session(id, "claude-session").await;
+    next_prompt(&mut link).await;
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Then add tests"}))).await;
+    connect(&server, caller.0, id).await;
+    managed_by(&server, Some(caller.0), id).await;
+
+    let first = switch(&server, &caller, id, json!({"agent": "claude", "account": "sam@example.com"})).await.unwrap();
+    let latest = switch(&server, &caller, id, json!({"agent": "codex"})).await.unwrap();
+    let during = server.conversation(id).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 3, stop_reason: "end_turn".into(), usage: None }).await;
+    let started = crate::common::next_matching(&mut link, |message| match message {
+        ControlToNode::StartSession { agent, account, .. } => Some((agent.clone(), account.clone())),
+        _ => None,
+    })
+    .await;
+    let prompt = next_prompt(&mut link).await;
+
+    assert_eq!((first["switched"].clone(), first["pending"].clone()), (json!(false), json!(true)), "{first}");
+    assert_eq!(latest["pending"], true, "{latest}");
+    assert_eq!((during["agent"].clone(), during["account"].clone()), (json!("claude"), json!("backup@example.com")));
+    assert_eq!((started.0, started.1.as_deref()), (AgentId::Codex, Some("alex@example.org")));
+    assert!(prompt.ends_with("Then add tests"), "{prompt}");
+    assert_eq!(server.conversation(id).await["agent"], "codex");
+}
+
+#[tokio::test]
+async fn a_pending_switch_that_fails_when_the_turn_ends_tells_its_manager_why_and_keeps_the_runner() {
+    let server = Server::start().await;
+    let caller = manager(&server).await;
+    let mut link = with_runners(&server).await;
+    let (status, conversation) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({
+        "node_id": link.id, "agent": "claude", "account": "backup@example.com", "cwd": "/work/app", "title": "Fix app", "prompt": "Fix the app",
+    }))).await;
+    assert_eq!(status, 201, "{conversation}");
+    let id: Uuid = serde_json::from_value(conversation["id"].clone()).unwrap();
+    link.expect_start_session().await;
+    link.start_session(id, "claude-session").await;
+    next_prompt(&mut link).await;
+    connect(&server, caller.0, id).await;
+    managed_by(&server, Some(caller.0), id).await;
+
+    let pending = switch(&server, &caller, id, json!({"agent": "vibe"})).await.unwrap();
+    crate::watches::end_turn(&mut link, id, 3).await;
+    let told = eventually("the manager to hear why the switch failed", || async {
+        queue(&server, caller.0).await.into_iter().filter_map(|item| item["text"].as_str().map(String::from)).find(|text| text.contains("could not switch Fix app"))
+    })
+    .await;
+
+    assert_eq!(pending["pending"], true, "{pending}");
+    assert!(told.contains("stays on its current runner") && told.contains("unavailable"), "{told}");
+    let after = server.conversation(id).await;
+    assert_eq!((after["agent"].clone(), after["account"].clone()), (json!("claude"), json!("backup@example.com")));
 }

@@ -63,7 +63,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "switch_conversation_runner",
-            "description": "Switch a conversation you manage to an eligible runner on its existing node. It must be between turns and reachable through the same permissions as send_to_conversation. For a model chat, choose a configured provider. Set resume to true to resume pending work. The conversation, workspace, history, queue and watches stay in place.",
+            "description": "Switch a conversation you manage to an eligible runner on its existing node. During a turn the switch is pending: it applies when the turn ends, before the next queued message starts, and a later request replaces it. The conversation must be reachable through the same permissions as send_to_conversation. For a model chat, choose a configured provider. Set resume to true to resume pending work. The conversation, workspace, history, queue and watches stay in place.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

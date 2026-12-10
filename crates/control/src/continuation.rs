@@ -15,7 +15,7 @@ use mycelium_proto::conversation::{AgentId, Conversation, EventKind};
 use mycelium_proto::link::ControlToNode;
 use mycelium_proto::routing::Routing;
 use mycelium_proto::stream::StreamMessage;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -33,7 +33,7 @@ pub struct Target {
     pub cwd: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedSwitch {
     #[serde(rename = "conversation")]
@@ -44,6 +44,12 @@ pub struct ManagedSwitch {
     model: Option<String>,
     #[serde(default)]
     resume: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PendingRunner {
+    manager: Uuid,
+    request: ManagedSwitch,
 }
 
 pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ContinueRequest>) -> ApiResult<Json<Conversation>> {
@@ -94,11 +100,22 @@ pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uu
         return Err(ApiError::bad_request("runner_required", "Choose either a model provider or an agent account."));
     }
 
-    let current = find_owned(&state.pool, id, owner).await?;
+    let mut current = find_owned(&state.pool, id, owner).await?;
 
     if current.managed_by == Some(manager) && matches!(current.status.as_str(), "working" | "input") && crate::usage_limits::held_until(state, &current, None).await?.is_some() {
         crate::prompts::interrupt(state, owner, id).await?;
+        current = find_owned(&state.pool, id, owner).await?;
     }
+
+    let busy = !matches!(current.status.as_str(), "review" | "done" | "failed") || current.agent_active || state.hub.is_moving(id);
+
+    if current.managed_by == Some(manager) && current.archived_at.is_none() && current.side_kind.as_deref() != Some("subagent") && busy {
+        sqlx::query("update conversations set pending_runner = $2 where id = $1").bind(id).bind(sqlx::types::Json(PendingRunner { manager, request })).execute(&state.pool).await?;
+
+        return Ok(json!({"conversation": id, "switched": false, "pending": true}));
+    }
+
+    sqlx::query("update conversations set pending_runner = null where id = $1 and pending_runner is not null").bind(id).execute(&state.pool).await?;
 
     let nonempty = |value: Option<String>| value.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
     let target = Target {
@@ -146,6 +163,36 @@ pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uu
     }
 
     Ok(result)
+}
+
+pub async fn apply_pending_runner(state: &AppState, owner: Uuid, id: Uuid) {
+    let taken = sqlx::query_scalar::<_, sqlx::types::Json<PendingRunner>>(
+        "with taken as (select pending_runner from conversations where id = $1 and pending_runner is not null for update)
+         update conversations set pending_runner = null from taken where id = $1 returning taken.pending_runner",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let pending = match taken {
+        Ok(Some(sqlx::types::Json(pending))) => pending,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!("could not read the runner {id} should switch to: {error}");
+
+            return;
+        }
+    };
+
+    let Err(error) = switch_managed(state, owner, pending.manager, id, pending.request).await else {
+        return;
+    };
+    let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1").bind(id).fetch_one(&state.pool).await.unwrap_or_default();
+    let text = format!("Mycelium could not switch {title} ({id}) to the runner this conversation asked for when its turn ended, so it stays on its current runner: {}", error.message());
+
+    if let Err(told) = crate::watches::tell(state, owner, pending.manager, text).await {
+        tracing::warn!("could not tell {} that {id} did not switch runner: {}", pending.manager, told.message());
+    }
 }
 
 async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>, managed: Option<(Uuid, bool)>) -> ApiResult<(ConversationRow, bool)> {
