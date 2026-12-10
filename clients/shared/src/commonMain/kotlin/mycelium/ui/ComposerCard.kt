@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -351,7 +350,6 @@ fun ComposerCard(
             Modifier
                 .fillMaxWidth()
                 .background(colors.bgRaised, shape)
-                .border(Tokens.Size.Hairline, colors.border, shape)
                 .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
         ) {
             assistantActions?.let { ActionChips(it) }
@@ -411,7 +409,6 @@ fun ComposerCard(
                     .fillMaxWidth()
                     .padding(horizontal = Tokens.Space.S4)
                     .background(colors.bgPanel, stripShape)
-                    .border(Tokens.Size.Hairline, colors.border, stripShape)
                     .padding(horizontal = Tokens.Space.S1, vertical = Tokens.Space.S0_5)
                     .semantics { contentDescription = "Place" },
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),

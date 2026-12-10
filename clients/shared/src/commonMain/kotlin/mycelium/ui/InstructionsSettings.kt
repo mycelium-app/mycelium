@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +70,7 @@ internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel
         draft = layer.text
     }
 
-    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape)) {
+    Column(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape)) {
         Row(
             Modifier.fillMaxWidth().background(colors.bgPanel).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),

@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,7 +47,7 @@ fun Kpi(title: String, value: String, modifier: Modifier = Modifier, caption: St
     val colors = MyTheme.colors
 
     Column(
-        modifier.border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3),
+        modifier.background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
     ) {
         Label(title, style = Tokens.Type.Meta, color = colors.textMuted)
@@ -141,7 +140,7 @@ fun DataTable(
 ) {
     val colors = MyTheme.colors
 
-    Column(modifier.border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape)) {
+    Column(modifier.background(colors.bgPanel, BlockShape)) {
         Row(Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             Label(title, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
 

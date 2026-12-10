@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -771,7 +770,7 @@ fun SetupFlow(
             "Name" -> if (freeAgent) {
                 if (reusingApp && app != null) {
                     Row(
-                        Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
+                        Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

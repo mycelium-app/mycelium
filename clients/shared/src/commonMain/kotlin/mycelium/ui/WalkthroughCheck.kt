@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,7 +88,7 @@ private fun CheckQuestion(check: WalkthroughCheck, answer: WalkthroughAnswer?, o
     }
 
     Column(
-        Modifier.widthIn(max = QuestionMeasure).fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape).padding(Tokens.Space.S4),
+        Modifier.widthIn(max = QuestionMeasure).fillMaxWidth().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S4),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
     ) {
         Column(Modifier.selectableGroup().semantics { contentDescription = check.question }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {

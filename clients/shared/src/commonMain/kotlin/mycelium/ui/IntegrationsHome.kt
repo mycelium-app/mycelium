@@ -3,7 +3,6 @@ package mycelium.ui
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,7 +37,7 @@ fun IntegrationMark(integration: Integration, size: androidx.compose.ui.unit.Dp 
     val colors = MyTheme.colors
     val brand = integration.brand
 
-    Box(Modifier.size(size).border(Tokens.Size.Hairline, colors.border, BlockShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).controlEdge(Tokens.Size.Hairline, colors.border, BlockShape), contentAlignment = Alignment.Center) {
         if (brand != null) {
             BrandLogo(brand, size / 2)
         } else {
@@ -122,7 +121,6 @@ private fun IntegrationCard(integration: Integration, actions: IntegrationAction
 
     Column(
         modifier
-            .border(Tokens.Size.Hairline, colors.border, BlockShape)
             .pressable({ actions.onOpen(integration) }, role = androidx.compose.ui.semantics.Role.Button, shape = BlockShape, base = colors.bgPanel)
             .padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),

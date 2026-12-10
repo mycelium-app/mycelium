@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -336,7 +335,7 @@ private fun NumberChip(position: Int, on: Boolean) {
         Modifier
             .size(Tokens.Size.ControlSm)
             .background(if (on) colors.text else Color.Transparent, CircleShape)
-            .border(Tokens.Size.Hairline, if (on) colors.text else colors.textMuted, CircleShape),
+            .controlEdge(Tokens.Size.Hairline, if (on) colors.text else colors.textMuted, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Label("${position + 1}", style = Tokens.Type.Meta, color = if (on) colors.bgContent else colors.textMuted)

@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -181,7 +180,7 @@ private fun CommandBox(command: String, copyable: Boolean) {
     val clipboard = LocalClipboardManager.current
 
     Row(
-        Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).border(Tokens.Size.Hairline, colors.border, ControlShape).padding(start = Tokens.Space.S3, top = Tokens.Space.S1, end = Tokens.Space.S1, bottom = Tokens.Space.S1),
+        Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).padding(start = Tokens.Space.S3, top = Tokens.Space.S1, end = Tokens.Space.S1, bottom = Tokens.Space.S1),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -230,7 +229,6 @@ private fun OutputArea(command: String, output: String) {
             .fillMaxWidth()
             .height(OutputMaxHeight)
             .background(colors.bgPanel, ControlShape)
-            .border(Tokens.Size.Hairline, colors.border, ControlShape)
             .semantics { contentDescription = "Output of $command"; liveRegion = LiveRegionMode.Polite }
             .verticalScroll(scroll)
             .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5),

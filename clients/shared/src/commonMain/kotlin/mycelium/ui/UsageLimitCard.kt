@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +40,6 @@ fun UsageLimitCard(limit: UsageLimitNote, agent: String, actions: LimitActions?,
         Modifier
             .fillMaxWidth()
             .background(colors.bgRaised, FloatShape)
-            .border(Tokens.Size.Hairline, colors.border, FloatShape)
             .padding(Tokens.Space.S3)
             .semantics { contentDescription = "Paused at a usage limit" },
     ) {

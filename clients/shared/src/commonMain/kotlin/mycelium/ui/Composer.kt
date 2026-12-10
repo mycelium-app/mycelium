@@ -10,7 +10,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -114,7 +112,6 @@ import mycelium.state.withImageMarkers
 import mycelium.state.withoutImageMarkers
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextLayoutResult
 import mycelium.state.pastedLabel
 import mycelium.state.PasteDisplay
@@ -561,9 +558,7 @@ fun Composer(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .shadow(Tokens.Space.S2, shape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
-                    .background(colors.bgRaised, shape)
-                    .border(Tokens.Size.Hairline, colors.border, shape)
+                    .floating(shape)
                     .padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S1),
             ) {
                 if (goal?.goal != null || todos.isNotEmpty()) {
@@ -792,14 +787,12 @@ fun MessageField(text: TextFieldValue, onTextChange: (TextFieldValue) -> Unit, s
                         val measured = layout ?: return@drawBehind
                         val radius = CornerRadius(Tokens.Radius.Control.toPx())
                         val sideGap = Tokens.Space.S0_5.toPx()
-                        val line = Tokens.Size.Hairline.toPx()
 
                         for (range in badges) {
                             for (rect in badgeLineRects(measured, range)) {
                                 val box = Rect(rect.left - sideGap, rect.top + sideGap, rect.right + sideGap, rect.bottom - sideGap)
 
-                                drawRoundRect(colors.bgRaised, box.topLeft, box.size, radius)
-                                drawRoundRect(colors.border, box.topLeft, box.size, radius, Stroke(line))
+                                drawRoundRect(colors.bgHover, box.topLeft, box.size, radius)
                             }
                         }
                     },
@@ -827,9 +820,7 @@ fun MessageField(text: TextFieldValue, onTextChange: (TextFieldValue) -> Unit, s
                         Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
                             Box(
                                 Modifier
-                                    .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
-                                    .background(colors.bgRaised, FloatShape)
-                                    .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                                    .floating()
                                     .padding(Tokens.Space.S1),
                             ) {
                                 if (image != null) {
@@ -1054,8 +1045,7 @@ private fun CompletionPopup(title: String, completions: List<Completion>, highli
                 Modifier
                     .width(Tokens.Size.Menu)
                     .heightIn(max = Tokens.Size.MenuList)
-                    .background(colors.bgRaised, FloatShape)
-                    .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                    .floating()
                     .padding(Tokens.Space.S1)
                     .scrollbar(list)
                     .semantics { contentDescription = title },
@@ -1081,8 +1071,7 @@ private fun CompletionPopup(title: String, completions: List<Completion>, highli
                 Box(
                     Modifier
                         .width(Tokens.Size.Popover)
-                        .background(colors.bgRaised, FloatShape)
-                        .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                        .floating()
                         .padding(Tokens.Space.S3),
                 ) {
                     Label(selected.description, style = Tokens.Type.Ui)

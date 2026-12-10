@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,7 +67,6 @@ internal fun WorkflowPanelDetail(workflow: Workflow, conversations: Collection<C
                             .fillMaxWidth()
                             .padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S1)
                             .background(colors.bgContent, BlockShape)
-                            .border(Tokens.Size.Hairline, colors.border, BlockShape)
                             .padding(Tokens.Space.S2)
                             .semantics { contentDescription = "Gate, ${step.title}, waiting for you" },
                         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),

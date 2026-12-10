@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,7 +117,7 @@ internal fun ActionChips(controls: AssistantActionControls) {
             Row(
                 Modifier
                     .heightIn(min = touchMin(Tokens.Size.ControlSm))
-                    .border(Tokens.Size.Hairline, MyTheme.colors.borderControl, ChipShape)
+                    .background(MyTheme.colors.bgHover, ChipShape)
                     .pressable({ controls.choose(action) }, description = "Run ${action.name}", shape = ChipShape)
                     .padding(horizontal = Tokens.Space.S2),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
@@ -268,7 +267,7 @@ internal fun ActionDialog(title: String, initial: SaveActionRequest?, onDismiss:
 
 @Composable
 private fun InputRow(input: ActionInput, onChange: (ActionInput) -> Unit, onRemove: () -> Unit) {
-    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, MyTheme.colors.border, ControlShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    Column(Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel, ControlShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Bottom) {
             TextInput(input.name, { onChange(input.copy(name = it)) }, label = "Input name", mono = true, modifier = Modifier.weight(1f))
 
@@ -485,7 +484,7 @@ internal fun ProposedActionCard(store: Store, state: AppState, proposal: ActionP
     val before = proposal.before.takeIf { proposal.actionId != null }
 
     Column(
-        Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Page).border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S3),
+        Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Page).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
@@ -576,7 +575,7 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
     val groupName = change.groupId?.let { state.groups[it]?.name }
 
     Column(
-        Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Page).border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S3),
+        Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Page).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {

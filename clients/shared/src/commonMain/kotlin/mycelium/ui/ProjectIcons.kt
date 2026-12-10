@@ -5,7 +5,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,7 +115,7 @@ fun ProjectIcon(project: Project?, size: Dp = Tokens.Size.IconSm, modifier: Modi
         val initial = project.name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?"
         val fontSize = with(LocalDensity.current) { (size * 0.62f).toSp() }
 
-        Box(modifier.size(size).border(Tokens.Size.Hairline, MyTheme.colors.textMuted, ControlShape), contentAlignment = Alignment.Center) {
+        Box(modifier.size(size).controlEdge(Tokens.Size.Hairline, MyTheme.colors.textMuted, ControlShape), contentAlignment = Alignment.Center) {
             Label(initial, style = Tokens.Type.UiStrong.copy(fontSize = fontSize, lineHeight = fontSize), color = MyTheme.colors.textMuted)
         }
     } else {
@@ -233,7 +232,7 @@ private fun ColourChoices(chosen: String?, onPick: (String?) -> Unit) {
 
         Row(Modifier.semantics { contentDescription = "Colour" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             SwatchChoice("No colour", chosen == null, onClick = { onPick(null) }) {
-                Box(Modifier.size(Tokens.Size.IconMd).border(Tokens.Size.Hairline, MyTheme.colors.borderControl, CircleShape))
+                Box(Modifier.size(Tokens.Size.IconMd).controlEdge(Tokens.Size.Hairline, MyTheme.colors.borderControl, CircleShape))
             }
 
             for (accent in NodeColours) {
@@ -254,7 +253,7 @@ private fun SwatchChoice(label: String, selected: Boolean, onClick: () -> Unit, 
     Box(
         Modifier
             .size(touchMin(Tokens.Size.ControlLg))
-            .border(Tokens.Size.Hairline, if (selected) colors.text else Color.Transparent, ControlShape)
+            .controlEdge(Tokens.Size.Hairline, if (selected) colors.text else Color.Transparent, ControlShape)
             .pressable(onClick, role = Role.RadioButton, description = label, shape = ControlShape, selected = selected, stateDescription = if (selected) "Selected" else null)
             .semantics { this.selected = selected },
         contentAlignment = Alignment.Center,
@@ -272,7 +271,7 @@ private fun IconChoice(icon: ProjectIconSpec, selected: Boolean, onClick: () -> 
         Box(
             Modifier
                 .size(touchMin(Tokens.Size.ControlLg))
-                .border(Tokens.Size.Hairline, colors.borderControl, ControlShape)
+                .controlEdge(Tokens.Size.Hairline, colors.borderControl, ControlShape)
                 .pressable(onClick, role = Role.RadioButton, description = icon.label, shape = ControlShape, selected = selected, stateDescription = if (selected) "Selected" else null, source = source)
                 .semantics { this.selected = selected },
             contentAlignment = Alignment.Center,

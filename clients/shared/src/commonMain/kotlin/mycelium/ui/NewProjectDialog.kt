@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,8 +52,7 @@ fun StepHeading(number: Int, title: String, filled: Boolean = true) {
             Modifier
                 .size(Tokens.Size.StepCircle)
                 .clip(CircleShape)
-                .background(if (filled) colors.text else colors.bgPanel)
-                .border(Tokens.Size.Hairline, if (filled) colors.text else colors.borderControl, CircleShape),
+                .background(if (filled) colors.text else colors.bgPanel),
             contentAlignment = Alignment.Center,
         ) {
             Label(number.toString(), style = Tokens.Type.MetaStrong, color = if (filled) colors.bgPanel else colors.textMuted)
@@ -246,7 +244,7 @@ fun NewProjectDialog(store: Store, state: AppState, onDismiss: () -> Unit, onCre
 
             if (existing != null) {
                 Row(
-                    Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, MyTheme.colors.border, BlockShape).padding(Tokens.Space.S2),
+                    Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel, BlockShape).padding(Tokens.Space.S2),
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                     verticalAlignment = Alignment.Top,
                 ) {

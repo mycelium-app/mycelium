@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -31,13 +30,13 @@ private val PillShape = RoundedCornerShape(9.dp)
 private val PillHeight = 18.dp
 private val LabelHues = listOf(Accent.Blue, Accent.Violet, Accent.Amber, Accent.Rose, Accent.Green)
 
-private class Tinted(val text: Color, val border: Color, val fill: Color)
+private class Tinted(val text: Color, val fill: Color)
 
 @Composable
 private fun tinted(hue: Color): Tinted {
     val colors = MyTheme.colors
 
-    return Tinted(hue, lerp(colors.bgContent, hue, 0.35f), lerp(colors.bgContent, hue, 0.12f))
+    return Tinted(hue, lerp(colors.bgContent, hue, 0.12f))
 }
 
 @Composable
@@ -51,7 +50,7 @@ fun labelHueOf(label: String): Color {
 fun IssueLabel(label: String, modifier: Modifier = Modifier) {
     val tint = tinted(labelHueOf(label))
 
-    Box(modifier.height(PillHeight).background(tint.fill, PillShape).border(Tokens.Size.Hairline, tint.border, PillShape).padding(horizontal = Tokens.Space.S2).semantics { contentDescription = "Label: $label" }, contentAlignment = Alignment.Center) {
+    Box(modifier.height(PillHeight).background(tint.fill, PillShape).padding(horizontal = Tokens.Space.S2).semantics { contentDescription = "Label: $label" }, contentAlignment = Alignment.Center) {
         Label(label, style = Tokens.Type.MetaStrong, color = tint.text, maxLines = 1)
     }
 }

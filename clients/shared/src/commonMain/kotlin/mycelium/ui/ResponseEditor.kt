@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -327,7 +326,7 @@ private fun TickBox(kept: Boolean) {
         Modifier
             .size(Tokens.Size.IconMd)
             .background(if (kept) colors.accent else colors.bgContent, ControlShape)
-            .border(Tokens.Size.Hairline, if (kept) colors.accent else colors.borderControl, ControlShape),
+            .controlEdge(Tokens.Size.Hairline, if (kept) colors.accent else colors.borderControl, ControlShape),
         contentAlignment = Alignment.Center,
     ) {
         if (kept) {

@@ -5,7 +5,6 @@ import mycelium.state.postedMessage
 import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -446,8 +445,7 @@ internal fun UserMessage(text: String, files: List<Attachment>, images: List<Thr
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(colors.bgPanel, BlockShape)
-                .border(Tokens.Size.Hairline, if (delivery?.failure != null) colors.statusFailed else colors.border, BlockShape)
+                .background(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, BlockShape)
                 .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
             verticalArrangement = Arrangement.spacedBy(if (delivery != null) Tokens.Space.S1_5 else 0.dp),
         ) {
@@ -536,7 +534,6 @@ private fun GoalReportBlock(report: ThreadItem.GoalReport, agent: String) {
         Modifier
             .fillMaxWidth()
             .background(colors.bgPanel, BlockShape)
-            .border(Tokens.Size.Hairline, colors.border, BlockShape)
             .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
             .semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
@@ -553,7 +550,7 @@ private fun PastedMessageBlock(pasted: PastedSegment.Pasted) {
     var expanded by remember { mutableStateOf(false) }
 
     Column(Modifier.padding(vertical = Tokens.Space.S1), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-        Box(Modifier.border(Tokens.Size.Hairline, MyTheme.colors.border, ControlShape)) {
+        Box(Modifier.background(MyTheme.colors.bgPanel, ControlShape)) {
             PastedBadge(pasted.lines, expanded, onClick = { expanded = !expanded })
         }
 
@@ -706,7 +703,7 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                             GeneratedUiPanel(generated.node)
                         }
                     } else {
-                        Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape)) {
+                        Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape)) {
                             Row(
                                 Modifier.fillMaxWidth().padding(start = Tokens.Space.S3, end = Tokens.Space.S1),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -900,7 +897,7 @@ private fun ListBlock(items: List<MarkdownListItem>, textStyle: TextStyle, block
                                 .size(Tokens.Size.IconMd)
                                 .semantics { contentDescription = if (checked) "Done" else "Not done" }
                                 .background(if (checked) colors.accent else Color.Transparent, BlockShape)
-                                .border(Tokens.Size.Hairline, if (checked) colors.accent else colors.textMuted, BlockShape),
+                                .controlEdge(Tokens.Size.Hairline, if (checked) colors.accent else colors.textMuted, BlockShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (checked) {
@@ -1218,8 +1215,7 @@ internal fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit
     Column(
         modifier
             .fillMaxWidth()
-            .background(colors.bgContent, BlockShape)
-            .border(Tokens.Size.Hairline, colors.border, BlockShape),
+            .background(colors.bgPanel, BlockShape)
     ) {
         content()
     }
@@ -1384,7 +1380,7 @@ private fun TurnEnd(item: ThreadItem.TurnEnd, suggestions: List<String>, onSugge
 internal fun GeneratedUiPanel(node: UiNode) {
     val colors = MyTheme.colors
 
-    Box(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape).padding(Tokens.Space.S3)) {
+    Box(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3)) {
         GeneratedUi(node)
     }
 }

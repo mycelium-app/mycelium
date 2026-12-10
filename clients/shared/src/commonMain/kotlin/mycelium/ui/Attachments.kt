@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -200,7 +199,7 @@ fun AttachmentChips(controls: AttachmentControls) {
                 Row(
                     Modifier
                         .height(Tokens.Size.ControlMd + Tokens.Size.Hairline * 2)
-                        .border(Tokens.Size.Hairline, colors.border, ControlShape)
+                        .background(colors.bgHover, ControlShape)
                         .padding(start = if (thumbnail != null) Tokens.Size.Hairline else Tokens.Space.S1_5, top = Tokens.Size.Hairline, end = Tokens.Size.Hairline, bottom = Tokens.Size.Hairline)
                         .semantics { contentDescription = "Attached: ${file.name}, $size" },
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
@@ -271,7 +270,7 @@ fun MessageAttachments(files: List<Attachment>, images: List<ThreadImage>) {
         for (file in files.filterNot { isPlayableVideo(it.mediaType) }) {
             Row(
                 Modifier
-                    .border(Tokens.Size.Hairline, colors.border, ControlShape)
+                    .background(colors.bgHover, ControlShape)
                     .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1)
                     .semantics { contentDescription = "Attachment: ${file.name}, ${formatSize(file.size)}" },
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
@@ -306,7 +305,6 @@ fun ThreadImageView(image: ThreadImage, alt: String, tileHeight: Dp? = null) {
     val frame = Modifier
         .size(height * ImageFrameAspect, height)
         .clip(ControlShape)
-        .border(Tokens.Size.Hairline, colors.border, ControlShape)
         .background(colors.bgPanel)
 
     Box(

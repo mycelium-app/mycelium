@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -396,12 +395,12 @@ private fun CommentCard(name: String?, assistant: Boolean, stamp: String, body: 
     val colors = MyTheme.colors
     val shown = name ?: "you"
     val headerFill = if (name == null) lerp(colors.bgContent, colors.statusWorking, 0.12f) else colors.bgPanel
-    val edge = if (name == null) lerp(colors.bgContent, colors.statusWorking, 0.4f) else colors.border
+    val surface = if (name == null) lerp(colors.bgContent, colors.statusWorking, 0.05f) else colors.bgPanel
 
     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), modifier = Modifier.semantics { contentDescription = "$shown $stamp" }) {
         AuthorAvatar(name)
 
-        Column(Modifier.weight(1f).border(Tokens.Size.Hairline, edge, FloatShape)) {
+        Column(Modifier.weight(1f).background(surface, FloatShape)) {
             Row(
                 Modifier.fillMaxWidth().background(headerFill, androidx.compose.foundation.shape.RoundedCornerShape(topStart = Tokens.Radius.Float, topEnd = Tokens.Radius.Float)).padding(start = Tokens.Space.S3, end = Tokens.Space.S1).heightIn(min = Tokens.Size.Bar - Tokens.Space.S1),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
@@ -437,7 +436,7 @@ private fun CommentCard(name: String?, assistant: Boolean, stamp: String, body: 
 
 @Composable
 private fun RoleBadge(text: String) {
-    Box(Modifier.height(18.dp).border(Tokens.Size.Hairline, MyTheme.colors.borderControl, RoundedPill).padding(horizontal = Tokens.Space.S1_5), contentAlignment = Alignment.Center) {
+    Box(Modifier.height(18.dp).background(MyTheme.colors.bgHover, RoundedPill).padding(horizontal = Tokens.Space.S1_5), contentAlignment = Alignment.Center) {
         Label(text, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
     }
 }

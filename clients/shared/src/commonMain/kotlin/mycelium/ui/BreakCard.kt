@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,7 +30,6 @@ fun BreakCard(clock: BreakClock, minutes: Int, onSnooze: () -> Unit, onStartBrea
         modifier
             .fillMaxWidth()
             .background(colors.bgRaised, BlockShape)
-            .border(Tokens.Size.Hairline, colors.border, BlockShape)
             .padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
     ) {

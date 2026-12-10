@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -232,7 +231,7 @@ private fun Stat(name: String, value: String, note: String? = null) {
     val colors = MyTheme.colors
 
     Column(
-        Modifier.widthIn(min = 160.dp).border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S3).semantics(mergeDescendants = true) {},
+        Modifier.widthIn(min = 160.dp).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3).semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
     ) {
         Label(name, style = Tokens.Type.Meta, color = colors.textMuted)

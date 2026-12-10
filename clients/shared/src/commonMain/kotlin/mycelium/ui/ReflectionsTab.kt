@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -132,7 +131,7 @@ private fun ReflectionCard(store: Store, platform: Platform, reflection: Reflect
     val drafting = reflection.id in learning.redrafting
     var started by remember(reflection.id) { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+    Column(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             Label(heading, Modifier.weight(1f).semantics { this.heading() }, Tokens.Type.Title)
             reflection.draftedAt?.let { drafted -> draftedLabel(drafted, platform::localDateTime)?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) } }
@@ -192,7 +191,7 @@ private fun SectionField(label: String, value: String, onCommit: (String) -> Uni
             }
             .focusRing(focused, ControlShape, always = true)
             .background(colors.bgContent, ControlShape)
-            .border(Tokens.Size.Hairline, colors.borderControl, ControlShape)
+            .controlEdge(Tokens.Size.Hairline, colors.borderControl, ControlShape)
             .padding(Tokens.Space.S2)
             .semantics { contentDescription = label },
     )

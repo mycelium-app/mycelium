@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -509,7 +508,7 @@ private fun FileHeader(section: DiffSection, collapsed: Boolean, focused: Boolea
 
     remember { onRowComposed(); 0 }
 
-    Column(Modifier.fillMaxWidth().background(colors.bgPanel).let { if (focused) it.border(Tokens.Size.FocusRing, colors.focus) else it }) {
+    Column(Modifier.fillMaxWidth().background(colors.bgPanel).let { if (focused) it.controlEdge(Tokens.Size.FocusRing, colors.focus) else it }) {
         Row(
             Modifier.fillMaxWidth().height(rowHeight()).padding(horizontal = Tokens.Space.S2).semantics { heading() },
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
@@ -549,7 +548,7 @@ private fun FileHeader(section: DiffSection, collapsed: Boolean, focused: Boolea
 @Composable
 internal fun DiffBodyRow(line: DiffLine?, language: String, hunk: Boolean, focused: Boolean) {
     val colors = MyTheme.colors
-    val frame = Modifier.fillMaxWidth().height(diffRowHeight()).let { if (focused) it.border(Tokens.Size.FocusRing, colors.focus) else it }
+    val frame = Modifier.fillMaxWidth().height(diffRowHeight()).let { if (focused) it.controlEdge(Tokens.Size.FocusRing, colors.focus) else it }
 
     if (line == null) {
         Box(frame)

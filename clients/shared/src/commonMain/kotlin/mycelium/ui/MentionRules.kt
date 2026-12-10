@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,7 +115,7 @@ internal fun MentionRules(store: Store, live: AppState, integration: String, acc
 
         Label(mentionsHint(integration), style = Tokens.Type.Meta, color = colors.textMuted)
 
-        Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape).semantics { contentDescription = "Mention rules" }) {
+        Column(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).semantics { contentDescription = "Mention rules" }) {
             RuleCells(Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5), "#", "In", "From", "Goes to", muted = true)
 
             val from = rules.indexOfFirst { it.id == dragging }

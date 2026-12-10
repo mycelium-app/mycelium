@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -279,7 +278,7 @@ private fun WordleTile(letter: Char?, mark: String?, typed: Boolean, size: Dp) {
         Modifier
             .size(size)
             .then(if (fill != null) Modifier.background(fill, ControlShape) else Modifier)
-            .border(Tokens.Size.FocusRing, edge, ControlShape)
+            .controlEdge(Tokens.Size.FocusRing, edge, ControlShape)
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
@@ -335,7 +334,7 @@ private fun WordleKey(label: String, name: String, mark: String?, height: Dp, mo
     Box(
         modifier
             .height(height)
-            .border(Tokens.Size.Hairline, markColor(mark) ?: colors.borderControl, ControlShape)
+            .controlEdge(Tokens.Size.Hairline, markColor(mark) ?: colors.borderControl, ControlShape)
             .pressable(onClick, description = name, shape = ControlShape, base = fill, ringInside = true),
         contentAlignment = Alignment.Center,
     ) {

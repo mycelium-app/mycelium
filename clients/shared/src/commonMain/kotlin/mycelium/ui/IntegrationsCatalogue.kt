@@ -3,7 +3,6 @@ package mycelium.ui
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -41,7 +40,6 @@ private fun Tile(tile: CatalogueTile, modifier: Modifier) {
 
     Column(
         modifier
-            .border(Tokens.Size.Hairline, colors.border, BlockShape)
             .pressable(tile.onChoose, role = Role.Button, shape = BlockShape, base = colors.bgPanel)
             .padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
@@ -145,7 +143,6 @@ fun IntegrationsCatalogue(integrations: List<Integration>, forges: List<Forge>, 
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .border(Tokens.Size.Hairline, colors.border, BlockShape)
                     .pressable({ onChoose(AnyMcpEntry) }, role = Role.Button, shape = BlockShape, base = colors.bgPanel)
                     .padding(Tokens.Space.S3),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),

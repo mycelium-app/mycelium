@@ -152,7 +152,7 @@ class TableTest {
     }
 
     @Test
-    fun rowLinesSpanBorderInnerEdges() {
+    fun rowLinesSpanTheCardEdgeToEdge() {
         show()
 
         atEveryWidth { width ->
@@ -160,8 +160,8 @@ class TableTest {
             val row = boundsOf(rule.onNodeWithContentDescription("row 1"))
 
             if (width >= 900.dp) {
-                assertEquals(table.left + 1.dp, row.left, "left at $width")
-                assertEquals(table.right - 1.dp, row.right, "right at $width")
+                assertEquals(table.left, row.left, "left at $width")
+                assertEquals(table.right, row.right, "right at $width")
             }
 
             assertEquals(width, table.right - table.left, "table fills $width")

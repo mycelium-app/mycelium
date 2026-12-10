@@ -136,6 +136,15 @@ fun Modifier.dashedBlockOutline(colour: Color): Modifier = drawBehind {
     drawRoundRect(colour, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DashLength.toPx(), DashGap.toPx()))))
 }
 
+fun Modifier.controlEdge(width: Dp, colour: Color, shape: Shape = RectangleShape): Modifier = border(width, colour, shape)
+
+@Composable
+fun Modifier.floating(shape: Shape = FloatShape): Modifier {
+    val colors = MyTheme.colors
+
+    return shadow(Tokens.Space.S2, shape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat).background(colors.bgRaised, shape)
+}
+
 @Composable
 fun touchMin(base: Dp): Dp = if (LocalTouch.current) maxOf(base, Tokens.Size.Touch) else densed(base)
 
@@ -333,7 +342,7 @@ fun MyButton(
         fill -> modifier.fillMaxWidth().heightIn(min = height)
         else -> modifier.heightIn(min = height)
     }
-    val outlined = if (variant == ButtonVariant.Outline) sized.border(Tokens.Size.Hairline, colors.borderControl, ControlShape) else sized
+    val outlined = if (variant == ButtonVariant.Outline) sized.background(colors.bgSelected, ControlShape) else sized
 
     Box(if (fill) Modifier.fillMaxWidth() else Modifier) {
         Row(
@@ -576,7 +585,6 @@ fun UpdateBadge(version: String, modifier: Modifier = Modifier) {
     Row(
         modifier
             .background(colors.statusWorking.copy(alpha = 0.14f), shape)
-            .border(Tokens.Size.Hairline, colors.statusWorking.copy(alpha = 0.5f), shape)
             .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S0_5),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
         verticalAlignment = Alignment.CenterVertically,
@@ -591,7 +599,7 @@ fun Dot(color: Color, hollow: Boolean = false) {
     val shape = RoundedCornerShape(Tokens.Radius.Full)
     val base = Modifier.size(Tokens.Size.Dot)
 
-    Box(if (hollow) base.border(Tokens.Size.Hairline, color, shape) else base.background(color, shape))
+    Box(if (hollow) base.controlEdge(Tokens.Size.Hairline, color, shape) else base.background(color, shape))
 }
 
 @Composable
@@ -599,7 +607,7 @@ fun Tag(text: String, icon: MyIcon? = null) {
     Row(
         Modifier
             .height(Tokens.Size.ControlSm)
-            .border(Tokens.Size.Hairline, MyTheme.colors.border, ControlShape)
+            .background(MyTheme.colors.bgHover, ControlShape)
             .padding(horizontal = Tokens.Space.S1_5),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
         verticalAlignment = Alignment.CenterVertically,
@@ -668,7 +676,7 @@ fun TextInput(
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .focusRing(focused, ControlShape, always = true)
                 .background(colors.bgContent, ControlShape)
-                .border(Tokens.Size.Hairline, borderColor, ControlShape)
+                .controlEdge(Tokens.Size.Hairline, borderColor, ControlShape)
                 .semantics {
                     contentDescription = if (errorAbove) listOfNotNull(label, hint, error?.let { "Error: $it" }).joinToString(". ") else if (error != null) "$label. Error: $error" else if (invalid) "$label. Error" else label
                 },
@@ -783,7 +791,7 @@ fun TextArea(
                 .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
                 .focusRing(focused, ControlShape, always = true)
                 .background(colors.bgContent, ControlShape)
-                .border(Tokens.Size.Hairline, borderColor, ControlShape)
+                .controlEdge(Tokens.Size.Hairline, borderColor, ControlShape)
                 .padding(Tokens.Space.S2)
                 .semantics {
                     contentDescription = if (error != null) "$label. Error: $error" else label
@@ -803,7 +811,6 @@ fun Segmented(options: List<String>, selected: String, onSelect: (String) -> Uni
     Row(
         modifier
             .background(colors.bgPanel, ControlShape)
-            .border(Tokens.Size.Hairline, colors.border, ControlShape)
             .padding(Tokens.Space.S0_5)
             .semantics { contentDescription = groupLabel },
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5),
@@ -906,9 +913,7 @@ fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = 
         Column(
             modifier
                 .width(width)
-                .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
-                .background(colors.bgRaised, FloatShape)
-                .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                .floating()
                 .verticalScroll(rememberScrollState())
                 .padding(Tokens.Space.S1),
         ) {
@@ -952,8 +957,7 @@ fun Tooltip(text: String, source: MutableInteractionSource) {
         Popup(popupPositionProvider = remember(gap) { BelowAnchor(gap, centred = true) }) {
             Box(
                 Modifier
-                    .background(colors.bgRaised, FloatShape)
-                    .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                    .floating()
                     .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1),
             ) {
                 Label(text, style = Tokens.Type.Meta, maxLines = 1)
@@ -1094,7 +1098,6 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
                     }
                     .pointerInput(Unit) { detectTapGestures { } }
                     .background(colors.bgRaised, FloatShape)
-                    .border(Tokens.Size.Hairline, colors.border, FloatShape)
                     .padding(Tokens.Space.S4),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4),
                 content = content,
@@ -1121,7 +1124,7 @@ fun RenameDialog(title: String, label: String, value: String, onValueChange: (St
 @Composable
 fun RadioRow(chosen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, bordered: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val colors = MyTheme.colors
-    val outline = if (bordered) Modifier.border(Tokens.Size.Hairline, if (chosen) colors.text else colors.borderControl, ControlShape) else Modifier
+    val outline = if (bordered) Modifier.background(if (chosen) colors.bgSelected else colors.bgPanel, ControlShape) else Modifier
 
     Row(
         modifier
@@ -1134,7 +1137,7 @@ fun RadioRow(chosen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(Tokens.Size.IconMd).border(Tokens.Size.Hairline, colors.text, CircleShape).padding(Tokens.Space.S0_5).clearAndSetSemantics {}) {
+        Box(Modifier.size(Tokens.Size.IconMd).controlEdge(Tokens.Size.Hairline, colors.text, CircleShape).padding(Tokens.Space.S0_5).clearAndSetSemantics {}) {
             if (chosen) {
                 Box(Modifier.fillMaxSize().background(colors.text, CircleShape))
             }
@@ -1288,7 +1291,6 @@ fun CopyableCode(text: String, label: String, onCopy: (String) -> Unit, modifier
         modifier
             .fillMaxWidth()
             .background(colors.bgPanel, ControlShape)
-            .border(Tokens.Size.Hairline, colors.border, ControlShape)
             .padding(start = Tokens.Space.S3, top = Tokens.Space.S1_5, end = Tokens.Space.S1, bottom = Tokens.Space.S1_5),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
         verticalAlignment = Alignment.CenterVertically,

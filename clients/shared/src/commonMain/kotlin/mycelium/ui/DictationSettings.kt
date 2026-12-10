@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -258,7 +257,7 @@ fun DictationSettings(store: Store, platform: Platform?) {
                     Triple("Your speech", speech.first, speech.second),
                 )
 
-                Column(Modifier.fillMaxWidth().clip(BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape)) {
+                Column(Modifier.fillMaxWidth().clip(BlockShape).background(colors.bgPanel, BlockShape)) {
                     for ((index, row) in rows.withIndex()) {
                         if (index > 0) {
                             Hairline()
@@ -295,7 +294,7 @@ fun DictationSettings(store: Store, platform: Platform?) {
 private fun DictationStep(number: String, title: String, content: @Composable () -> Unit) {
     val colors = MyTheme.colors
 
-    Column(Modifier.fillMaxWidth().clip(BlockShape).border(Tokens.Size.Hairline, colors.border, BlockShape)) {
+    Column(Modifier.fillMaxWidth().clip(BlockShape).background(colors.bgPanel, BlockShape)) {
         Row(Modifier.fillMaxWidth().background(colors.bgPanel).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             Label(number, Modifier.clearAndSetSemantics {}, Tokens.Type.Code, colors.textMuted)
             Label(title, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
@@ -339,7 +338,6 @@ private fun StatusBlock(content: @Composable RowScope.() -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(colors.bgPanel, BlockShape)
-            .border(Tokens.Size.Hairline, colors.border, BlockShape)
             .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,

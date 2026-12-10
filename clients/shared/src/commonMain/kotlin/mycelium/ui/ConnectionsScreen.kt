@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -154,7 +153,7 @@ fun ConnectionsScreen(store: Store, puzzle: Puzzle, onBack: () -> Unit, onPlayOn
 
                     Row(Modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
                         for (index in 0 until loaded.mistakesAllowed) {
-                            Box(Modifier.size(10.dp).background(if (index < left) colors.textMuted else Color.Transparent, CircleShape).border(Tokens.Size.Hairline, if (index < left) colors.textMuted else colors.borderControl, CircleShape))
+                            Box(Modifier.size(10.dp).background(if (index < left) colors.textMuted else Color.Transparent, CircleShape).controlEdge(Tokens.Size.Hairline, if (index < left) colors.textMuted else colors.borderControl, CircleShape))
                         }
                     }
                 }
@@ -266,7 +265,7 @@ private fun WordTile(word: String, selected: Boolean, height: androidx.compose.u
     Box(
         modifier
             .height(height)
-            .border(Tokens.Size.Hairline, if (selected) colors.accent else colors.borderControl, BlockShape)
+            .controlEdge(Tokens.Size.Hairline, if (selected) colors.accent else colors.borderControl, BlockShape)
             .onPreviewKeyEvent { event ->
                 val space = event.type == KeyEventType.KeyDown && event.key == Key.Spacebar
 

@@ -1,6 +1,6 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,7 +40,7 @@ fun PuzzleStat(name: String, value: String, note: String? = null) {
     val colors = MyTheme.colors
 
     Column(
-        Modifier.widthIn(min = 140.dp).border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S3).semantics(mergeDescendants = true) {},
+        Modifier.widthIn(min = 140.dp).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3).semantics(mergeDescendants = true) {},
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
     ) {
         Label(name, style = Tokens.Type.Meta, color = colors.textMuted)

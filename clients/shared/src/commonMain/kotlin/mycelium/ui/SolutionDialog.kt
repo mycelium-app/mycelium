@@ -1,6 +1,6 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -49,7 +49,7 @@ fun SolutionDialog(store: Store, exercise: Exercise, onDismiss: () -> Unit) {
                     val lines = solutionLines(file.diff)
                     val language = file.path.substringAfterLast('.', "")
 
-                    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape)) {
+                    Column(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape)) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                             Label(file.path, Modifier.weight(1f).semantics { heading() }, Tokens.Type.Code, maxLines = 1)
                             Label("+${lines.count { it.kind == DiffLine.Kind.Added }}", style = Tokens.Type.Code, color = colors.diffAdd)

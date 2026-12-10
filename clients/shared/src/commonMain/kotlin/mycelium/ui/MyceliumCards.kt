@@ -1,6 +1,6 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -595,7 +595,7 @@ private fun RequestApiAccessBody(parsed: MyceliumCall.RequestApiAccess) {
     val fullTicked = FullScope in ticked
 
     if (waiting && FullScope in asked) {
-        Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.borderControl, BlockShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+        Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(fullTicked, "Allow full access", { ticked = if (fullTicked) ticked - FullScope else ticked + FullScope }, checkedState = "Allowed", uncheckedState = "Not allowed")
                 Label(apiScopeLabel(FullScope), style = Tokens.Type.UiStrong)

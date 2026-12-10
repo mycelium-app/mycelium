@@ -343,8 +343,8 @@ class AllScreensRenderTest {
         return store
     }
 
-    private fun snap(name: String, phone: Boolean = false, interact: (ImageComposeScene) -> Unit = {}, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(if (phone) 412 else 1440, if (phone) 915 else 900, Density(1f)) {
+    private fun snap(name: String, phone: Boolean = false, width: Int = if (phone) 412 else 1440, interact: (ImageComposeScene) -> Unit = {}, content: @Composable () -> Unit) {
+        val scene = ImageComposeScene(width, if (phone) 915 else 900, Density(1f)) {
             MyceliumTheme(true) {
                 CompositionLocalProvider(LocalTouch provides phone, LocalAppearance provides appearance, LocalPlatform provides FixedClockPlatform, content = content)
             }
@@ -366,10 +366,10 @@ class AllScreensRenderTest {
         assertTrue(out.length() > 1_000, name)
     }
 
-    private fun shell(name: String, route: Route, phone: Boolean = false, extra: Map<String, String> = emptyMap(), open: String? = Main, interact: (ImageComposeScene) -> Unit = {}) {
+    private fun shell(name: String, route: Route, phone: Boolean = false, extra: Map<String, String> = emptyMap(), open: String? = Main, width: Int = if (phone) 412 else 1440, interact: (ImageComposeScene) -> Unit = {}) {
         val store = store(extra, open)
 
-        snap(name, phone, interact) { Shell(store, FixedClockPlatform, me, onSignOut = {}, initialRoute = route) }
+        snap(name, phone, width, interact) { Shell(store, FixedClockPlatform, me, onSignOut = {}, initialRoute = route) }
     }
 
     @Test
@@ -457,5 +457,16 @@ class AllScreensRenderTest {
         shell("activity", Route.Activity, phone = true, open = null)
         shell("wellness", Route.Wellness, phone = true, open = null)
         shell("sidebar-drawer", Route.Empty, phone = true, open = null, interact = { click(it, 28f, 28f) })
+    }
+
+    @Test
+    fun mainScreensAtTheNarrowestPhoneAndALaptop() {
+        val screens = listOf(Triple("inbox", Route.Inbox, null), Triple("conversation", Route.Chat(Main), Main), Triple("chat", Route.Chat(ChatA), ChatA), Triple("history", Route.Archive, null), Triple("activity", Route.Activity, null), Triple("settings", Route.Settings, null))
+
+        for ((width, phone) in listOf(360 to true, 1280 to false)) {
+            for ((name, route, open) in screens) {
+                shell("$name-$width", route, phone, open = open, width = width)
+            }
+        }
     }
 }

@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -721,7 +720,7 @@ private fun TargetPicker(state: AppState, chosen: ReportTarget?, lastProjectId: 
                 .fillMaxWidth()
                 .heightIn(min = touchMin(Tokens.Size.ControlLg))
                 .pressable({ open = true }, description = "Chat: ${chosen?.name ?: "none chosen"}. Change", shape = ControlShape, base = colors.bgContent, selected = open)
-                .border(Tokens.Size.Hairline, colors.borderControl, ControlShape)
+                .controlEdge(Tokens.Size.Hairline, colors.borderControl, ControlShape)
                 .padding(start = Tokens.Space.S2_5, end = Tokens.Space.S2),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
             verticalAlignment = Alignment.CenterVertically,

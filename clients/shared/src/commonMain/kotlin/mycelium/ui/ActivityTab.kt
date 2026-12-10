@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -205,7 +204,7 @@ private fun Modifier.heatFilled(level: Int, shape: Shape): Modifier {
         else -> HeatLightEdge
     }
 
-    return background(heatColor(level), shape).border(Tokens.Size.Hairline, edge, shape)
+    return background(heatColor(level), shape).controlEdge(Tokens.Size.Hairline, edge, shape)
 }
 
 @Composable
@@ -269,8 +268,7 @@ private fun Tip(lines: List<String>) {
     Popup(popupPositionProvider = remember(gap) { BelowAnchor(gap, centred = true) }) {
         Column(
             Modifier
-                .background(colors.bgRaised, FloatShape)
-                .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                .floating()
                 .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5),
         ) {
@@ -348,7 +346,7 @@ private fun MarkButton(mark: Mark, index: Int, roving: Roving, last: Int, phone:
             }
             .pressable(onSelect, description = mark.description, shape = SegmentShape, source = source)
             .filled(mark.fill, SegmentShape)
-            .then(if (selected) Modifier.border(Tokens.Space.S0_5, colors.accent, SegmentShape) else Modifier),
+            .then(if (selected) Modifier.controlEdge(Tokens.Space.S0_5, colors.accent, SegmentShape) else Modifier),
     ) {
         if (mark.label != null) {
             Label(
@@ -451,7 +449,6 @@ private fun TimelineSection(stretches: List<Stretch>, breaks: List<Stretch>, ran
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .border(Tokens.Size.Hairline, colors.border, ControlShape)
                     .background(colors.bgPanel, ControlShape)
                     .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
                     .semantics { liveRegion = LiveRegionMode.Polite },
@@ -636,7 +633,6 @@ private fun Heatmap(hours: ActivityHours, shown: String?, phone: Boolean, onShow
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .border(Tokens.Size.Hairline, colors.border, ControlShape)
                     .background(colors.bgPanel, ControlShape)
                     .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
                     .semantics { liveRegion = LiveRegionMode.Polite },
@@ -697,7 +693,7 @@ private fun EmptyDay(date: String, today: Boolean, recordedSince: String?) {
     }
 
     Column(
-        Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S4),
+        Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).padding(Tokens.Space.S4),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {

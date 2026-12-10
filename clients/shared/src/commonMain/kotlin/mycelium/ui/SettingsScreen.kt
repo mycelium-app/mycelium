@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -264,7 +263,7 @@ private fun AppearanceSettings() {
 
                     Row(
                         Modifier
-                            .border(Tokens.Size.Hairline, if (chosen) colors.text else colors.borderControl, ControlShape)
+                            .background(if (chosen) colors.bgSelected else colors.bgHover, ControlShape)
                             .pressable({ appearance.onAccent(accent) }, role = Role.RadioButton, shape = ControlShape, description = "${accent.label} accent", stateDescription = if (chosen) "Selected" else null)
                             .semantics { selected = chosen }
                             .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1_5),

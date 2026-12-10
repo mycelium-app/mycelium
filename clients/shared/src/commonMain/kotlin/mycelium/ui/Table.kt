@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
@@ -174,7 +173,6 @@ fun Table(
         val hidden = columns.indices.filter { columns[it].priority > 0 && maxWidth < narrowBreakpoint }.toSet()
         val visible = columns.indices.filter { it !in hidden }
         val inset = with(density) { Tokens.Space.S3.roundToPx() }
-        val border = with(density) { Tokens.Size.Hairline.roundToPx() }
         val tnumStyle = { style: TextStyle, numeric: Boolean -> if (numeric) style.copy(fontFeatureSettings = "tnum") else style }
 
         val measure = { column: Int, source: TableCell ->
@@ -216,11 +214,10 @@ fun Table(
         val headerFloor = if (header) visible.map { measure(it, headerCell(it)) } else visible.map { 0 }
         val outerNatural = visible.mapIndexed { position, column -> maxOf(settled[position], with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
         val outerMin = visible.mapIndexed { position, column -> maxOf(headerFloor[position], if (columns[column].rigid) maxOf(settled[position], with(density) { columns[column].min.roundToPx() }) else with(density) { columns[column].min.roundToPx() }) + inset + if (position == visible.lastIndex || columns[column].endAligned) inset else 0 }
-        val borderTotal = if (card) border * 2 else 0
-        val available = if (constraints.hasBoundedWidth) constraints.maxWidth - borderTotal else outerNatural.sum()
+        val available = if (constraints.hasBoundedWidth) constraints.maxWidth else outerNatural.sum()
         val resolved = resolveTable(outerMin, outerNatural, visible.map { columns[it].weight }, available, fill)
         val totalWidth = with(density) { resolved.total.toDp() }
-        val outerWidth = if (resolved.scroll) maxWidth else with(density) { (resolved.total + borderTotal).toDp() }
+        val outerWidth = if (resolved.scroll) maxWidth else with(density) { resolved.total.toDp() }
         val wraps = visible.any { columns[it].overflow == Overflow.Wrap }
         val scroll = rememberScrollState()
         val list = rememberLazyListState()
@@ -280,7 +277,7 @@ fun Table(
             }
         }
 
-        val shape = if (card) Modifier.border(hairline, colors.border, BlockShape).clip(BlockShape).padding(hairline) else Modifier
+        val shape = if (card) Modifier.background(colors.bgPanel, BlockShape).clip(BlockShape) else Modifier
 
         Box(Modifier.width(outerWidth).then(shape)) {
             Column(if (resolved.scroll) Modifier.horizontalScroll(scroll) else Modifier) {

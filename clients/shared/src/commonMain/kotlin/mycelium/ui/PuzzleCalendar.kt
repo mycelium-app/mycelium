@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,9 +90,9 @@ private fun CalendarDay(puzzle: Puzzle, cell: CalendarCell, modifier: Modifier) 
     val colors = MyTheme.colors
     val entry = cell.entry?.result
     val outline = when {
-        cell.today -> Modifier.border(Tokens.Size.FocusRing, colors.accent, ControlShape)
+        cell.today -> Modifier.controlEdge(Tokens.Size.FocusRing, colors.accent, ControlShape)
         cell.future -> Modifier
-        else -> Modifier.border(Tokens.Size.Hairline, colors.border, ControlShape)
+        else -> Modifier.controlEdge(Tokens.Size.Hairline, colors.border, ControlShape)
     }
     val described = if (cell.future) Modifier.clearAndSetSemantics { } else Modifier.clearAndSetSemantics { contentDescription = puzzle.calendarDescription(cell) }
 

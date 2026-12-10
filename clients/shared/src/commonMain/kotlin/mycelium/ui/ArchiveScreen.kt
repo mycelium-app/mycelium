@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
@@ -25,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -342,9 +340,7 @@ private fun SelectionBar(selected: List<Conversation>, pending: List<RowAction>,
 
     Row(
         modifier
-            .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
-            .background(colors.bgRaised, FloatShape)
-            .border(Tokens.Size.Hairline, colors.borderControl, FloatShape)
+            .floating()
             .padding(start = Tokens.Space.S3, top = Tokens.Space.S1_5, end = Tokens.Space.S2, bottom = Tokens.Space.S1_5)
             .semantics { contentDescription = "Selected conversations" },
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),

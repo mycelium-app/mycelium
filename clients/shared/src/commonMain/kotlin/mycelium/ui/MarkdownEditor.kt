@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -164,7 +163,7 @@ fun MarkdownEditor(
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-        Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.borderControl, BlockShape)) {
+        Column(Modifier.fillMaxWidth().controlEdge(Tokens.Size.Hairline, colors.borderControl, BlockShape)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 TabRow(listOf(WriteTab, PreviewTab), tab, { tab = it }, groupLabel = "$label editor", modifier = Modifier.weight(1f))
 

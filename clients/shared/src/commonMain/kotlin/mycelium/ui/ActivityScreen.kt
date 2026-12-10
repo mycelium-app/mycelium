@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -121,7 +120,7 @@ fun ActivityScreen(store: Store, state: AppState, onOpenConversation: (String) -
 
             usageNotice(loaded)?.let { Label(it, color = colors.textMuted) }
 
-            Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 Label(tokensPerHourTitle(loaded.range), Modifier.semantics { heading() }, Tokens.Type.Meta, colors.textMuted)
                 BarChart((if (loaded.range == "all") loaded.days else loaded.hours).map { it.tokens }, "${tokensPerHourTitle(loaded.range)}. ${tokensPerHourSummary(loaded)}")
                 Label(tokensPerHourSummary(loaded), style = Tokens.Type.Meta, color = colors.textMuted)

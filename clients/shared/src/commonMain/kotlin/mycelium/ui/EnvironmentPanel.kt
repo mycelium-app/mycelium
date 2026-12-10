@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -544,7 +543,7 @@ private fun LiveStage(store: Store, environment: Environment, platform: Platform
     var shown by remember { mutableStateOf(IntSize.Zero) }
 
     if (platform == null || !platform.showsLiveView) {
-        Box(modifier.border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgContent, BlockShape), contentAlignment = Alignment.Center) {
+        Box(modifier.background(colors.bgPanel, BlockShape), contentAlignment = Alignment.Center) {
             Label(LiveViewUnavailable, Modifier.padding(Tokens.Space.S3), color = colors.textMuted)
         }
 
@@ -566,7 +565,7 @@ private fun LiveStage(store: Store, environment: Environment, platform: Platform
 
         url = environmentViewUrl(baseUrl, environment.conversationId, ticket)
     }
-    val held = if (person) Modifier.border(Tokens.Size.FocusRing, colors.focus, BlockShape) else Modifier
+    val held = if (person) Modifier.controlEdge(Tokens.Size.FocusRing, colors.focus, BlockShape) else Modifier
 
     Box(
         modifier
@@ -621,7 +620,7 @@ private fun TargetMarker(target: EnvironmentTarget, session: EnvironmentSize, sh
         Modifier
             .offset { IntOffset(x - radius, y - radius) }
             .size(TargetRadius * 2)
-            .border(Tokens.Size.FocusRing, colors.accent, CircleShape)
+            .controlEdge(Tokens.Size.FocusRing, colors.accent, CircleShape)
             .clearAndSetSemantics {},
     )
 

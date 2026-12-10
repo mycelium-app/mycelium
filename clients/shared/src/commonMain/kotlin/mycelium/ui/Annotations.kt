@@ -3,7 +3,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -145,8 +144,7 @@ fun Annotatable(content: @Composable () -> Unit) {
             Popup(popupPositionProvider = remember(top) { AboveSelection(top) }, onDismissRequest = { offered = null }, properties = PopupProperties(focusable = false)) {
                 Row(
                     Modifier
-                        .background(colors.bgRaised, FloatShape)
-                        .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                        .floating()
                         .padding(Tokens.Space.S0_5)
                         .semantics { contentDescription = "Selection actions" },
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5),
@@ -173,8 +171,7 @@ fun Annotatable(content: @Composable () -> Unit) {
                 Column(
                     Modifier
                         .width(Tokens.Size.Popover)
-                        .background(colors.bgRaised, FloatShape)
-                        .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                        .floating()
                         .padding(Tokens.Space.S3)
                         .semantics { contentDescription = "Add to message" },
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
@@ -208,8 +205,7 @@ fun Annotatable(content: @Composable () -> Unit) {
                 Column(
                     Modifier
                         .width(Tokens.Size.Popover)
-                        .background(colors.bgRaised, FloatShape)
-                        .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                        .floating()
                         .padding(Tokens.Space.S3)
                         .semantics { contentDescription = "Ask in a side chat" },
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),

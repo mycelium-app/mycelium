@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -344,7 +343,7 @@ private fun ResourcesTab(store: Store, node: NodeSummary, state: AppState, onOpe
 
     val history = resources?.history.orEmpty()
 
-    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         val summary = cpuSummary(history)
         val minutes = if (history.size > 1) ((history.last().atMs - history.first().atMs) / 60_000).coerceAtLeast(1) else 0
 
@@ -455,7 +454,7 @@ private fun EnvironmentsSection(store: Store, node: NodeSummary, state: AppState
         return
     }
 
-    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape)) {
+    Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape)) {
         Label("Environments", Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2).semantics { heading() }, Tokens.Type.UiStrong)
         Hairline()
 

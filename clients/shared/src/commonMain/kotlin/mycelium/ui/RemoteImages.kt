@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,18 +79,18 @@ private fun SingleImage(ref: InlineImageRef) {
     }
 
     val frame = (if (LocalTouch.current) Modifier.fillMaxWidth() else Modifier.width(PlaceholderWidth)).height(Tokens.Size.Measure / 2.25f)
-    val bordered = frame.clip(ControlShape).border(Tokens.Size.Hairline, colors.border, ControlShape)
+    val framed = frame.clip(ControlShape).background(colors.bgPanel)
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
         when (val state = loaded) {
-            ImageState.Loading -> LoadingTile(bordered)
-            is ImageState.Shown -> OpensViewer(image, focus, bordered) {
+            ImageState.Loading -> LoadingTile(framed)
+            is ImageState.Shown -> OpensViewer(image, focus, framed) {
                 Image(state.bitmap, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             is ImageState.NeedsClick -> LoadPlaceholder(ref, compact = false, onLoad = { pressed = true }, modifier = frame)
             is ImageState.NotShown -> Row(
                 frame
-                    .border(Tokens.Size.Hairline, colors.border, BlockShape)
+                    .background(colors.bgPanel, BlockShape)
                     .padding(Tokens.Space.S3),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
             ) {
@@ -136,7 +135,7 @@ private fun GalleryTile(ref: InlineImageRef, tileWidth: Dp) {
     var pressed by remember(ref.url) { mutableStateOf(false) }
     val loaded by rememberLoadedImage(image, pressed)
     val focus = remember { FocusRequester() }
-    val tile = Modifier.width(tileWidth).clip(ControlShape).border(Tokens.Size.Hairline, colors.border, ControlShape).background(colors.bgPanel)
+    val tile = Modifier.width(tileWidth).clip(ControlShape).background(colors.bgPanel)
 
     LaunchedEffect(loaded) {
         if (pressed && (loaded is ImageState.Shown || loaded is ImageState.NotShown)) {
@@ -287,7 +286,6 @@ fun ImageCaption(alt: String, host: String, pageUrl: String?, modifier: Modifier
         .widthIn(max = Tokens.Size.Measure)
         .fillMaxWidth()
         .background(colors.bgPanel, BlockShape)
-        .border(Tokens.Size.Hairline, colors.border, BlockShape)
         .padding(Tokens.Space.S3)
 
     if (touch) {

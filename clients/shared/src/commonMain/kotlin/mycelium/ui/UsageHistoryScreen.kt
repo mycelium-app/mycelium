@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -180,7 +179,7 @@ private fun AccountHistory(account: UsageHistoryAccount, localDateTime: ((Long) 
                 val readings: List<UsageReading> = account.readings.filter { it.window == window }
                 val peak = readings.maxByOrNull { it.percent }
 
-                Column(kpiSlot().border(Tokens.Size.Hairline, colors.border, BlockShape).background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                Column(kpiSlot().background(colors.bgPanel, BlockShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     Label(title, Modifier.semantics { heading() }, Tokens.Type.Meta, colors.textMuted)
 
                     if (readings.isEmpty()) {

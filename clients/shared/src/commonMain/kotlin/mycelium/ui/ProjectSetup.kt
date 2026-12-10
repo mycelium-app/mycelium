@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,7 +66,6 @@ fun SetupStrip(setup: ProjectSetup, actions: SetupActions) {
             .fillMaxWidth()
             .padding(horizontal = Tokens.Space.S4)
             .background(colors.bgPanel, shape)
-            .border(Tokens.Size.Hairline, colors.border, shape)
             .padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),

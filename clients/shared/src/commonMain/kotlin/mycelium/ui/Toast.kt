@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,13 +44,12 @@ fun Toast(
     text: @Composable () -> Unit,
 ) {
     val colors = MyTheme.colors
-    val border = if (tone == ToastTone.Error) colors.statusFailed else colors.borderControl
+    val surface = if (tone == ToastTone.Error) colors.bgFailed else colors.bgRaised
 
     Column(
         modifier
             .shadow(Tokens.Space.S2, ControlShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
-            .background(colors.bgRaised, ControlShape)
-            .border(Tokens.Size.Hairline, border, ControlShape)
+            .background(surface, ControlShape)
             .padding(start = Tokens.Space.S3, top = Tokens.Space.S2, end = Tokens.Space.S2, bottom = Tokens.Space.S3)
             .onPreviewKeyEvent { event ->
                 if (onDismiss != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {

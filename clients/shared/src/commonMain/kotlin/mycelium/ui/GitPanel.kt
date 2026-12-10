@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -529,7 +528,7 @@ fun Checkbox(
             Modifier
                 .size(Tokens.Size.IconMd)
                 .background(if (filled) fill else colors.bgContent, ControlShape)
-                .border(Tokens.Size.Hairline, if (filled) fill else colors.borderControl, ControlShape),
+                .controlEdge(Tokens.Size.Hairline, if (filled) fill else colors.borderControl, ControlShape),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {
@@ -659,7 +658,7 @@ fun CommitArea(
                 .fillMaxWidth()
                 .focusRing(focused, ControlShape, always = true)
                 .background(colors.bgContent, ControlShape)
-                .border(Tokens.Size.Hairline, colors.borderControl, ControlShape),
+                .controlEdge(Tokens.Size.Hairline, colors.borderControl, ControlShape),
         ) {
             BasicTextField(
                 value = message,

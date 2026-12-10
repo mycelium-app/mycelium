@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -252,7 +251,7 @@ fun ExerciseCard(store: Store, exercise: Exercise, modifier: Modifier = Modifier
         SolutionDialog(store, exercise) { showingSolution = false }
     }
 
-    Column(modifier.border(Tokens.Size.Hairline, colors.border, ControlShape).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    Column(modifier.background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), itemVerticalAlignment = Alignment.CenterVertically) {
             Label(exercise.title, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
             exercise.branch?.let { Tag(it) }
@@ -274,7 +273,7 @@ fun ExerciseCard(store: Store, exercise: Exercise, modifier: Modifier = Modifier
                 Label(review.summary)
 
                 for (comment in review.comments) {
-                    Column(Modifier.fillMaxWidth().border(Tokens.Size.Hairline, colors.border, ControlShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+                    Column(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
                         Label("${comment.path}:${comment.line}${if (comment.praise) ", good" else ""}", style = Tokens.Type.Meta, color = colors.textMuted)
                         Label(comment.body)
                     }
@@ -313,7 +312,7 @@ fun SuggestedExerciseCard(store: Store, modifier: Modifier = Modifier) {
 
     val started = exercise.state != "suggested"
 
-    Column(modifier.border(Tokens.Size.Hairline, colors.border, ControlShape).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+    Column(modifier.background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             Icon(MyIcon.Pencil, colors.accent, Tokens.Size.IconMd)
             Label(if (started) "Exercise in progress" else "Suggested exercise", Modifier.semantics { heading() }, Tokens.Type.UiStrong)

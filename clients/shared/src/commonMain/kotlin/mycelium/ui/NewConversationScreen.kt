@@ -7,7 +7,6 @@ import mycelium.state.reportedModes
 import kotlinx.serialization.json.JsonPrimitive
 import mycelium.state.modelOptions
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -643,7 +642,6 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                                     .fillMaxWidth()
                                     .padding(bottom = Tokens.Space.S2)
                                     .background(colors.bgContent, shape)
-                                    .border(Tokens.Size.Hairline, colors.border, shape)
                                     .padding(start = Tokens.Space.S2, top = Tokens.Space.S1_5, end = Tokens.Space.S1_5, bottom = Tokens.Space.S1_5),
                                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                                 verticalAlignment = Alignment.CenterVertically,

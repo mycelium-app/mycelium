@@ -2,7 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -232,8 +231,7 @@ private fun RefChip(ref: GitRef) {
     Row(
         Modifier
             .height(Tokens.Size.ControlSm)
-            .background(if (filled) colors.accent else Color.Transparent, shape)
-            .border(Tokens.Size.Hairline, if (filled) colors.accent else colors.borderControl, shape)
+            .background(if (filled) colors.accent else colors.bgHover, shape)
             .padding(horizontal = Tokens.Space.S1_5)
             .semantics { contentDescription = refDescription(ref) },
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
@@ -271,8 +269,7 @@ fun BranchPicker(branches: GitBranches?, onSwitch: (BranchEntry) -> Unit, onDism
         Column(
             Modifier
                 .width(PickerWidth)
-                .background(colors.bgRaised, FloatShape)
-                .border(Tokens.Size.Hairline, colors.border, FloatShape)
+                .floating()
                 .padding(Tokens.Space.S1)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) {

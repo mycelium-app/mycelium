@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +83,7 @@ fun NewAssistantDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
                     .heightIn(min = 120.dp)
                     .focusRing(focused, ControlShape, always = true)
                     .background(colors.bgContent, ControlShape)
-                    .border(Tokens.Size.Hairline, colors.borderControl, ControlShape)
+                    .controlEdge(Tokens.Size.Hairline, colors.borderControl, ControlShape)
                     .padding(Tokens.Space.S2)
                     .semantics { contentDescription = "Instructions" },
             )

@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,7 +142,6 @@ private fun DeviceCodePanel(device: DeviceResponse, platform: Platform, onOpen: 
             Modifier
                 .fillMaxWidth()
                 .background(colors.bgPanel, ControlShape)
-                .border(Tokens.Size.Hairline, colors.border, ControlShape)
                 .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
             verticalAlignment = Alignment.CenterVertically,

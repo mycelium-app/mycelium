@@ -1,7 +1,6 @@
 package mycelium.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -47,7 +46,6 @@ fun ProposedScheduleCard(store: Store, schedule: Schedule, state: AppState) {
             .fillMaxWidth()
             .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2)
             .background(colors.bgRaised, FloatShape)
-            .border(Tokens.Size.Hairline, colors.border, FloatShape)
             .padding(Tokens.Space.S3)
             .semantics { contentDescription = "Proposed schedule" },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
