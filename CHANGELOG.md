@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.124
+
+- Actual Budget connects to your Actual server directly. Mycelium signs in with the server password, downloads the budget, decrypts it when it uses end-to-end encryption, and keeps it in step with the server's sync, so the Actual HTTP API bridge is no longer needed. Setup asks for the server address, the server password, the budget's sync id and, for an encrypted budget, its encryption password. Existing Actual connections stop working until you edit them in Settings, Integrations and enter the server password.
+- On a phone or tablet, tapping Usage opens the usage card in a bottom sheet. Its arrow opens Usage history and Use reset works as on desktop. Before, a tap went straight to Usage history and the card could not be seen.
+- Swiping a bottom sheet down closes it. If its content is scrolled, the swipe scrolls it back to the top first.
+- Retrying a conversation on Automatic (`{"model": {"any_model": true}}` on `POST /api/v1/conversations/{id}/retry`) chooses the account the same way Continue on Automatic does, then answers the last message again. Before, it was refused with `model_required`.
+- A release or pipeline watch on a GitLab project whose pipelines are hidden, because CI/CD is off or the token's user cannot see them, says so instead of saying the token cannot read your account.
+
 ## v0.34.123
 
 - The workspace list shows conversations whose managing chat has been archived in their own section, such as Failed or Settled, as soon as it loads. Before, they appeared only after opening Managed by assistant.
