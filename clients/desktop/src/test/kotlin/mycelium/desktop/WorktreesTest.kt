@@ -31,7 +31,7 @@ import kotlin.test.assertEquals
 private const val LaptopId = "aaaaaaaa-0000-0000-0000-000000000001"
 
 private const val LaptopJson = """[{"id":"$LaptopId","name":"laptop","hostname":"laptop","os":"linux","arch":"x86_64","version":"0.1.0","online":true,"draining":false,
-"agents":[{"agent":"claude","version":"2.1.308","available":true}],"logins":[],
+"agents":[{"agent":"claude","version":"2.1.308","available":true}],"logins":[{"agent":"claude","account":"sam@example.com","method":"token","state":"signed_in"}],
 "harness_models":[{"agent":"claude","models":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}],"default_model":"opus","reported_at":"2026-10-22T08:00:00Z"}]}]"""
 
 private const val ProjectJson = """[{"id":"p1","node_id":"$LaptopId","name":"app","path":"/p/app","forge_id":null,"repository":null,"created_at":"2026-10-22T10:00:00Z"}]"""
