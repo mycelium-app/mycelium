@@ -1,5 +1,13 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.performTouchInput
+import mycelium.ui.LocalTouch
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -100,6 +108,7 @@ private const val UsageCardConversations = """[{"id":"c1","owner":"u","node_id":
 
 private const val UsageCardAssistants = """[{"id":"as1","name":"Archivist","group_id":null,"preferences":{"models":[],"nodes":[],"chat_first":true},"conversation_id":"c1","state":"idle","created_at":"2026-10-22T10:00:00Z"}]"""
 
+@OptIn(ExperimentalTestApi::class)
 class UsageCardTest {
     @get:Rule
     val rule = createComposeRule()
@@ -107,7 +116,7 @@ class UsageCardTest {
     @get:Rule
     val scopes = TestScopes()
 
-    private fun showShell(openRouter: Boolean = false, failAfterFirst: Boolean = false, nodes: String = UsageCardNodes, initialRoute: Route = Route.Chat("c1"), prepare: (Store) -> Unit = {}): AtomicInteger {
+    private fun showShell(openRouter: Boolean = false, failAfterFirst: Boolean = false, nodes: String = UsageCardNodes, initialRoute: Route = Route.Chat("c1"), phone: Boolean = false, setContent: (@Composable () -> Unit) -> Unit = { rule.setContent(it) }, prepare: (Store) -> Unit = {}): AtomicInteger {
         val usageRequests = AtomicInteger()
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
@@ -130,7 +139,13 @@ class UsageCardTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
         prepare(store)
-        rule.setContent { MyceliumTheme(true) { Shell(store, UsageCardPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = initialRoute) } }
+        setContent {
+            MyceliumTheme(true) {
+                CompositionLocalProvider(LocalTouch provides phone) {
+                    Shell(store, UsageCardPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = initialRoute)
+                }
+            }
+        }
 
         return usageRequests
     }
@@ -544,6 +559,38 @@ class UsageCardTest {
         rule.onNodeWithText("This chat").assertIsDisplayed()
 
         assertEquals(before, others.map { rule.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() })
+    }
+
+    @Test
+    fun onAPhoneTappingUsageOpensTheCardInASheetWhoseArrowOpensUsageHistory() = runDesktopComposeUiTest(width = 390, height = 844) {
+        showShell(phone = true, setContent = { setContent(it) })
+        tapUsageInTheDrawer()
+
+        onNode(hasText("Usage") and isHeading()).assertIsDisplayed()
+        onNodeWithText("This chat").assertIsDisplayed()
+        onAllNodes(isRoot()).onLast().save("phone-usage-sheet")
+
+        onNodeWithContentDescription("Usage history").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Usage history").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, onAllNodesWithText("This chat").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun swipingTheUsageSheetDownClosesIt() = runDesktopComposeUiTest(width = 390, height = 844) {
+        showShell(phone = true, setContent = { setContent(it) })
+        tapUsageInTheDrawer()
+
+        onNodeWithText("This chat").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f) }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("This chat").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun ComposeUiTest.tapUsageInTheDrawer() {
+        onNodeWithContentDescription("Conversations").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Usage").performClick()
+        waitForIdle()
     }
 
     private fun hoverUsage() {

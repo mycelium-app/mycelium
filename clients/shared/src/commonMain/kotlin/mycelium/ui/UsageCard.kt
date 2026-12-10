@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -73,8 +74,10 @@ fun UsageCard(
     currentProviderId: String? = null,
     onOpenHistory: (() -> Unit)? = null,
     resets: UseResets? = null,
+    inSheet: Boolean = false,
 ) {
     val colors = MyTheme.colors
+    val nameWidth = if (inSheet) UsageSheetNameWidth else UsageNameWidth
     var now by remember { mutableStateOf(Clock.System.now()) }
 
     LaunchedEffect(now) {
@@ -83,14 +86,17 @@ fun UsageCard(
     }
 
     BoxWithConstraints(modifier) {
-        Column(
+        val surface = if (inSheet) {
             Modifier
-                .fillMaxWidth()
+        } else {
+            Modifier
                 .heightIn(max = maxHeight / 2)
                 .shadow(Tokens.Space.S2, FloatShape, ambientColor = colors.shadowFloat, spotColor = colors.shadowFloat)
                 .background(colors.bgRaised, FloatShape)
-                .verticalScroll(rememberScrollState()),
-        ) {
+                .verticalScroll(rememberScrollState())
+        }
+
+        Column(Modifier.fillMaxWidth().then(surface)) {
             val reported = accounts.filter { (account, _) -> account.windows.isNotEmpty() || account.usageNote != null }
             val updated = usageUpdated(reported.mapNotNull { (account, _) -> account.usageReadAt } + providers.mapNotNull { it.readAt }, now)
 
@@ -112,14 +118,14 @@ fun UsageCard(
                 for ((account, thisChat) in reported) {
                     Hairline()
 
-                    UsageBlock(account, thisChat, resets)
+                    UsageBlock(account, thisChat, resets, nameWidth)
                 }
             }
             val providerBlocks: @Composable () -> Unit = {
                 for (provider in providers.sortedBy { it.providerId != currentProviderId }) {
                     Hairline()
 
-                    ProviderRow(provider, now)
+                    ProviderRow(provider, now, nameWidth)
                 }
             }
 
@@ -145,7 +151,7 @@ private fun Hinted(hint: String, modifier: Modifier = Modifier, content: @Compos
 }
 
 @Composable
-internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, resets: UseResets?) {
+internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, resets: UseResets?, nameWidth: Dp = UsageNameWidth) {
     val platform = LocalPlatform.current
     val colors = MyTheme.colors
     val localDateTime: (Long) -> String? = { millis -> platform?.localDateTime(millis) }
@@ -174,7 +180,7 @@ internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, resets: UseRes
             val attention = usage.attention
 
             Row(Modifier.fillMaxWidth().height(UsageRowHeight), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.width(UsageNameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(nameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     if (index == 0) {
                         Icon(agentIcon(account.agent), colors.text, Tokens.Size.IconSm)
                         Label(accountShortName(account.displayName), style = Tokens.Type.MetaStrong, maxLines = 1)
@@ -207,7 +213,7 @@ internal fun UsageBlock(account: AgentAccount, thisChat: Boolean, resets: UseRes
 
         if (account.outOfCredits || (shown.isEmpty() && note != null)) {
             Row(Modifier.fillMaxWidth().height(UsageRowHeight), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.width(UsageNameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(nameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                     Icon(agentIcon(account.agent), colors.text, Tokens.Size.IconSm)
                     Label(accountShortName(account.displayName), style = Tokens.Type.MetaStrong, maxLines = 1)
                 }
@@ -339,12 +345,12 @@ private fun resetOutcomeMessage(outcome: String): String = when (outcome) {
 }
 
 @Composable
-private fun ProviderRow(provider: ModelProviderUsage, now: Instant) {
+private fun ProviderRow(provider: ModelProviderUsage, now: Instant, nameWidth: Dp) {
     val colors = MyTheme.colors
     val row = apiSpendRow(provider, now)
 
     Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S0_5).height(UsageRowHeight), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.width(UsageNameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(nameWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
             Icon(MyIcon.Key, colors.text, Tokens.Size.IconSm)
             Label(row.name, style = Tokens.Type.MetaStrong, maxLines = 1)
         }
@@ -372,6 +378,7 @@ private fun SpendFigureLabel(figure: SpendFigure) {
 
 private val UsageRowHeight = 18.dp
 private val UsageNameWidth = 92.dp
+private val UsageSheetNameWidth = 150.dp
 private val UsageWindowWidth = 18.dp
 private val UsageMeterMinWidth = 24.dp
 private const val WidestPercent = "100%"

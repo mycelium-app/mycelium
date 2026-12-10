@@ -158,6 +158,7 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
     val overCard by cardSource.collectIsHoveredAsState()
     val touch = LocalTouch.current
     var open by remember { mutableStateOf(false) }
+    var sheetOpen by remember { mutableStateOf(false) }
     var providerUsage by remember(store) { mutableStateOf(emptyList<ModelProviderUsage>()) }
     val resets = remember { UseResets() }
 
@@ -170,11 +171,23 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
         }
     }
 
-    LaunchedEffect(store, open) {
-        while (open) {
+    LaunchedEffect(store, open, sheetOpen) {
+        while (open || sheetOpen) {
             attempt { providerUsage = store.api.modelProviderUsage() }
             delay(MinuteMillis)
         }
+    }
+
+    val current = viewedConversation(route, state)?.let { state.conversations[it] }
+    val card: @Composable (Boolean, () -> Unit) -> Unit = { inSheet, onOpenHistory ->
+        UsageCard(
+            chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account),
+            providers = providerUsage,
+            currentProviderId = current?.providerId,
+            onOpenHistory = onOpenHistory,
+            resets = resets,
+            inSheet = inSheet,
+        )
     }
 
     val buttonSize = touchMin(Tokens.Size.ControlLg)
@@ -183,7 +196,7 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
         Modifier
             .size(buttonSize)
             .pressable(
-                { onRoute(Route.UsageHistory) },
+                { if (touch) sheetOpen = true else onRoute(Route.UsageHistory) },
                 description = "Usage",
                 shape = ControlShape,
                 selected = route == Route.UsageHistory,
@@ -214,17 +227,21 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
 
         if (open && !touch && resets.pending == null) {
             val gap = with(LocalDensity.current) { Tokens.Space.S1.roundToPx() }
-            val current = viewedConversation(route, state)?.let { state.conversations[it] }
 
             Popup(popupPositionProvider = remember(gap) { BesideAnchor(gap) }, properties = PopupProperties(focusable = false)) {
                 Box(Modifier.width(Tokens.Size.Menu).hoverable(cardSource)) {
-                    UsageCard(
-                        chatAccountFirst(agentAccounts(state.nodes.values), current?.agent, current?.let { state.nodes[it.nodeId]?.name }, current?.account),
-                        providers = providerUsage,
-                        currentProviderId = current?.providerId,
-                        onOpenHistory = { onRoute(Route.UsageHistory) },
-                        resets = resets,
-                    )
+                    card(false) { onRoute(Route.UsageHistory) }
+                }
+            }
+        }
+
+        if (sheetOpen && resets.pending == null) {
+            BottomSheet({ sheetOpen = false }) {
+                Box(Modifier.padding(horizontal = Tokens.Space.S2)) {
+                    card(true) {
+                        sheetOpen = false
+                        onRoute(Route.UsageHistory)
+                    }
                 }
             }
         }
