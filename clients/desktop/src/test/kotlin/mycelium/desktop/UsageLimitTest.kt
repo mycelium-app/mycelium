@@ -59,8 +59,8 @@ class UsageLimitTest {
             val path = request.url.encodedPath
 
             if (request.method != HttpMethod.Get) {
-                calls += "${request.method.value} $path"
                 bodies += String(request.body.toByteArray())
+                calls += "${request.method.value} $path"
 
                 return@MockEngine respond(if (path.endsWith("/usage-limit")) """{"on_usage_limit":"resume"}""" else "", if (path.endsWith("/usage-limit")) HttpStatusCode.OK else HttpStatusCode.NoContent, json)
             }
