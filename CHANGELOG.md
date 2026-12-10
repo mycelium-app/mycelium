@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.123
+
+- The workspace list shows conversations whose managing chat has been archived in their own section, such as Failed or Settled, as soon as it loads. Before, they appeared only after opening Managed by assistant.
+
 ## v0.34.122
 
 - Report from anywhere: in the desktop app, Ctrl+Alt+I freezes the screen over any app. Drag to pick an area, or press Enter for the whole screen, then mark it up with Arrow, Box, Pen, Text or Hide in three colours. The form under the selection sends it as a new issue, with the group and project you used last, or to a chat or assistant, with a message. The marked-up area is attached as an image, and a toast links to where it went. Settings, Shortcuts changes or resets the combination. Without the desktop's GlobalShortcuts portal, the shortcut works only while Mycelium has focus, and that page says so.
