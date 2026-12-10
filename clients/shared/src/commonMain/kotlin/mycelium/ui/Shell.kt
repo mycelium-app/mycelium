@@ -269,6 +269,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
     }
 
     platform.ChatWindows { id -> ChatWindow(id) }
+    ScreenReports(store, state, platform) { route = it }
 
     SideEffect {
         store.viewing = viewedConversation(route, state)

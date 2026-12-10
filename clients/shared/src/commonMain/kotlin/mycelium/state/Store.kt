@@ -859,6 +859,14 @@ class Store(
         }
     }
 
+    suspend fun createIssue(request: CreateGroupIssueRequest): GroupIssue {
+        val opened = api.createGroupIssue(request)
+
+        mutableState.update { it.copy(groupIssues = it.groupIssues + (opened.id to opened)) }
+
+        return opened
+    }
+
     fun updateIssue(issue: GroupIssue, request: UpdateGroupIssueRequest, verb: RowVerb = RowVerb.Update) {
         val changed = issue.copy(
             title = request.title ?: issue.title,
