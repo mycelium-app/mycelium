@@ -1,5 +1,9 @@
 # Changelog
 
+
+## v0.34.125
+
+- Error boxes, such as the alert at the top of a screen and the "There is a problem" summary in dialogs, keep their rounded corners on a red-tinted surface and no longer have a border.
 ## v0.34.124
 
 - Actual Budget connects to your Actual server directly. Mycelium signs in with the server password, downloads the budget, decrypts it when it uses end-to-end encryption, and keeps it in step with the server's sync, so the Actual HTTP API bridge is no longer needed. Setup asks for the server address, the server password, the budget's sync id and, for an encrypted budget, its encryption password. Existing Actual connections stop working until you edit them in Settings, Integrations and enter the server password.
