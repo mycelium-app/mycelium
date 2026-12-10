@@ -93,7 +93,15 @@ private fun ModelRow(option: ModelOption, controls: ModelPickerControls, favouri
         checked = chosen,
         leadingContent = { Icon(option.agent?.let(::agentIcon) ?: MyIcon.Chat, if (option.available) MyTheme.colors.textMuted else MyTheme.colors.textFaint) },
         greyed = !option.available,
-        hintContent = option.status.label?.takeIf { option.available }?.let { status -> { StatusMark(status, if (option.status == ModelStatus.SignIn) Tone.Attention else Tone.Failed, if (option.status == ModelStatus.SignIn) MyIcon.Key else MyIcon.Failed) } },
+        hintContent = option.status.label?.takeIf { option.available }?.let { status ->
+            {
+                when (option.status) {
+                    ModelStatus.SignIn -> StatusMark(status, Tone.Attention, MyIcon.Key)
+                    ModelStatus.AtLimit -> StatusMark(status, Tone.Attention, MyIcon.Clock)
+                    else -> StatusMark(status, Tone.Failed, MyIcon.Failed)
+                }
+            }
+        },
         description = "${option.harness}: ${option.name}${(option.where ?: option.status.label.takeIf { option.available })?.let { ", ${it.replaceFirstChar(Char::lowercase)}" }.orEmpty()}",
         trailing = {
             MyButton(
@@ -149,7 +157,7 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
             val favourites = controls.favourites.favouriteOptions(controls.options, controls.providers)
             val searching = query.isNotBlank()
             val found = controls.options.matching(query)
-            val anyListed = controls.onPickAny != null && (!searching || "any model".contains(query.trim(), ignoreCase = true))
+            val anyListed = controls.onPickAny != null && (!searching || "automatic".contains(query.trim(), ignoreCase = true))
 
             LaunchedEffect(choosingAccount) {
                 if (!touch && !choosingAccount) {
@@ -253,10 +261,10 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                         if (anyListed) {
                             item(key = "any") {
                                 MenuItem(
-                                    "Any model",
+                                    "Automatic",
                                     onClick = { controls.onPickAny?.invoke(); open = false },
                                     checked = controls.anyChosen,
-                                    description = "Any model: ${anyModelHint(favourites)}",
+                                    description = "Automatic: ${anyModelHint(favourites)}",
                                     leading = MyIcon.Layers,
                                 )
                             }

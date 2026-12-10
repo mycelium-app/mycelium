@@ -56,11 +56,13 @@ fun bestLogin(logins: List<LoginInfo>, now: Instant = Clock.System.now()): Login
         )
         .firstOrNull()?.first
 
+const val DefaultModelPreference = "default-model"
+
 fun routingName(routing: String): String = when (routing) {
     Routing.ClaudeAny -> "Claude Code, any account"
     Routing.CodexAny -> "Codex, any account"
     Routing.VibeAny -> "Mistral Vibe, any account"
-    else -> "Any model"
+    else -> "Automatic"
 }
 
 fun modelChoiceName(choice: ModelChoice, providers: List<ModelProvider>): String {
@@ -89,7 +91,7 @@ fun anyAccountId(agent: String): String = RoutingPrefix + when (agent) {
 
 fun routingButtonText(id: String?): String? = when (id?.removePrefix(RoutingPrefix)?.takeIf { id.startsWith(RoutingPrefix) }) {
     Routing.ClaudeAny, Routing.CodexAny, Routing.VibeAny -> "Any account"
-    Routing.AnyModel -> "Any model"
+    Routing.AnyModel -> "Automatic"
     else -> null
 }
 
@@ -111,8 +113,8 @@ fun routedLabel(conversation: Conversation, providers: List<ModelProvider>): Str
     val account = conversation.account
 
     return when {
-        routing == Routing.AnyModel && conversation.runsOnModel -> "Any model: ${providers.firstOrNull { it.id == conversation.providerId }?.name ?: "Chat"}${conversation.model?.let { " · $it" }.orEmpty()}"
-        routing == Routing.AnyModel -> "Any model: ${agentName(conversation.agent)}${account?.let { ", $it" }.orEmpty()}"
+        routing == Routing.AnyModel && conversation.runsOnModel -> "Automatic: ${providers.firstOrNull { it.id == conversation.providerId }?.name ?: "Chat"}${conversation.model?.let { " · $it" }.orEmpty()}"
+        routing == Routing.AnyModel -> "Automatic: ${agentName(conversation.agent)}${account?.let { ", $it" }.orEmpty()}"
         else -> "Any account${account?.let { ": $it" }.orEmpty()}"
     }
 }

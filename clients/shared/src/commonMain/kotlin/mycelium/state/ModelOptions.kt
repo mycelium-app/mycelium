@@ -89,7 +89,7 @@ fun anyModelHint(favourites: List<ModelOption>): String =
 
 fun conversationModelLabel(conversation: Conversation, currentModel: String?, options: List<ModelOption>): String {
     if (conversation.routing == Routing.AnyModel) {
-        return "Any model"
+        return "Automatic"
     }
 
     val held = ModelChoice(agent = conversation.agent.takeIf { conversation.hasSession }, providerId = conversation.providerId, model = (if (conversation.runsOnModel) conversation.model else currentModel)?.ifEmpty { null })
@@ -101,7 +101,7 @@ fun conversationModelLabel(conversation: Conversation, currentModel: String?, op
 
 fun ModelChoice.displayName(options: List<ModelOption>, providers: List<ModelProvider>): String {
     if (anyModel) {
-        return "Any model"
+        return "Automatic"
     }
 
     val held = copy(account = null)

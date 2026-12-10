@@ -1,5 +1,6 @@
 package mycelium.ui
 
+import mycelium.state.DefaultModelPreference
 import mycelium.state.accountShortName
 import mycelium.state.favouriteOptions
 import mycelium.state.reportedEffort
@@ -87,8 +88,9 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
     val colors = MyTheme.colors
     val nodes = startableNodes(state)
     var nodeId by remember { mutableStateOf<String?>(null) }
-    var pickedKey by remember { mutableStateOf<String?>(null) }
-    var anyModel by remember { mutableStateOf(false) }
+    val defaultModel = LocalPlatform.current?.loadPreference(DefaultModelPreference)
+    var pickedKey by remember { mutableStateOf(defaultModel?.takeIf { it != Routing.AnyModel }) }
+    var anyModel by remember { mutableStateOf(defaultModel == Routing.AnyModel) }
     var anyNode by remember { mutableStateOf(false) }
     var setup by remember { mutableStateOf<ProjectSetup?>(null) }
     var setupJob by remember { mutableStateOf<Job?>(null) }
@@ -658,7 +660,7 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                             if (agents.isNotEmpty()) {
                                 ModelPicker(
                                     ModelPickerControls(
-                                        label = if (anyModel) "Any model" else listOfNotNull(chosenOption?.name ?: agentName(chosenAgent.orEmpty()), pinned?.account?.let(::accountShortName)).joinToString(" · "),
+                                        label = if (anyModel) "Automatic" else listOfNotNull(chosenOption?.name ?: agentName(chosenAgent.orEmpty()), pinned?.account?.let(::accountShortName)).joinToString(" · "),
                                         options = options,
                                         favourites = favourites.list,
                                         providers = emptyList(),

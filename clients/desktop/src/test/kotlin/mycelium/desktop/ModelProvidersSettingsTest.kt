@@ -78,7 +78,7 @@ class ModelProvidersSettingsTest {
         kotlinx.coroutines.runBlocking { store.refreshExperiments() }
         rule.setContent {
             MyceliumTheme(true) {
-                ModelProvidersSettings(store)
+                ModelProvidersSettings(store, manageProviders = true)
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText(waitFor).fetchSemanticsNodes().isNotEmpty() }

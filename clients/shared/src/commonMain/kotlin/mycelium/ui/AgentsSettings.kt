@@ -163,7 +163,7 @@ fun AgentsSettings(store: Store) {
                     MyButton({ editingList = true }, text = "Edit list", variant = ButtonVariant.Outline)
                 }
 
-                Label("Any model stays on its model until that reaches a limit, then moves to the first favourite with usage left. Star a model in any model menu to add it here.", style = Tokens.Type.Meta, color = colors.textMuted)
+                Label("Automatic stays on its model until that reaches a limit, then moves to the first favourite with usage left. Star a model in any model menu to add it here.", style = Tokens.Type.Meta, color = colors.textMuted)
 
                 if (current.anyModel.isEmpty()) {
                     Label("No favourites yet.", color = colors.textMuted)

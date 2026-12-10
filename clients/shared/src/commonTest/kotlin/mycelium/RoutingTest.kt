@@ -72,9 +72,9 @@ class RoutingTest {
     @Test
     fun aRoutedConversationShowsTheAccountItIsOnNow() {
         assertEquals("Any account: work@example.org", routedLabel(routed("claude", "work@example.org", "claude_any"), emptyList()))
-        assertEquals("Any model: Claude Code, work@example.org", routedLabel(routed("claude", "work@example.org", "any_model"), emptyList()))
+        assertEquals("Automatic: Claude Code, work@example.org", routedLabel(routed("claude", "work@example.org", "any_model"), emptyList()))
         assertEquals(
-            "Any model: Ollama · llama4",
+            "Automatic: Ollama · llama4",
             routedLabel(routed("chat", null, "any_model").copy(providerId = "p1", model = "llama4"), listOf(ModelProvider("p1", "openai_compatible", "Ollama", createdAt = "2026-10-01T10:00:00Z"))),
         )
     }

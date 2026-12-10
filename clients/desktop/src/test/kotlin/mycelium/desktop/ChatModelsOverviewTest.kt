@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,7 +24,14 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
+import mycelium.api.ModelProvider
 import mycelium.api.MyceliumApi
+import mycelium.api.MyceliumJson
+import mycelium.api.NodeSummary
+import mycelium.state.modelOptions
+import mycelium.ui.LocalPlatform
+import mycelium.ui.ModelPicker
+import mycelium.ui.ModelPickerControls
 import mycelium.state.Store
 import mycelium.ui.ModelProvidersSettings
 import mycelium.ui.MyTheme
@@ -77,22 +86,61 @@ class ChatModelsOverviewTest {
         return store
     }
 
-    private fun show(store: Store) {
-        rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store) } }
+    private val platform = PreferencePlatform()
+
+    private fun show(store: Store, manageProviders: Boolean = false) {
+        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalPlatform provides platform) { ModelProvidersSettings(store, manageProviders = manageProviders) } } }
         rule.waitUntil(5_000) { requests.any { it.url.encodedPath.endsWith("/model-providers") } }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun theDefaultModelComesFirstAndStartsOnAutomatic() {
+        show(store(ReadyJson, "[$SavantJson]"))
+
+        val default = rule.onNodeWithText("Default model").getUnclippedBoundsInRoot().top
+        val connected = rule.onNodeWithText("Connected providers").getUnclippedBoundsInRoot().top
+
+        assertTrue(default < connected)
+        rule.onNodeWithContentDescription("Model: Automatic").assertIsDisplayed()
+    }
+
+    @Test
+    fun choosingTheDefaultModelSavesItAndAutomaticSavesTheAnyModelValue() {
+        show(store(ReadyJson, "[$SavantJson]"))
+
+        rule.onNodeWithContentDescription("Model: Automatic").performClick()
+        rule.onNodeWithContentDescription("Chat: savant").performClick()
+
+        assertEquals("|p1|savant", platform.saved["default-model"])
+
+        rule.onNodeWithContentDescription("Model: savant").performClick()
+        rule.onNodeWithText("Automatic").performClick()
+
+        assertEquals("any_model", platform.saved["default-model"])
     }
 
     @Test
     fun withNoModelReadyTheSetupActionsComeFirst() {
         show(store(SpentAndSignedOutJson))
 
-        rule.onNodeWithText("Needs attention").assertIsDisplayed()
+        val attention = rule.onNodeWithText("Needs attention").getUnclippedBoundsInRoot().top
+        val connected = rule.onNodeWithText("Connected providers").getUnclippedBoundsInRoot().top
+
+        assertTrue(attention < connected)
         rule.onNodeWithText("No model is ready").assertIsDisplayed()
         rule.onNodeWithContentDescription("Sign in Codex on willow").assertIsDisplayed()
         rule.onNodeWithText("Claude Code · sam@example.com").assertIsDisplayed()
         rule.onNodeWithText("atlas").assertIsDisplayed()
         rule.onNodeWithText("Offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun anAgentUnderNeedsAttentionIsNotListedAgainUnderConnectedProviders() {
+        show(store(SpentAndSignedOutJson, "[$SavantJson]"))
+
+        rule.onNodeWithText("Claude Code").assertDoesNotExist()
+        rule.onAllNodesWithText("SubQ Savant").assertCountEquals(1)
     }
 
     @Test
@@ -106,28 +154,43 @@ class ChatModelsOverviewTest {
     }
 
     @Test
-    fun addAProviderOpensTheProviderForm() {
-        show(store(SpentAndSignedOutJson))
+    fun addProviderBelowTheOverviewOpensTheProviderForm() {
+        show(store(ReadyJson))
 
         rule.onNodeWithContentDescription("Base URL").assertDoesNotExist()
-        rule.onAllNodesWithText("Add a provider").onFirst().performClick()
+        rule.onNodeWithText("Add provider").performClick()
 
         rule.onNodeWithContentDescription("Base URL").assertIsDisplayed()
     }
 
     @Test
-    fun aSignedInAgentIsListedAsConnectedAndNothingNeedsAttention() {
+    fun connectedProvidersListsSignedInAgentsAndApiProvidersOnceWithASingularCount() {
         show(store(ReadyJson, "[$SavantJson]"))
 
         rule.onNodeWithText("Needs attention").assertDoesNotExist()
-        rule.onNodeWithText("Connected").assertIsDisplayed()
         rule.onNodeWithText("Signed in on willow").assertIsDisplayed()
-        rule.onNodeWithText("SubQ Savant").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Accounts and nodes").assertIsDisplayed()
+        rule.onAllNodesWithText("SubQ Savant").assertCountEquals(1)
+        rule.onNodeWithText("1 model").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Advanced: accounts and nodes").assertIsDisplayed()
     }
 
     @Test
-    fun theOverviewRendersAt360And1280PixelsWide() {
+    fun manageOpensTheProviderManagementViewAndBackReturns() {
+        show(store(ReadyJson, "[$SavantJson]"))
+
+        rule.onNodeWithContentDescription("Manage connected providers").performClick()
+
+        rule.onNodeWithText("API providers").assertIsDisplayed()
+        rule.onNodeWithContentDescription("More for SubQ Savant").assertIsDisplayed()
+        rule.onNodeWithText("1 model").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Claude Code accounts and usage").assertIsDisplayed()
+
+        rule.onNodeWithContentDescription("Back to Chat models").performClick()
+        rule.onNodeWithText("Default model").assertIsDisplayed()
+    }
+
+    @Test
+    fun theOverviewPickerAndConnectedProvidersRenderAt360And1280PixelsWide() {
         for ((name, nodes) in listOf("attention" to SpentAndSignedOutJson, "connected" to ReadyJson)) {
             val store = store(nodes, "[$SavantJson]")
 
@@ -141,5 +204,35 @@ class ChatModelsOverviewTest {
                 assertTrue(shot.length() > 5_000)
             }
         }
+
+        val store = store(ReadyJson, "[$SavantJson]")
+
+        for (width in listOf(360, 1280)) {
+            val managed = renderAt("chat-models-providers-$width", dark = true, phone = width < 600, width = width, height = 900) {
+                Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(16.dp)) {
+                    Column(Modifier.widthIn(max = Tokens.Size.Page)) { ModelProvidersSettings(store, manageProviders = true) }
+                }
+            }
+
+            assertTrue(managed.length() > 5_000)
+        }
+    }
+
+    @Test
+    fun theOpenAutomaticPickerRendersAt360And1280PixelsWide() {
+        val nodes = MyceliumJson.decodeFromString<List<NodeSummary>>(SpentAndSignedOutJson)
+        val providers = MyceliumJson.decodeFromString<List<ModelProvider>>("[$SavantJson]")
+        val options = modelOptions(nodes, null, providers)
+
+        for (width in listOf(360, 1280)) {
+            val shot = renderAt("automatic-picker-$width", dark = true, phone = width < 600, width = width, height = 700, interact = { scene -> scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.geometry.Offset(40f, 36f)); scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, androidx.compose.ui.geometry.Offset(40f, 36f)) }) {
+                Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(16.dp)) {
+                    ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = providers, onPickModel = {}, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = {}, onSetUp = {}))
+                }
+            }
+
+            assertTrue(shot.length() > 5_000)
+        }
     }
 }
+

@@ -22,7 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-private class PreferencePlatform : Platform {
+internal class PreferencePlatform : Platform {
     val saved = mutableMapOf<String, String>()
 
     override val originUrl: String? = null

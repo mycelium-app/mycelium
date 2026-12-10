@@ -102,7 +102,7 @@ class ModelPickerTest {
         showPicker()
 
         rule.onNodeWithContentDescription("Search models").assertIsDisplayed()
-        rule.onNodeWithText("Any model").assertIsDisplayed()
+        rule.onNodeWithText("Automatic").assertIsDisplayed()
 
         for (heading in listOf("Favourites", "Claude Code", "Codex", "Chat")) {
             rule.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText(heading))
@@ -298,11 +298,11 @@ class ModelPickerTest {
     private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}) {
         rule.setContent {
             MyceliumTheme(true) {
-                ModelPicker(ModelPickerControls(label = "Any model", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp))
+                ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp))
             }
         }
 
-        rule.onNodeWithContentDescription("Model: Any model").performClick()
+        rule.onNodeWithContentDescription("Model: Automatic").performClick()
     }
 
     @Test

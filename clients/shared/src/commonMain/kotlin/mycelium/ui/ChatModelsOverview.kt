@@ -8,12 +8,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import mycelium.api.LoginState
 import mycelium.api.ModelProvider
 import mycelium.api.NodeSummary
+import mycelium.api.Routing
+import mycelium.state.DefaultModelPreference
+import mycelium.state.ModelOption
 import mycelium.state.ModelStatus
 import mycelium.state.Store
 import mycelium.state.agentAccounts
@@ -54,24 +61,34 @@ fun setupNeeds(nodes: Collection<NodeSummary>, providers: List<ModelProvider>): 
 
 fun providerIcon(kind: String): MyIcon = if (kind == "anthropic") MyIcon.ClaudeMark else MyIcon.Cloud
 
+fun modelCount(count: Int): String = if (count == 1) "1 model" else "$count models"
+
+fun SetupNeed.agent(): String? = when (this) {
+    is SetupNeed.SignIn -> pending.agent
+    is SetupNeed.AtLimit -> agent
+    else -> null
+}
+
 @Composable
-fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boolean, onAddProvider: () -> Unit, onRefresh: (ModelProvider) -> Unit) {
-    val colors = MyTheme.colors
+fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boolean, onAddProvider: () -> Unit, onRefresh: (ModelProvider) -> Unit, onManage: () -> Unit) {
     val state by store.state.collectAsState()
     val nodes = state.nodes.values
     val needs = setupNeeds(nodes, providers).filter { loaded || it != SetupNeed.NothingReady }
     val signIn = rememberSignIn(store)
     val online = nodes.filter { it.online }
-    val agents = online.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }.distinct()
-    val connected = agents.filter { agent -> online.any { node -> node.logins.any { it.agent == agent && it.state == LoginState.SignedIn } } }
+    val needing = needs.mapNotNull { it.agent() }.toSet()
+    val agents = connectedAgents(online).filter { it !in needing }
+    val ready = providers.filter { it.models.isNotEmpty() }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+        DefaultModelRow(store, modelOptions(nodes, null, providers), providers)
+
         if (needs.isNotEmpty()) {
             Section("Needs attention") {
                 for (need in needs) {
                     when (need) {
                         SetupNeed.NothingReady -> OverviewRow(MyIcon.Plus, "No model is ready", "Add a provider with an API key and endpoint, or sign in to an agent on a node.") {
-                            MyButton(onAddProvider, text = "Add a provider", variant = ButtonVariant.Primary, size = ButtonSize.Sm)
+                            MyButton(onAddProvider, text = "Add provider", icon = MyIcon.Plus, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Add a provider so a model is ready")
                         }
 
                         is SetupNeed.SignIn -> {
@@ -79,7 +96,7 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
                             val who = listOfNotNull(agentName(pending.agent), pending.account).joinToString(" · ")
 
                             OverviewRow(agentIcon(pending.agent), who, "Sign-in needed on ${pending.node.name}") {
-                                MyButton({ signIn(pending) }, text = "Sign in", variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Sign in $who on ${pending.node.name}")
+                                MyButton({ signIn(pending) }, text = "Sign in", icon = MyIcon.Key, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Sign in $who on ${pending.node.name}")
                             }
                         }
 
@@ -92,48 +109,113 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
                         }
 
                         is SetupNeed.NoModels -> OverviewRow(providerIcon(need.provider.kind), need.provider.name, "No models found") {
-                            MyButton({ onRefresh(need.provider) }, text = "Refresh models", variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Refresh models from ${need.provider.name}")
+                            MyButton({ onRefresh(need.provider) }, text = "Refresh models", icon = MyIcon.Refresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Refresh models from ${need.provider.name}")
                         }
                     }
                 }
             }
         }
 
-        if (connected.isNotEmpty()) {
-            Section("Connected") {
-                for (agent in connected) {
-                    val signedIn = online.filter { node -> node.logins.any { it.agent == agent && it.state == LoginState.SignedIn } }
+        val attended = needs.filterIsInstance<SetupNeed.NoModels>().map { it.provider.id }.toSet()
+        val listed = ready.filter { it.id !in attended }
 
-                    OverviewRow(agentIcon(agent), agentName(agent), "Signed in on ${signedIn.sortedBy { it.name }.joinToString(", ") { it.name }}") {
-                        if (agentStatus(agent, online).first == ModelStatus.Ready) {
-                            StatusMark("Ready", Tone.Done, MyIcon.Check)
-                        } else {
-                            StatusMark("Usage limit reached", Tone.Attention, MyIcon.Clock)
-                        }
-                    }
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Label("Connected providers", Modifier.weight(1f).semantics { heading() }, Tokens.Type.MetaStrong, MyTheme.colors.textMuted)
+                MyButton(onManage, text = "Manage", muted = true, size = ButtonSize.Sm, description = "Manage connected providers")
+            }
+
+            for (agent in agents) {
+                OverviewRow(agentIcon(agent), agentName(agent), "Signed in on ${signedInNodes(online, agent)}") {
+                    StatusMark("Ready", Tone.Done, MyIcon.Check)
                 }
             }
-        }
 
-        Section("Advanced") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = rowHeight())
-                    .pressable({ store.openScreen("settings/accounts-and-nodes") }, role = Role.Button, shape = BlockShape, description = "Accounts and nodes"),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(MyIcon.Server, colors.textMuted)
-
-                Column(Modifier.weight(1f)) {
-                    Label("Accounts and nodes")
-                    Label("Where agents run, and the accounts signed in on each node", style = Tokens.Type.Meta, color = colors.textMuted)
+            for (provider in listed) {
+                OverviewRow(providerIcon(provider.kind), provider.name, modelCount(provider.models.size)) {
+                    StatusMark("Ready", Tone.Done, MyIcon.Check)
                 }
+            }
 
-                Icon(MyIcon.ChevronRight, colors.textFaint, Tokens.Size.IconSm)
+            if (agents.isEmpty() && listed.isEmpty()) {
+                Label("None connected yet.", color = MyTheme.colors.textMuted)
             }
         }
+    }
+}
+
+@Composable
+fun ConnectedAgents(store: Store) {
+    val state by store.state.collectAsState()
+    val online = state.nodes.values.filter { it.online }
+    val signIn = rememberSignIn(store)
+    val needs = signInsNeeded(state.nodes.values)
+
+    Section("Agents") {
+        val agents = online.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }.distinct()
+
+        if (agents.isEmpty()) {
+            Label("No agent is installed on an online node.", color = MyTheme.colors.textMuted)
+        }
+
+        for (agent in agents) {
+            val status = agentStatus(agent, online)
+            val pending = needs.firstOrNull { it.agent == agent } ?: status.second?.let { PendingSignIn(it, agent, null) }
+            val detail = if (agent in connectedAgents(online)) "Signed in on ${signedInNodes(online, agent)}" else "Not signed in"
+
+            OverviewRow(agentIcon(agent), agentName(agent), detail) {
+                when {
+                    pending != null -> MyButton({ signIn(pending) }, text = "Sign in", icon = MyIcon.Key, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Sign in ${agentName(agent)} on ${pending.node.name}")
+                    status.first == ModelStatus.AtLimit -> StatusMark("Usage limit reached", Tone.Attention, MyIcon.Clock)
+                    else -> StatusMark("Ready", Tone.Done, MyIcon.Check)
+                }
+
+                MyButton({ store.openScreen("settings/accounts-and-nodes") }, text = "Accounts", muted = true, size = ButtonSize.Sm, description = "${agentName(agent)} accounts and usage")
+            }
+        }
+    }
+}
+
+private fun connectedAgents(online: List<NodeSummary>): List<String> =
+    online.flatMap { node -> node.logins.filter { login -> login.state == LoginState.SignedIn && node.agents.any { it.agent == login.agent && it.available } }.map { it.agent } }.distinct()
+
+private fun signedInNodes(online: List<NodeSummary>, agent: String): String =
+    online.filter { node -> node.logins.any { it.agent == agent && it.state == LoginState.SignedIn } }.map { it.name }.sorted().joinToString(", ")
+
+@Composable
+private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers: List<ModelProvider>) {
+    val platform = LocalPlatform.current
+    var saved by remember { mutableStateOf(platform?.loadPreference(DefaultModelPreference)) }
+    val chosen = options.firstOrNull { it.key == saved }
+    val favourites = rememberFavouriteModels(store)
+    val save = { value: String ->
+        saved = value
+        platform?.savePreference(DefaultModelPreference, value)
+    }
+
+    Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+        Icon(MyIcon.Target, MyTheme.colors.textMuted)
+
+        Column(Modifier.weight(1f)) {
+            Label("Default model", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+            Label("Applies when a chat, assistant or workspace has no preference", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        }
+
+        ModelPicker(
+            ModelPickerControls(
+                label = chosen?.name ?: "Automatic",
+                tooltip = "Default model",
+                options = options,
+                favourites = favourites.list,
+                providers = providers,
+                chosen = chosen?.choice(),
+                anyChosen = chosen == null,
+                onPickAny = { save(Routing.AnyModel) },
+                onPickModel = { save(it.key) },
+                onFavourite = favourites.toggle,
+                onSignIn = rememberModelSignIn(store),
+            ),
+        )
     }
 }
 

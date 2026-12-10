@@ -32,6 +32,8 @@ import mycelium.api.CreateChatRequest
 import mycelium.api.newClientId
 import mycelium.api.ModelProvider
 import mycelium.state.PickerAccount
+import mycelium.api.Routing
+import mycelium.state.DefaultModelPreference
 import mycelium.state.Store
 import mycelium.state.favouriteOptions
 import mycelium.state.modelOptions
@@ -42,8 +44,9 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
     val colors = MyTheme.colors
     val state by store.state.collectAsState()
     var providers by remember { mutableStateOf<List<ModelProvider>?>(null) }
-    var pickedKey by remember { mutableStateOf<String?>(null) }
-    var anyModel by remember { mutableStateOf(false) }
+    val defaultModel = LocalPlatform.current?.loadPreference(DefaultModelPreference)
+    var pickedKey by remember { mutableStateOf(defaultModel?.takeIf { it != Routing.AnyModel }) }
+    var anyModel by remember { mutableStateOf(defaultModel == Routing.AnyModel) }
     var pinned by remember { mutableStateOf<PickerAccount?>(null) }
     var message by remember { mutableStateOf(TextFieldValue("")) }
     val attached = rememberAttachmentDrafts()
@@ -159,7 +162,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                     model = {
                         ModelPicker(
                             ModelPickerControls(
-                                label = if (anyModel) "Any model" else chosenOption?.name ?: "Choose a model",
+                                label = if (anyModel) "Automatic" else chosenOption?.name ?: "Choose a model",
                                 options = options,
                                 favourites = favourites.list,
                                 providers = loaded.orEmpty(),

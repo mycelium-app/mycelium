@@ -412,7 +412,7 @@ internal fun ScheduleDialog(store: Store, state: AppState, editing: Schedule? = 
 
                         ModelPicker(
                             ModelPickerControls(
-                                label = if (shown == "$RoutingPrefix${Routing.AnyModel}") "Any model" else options.firstOrNull { it.model == modelPick.orEmpty() }?.name ?: pinned?.label ?: "Any model",
+                                label = if (shown == "$RoutingPrefix${Routing.AnyModel}") "Automatic" else options.firstOrNull { it.model == modelPick.orEmpty() }?.name ?: pinned?.label ?: "Automatic",
                                 options = options,
                                 favourites = favourites.list,
                                 providers = emptyList(),

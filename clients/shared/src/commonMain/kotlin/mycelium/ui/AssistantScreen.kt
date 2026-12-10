@@ -311,7 +311,7 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
             model = {
                 ModelPicker(
                     ModelPickerControls(
-                        label = chosenOption?.name ?: "Any model",
+                        label = chosenOption?.name ?: "Automatic",
                         options = options,
                         favourites = favourites.list,
                         providers = providers,
