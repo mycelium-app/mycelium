@@ -70,6 +70,7 @@ fn conversation() -> Conversation {
         agent_id: None,
         provider_id: None,
         project_id: None,
+        project: None,
         group_id: None,
         created_at: now(),
         updated_at: now(),

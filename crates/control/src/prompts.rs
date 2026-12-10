@@ -3,7 +3,7 @@ use crate::auth::AuthUser;
 use crate::chat_tools;
 use crate::chats;
 use crate::client_tools::{self, ClientTool};
-use crate::continuation;
+use crate::continuation::{self, Target};
 use crate::error::{ApiError, ApiResult};
 use crate::conversations::derived_title;
 use crate::idempotency;
@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use mycelium_proto::api::{ConfigRequest, MoveQueuedRequest, PatchQueueRequest, PermissionAnswer, PromptRequest, RevokePermissionRequest};
+use mycelium_proto::api::{ConfigRequest, ModelChoice, MoveQueuedRequest, PatchQueueRequest, PermissionAnswer, PromptRequest, RevokePermissionRequest};
 use mycelium_proto::conversation::{Attachment, Conversation, ConversationStatus, EventKind, QueuedPrompt};
 use mycelium_proto::link::ControlToNode;
 use mycelium_proto::stream::StreamMessage;
@@ -372,7 +372,27 @@ pub async fn tell_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, te
     }
 }
 
-pub async fn retry(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+#[derive(serde::Deserialize)]
+pub struct RetryRequest {
+    #[serde(default)]
+    model: Option<ModelChoice>,
+    #[serde(default)]
+    client_tools: Vec<ClientTool>,
+}
+
+const UNANSWERED_SQL: &str = "select e.id, e.payload from events e
+     where e.conversation_id = $1 and e.kind = 'user_message'
+       and e.seq = (select max(seq) from events where conversation_id = $1 and kind = 'user_message')
+       and not exists (select 1 from events r where r.conversation_id = $1 and r.seq > e.seq and r.kind = 'acp_update' and r.payload->'update'->>'sessionUpdate' in ('agent_message_chunk', 'tool_call'))
+       and (exists (select 1 from events f where f.conversation_id = $1 and f.seq > e.seq and f.kind = 'error') or (select status from conversations where id = $1) = 'failed')";
+
+pub async fn retry(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, body: Option<Json<RetryRequest>>) -> ApiResult<StatusCode> {
+    if let Some(Json(request)) = body {
+        answer_again(&state, user.id, id, request).await?;
+
+        return Ok(StatusCode::NO_CONTENT);
+    }
+
     let row = find_owned(&state.pool, id, user.id).await?;
     let messages_waiting = retry_failed(&state, user.id, id).await?;
 
@@ -381,6 +401,62 @@ pub async fn retry(State(state): State<AppState>, user: AuthUser, Path(id): Path
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn answer_again(state: &AppState, owner: Uuid, id: Uuid, request: RetryRequest) -> ApiResult<()> {
+    let declared = client_tools::checked(request.client_tools)?;
+    let row = find_owned(&state.pool, id, owner).await?;
+    let unanswered = sqlx::query_as::<_, (i64, Value)>(UNANSWERED_SQL).bind(id).fetch_optional(&state.pool).await?;
+    let idle = !matches!(row.status.as_str(), "working" | "input");
+    let Some((event, message)) = unanswered.filter(|_| idle) else {
+        return Err(ApiError::conflict("nothing_to_retry", "The last message has a reply or is still being answered, so there is nothing to retry."));
+    };
+
+    client_tools::declare(state, owner, id, &declared).await?;
+
+    if let Some(choice) = request.model {
+        let target = match (choice.provider_id, choice.agent) {
+            (Some(provider_id), _) => Target { agent: chats::CHAT_AGENT.to_string(), account: None, provider_id: Some(provider_id), model: choice.model, node_id: None, cwd: None },
+            (None, Some(agent)) => Target { agent: agent.as_str().to_string(), account: choice.account, provider_id: None, model: choice.model, node_id: None, cwd: None },
+            (None, None) => return Err(ApiError::bad_request("model_required", "Choose a model from /api/v1/models with an agent or a provider to retry on.")),
+        };
+        let unchanged = target.agent == row.agent && target.provider_id == row.provider_id && target.account.as_ref().is_none_or(|account| row.account.as_ref() == Some(account)) && target.model.as_ref().is_none_or(|model| row.model.as_ref() == Some(model));
+
+        if !unchanged {
+            continuation::continue_on(state, owner, id, target, Some("chosen")).await?;
+        }
+    }
+
+    let row = find_owned(&state.pool, id, owner).await?;
+
+    if chats::is_chat(&row) {
+        return chats::answer_again(state, owner, id).await;
+    }
+
+    let shown = message["redelivery_of"].as_i64().unwrap_or(event);
+    let mut tx = state.pool.begin().await?;
+
+    sqlx::query(
+        "insert into queued_prompts (conversation_id, position, text, attachments, origin, returned_event)
+         select $1, coalesce((select min(position) from queued_prompts where conversation_id = $1), 1) - 1, $2, $3, $4, $5
+         where not exists (select 1 from queued_prompts where conversation_id = $1 and returned_event = $5)",
+    )
+    .bind(id)
+    .bind(message["text"].as_str().unwrap_or_default())
+    .bind(message.get("attachments").cloned().unwrap_or_else(|| json!([])))
+    .bind(message["origin"].as_str())
+    .bind(shown)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    if row.status == "failed" {
+        retry_failed(state, owner, id).await?;
+    } else {
+        pump(state, id, false).await?;
+    }
+
+    publish_queue(state, owner, id).await
 }
 
 pub async fn dismiss(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {

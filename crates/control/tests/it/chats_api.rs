@@ -284,3 +284,132 @@ async fn chats_scopes_reach_only_their_own_routes() {
     assert_eq!((started, not_started, streamed), (201, 403, 200));
     assert_eq!((answered, unknown_call), (403, 404));
 }
+
+async fn failing_provider(chats: &Chats) -> String {
+    async fn refuse() -> (axum::http::StatusCode, &'static str) {
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "overloaded")
+    }
+
+    async fn models() -> axum::Json<Value> {
+        axum::Json(json!({"data": [{"id": "orion-1"}]}))
+    }
+
+    let base = serve(axum::Router::new().route("/v1/models", axum::routing::get(models)).route("/v1/chat/completions", axum::routing::post(refuse))).await;
+    let (status, provider) = chats.server.user.json(chats.server.user.post("/api/v1/model-providers").json(&json!({"kind": "openai_compatible", "name": "Down", "base_url": format!("{base}/v1")}))).await;
+    assert_eq!(status, 201, "{provider}");
+
+    provider["id"].as_str().unwrap().to_string()
+}
+
+fn shown_messages(events: &[Value]) -> usize {
+    events.iter().filter(|event| event["kind"] == "user_message" && event["payload"].get("redelivery_of").is_none()).count()
+}
+
+#[tokio::test]
+async fn the_access_list_gives_each_server_the_prefix_its_tools_carry_in_the_bearer_tool_list() {
+    let chats = chats(Vec::new()).await;
+    let lab = chats.add_server("Lab").await;
+
+    let (_, access) = chats.call(reqwest::Method::GET, "/api/v1/chat-tool-servers/access", Value::Null).await;
+    let (_, listed) = chats.call(reqwest::Method::POST, "/api/v1/mcp", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+
+    let entry = access.as_array().unwrap().iter().find(|entry| entry["server_id"] == lab.as_str()).unwrap().clone();
+    let prefix = entry["tool_prefix"].as_str().unwrap();
+    assert_eq!(listed["result"]["tools"][0]["name"], json!(format!("{prefix}__get_weather")));
+}
+
+#[tokio::test]
+async fn each_conversation_names_its_project_or_gives_null() {
+    let chats = chats(Vec::new()).await;
+    let chat = chats.start(json!({"provider_id": chats.provider})).await;
+    let id = chat["id"].as_str().unwrap().to_string();
+    let (node, _) = chats.server.join("node", "atlas").await;
+    let project = sqlx::query_scalar::<_, Uuid>("insert into projects (owner, node_id, name, path) values ((select id from users limit 1), $1, 'Garden planner', '/work/garden') returning id").bind(node).fetch_one(&chats.server.pool).await.unwrap();
+    let in_project = sqlx::query_scalar::<_, Uuid>("insert into conversations (owner, node_id, agent, cwd, title, status, project_id) values ((select id from users limit 1), $1, 'claude', '/work/garden', 'Beds', 'done', $2) returning id")
+        .bind(node)
+        .bind(project)
+        .fetch_one(&chats.server.pool)
+        .await
+        .unwrap();
+
+    let (_, shown) = chats.call(reqwest::Method::GET, &format!("/api/v1/conversations/{in_project}"), Value::Null).await;
+    let (_, without) = chats.call(reqwest::Method::GET, &format!("/api/v1/conversations/{id}"), Value::Null).await;
+    let (_, sidebar) = chats.call(reqwest::Method::GET, "/api/v1/conversations?view=sidebar", Value::Null).await;
+
+    let listed = sidebar["conversations"].as_array().unwrap().iter().find(|listed| listed["id"] == json!(in_project)).unwrap().clone();
+    assert_eq!((shown["project"].clone(), listed["project"].clone()), (json!("Garden planner"), json!("Garden planner")));
+    assert_eq!(without.get("project"), Some(&Value::Null));
+}
+
+#[tokio::test]
+async fn retrying_a_chat_that_failed_before_replying_answers_the_same_message_on_the_chosen_model() {
+    let chats = chats(vec![Reply::Say("Plant them in spring.")]).await;
+    let down = failing_provider(&chats).await;
+    let chat = chats.start(json!({"provider_id": down, "model": "orion-1", "prompt": "When should I plant tulips?"})).await;
+    let id = chat["id"].as_str().unwrap().to_string();
+    eventually("the failed turn", || async { chats.server.events(id.parse().unwrap()).await.iter().any(|event| event["kind"] == "error").then_some(()) }).await;
+    chats.turn_ended(&id).await;
+
+    let (status, _) = chats.call(reqwest::Method::POST, &format!("/api/v1/conversations/{id}/retry"), json!({"model": {"provider_id": chats.provider, "model": "qwen3:8b"}, "client_tools": [search_notes()]})).await;
+    eventually("the answer", || async { (chats.model.request_count() == 1).then_some(()) }).await;
+    chats.turn_ended(&id).await;
+    let events = chats.server.events(id.parse().unwrap()).await;
+
+    assert_eq!(status, 204);
+    assert_eq!(shown_messages(&events), 1);
+    assert_eq!(last_content(&chats.model.request(0)), "When should I plant tulips?");
+    assert!(chats.model.request(0)["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "client__search_notes"));
+    assert_eq!(chats.server.conversation(id.parse().unwrap()).await["provider_id"], json!(chats.provider));
+}
+
+#[tokio::test]
+async fn retrying_with_a_body_when_the_last_message_has_a_reply_says_there_is_nothing_to_retry() {
+    let chats = chats(vec![Reply::Say("Hello.")]).await;
+    let (_, writer) = insert_token(&chats.server, Some(&["conversations:write"]), None).await;
+    let chat = chats.start(json!({"provider_id": chats.provider, "prompt": "Hi"})).await;
+    let id = chat["id"].as_str().unwrap().to_string();
+    chats.turn_ended(&id).await;
+
+    let response = reqwest::Client::new().post(format!("{}/api/v1/conversations/{id}/retry", chats.server.base)).bearer_auth(writer).json(&json!({"model": {"provider_id": chats.provider}})).send().await.unwrap();
+    let status = response.status().as_u16();
+    let refused: Value = response.json().await.unwrap();
+
+    assert_eq!((status, refused["error"].clone()), (409, json!("nothing_to_retry")));
+    assert_eq!(chats.model.request_count(), 1);
+}
+
+#[tokio::test]
+async fn retrying_without_a_body_keeps_the_old_behaviour_and_answers_204() {
+    let chats = chats(vec![Reply::Say("Hello.")]).await;
+    let chat = chats.start(json!({"provider_id": chats.provider, "prompt": "Hi"})).await;
+    let id = chat["id"].as_str().unwrap().to_string();
+    chats.turn_ended(&id).await;
+
+    let status = chats.as_chats(reqwest::Method::POST, &format!("/api/v1/conversations/{id}/retry")).send().await.unwrap().status().as_u16();
+
+    assert_eq!(status, 204);
+    assert_eq!(chats.model.request_count(), 1);
+}
+
+#[tokio::test]
+async fn retrying_a_failed_agent_session_sends_the_last_message_again_without_showing_it_twice() {
+    let chats = chats(Vec::new()).await;
+    let mut link = chats.server.online_node("atlas").await;
+    let conversation = chats.server.create_conversation(link.id, Some("Tidy the beds")).await;
+    link.expect_start_session().await;
+    link.start_session(conversation.id, "acp-1").await;
+    link.expect_prompt().await;
+    link.send(mycelium_proto::link::NodeToControl::SessionFailed { conversation_id: conversation.id, seq: 1, message: "crashed".into() }).await;
+    eventually("the failed session", || async { (chats.server.conversation(conversation.id).await["status"] == "failed").then_some(()) }).await;
+
+    let (status, _) = chats.call(reqwest::Method::POST, &format!("/api/v1/conversations/{}/retry", conversation.id), json!({})).await;
+    let resent = crate::common::next_matching(&mut link, |message| match message {
+        mycelium_proto::link::ControlToNode::Prompt { text, .. } => Some(text.clone()),
+        _ => None,
+    })
+    .await;
+    let events = chats.server.events(conversation.id).await;
+
+    assert_eq!((status, resent.as_str()), (204, "Tidy the beds"));
+    assert_eq!(shown_messages(&events), 1);
+}

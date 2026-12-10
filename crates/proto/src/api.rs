@@ -958,6 +958,7 @@ pub struct IntegrationAccessAnswer {
     pub server_id: Uuid,
     pub name: String,
     pub description: String,
+    pub tool_prefix: String,
     pub allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

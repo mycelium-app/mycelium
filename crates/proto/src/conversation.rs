@@ -199,6 +199,8 @@ pub struct Conversation {
     pub provider_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Uuid>,
+    #[serde(default)]
+    pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<Uuid>,
     pub created_at: chrono::DateTime<chrono::Utc>,

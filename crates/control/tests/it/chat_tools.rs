@@ -1123,7 +1123,7 @@ async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_a
     assert_eq!((answers[0]["allowed"].clone(), answers[0]["reason"].clone()), (json!(false), json!("Blocked for local models")));
     assert_eq!(answers[0]["name"], json!("Lab"));
     assert!(answers[0]["description"].as_str().unwrap().contains("get_weather"), "{answers}");
-    assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "description", "name", "reason", "server_id"]);
+    assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "description", "name", "reason", "server_id", "tool_prefix"]);
 }
 
 async fn new_group(server: &Server, name: &str) -> Uuid {

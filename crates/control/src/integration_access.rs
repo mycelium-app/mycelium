@@ -90,7 +90,7 @@ pub async fn check(State(state): State<AppState>, user: AuthUser, Query(query): 
                 let tools = server.tool_list();
                 let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
 
-                IntegrationAccessAnswer { server_id: server.id, name: server.name.clone(), description: crate::chat_tools::listed_tools(&names), allowed: reason.is_none(), reason: reason.map(str::to_string) }
+                IntegrationAccessAnswer { server_id: server.id, name: server.name.clone(), description: crate::chat_tools::listed_tools(&names), tool_prefix: server.tool_prefix.clone(), allowed: reason.is_none(), reason: reason.map(str::to_string) }
             })
             .collect(),
     ))
