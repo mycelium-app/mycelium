@@ -207,6 +207,7 @@ const SILENT_ROUTES: &[&str] = &[
     "PATCH /api/v1/chat-tool-servers/{id}",
     "POST /api/v1/chat-tool-servers/{id}/refresh",
     "PUT /api/v1/chat-tool-servers/{id}/access",
+    "PUT /api/v1/chat-tool-servers/{id}/limits",
     "PUT /api/v1/chat-tool-servers/access",
     "POST /api/v1/chat-tool-servers/{id}/lastfm-sign-in",
     "DELETE /api/v1/chat-tool-servers/{id}/lastfm-sign-in",
