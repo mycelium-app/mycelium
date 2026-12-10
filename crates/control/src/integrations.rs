@@ -1,4 +1,5 @@
 use crate::chat_tool_servers::{ServerRow, StoredTool};
+use crate::integration_access::Audience;
 use crate::integration_policy::{self, Effective, Source};
 use mycelium_proto::api::{ApprovalPreset, IntegrationStatus, ToolKind};
 use crate::{actual, caldav, coolify, discord, email, freeagent, lastfm, paperless, stoat, tandoor, web_search, zulip};
@@ -206,12 +207,12 @@ impl Integration {
         }
     }
 
-    pub async fn call(self, state: &AppState, owner: Uuid, server: &ServerRow, conversation: Option<Uuid>, tool: &str, arguments: &Value, saving: bool) -> CallOutput {
+    pub async fn call(self, state: &AppState, owner: Uuid, server: &ServerRow, conversation: Option<Uuid>, audience: &Audience, tool: &str, arguments: &Value, saving: bool) -> CallOutput {
         let credentials = server.credentials();
 
         match self {
             Integration::Zulip => zulip::call(&state.http, &credentials, tool, arguments).await,
-            Integration::Email => email::call(state, owner, server, &credentials, tool, arguments).await,
+            Integration::Email => email::call(state, owner, server, &credentials, audience, tool, arguments).await,
             Integration::Stoat => stoat::call(&state.http, &credentials, tool, arguments).await,
             Integration::CalDav => caldav::call(&state.http, &credentials, tool, arguments).await,
             Integration::LastFm => lastfm::call(state, owner, server, &credentials, tool, arguments).await,

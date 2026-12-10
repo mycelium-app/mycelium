@@ -82,7 +82,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     let mut binary = None;
     let mut images = Vec::new();
     let (mut text, is_error) = if let Some(integration) = server.integration() {
-        let mut output = integration.call(state, owner, server, conversation, tool, &arguments, save_to.is_some()).await;
+        let mut output = integration.call(state, owner, server, conversation, &audience, tool, &arguments, save_to.is_some()).await;
 
         images = std::mem::take(&mut output.images);
 

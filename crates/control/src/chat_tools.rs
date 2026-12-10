@@ -66,6 +66,7 @@ pub struct Toolbox {
     connections: HashMap<Uuid, McpConnection>,
     chat_node: Uuid,
     provider: Option<String>,
+    audience: Audience,
     changes: broadcast::Receiver<()>,
 }
 
@@ -181,7 +182,7 @@ impl Toolbox {
             })
             .collect();
 
-        Ok(Toolbox { tools, loaded, always_allowed, connections: HashMap::new(), chat_node: chat_node(state, owner).await?, provider, changes })
+        Ok(Toolbox { tools, loaded, always_allowed, connections: HashMap::new(), chat_node: chat_node(state, owner).await?, provider, audience, changes })
     }
 
     pub async fn reload_if_changed(&mut self, state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<()> {
@@ -310,7 +311,7 @@ impl Toolbox {
                 let Some(integration) = server.integration() else {
                     return Ok((format!("{} is not a built-in integration Mycelium knows. Remove it and add it again.", tool.server), true));
                 };
-                let mut output = integration.call(state, owner, server, Some(conversation_id), &tool.original, input, false).await;
+                let mut output = integration.call(state, owner, server, Some(conversation_id), &self.audience, &tool.original, input, false).await;
                 *images = std::mem::take(&mut output.images);
 
                 Ok(output.text_only())

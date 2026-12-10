@@ -1,4 +1,5 @@
 use crate::chat_tool_servers::{StoredTool, ServerRow, list_owned};
+use crate::integration_access::Audience;
 use crate::state::AppState;
 use crate::integrations::{CallOutput, Credentials};
 use async_imap::Client;
@@ -620,11 +621,11 @@ async fn send_tool(settings: &Settings, credentials: &Credentials, arguments: &V
     Ok(json!({"sent": true, "message_id": message_id}))
 }
 
-pub async fn call(state: &AppState, owner: Uuid, source: &ServerRow, credentials: &Credentials, tool: &str, arguments: &Value) -> CallOutput {
+pub async fn call(state: &AppState, owner: Uuid, source: &ServerRow, credentials: &Credentials, audience: &Audience, tool: &str, arguments: &Value) -> CallOutput {
     if tool == "list_accounts" {
         return match list_owned(state, owner).await {
             Ok(accounts) => {
-                let accounts: Vec<Value> = accounts.into_iter().filter(|account| account.kind == "email" && account.enabled).map(|account| json!({"id": account.id, "name": account.name, "account": account.account})).collect();
+                let accounts: Vec<Value> = accounts.into_iter().filter(|account| account.kind == "email" && account.enabled && account.allows(audience)).map(|account| json!({"id": account.id, "name": account.name, "account": account.account})).collect();
 
                 CallOutput { text: json!(accounts).to_string(), is_error: false, binary: None, images: Vec::new() }
             }
@@ -662,7 +663,13 @@ pub async fn call(state: &AppState, owner: Uuid, source: &ServerRow, credentials
             let destination = if tool == MOVE_MESSAGE && destination_id != source.id {
                 let accounts = list_owned(state, owner).await.map_err(|_| "Mycelium could not check the destination account. Try again in a moment.".to_string())?;
 
-                Some(accounts.into_iter().find(|account| account.id == destination_id && account.kind == "email" && account.enabled).ok_or_else(|| "Choose a destination from your enabled Email integrations using list_accounts.".to_string())?)
+                let account = accounts.into_iter().find(|account| account.id == destination_id && account.kind == "email" && account.enabled).ok_or_else(|| "Choose a destination from your enabled Email integrations using list_accounts.".to_string())?;
+
+                if let Some(block) = account.access_block(audience) {
+                    return Err(format!("{} cannot be used from this conversation: {}. Choose a destination from list_accounts.", account.name, block.to_lowercase()));
+                }
+
+                Some(account)
             } else {
                 None
             };

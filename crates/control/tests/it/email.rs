@@ -408,6 +408,37 @@ async fn cross_account_destinations_must_be_owned_enabled_email_integrations() {
 }
 
 #[tokio::test]
+async fn an_account_blocked_in_the_conversations_group_is_neither_listed_nor_a_destination() {
+    let server = Server::start().await;
+    let node = server.online_node("laptop").await;
+    let (imap, smtp, source) = fake_mail().await;
+    add_email(&server, imap, smtp, PASSWORD).await;
+    let (destination_imap, destination_smtp, destination) = fake_mail().await;
+    let (_, archive) = add_email_named(&server, "Archive", destination_imap, destination_smtp, PASSWORD).await;
+    let (_, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": "acme"}))).await;
+    let group: uuid::Uuid = group["id"].as_str().unwrap().parse().unwrap();
+    let conversation = server.node_conversation(&node.token).await;
+    let project = sqlx::query_scalar::<_, uuid::Uuid>("insert into projects (owner, node_id, name, path, group_id) select owner, node_id, 'acme', cwd, $2 from conversations where id = $1 returning id").bind(conversation).bind(group).fetch_one(&server.pool).await.unwrap();
+    sqlx::query("update conversations set project_id = $2 where id = $1").bind(conversation).bind(project).execute(&server.pool).await.unwrap();
+    let access = format!("/api/v1/chat-tool-servers/{}/access", archive["id"].as_str().unwrap());
+    let (status, _) = server.user.json(server.user.put(&access).json(&json!({"scope": {"kind": "group", "group_id": group}, "allowed": false}))).await;
+    assert_eq!(status, 200);
+
+    let accounts = payload(&agent_call(&server, &node.token, conversation, 1, "list_accounts", json!({})).await);
+    let (moved, ()) = tokio::join!(agent_call(&server, &node.token, conversation, 2, "move_message", json!({"id": "5", "destination_account": archive["id"], "destination_folder": "Sent"})), async {
+        let request = server.open_request(conversation).await;
+
+        server.answer(conversation, &request, "approve").await;
+    });
+
+    assert_eq!(accounts.as_array().unwrap().iter().map(|account| account["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Mail"]);
+    assert_eq!(moved["isError"], true);
+    assert!(moved["content"][0]["text"].as_str().unwrap().contains("blocked in this group"), "{moved}");
+    assert!(destination.appended.lock().unwrap().is_empty());
+    assert!(source.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn oversized_messages_are_refused_before_their_attachments_are_downloaded() {
     let server = Server::start().await;
     let _node = server.online_node("laptop").await;
