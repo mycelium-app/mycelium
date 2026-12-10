@@ -36,7 +36,7 @@ use crate::mcp_tokens::SESSION_TOKEN_PREFIX;
 use crate::learned;
 use crate::state::{AppState, hash_token};
 use axum::Json;
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{FromRequestParts, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -348,15 +348,21 @@ impl FromRequestParts<AppState> for McpAuth {
     }
 }
 
-pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surface, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
+#[derive(serde::Deserialize)]
+pub struct McpQuery {
+    #[serde(default)]
+    group_id: Option<Uuid>,
+}
+
+pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surface, Query(query): Query<McpQuery>, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
     let method = request.get("method").and_then(Value::as_str);
-    let (node_id, conversation_id, user, surface) = match auth {
+    let (node_id, conversation_id, user, group, surface) = match auth {
         McpAuth::Session(session) => {
             if method == Some("tools/list") && surface == Surface::Own {
                 crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
             }
 
-            (session.node_id, Some(session.conversation_id), None, surface)
+            (session.node_id, Some(session.conversation_id), None, None, surface)
         }
         McpAuth::User(user) => {
             let may_call = user.scopes.as_deref().is_none_or(|scopes| crate::api_access::includes_full_scope(scopes) || scopes.iter().any(|scope| scope == "tools:call"));
@@ -365,19 +371,23 @@ pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surfa
                 return Err(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include tools:call. Ask the person for access that includes it."));
             }
 
-            (Uuid::nil(), None, Some(user.id), Surface::Integrations)
+            if let Some(group_id) = query.group_id {
+                crate::integration_access::Audience::of_group(&state, user.id, group_id, mycelium_proto::api::ModelClass::Cloud).await?;
+            }
+
+            (Uuid::nil(), None, Some(user.id), query.group_id, Surface::Integrations)
         }
     };
     let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
 
     if !streams || method != Some("tools/call") {
-        return respond(Caller { state: &state, node_id, conversation_id, user, headers: &headers }, surface, request).await;
+        return respond(Caller { state: &state, node_id, conversation_id, user, group, headers: &headers }, surface, request).await;
     }
 
     let keep_alive = state.config.mcp_keep_alive;
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let answer = futures_util::stream::once(async move {
-        let response = match respond(Caller { state: &state, node_id, conversation_id, user, headers: &headers }, surface, request).await {
+        let response = match respond(Caller { state: &state, node_id, conversation_id, user, group, headers: &headers }, surface, request).await {
             Ok(response) => response,
             Err(error) => error.into_response(),
         };
@@ -480,7 +490,7 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
 }
 
 pub async fn stream(State(state): State<AppState>, session: AuthSession) -> ApiResult<Response> {
-    let caller = Caller { state: &state, node_id: session.node_id, conversation_id: Some(session.conversation_id), user: None, headers: &HeaderMap::new() };
+    let caller = Caller { state: &state, node_id: session.node_id, conversation_id: Some(session.conversation_id), user: None, group: None, headers: &HeaderMap::new() };
     let owner = caller.owner().await?;
     let receiver = state.hub.subscribe_tools(owner);
     let changes = futures_util::stream::unfold(receiver, |mut receiver| async move {
@@ -503,7 +513,7 @@ pub async fn call_in_process(state: &AppState, node_id: Uuid, conversation_id: U
     }
 
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
-    let caller = Caller { state, node_id, conversation_id: Some(conversation_id), user: None, headers: &headers };
+    let caller = Caller { state, node_id, conversation_id: Some(conversation_id), user: None, group: None, headers: &headers };
     let response = respond(caller, Surface::Own, request).await?;
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.map_err(crate::error::ApiError::internal)?;
     let answer: Value = serde_json::from_slice(&bytes).map_err(crate::error::ApiError::internal)?;

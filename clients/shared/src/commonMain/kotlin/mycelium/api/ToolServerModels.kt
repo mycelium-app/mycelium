@@ -2,6 +2,7 @@ package mycelium.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -13,6 +14,7 @@ data class ChatToolInfo(
     val edits: Boolean = false,
     @SerialName("ask_source") val askSource: String = "preset",
     @SerialName("edit_source") val editSource: String = "preset",
+    val fields: List<String> = emptyList(),
 )
 
 @Serializable
@@ -47,7 +49,16 @@ data class IntegrationCall(
 )
 
 @Serializable
-data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList(), @SerialName("chosen_groups") val chosenGroups: List<String>? = null)
+data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList(), @SerialName("chosen_groups") val chosenGroups: List<String>? = null, val limits: List<GroupLimits> = emptyList())
+
+const val FillIn = "fill"
+const val Refuse = "refuse"
+
+@Serializable
+data class FieldLimit(val field: String, val allowed: List<JsonElement>, @SerialName("when_missing") val whenMissing: String)
+
+@Serializable
+data class GroupLimits(@SerialName("group_id") val groupId: String, val limits: List<FieldLimit> = emptyList(), @SerialName("blocked_tools") val blockedTools: List<String> = emptyList())
 
 @Serializable
 data class AccessScope(val kind: String, @SerialName("group_id") val groupId: String? = null)

@@ -13,6 +13,7 @@ pub struct Caller<'a> {
     pub node_id: Uuid,
     pub conversation_id: Option<Uuid>,
     pub user: Option<Uuid>,
+    pub group: Option<Uuid>,
     pub headers: &'a HeaderMap,
 }
 
@@ -91,7 +92,10 @@ impl Caller<'_> {
     pub async fn audience(&self) -> ApiResult<Audience> {
         match self.conversation().await? {
             Some((conversation_id, _)) => Audience::of_conversation(self.state, conversation_id).await,
-            None => Ok(Audience::new(None, ModelClass::Cloud)),
+            None => match (self.user, self.group) {
+                (Some(user), Some(group)) => Audience::of_group(self.state, user, group, ModelClass::Cloud).await,
+                _ => Ok(Audience::new(None, ModelClass::Cloud)),
+            },
         }
     }
 

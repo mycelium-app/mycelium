@@ -45,7 +45,9 @@ pub async fn listed(caller: &Caller<'_>) -> ApiResult<Vec<Value>> {
 
     for server in servers.iter().filter(|server| server.integration().is_some()) {
         for tool in server.tool_list() {
-            tools.push(integration_tool_value(server, &tool.name, &tool.description, tool.input_schema));
+            if let Some(schema) = server.limit_schema(&audience, &tool.name, tool.input_schema) {
+                tools.push(integration_tool_value(server, &tool.name, &tool.description, schema));
+            }
         }
     }
 
@@ -53,7 +55,9 @@ pub async fn listed(caller: &Caller<'_>) -> ApiResult<Vec<Value>> {
         match remote {
             Ok(remote) => {
                 for tool in remote {
-                    tools.push(integration_tool_value(server, &tool.name, &tool.description, tool.input_schema));
+                    if let Some(schema) = server.limit_schema(&audience, &tool.name, tool.input_schema) {
+                        tools.push(integration_tool_value(server, &tool.name, &tool.description, schema));
+                    }
                 }
             }
             Err(Some(message)) => tools.push(json!({"name": format!("{}__sign_in_again", server.tool_prefix), "description": format!("{}: {message}", server.name), "inputSchema": {"type": "object"}})),

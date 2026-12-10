@@ -826,6 +826,8 @@ pub struct ChatToolInfo {
     pub ask_source: String,
     #[serde(default)]
     pub edit_source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 fn write_kind() -> ToolKind {
@@ -939,6 +941,31 @@ pub struct IntegrationBlocks {
     pub groups: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_groups: Option<Vec<Uuid>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<GroupLimits>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenMissing {
+    Fill,
+    Refuse,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldLimit {
+    pub field: String,
+    pub allowed: Vec<Value>,
+    pub when_missing: WhenMissing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupLimits {
+    pub group_id: Uuid,
+    #[serde(default)]
+    pub limits: Vec<FieldLimit>,
+    #[serde(default)]
+    pub blocked_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -964,6 +991,10 @@ pub struct IntegrationAccessAnswer {
     pub allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub limits: Vec<FieldLimit>,
+    #[serde(default)]
+    pub blocked_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

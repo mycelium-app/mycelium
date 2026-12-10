@@ -3,6 +3,7 @@ package mycelium.state
 import mycelium.api.AccessScope
 import mycelium.api.ChatToolServer
 import mycelium.api.CloudModels
+import mycelium.api.GroupLimits
 import mycelium.api.LocalModels
 
 fun ChatToolServer.allows(scope: AccessScope): Boolean = when (scope.kind) {
@@ -26,4 +27,13 @@ fun ChatToolServer.withAccess(scope: AccessScope, allowed: Boolean): ChatToolSer
         chosen != null -> copy(blocked = blocked.copy(chosenGroups = if (allowed) (chosen + group).distinct() else chosen - group))
         else -> copy(blocked = blocked.copy(groups = if (allowed) blocked.groups - group else (blocked.groups + group).distinct()))
     }
+}
+
+fun ChatToolServer.limitsIn(groupId: String): GroupLimits = blocked.limits.firstOrNull { it.groupId == groupId } ?: GroupLimits(groupId)
+
+fun ChatToolServer.withLimits(limits: GroupLimits): ChatToolServer {
+    val kept = blocked.limits.filter { it.groupId != limits.groupId }
+    val changed = if (limits.limits.isEmpty() && limits.blockedTools.isEmpty()) kept else kept + limits
+
+    return copy(blocked = blocked.copy(limits = changed))
 }

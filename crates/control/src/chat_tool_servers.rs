@@ -8,7 +8,7 @@ use crate::state::AppState;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use mycelium_proto::api::{ApprovalPreset, ChatToolInfo, ChatToolServer, CreateChatToolServerRequest, IntegrationBlocks, IntegrationCall, IntegrationPolicy, PatchChatToolServerRequest, ToolKind};
+use mycelium_proto::api::{ApprovalPreset, ChatToolInfo, ChatToolServer, CreateChatToolServerRequest, FieldLimit, GroupLimits, IntegrationBlocks, IntegrationCall, IntegrationPolicy, PatchChatToolServerRequest, ToolKind};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -163,7 +163,7 @@ impl ServerRow {
                 .map(|tool| {
                     let effective = self.effective(&tool.name, &Value::Null);
 
-                    ChatToolInfo { name: tool.name.clone(), description: tool.description.clone(), kind: self.tool_kind(&tool.name), asks: effective.ask, edits: effective.edit, ask_source: effective.ask_source.name().to_string(), edit_source: effective.edit_source.name().to_string() }
+                    ChatToolInfo { name: tool.name.clone(), description: tool.description.clone(), kind: self.tool_kind(&tool.name), asks: effective.ask, edits: effective.edit, ask_source: effective.ask_source.name().to_string(), edit_source: effective.edit_source.name().to_string(), fields: tool.input_schema.get("properties").and_then(Value::as_object).map(|properties| properties.keys().cloned().collect()).unwrap_or_default() }
                 })
                 .collect(),
             created_at: self.created_at,
@@ -249,6 +249,8 @@ pub async fn list_owned(state: &AppState, owner: Uuid) -> ApiResult<Vec<ServerRo
     let blocks = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select b.server_id, b.scope, b.group_id from integration_blocks b join chat_tool_servers s on s.id = b.server_id where s.owner = $1 order by b.group_id").bind(owner).fetch_all(&state.pool).await?;
 
     let chosen = sqlx::query_as::<_, (Uuid, Uuid)>("select g.server_id, g.group_id from integration_groups g join chat_tool_servers s on s.id = g.server_id where s.owner = $1 and s.groups_chosen order by g.group_id").bind(owner).fetch_all(&state.pool).await?;
+    let limits = sqlx::query_as::<_, (Uuid, Uuid, String, sqlx::types::Json<Vec<Value>>, String)>("select l.server_id, l.group_id, l.field, l.allowed, l.when_missing from integration_field_limits l join chat_tool_servers s on s.id = l.server_id where s.owner = $1 order by l.group_id, l.field").bind(owner).fetch_all(&state.pool).await?;
+    let tool_blocks = sqlx::query_as::<_, (Uuid, Uuid, String)>("select t.server_id, t.group_id, t.tool from integration_tool_blocks t join chat_tool_servers s on s.id = t.server_id where s.owner = $1 order by t.group_id, t.tool").bind(owner).fetch_all(&state.pool).await?;
 
     for row in &mut rows {
         if row.groups_chosen {
@@ -263,9 +265,31 @@ pub async fn list_owned(state: &AppState, owner: Uuid) -> ApiResult<Vec<ServerRo
                 _ => {}
             }
         }
+
+        for (_, group, field, allowed, when_missing) in limits.iter().filter(|(server, ..)| *server == row.id) {
+            let when_missing = crate::store::parse_enum(when_missing)?;
+
+            limits_in(&mut row.blocked, *group).limits.push(FieldLimit { field: field.clone(), allowed: allowed.0.clone(), when_missing });
+        }
+
+        for (_, group, tool) in tool_blocks.iter().filter(|(server, ..)| *server == row.id) {
+            limits_in(&mut row.blocked, *group).blocked_tools.push(tool.clone());
+        }
     }
 
     Ok(rows)
+}
+
+fn limits_in(blocked: &mut IntegrationBlocks, group_id: Uuid) -> &mut GroupLimits {
+    let at = match blocked.limits.iter().position(|limits| limits.group_id == group_id) {
+        Some(at) => at,
+        None => {
+            blocked.limits.push(GroupLimits { group_id, limits: Vec::new(), blocked_tools: Vec::new() });
+            blocked.limits.len() - 1
+        }
+    };
+
+    &mut blocked.limits[at]
 }
 
 pub const NAMED_BY_COMPANY: &str = "named_by_company";

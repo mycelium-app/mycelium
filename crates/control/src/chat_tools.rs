@@ -148,12 +148,15 @@ impl Toolbox {
 
         for server in list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.allows(&audience)) {
             for stored in server.tool_list() {
+                let Some(schema) = server.limit_schema(&audience, &stored.name, stored.input_schema) else {
+                    continue;
+                };
                 let source = match server.integration() {
                     Some(_) => Source::BuiltIn { server: Box::new(server.clone()) },
                     None => Source::Remote { server: Box::new(server.clone()) },
                 };
 
-                tools.push(Tool { name: model_name(&server.tool_prefix, &stored.name), server: server.name.clone(), original: stored.name, description: stored.description, schema: response_editor::with_filter_property(stored.input_schema), source });
+                tools.push(Tool { name: model_name(&server.tool_prefix, &stored.name), server: server.name.clone(), original: stored.name, description: stored.description, schema: response_editor::with_filter_property(schema), source });
             }
         }
 
@@ -394,6 +397,13 @@ async fn outcome_of(state: &AppState, owner: Uuid, id: Uuid, toolbox: &mut Toolb
 
     let mut arguments = call.input.clone();
     let filter = tool.server_row().and_then(|_| response_editor::take_filter(&mut arguments));
+
+    if let Some(server) = tool.server_row()
+        && let Err(refusal) = server.limit_arguments(&toolbox.audience, &tool.original, &mut arguments)
+    {
+        return Ok((refusal, true, None));
+    }
+
     let edits_by_setting = tool.server_row().is_some_and(|server| server.effective(&tool.original, &arguments).edit);
     let mut decision = "auto";
     let mut answer = None;

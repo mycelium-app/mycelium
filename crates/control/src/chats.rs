@@ -101,6 +101,8 @@ pub struct ChatsRequest {
     tools: Option<Vec<Uuid>>,
     #[serde(default)]
     client_tools: Vec<ClientTool>,
+    #[serde(default)]
+    group_id: Option<Uuid>,
 }
 
 #[derive(Default)]
@@ -108,14 +110,16 @@ pub struct ChatSettings {
     pub system: Option<String>,
     pub tools: Option<Vec<Uuid>>,
     pub client_tools: Vec<ClientTool>,
+    pub group_id: Option<Uuid>,
 }
 
 pub async fn save_settings(executor: impl sqlx::PgExecutor<'_>, id: Uuid, settings: &ChatSettings) -> ApiResult<()> {
-    sqlx::query("update conversations set chat_system = $2, chat_tool_servers = $3, client_tools = $4 where id = $1")
+    sqlx::query("update conversations set chat_system = $2, chat_tool_servers = $3, client_tools = $4, chat_group_id = $5 where id = $1")
         .bind(id)
         .bind(&settings.system)
         .bind(&settings.tools)
         .bind(sqlx::types::Json(&settings.client_tools))
+        .bind(settings.group_id)
         .execute(executor)
         .await?;
 
@@ -151,7 +155,11 @@ async fn settings_of(state: &AppState, owner: Uuid, request: &mut ChatsRequest) 
         }
     }
 
-    Ok(ChatSettings { system, tools: request.tools.take(), client_tools })
+    if let Some(group_id) = request.group_id {
+        crate::integration_access::Audience::of_group(state, owner, group_id, mycelium_proto::api::ModelClass::Cloud).await?;
+    }
+
+    Ok(ChatSettings { system, tools: request.tools.take(), client_tools, group_id: request.group_id })
 }
 
 async fn create_unclaimed(state: &AppState, user: &AuthUser, mut chats: ChatsRequest) -> ApiResult<Conversation> {

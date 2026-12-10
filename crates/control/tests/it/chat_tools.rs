@@ -735,7 +735,7 @@ async fn tool_servers_are_added_checked_switched_and_removed_without_returning_t
 
     assert_eq!(status, 201);
     assert_eq!(added["token_hint"], "••••cdef");
-    assert_eq!(added["tools"][0], json!({"name": "get_weather", "description": "Get the weather forecast for a city", "kind": "write", "asks": true, "ask_source": "preset", "edits": false, "edit_source": "preset"}));
+    assert_eq!(added["tools"][0], json!({"name": "get_weather", "description": "Get the weather forecast for a city", "kind": "write", "asks": true, "ask_source": "preset", "edits": false, "edit_source": "preset", "fields": ["city"]}));
     assert_eq!((added["enabled"].clone(), added["policy"]["preset"].clone()), (json!(true), json!("ask_all")));
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert!(!stored.contains(MCP_TOKEN));
@@ -1123,7 +1123,7 @@ async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_a
     assert_eq!((answers[0]["allowed"].clone(), answers[0]["reason"].clone()), (json!(false), json!("Blocked for local models")));
     assert_eq!(answers[0]["name"], json!("Lab"));
     assert!(answers[0]["description"].as_str().unwrap().contains("get_weather"), "{answers}");
-    assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "description", "name", "reason", "server_id", "tool_prefix"]);
+    assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "blocked_tools", "description", "limits", "name", "reason", "server_id", "tool_prefix"]);
 }
 
 async fn new_group(server: &Server, name: &str) -> Uuid {

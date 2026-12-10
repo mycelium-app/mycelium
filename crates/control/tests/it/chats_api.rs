@@ -439,3 +439,29 @@ async fn retrying_a_failed_agent_session_on_any_model_sends_the_last_message_aga
     assert_eq!(resent, "Tidy the beds");
     assert_eq!(chats.server.conversation(conversation.id).await["routing"], json!("any_model"));
 }
+
+#[tokio::test]
+async fn a_scoped_token_lists_the_groups_a_chat_can_act_as() {
+    let chats = chats(Vec::new()).await;
+    let (_, personal) = chats.server.user.json(chats.server.user.post("/api/v1/groups").json(&json!({"name": "Personal"}))).await;
+
+    let (status, groups) = chats.call(reqwest::Method::GET, "/api/v1/chat-tool-servers/access/groups", Value::Null).await;
+
+    assert_eq!((status, groups), (200, json!([{"id": personal["id"], "name": "Personal"}])));
+}
+
+#[tokio::test]
+async fn a_chat_acting_as_a_group_follows_that_groups_field_limits_and_refuses_a_group_it_does_not_own() {
+    let chats = chats(vec![Reply::Call("mcp__lab__get_weather", json!({"city": "Bergen"})), Reply::Say("Oslo only.")]).await;
+    let lab = chats.add_server("Lab").await;
+    let (_, personal) = chats.server.user.json(chats.server.user.post("/api/v1/groups").json(&json!({"name": "Personal"}))).await;
+    let (limited, _) = chats.server.user.json(chats.server.user.put(&format!("/api/v1/chat-tool-servers/{lab}/limits")).json(&json!({"group_id": personal["id"], "limits": [{"field": "city", "allowed": ["Oslo"], "when_missing": "fill"}]}))).await;
+    assert_eq!(limited, 200);
+
+    let (refused, body) = chats.call(reqwest::Method::POST, "/api/v1/chats", json!({"provider_id": chats.provider, "group_id": Uuid::new_v4()})).await;
+    let chat = chats.start(json!({"provider_id": chats.provider, "prompt": "Weather in Bergen?", "tools": [lab], "group_id": personal["id"]})).await;
+    chats.turn_ended(chat["id"].as_str().unwrap()).await;
+
+    assert_eq!((refused, body["error"].clone()), (400, json!("group_invalid")));
+    assert!(last_content(&chats.model.request(1)).to_string().contains("city must be Oslo in Personal."), "{}", last_content(&chats.model.request(1)));
+}
