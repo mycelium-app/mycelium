@@ -62,7 +62,8 @@ const ARCHIVE_PAGE: i64 = 100;
 const ARCHIVED_ROW: &str = "owner = $1 and archived_at is not null and side_kind is distinct from 'check'";
 const LARGEST_PAGE: i64 = 200;
 const NESTING_DEPTH: usize = 6;
-const SIDEBAR_ROW: &str = "owner = $1 and archived_at is null and side_kind is distinct from 'check' and side_kind is distinct from 'subagent' and assistant_id is null and managed_by is null
+const SIDEBAR_ROW: &str = "owner = $1 and archived_at is null and side_kind is distinct from 'check' and side_kind is distinct from 'subagent' and assistant_id is null
+     and (managed_by is null or flagged_at is not null or not exists (select 1 from conversations manager where manager.id = conversations.managed_by and manager.archived_at is null))
      and (parent_id is null or not exists (select 1 from conversations shown_parent where shown_parent.id = conversations.parent_id and shown_parent.archived_at is null))";
 const NEEDS_ATTENTION: &str = "owner = $1 and archived_at is null and side_kind is distinct from 'check'
      and (pinned_at is not null or flagged_at is not null or status in ('input', 'working') or resume_at is not null or snoozed_until is not null or conversation_action_items(id) <> '[]'::jsonb)";

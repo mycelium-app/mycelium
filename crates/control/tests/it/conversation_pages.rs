@@ -71,6 +71,21 @@ async fn the_first_page_holds_the_fifty_most_recent_sidebar_conversations_and_a_
 }
 
 #[tokio::test]
+async fn a_conversation_whose_manager_is_archived_is_on_the_first_page() {
+    let server = Server::start().await;
+    let seeded = seeded(&server).await;
+    let archived_manager = insert(&server, &seeded, "Archived manager", 300, "archived_at = now()").await;
+    let live_manager = insert(&server, &seeded, "Live manager", 300, "").await;
+    insert(&server, &seeded, "Manager archived", 1, &format!("managed_by, status = '{archived_manager}', 'failed'")).await;
+    insert(&server, &seeded, "Still managed", 1, &format!("managed_by = '{live_manager}'")).await;
+
+    let titles = titles(&page(&server, "").await);
+
+    assert!(titles.contains(&"Manager archived".to_string()), "{titles:?}");
+    assert!(!titles.contains(&"Still managed".to_string()), "{titles:?}");
+}
+
+#[tokio::test]
 async fn following_the_cursor_continues_without_repeats_or_gaps_while_new_conversations_arrive() {
     let server = Server::start().await;
     let seeded = seeded(&server).await;
