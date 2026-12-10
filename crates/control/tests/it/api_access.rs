@@ -13,7 +13,7 @@ const NODES: &[&str] = &["nodes:read"];
 const SETTINGS: &[&str] = &["settings:read"];
 const ALL: &[&str] = &["conversations:read", "nodes:read", "settings:read"];
 
-async fn insert_token(server: &Server, scopes: Option<&[&str]>, expires_in: Option<&str>) -> (Uuid, String) {
+pub(crate) async fn insert_token(server: &Server, scopes: Option<&[&str]>, expires_in: Option<&str>) -> (Uuid, String) {
     let secret = Uuid::new_v4().to_string();
     let scopes: Option<Vec<String>> = scopes.map(|scopes| scopes.iter().map(|scope| scope.to_string()).collect());
     let id = sqlx::query_scalar::<_, Uuid>("insert into client_tokens (user_id, label, token_hash, scopes, expires_at) values ((select id from users limit 1), 'Test', $1, $2, now() + $3::interval) returning id")

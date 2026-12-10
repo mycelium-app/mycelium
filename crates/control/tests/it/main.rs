@@ -65,6 +65,7 @@ mod memory;
 mod mention_triggers;
 mod virtual_chats;
 mod message_proposals;
+mod models;
 mod moves;
 mod node_link;
 mod node_updates;

@@ -119,6 +119,7 @@ const COVERED: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/artifacts/{id}/comments", "read_artifact_feedback"),
     ("GET", "/api/v1/artifacts/{id}/data", "read_artifact_feedback"),
     ("GET", "/api/v1/nodes", "list_places"),
+    ("GET", "/api/v1/models", "list_places"),
     ("POST", "/api/v1/workflows", "start_workflow"),
     ("GET", "/api/v1/workflows/{id}", "get_workflow"),
     ("GET", "/api/v1/conversations", "find_conversations"),

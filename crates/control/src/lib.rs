@@ -81,6 +81,7 @@ mod group_connections;
 mod decision_chat;
 mod decision_providers;
 mod model_providers;
+mod models;
 mod provider_usage;
 mod puzzles;
 mod moves;
@@ -410,6 +411,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/decision-providers", get(decision_providers::list).post(decision_providers::create))
         .route("/api/v1/decision-providers/test", post(decision_providers::test))
         .route("/api/v1/decision-providers/{id}", patch(decision_providers::update).delete(decision_providers::delete))
+        .route("/api/v1/models", get(models::list))
         .route("/api/v1/model-providers", get(model_providers::list).post(model_providers::create))
         .route("/api/v1/model-provider-usage", get(provider_usage::list))
         .route("/api/v1/usage/resets", post(account_usage::use_reset))

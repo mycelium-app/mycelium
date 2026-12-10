@@ -83,6 +83,7 @@ pub fn best(candidates: &[Candidate]) -> Option<&Candidate> {
 
 #[derive(sqlx::FromRow)]
 struct LoginReading {
+    agent: String,
     node_id: Uuid,
     account: String,
     usage_windows: Json<Vec<UsageWindow>>,
@@ -146,24 +147,38 @@ fn period_start(window: &UsageWindow) -> Option<DateTime<Utc>> {
 }
 
 pub async fn candidates(state: &AppState, owner: Uuid, agent: AgentId, node_id: Option<Uuid>) -> ApiResult<Vec<Candidate>> {
+    let logins = signed_in_logins(state, owner, Some(agent), node_id).await?;
+
+    Ok(logins.into_iter().filter(|login| login.online).map(|login| login.candidate).collect())
+}
+
+pub struct SignedIn {
+    pub agent: AgentId,
+    pub online: bool,
+    pub candidate: Candidate,
+}
+
+pub async fn signed_in_logins(state: &AppState, owner: Uuid, agent: Option<AgentId>, node_id: Option<Uuid>) -> ApiResult<Vec<SignedIn>> {
     let logins = sqlx::query_as::<_, LoginReading>(
-        "select l.node_id, l.account, l.usage_windows, l.usage_left, l.usage_read_at, l.out_of_credits, a.recorded_at as limit_recorded_at, a.limited_until from logins l join nodes n on n.id = l.node_id
+        "select l.agent, l.node_id, l.account, l.usage_windows, l.usage_left, l.usage_read_at, l.out_of_credits, a.recorded_at as limit_recorded_at, a.limited_until from logins l join nodes n on n.id = l.node_id
          left join account_limits a on a.node_id = l.node_id and a.agent = l.agent and a.account = l.account and (a.limited_until is null or a.limited_until > now())
-         where n.created_by = $1 and n.revoked_at is null and l.agent = $2 and l.state = 'signed_in' and l.account is not null and ($3::uuid is null or l.node_id = $3)
-         order by l.account",
+         where n.created_by = $1 and n.revoked_at is null and ($2::text is null or l.agent = $2) and l.state = 'signed_in' and l.account is not null and ($3::uuid is null or l.node_id = $3)
+         order by l.agent, l.account",
     )
     .bind(owner)
-    .bind(agent.as_str())
+    .bind(agent.map(AgentId::as_str))
     .bind(node_id)
     .fetch_all(&state.pool)
     .await?;
     let now = Utc::now();
+    let mut signed_in = Vec::new();
 
-    Ok(logins
-        .into_iter()
-        .filter(|login| state.hub.is_online(login.node_id))
-        .map(|login| Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), out_of_credits: out_of_credits(&login, now), account: login.account })
-        .collect())
+    for login in logins {
+        let candidate = Candidate { node_id: login.node_id, usage: usage_of_login(&login, now), out_of_credits: out_of_credits(&login, now), account: login.account.clone() };
+        signed_in.push(SignedIn { agent: parse_enum(&login.agent)?, online: state.hub.is_online(login.node_id), candidate });
+    }
+
+    Ok(signed_in)
 }
 
 pub async fn same_node_target(state: &AppState, row: &ConversationRow, mut target: Target) -> ApiResult<Target> {
@@ -722,7 +737,7 @@ mod tests {
     }
 
     fn reading(windows: Vec<UsageWindow>, read_at: &str, out_of_credits: Option<bool>, recorded_at: Option<&str>, limited_until: Option<&str>) -> LoginReading {
-        LoginReading { node_id: Uuid::nil(), account: "sam@example.com".into(), usage_windows: Json(windows), usage_left: None, usage_read_at: Some(at(read_at)), out_of_credits, limit_recorded_at: recorded_at.map(at), limited_until: limited_until.map(at) }
+        LoginReading { agent: "claude".into(), node_id: Uuid::nil(), account: "sam@example.com".into(), usage_windows: Json(windows), usage_left: None, usage_read_at: Some(at(read_at)), out_of_credits, limit_recorded_at: recorded_at.map(at), limited_until: limited_until.map(at) }
     }
 
     #[test]
