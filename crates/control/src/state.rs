@@ -288,6 +288,8 @@ pub struct Hub {
     chat_approvals: Mutex<HashMap<(Uuid, String), oneshot::Sender<String>>>,
     responses: Mutex<HashMap<(Uuid, String), PendingResponse>>,
     tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<()>>>,
+    client_tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<crate::client_tools::Notice>>>,
+    client_tool_waiters: Mutex<HashMap<(Uuid, String), oneshot::Sender<crate::client_tools::Answer>>>,
     session_starts: Mutex<HashMap<Uuid, std::time::Instant>>,
     pub(crate) mcp_sessions: Arc<crate::mcp_client::McpSessions>,
     pub(crate) last_call_purge: std::sync::atomic::AtomicI64,
@@ -305,6 +307,52 @@ impl Hub {
             && let Some(sender) = streams.get(&user)
         {
             let _ = sender.send(());
+        }
+    }
+
+    pub fn subscribe_client_tools(&self, conversation_id: Uuid) -> broadcast::Receiver<crate::client_tools::Notice> {
+        let mut streams = self.client_tool_streams.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        streams.entry(conversation_id).or_insert_with(|| broadcast::channel(16).0).subscribe()
+    }
+
+    pub fn tell_client_tools(&self, notice: crate::client_tools::Notice) {
+        if let Ok(mut streams) = self.client_tool_streams.lock()
+            && let Some(sender) = streams.get(&notice.conversation_id)
+        {
+            let conversation_id = notice.conversation_id;
+
+            if sender.send(notice).is_err() {
+                streams.remove(&conversation_id);
+            }
+        }
+    }
+
+    pub fn await_client_tool(&self, conversation_id: Uuid, call_id: &str) -> oneshot::Receiver<crate::client_tools::Answer> {
+        let (sender, receiver) = oneshot::channel();
+
+        if let Ok(mut waiters) = self.client_tool_waiters.lock() {
+            waiters.insert((conversation_id, call_id.to_string()), sender);
+        }
+
+        receiver
+    }
+
+    pub fn is_awaiting_client_tool(&self, conversation_id: Uuid, call_id: &str) -> bool {
+        self.client_tool_waiters.lock().is_ok_and(|waiters| waiters.contains_key(&(conversation_id, call_id.to_string())))
+    }
+
+    pub fn answer_client_tool(&self, conversation_id: Uuid, call_id: &str, answer: crate::client_tools::Answer) {
+        let sender = self.client_tool_waiters.lock().ok().and_then(|mut waiters| waiters.remove(&(conversation_id, call_id.to_string())));
+
+        if let Some(sender) = sender {
+            let _ = sender.send(answer);
+        }
+    }
+
+    pub fn forget_client_tool(&self, conversation_id: Uuid, call_id: &str) {
+        if let Ok(mut waiters) = self.client_tool_waiters.lock() {
+            waiters.remove(&(conversation_id, call_id.to_string()));
         }
     }
 

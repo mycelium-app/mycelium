@@ -76,7 +76,7 @@ pub fn includes_full_scope(scopes: &[String]) -> bool {
     scopes.iter().any(|scope| scope == FULL_SCOPE)
 }
 
-fn need(method: &Method, route: &str) -> Need {
+fn need(method: &Method, route: &str, bound: bool) -> Need {
     let reading = method == Method::GET || method == Method::HEAD;
 
     if reading && ["/healthz", "/readyz", "/api/v1/version", "/api/v1/me"].contains(&route) {
@@ -100,7 +100,19 @@ fn need(method: &Method, route: &str) -> Need {
             return Need::Full { what: "Driving a conversation's environment", hint: "" };
         }
 
+        if route.ends_with("/tool-results") {
+            return Need::Scope("tools:call");
+        }
+
         return Need::Scope(if reading { "conversations:read" } else { "conversations:write" });
+    }
+
+    if route == "/api/v1/chats" && method == Method::POST && !bound {
+        return Need::Scope("conversations:write");
+    }
+
+    if route == "/api/v1/mcp" {
+        return Need::Scope("tools:read");
     }
 
     let assistant_route = route == "/api/v1/assistants" || route.strip_prefix("/api/v1/assistants/").is_some_and(|rest| rest == "{id}");
@@ -158,7 +170,7 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
             Some(server_id) if scopes.iter().any(|granted| granted.starts_with(&integration_proxy::token_scope(server_id, ""))) => None,
             Some(_) => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include that integration. Ask the person for access that includes it.")),
             None if includes_full_scope(&scopes) => None,
-            None => match need(&method, &route) {
+            None => match need(&method, &route, bound_conversation.is_some()) {
                 Need::Anyone => None,
                 Need::Scope(scope) if scopes.iter().any(|granted| granted == scope) => None,
                 Need::Scope(scope) => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", format!("This token does not include {scope}. Ask the person for access that includes it."))),

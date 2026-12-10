@@ -3,6 +3,7 @@ mod approval;
 mod artifacts;
 mod assistants;
 mod browser_task;
+mod client_tools;
 pub(crate) mod call;
 mod client_events;
 mod conversations;
@@ -30,6 +31,7 @@ mod workflows;
 
 use tracing::Instrument;
 use crate::error::{ApiError, ApiResult};
+use crate::auth::AuthUser;
 use crate::mcp_tokens::SESSION_TOKEN_PREFIX;
 use crate::learned;
 use crate::state::{AppState, hash_token};
@@ -109,6 +111,7 @@ enum Area {
     Artifacts,
     Environment,
     BrowserTask,
+    ClientTools,
     Terminals,
     Feed,
     Issues,
@@ -142,6 +145,7 @@ fn area_of(tool: &str) -> Option<Area> {
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" => Some(Area::Issues),
+        name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
     }
@@ -173,6 +177,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Artifacts => artifacts::call(call).await,
         Area::Environment => environment::call(call).await,
         Area::BrowserTask => browser_task::call(call).await,
+        Area::ClientTools => client_tools::call(call).await,
         Area::Terminals => terminals::call(call).await,
         Area::Feed => feed::call(call).await,
         Area::Issues => issues::call(call).await,
@@ -326,21 +331,53 @@ impl FromRequestParts<AppState> for AuthSession {
     }
 }
 
-pub async fn handle(State(state): State<AppState>, session: AuthSession, surface: Surface, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
-    if request.get("method").and_then(Value::as_str) == Some("tools/list") && surface == Surface::Own {
-        crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
-    }
+pub enum McpAuth {
+    Session(AuthSession),
+    User(AuthUser),
+}
 
+impl FromRequestParts<AppState> for McpAuth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<McpAuth, ApiError> {
+        if crate::auth::client_token(&parts.headers).is_some() {
+            return AuthUser::from_request_parts(parts, state).await.map(McpAuth::User);
+        }
+
+        AuthSession::from_request_parts(parts, state).await.map(McpAuth::Session)
+    }
+}
+
+pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surface, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
+    let method = request.get("method").and_then(Value::as_str);
+    let (node_id, conversation_id, user, surface) = match auth {
+        McpAuth::Session(session) => {
+            if method == Some("tools/list") && surface == Surface::Own {
+                crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
+            }
+
+            (session.node_id, Some(session.conversation_id), None, surface)
+        }
+        McpAuth::User(user) => {
+            let may_call = user.scopes.as_deref().is_none_or(|scopes| crate::api_access::includes_full_scope(scopes) || scopes.iter().any(|scope| scope == "tools:call"));
+
+            if method == Some("tools/call") && !may_call {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include tools:call. Ask the person for access that includes it."));
+            }
+
+            (Uuid::nil(), None, Some(user.id), Surface::Integrations)
+        }
+    };
     let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
 
-    if !streams || request.get("method").and_then(Value::as_str) != Some("tools/call") {
-        return respond(&state, session.node_id, Some(session.conversation_id), surface, &headers, request).await;
+    if !streams || method != Some("tools/call") {
+        return respond(Caller { state: &state, node_id, conversation_id, user, headers: &headers }, surface, request).await;
     }
 
     let keep_alive = state.config.mcp_keep_alive;
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let answer = futures_util::stream::once(async move {
-        let response = match respond(&state, session.node_id, Some(session.conversation_id), surface, &headers, request).await {
+        let response = match respond(Caller { state: &state, node_id, conversation_id, user, headers: &headers }, surface, request).await {
             Ok(response) => response,
             Err(error) => error.into_response(),
         };
@@ -361,12 +398,12 @@ pub async fn handle(State(state): State<AppState>, session: AuthSession, surface
     Ok(Sse::new(answer).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
 }
 
-pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uuid>, surface: Surface, headers: &HeaderMap, request: Value) -> ApiResult<Response> {
+pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> ApiResult<Response> {
     let Some(id) = request.get("id").cloned() else {
         return Ok(StatusCode::ACCEPTED.into_response());
     };
     let params = request.get("params").cloned().unwrap_or(Value::Null);
-    let caller = Caller { state, node_id, conversation_id, headers };
+    let state = caller.state;
 
     let response = match request.get("method").and_then(Value::as_str).unwrap_or_default() {
         "initialize" => {
@@ -381,13 +418,20 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
         "tools/list" if surface == Surface::Integrations => reply(&id, json!({"tools": servable(integration_tools::listed(&caller).await?)})),
         "tools/list" => {
             let mut tools = tool_definitions().as_array().cloned().unwrap_or_default();
-            let learning = match caller.conversation().await? {
+            let conversation = caller.conversation().await?;
+            let learning = match conversation {
                 Some((conversation_id, _)) => learned::active_source(state, conversation_id).await?.is_some(),
                 None => false,
             };
 
             if !learning {
                 tools.retain(|tool| tool["name"].as_str() != Some("note_learned"));
+            }
+
+            if let Some((conversation_id, _)) = conversation {
+                let declared = crate::client_tools::declared(state, conversation_id).await?;
+
+                tools.extend(crate::client_tools::definitions(&declared));
             }
 
             reply(&id, json!({"tools": servable(tools)}))
@@ -436,7 +480,7 @@ pub async fn respond(state: &AppState, node_id: Uuid, conversation_id: Option<Uu
 }
 
 pub async fn stream(State(state): State<AppState>, session: AuthSession) -> ApiResult<Response> {
-    let caller = Caller { state: &state, node_id: session.node_id, conversation_id: Some(session.conversation_id), headers: &HeaderMap::new() };
+    let caller = Caller { state: &state, node_id: session.node_id, conversation_id: Some(session.conversation_id), user: None, headers: &HeaderMap::new() };
     let owner = caller.owner().await?;
     let receiver = state.hub.subscribe_tools(owner);
     let changes = futures_util::stream::unfold(receiver, |mut receiver| async move {
@@ -459,7 +503,8 @@ pub async fn call_in_process(state: &AppState, node_id: Uuid, conversation_id: U
     }
 
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
-    let response = respond(state, node_id, Some(conversation_id), Surface::Own, &headers, request).await?;
+    let caller = Caller { state, node_id, conversation_id: Some(conversation_id), user: None, headers: &headers };
+    let response = respond(caller, Surface::Own, request).await?;
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.map_err(crate::error::ApiError::internal)?;
     let answer: Value = serde_json::from_slice(&bytes).map_err(crate::error::ApiError::internal)?;
 

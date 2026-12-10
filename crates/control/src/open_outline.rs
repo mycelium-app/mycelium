@@ -39,7 +39,7 @@ fn choose<'a>(outlines: &[&'a ServerRow], integration: Option<&str>) -> Result<&
 
 pub async fn open(state: &AppState, owner: Uuid, conversation_id: Uuid, audience: Audience, document: &str, integration: Option<&str>) -> ApiResult<Result<String, String>> {
     let servers = list_owned(state, owner).await?;
-    let outlines: Vec<&ServerRow> = servers.iter().filter(|server| server.enabled && server.allows(audience) && api_base(server).is_some()).collect();
+    let outlines: Vec<&ServerRow> = servers.iter().filter(|server| server.enabled && server.allows(&audience) && api_base(server).is_some()).collect();
     let server = match choose(&outlines, integration) {
         Ok(server) => server,
         Err(message) => return Ok(Err(message)),

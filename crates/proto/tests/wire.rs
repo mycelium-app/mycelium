@@ -91,6 +91,7 @@ fn conversation() -> Conversation {
         routing: None,
         scratch: false,
         unread: false,
+        url: None,
     }
 }
 

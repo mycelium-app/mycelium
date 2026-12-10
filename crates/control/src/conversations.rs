@@ -75,7 +75,7 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
     if query.view.as_deref() == Some("archive") {
         let (rows, next) = page_of(&state, user.id, ARCHIVED_ROW, &query, ARCHIVE_PAGE).await?;
 
-        return Ok(Json(json!({"conversations": protos(rows)?, "next": next})));
+        return Ok(Json(json!({"conversations": protos(&state, rows)?, "next": next})));
     }
 
     let filtered = query.parent.is_some() || query.assistant.is_some() || query.managed || query.q.is_some() || query.ids.is_some() || query.status.is_some();
@@ -95,11 +95,11 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(Json(serde_json::to_value(protos(rows)?).map_err(ApiError::internal)?))
+    Ok(Json(serde_json::to_value(protos(&state, rows)?).map_err(ApiError::internal)?))
 }
 
-fn protos(rows: Vec<ConversationRow>) -> ApiResult<Vec<Conversation>> {
-    rows.into_iter().map(|row| row.to_proto()).collect()
+fn protos(state: &AppState, rows: Vec<ConversationRow>) -> ApiResult<Vec<Conversation>> {
+    rows.into_iter().map(|row| Ok(chats::with_url(state, row.to_proto()?))).collect()
 }
 
 fn parse_cursor(cursor: &str) -> Option<(chrono::DateTime<chrono::Utc>, Uuid)> {
@@ -156,7 +156,7 @@ async fn sidebar_page(state: &AppState, owner: Uuid, query: &ListQuery) -> ApiRe
     ids = with_relatives(state, owner, ids).await?;
 
     let rows = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_COLUMNS} from conversations where owner = $1 and id = any($2) order by updated_at desc"))).bind(owner).bind(&ids).fetch_all(&state.pool).await?;
-    let mut answer = json!({"conversations": protos(rows)?, "next": next});
+    let mut answer = json!({"conversations": protos(&state, rows)?, "next": next});
 
     if cursor.is_none() {
         let settled = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
@@ -237,7 +237,7 @@ async fn filtered_list(state: &AppState, owner: Uuid, query: &ListQuery) -> ApiR
     .fetch_all(&state.pool)
     .await?;
 
-    protos(rows)
+    protos(state, rows)
 }
 
 pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request): Json<CreateConversationRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
@@ -257,10 +257,10 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 }
 
 pub async fn start(state: &AppState, owner: Uuid, request: CreateConversationRequest) -> ApiResult<Conversation> {
-    start_for(state, owner, request, None, false).await
+    start_for(state, owner, request, None, false, None).await
 }
 
-pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConversationRequest, assistant_id: Option<Uuid>, scratch: bool) -> ApiResult<Conversation> {
+pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConversationRequest, assistant_id: Option<Uuid>, scratch: bool, chat: Option<&chats::ChatSettings>) -> ApiResult<Conversation> {
     let mut any_node_name = None;
     let project = match request.project_id {
         Some(project_id) => Some(projects::find_owned(state, project_id, owner).await?),
@@ -414,6 +414,10 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
     .fetch_one(&mut *tx)
     .await?;
 
+    if let Some(chat) = chat {
+        chats::save_settings(&mut *tx, row.id, chat).await?;
+    }
+
     let mut started_event = None;
 
     if scratch_id.is_some() {
@@ -523,7 +527,7 @@ pub async fn side(State(state): State<AppState>, user: AuthUser, Path(id): Path<
         routing: None,
         client_id: None,
     };
-    let conversation = start_for(&state, user.id, started, parent.assistant_id, parent.scratch).await?;
+    let conversation = start_for(&state, user.id, started, parent.assistant_id, parent.scratch, None).await?;
 
     Ok((StatusCode::CREATED, Json(conversation)))
 }
@@ -550,7 +554,7 @@ pub async fn require_signed_in_account(state: &AppState, node_id: Uuid, agent: A
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Conversation>> {
     let row = find_owned(&state.pool, id, user.id).await?;
 
-    Ok(Json(row.to_proto()?))
+    Ok(Json(chats::with_url(&state, row.to_proto()?)))
 }
 
 pub async fn resolve_action_item(State(state): State<AppState>, user: AuthUser, Path((id, item_id)): Path<(Uuid, Uuid)>) -> ApiResult<Json<Conversation>> {

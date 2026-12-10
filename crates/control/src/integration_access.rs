@@ -8,19 +8,20 @@ use axum::extract::{Path, Query, State};
 use mycelium_proto::api::{AccessScope, ChatToolServer, IntegrationAccessAnswer, ModelClass, SetIntegrationAccessRequest};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Audience {
     pub group: Option<Uuid>,
     pub local: bool,
+    pub chosen: Option<Vec<Uuid>>,
 }
 
 impl Audience {
     pub fn new(group: Option<Uuid>, class: ModelClass) -> Audience {
-        Audience { group, local: class == ModelClass::Private }
+        Audience { group, local: class == ModelClass::Private, chosen: None }
     }
 
     pub async fn of_conversation(state: &AppState, conversation_id: Uuid) -> ApiResult<Audience> {
-        let (group, class) = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_GROUP_SQL}, (select p.model_class from model_providers p where p.id = conversations.provider_id) from conversations where id = $1")))
+        let (group, class, chosen) = sqlx::query_as::<_, (Option<Uuid>, Option<String>, Option<Vec<Uuid>>)>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_GROUP_SQL}, (select p.model_class from model_providers p where p.id = conversations.provider_id), chat_tool_servers from conversations where id = $1")))
             .bind(conversation_id)
             .fetch_one(&state.pool)
             .await?;
@@ -29,16 +30,16 @@ impl Audience {
             None => ModelClass::Cloud,
         };
 
-        Ok(Audience::new(group, class))
+        Ok(Audience { chosen, ..Audience::new(group, class) })
     }
 }
 
 impl ServerRow {
-    pub fn allows(&self, audience: Audience) -> bool {
+    pub fn allows(&self, audience: &Audience) -> bool {
         self.access_block(audience).is_none()
     }
 
-    pub fn access_block(&self, audience: Audience) -> Option<&'static str> {
+    pub fn access_block(&self, audience: &Audience) -> Option<&'static str> {
         let model = match audience.local {
             true if self.blocked.local => Some("Blocked for local models"),
             false if self.blocked.cloud => Some("Blocked for cloud models"),
@@ -50,8 +51,12 @@ impl ServerRow {
             (None, Some(group)) if self.blocked.groups.contains(&group) => Some("Blocked in this group"),
             _ => None,
         };
+        let conversation = match &audience.chosen {
+            Some(chosen) if !chosen.contains(&self.id) => Some("Not chosen for this conversation"),
+            _ => None,
+        };
 
-        model.or(group)
+        model.or(group).or(conversation)
     }
 }
 
@@ -79,7 +84,7 @@ pub async fn check(State(state): State<AppState>, user: AuthUser, Query(query): 
             .map(|server| {
                 let reason = match server.enabled {
                     false => Some("Switched off"),
-                    true => server.access_block(audience),
+                    true => server.access_block(&audience),
                 };
 
                 let tools = server.tool_list();

@@ -27,14 +27,14 @@ const ANTHROPIC_KEY: &str = "sk-ant-0123456789abcdefghij";
 const WEATHER: &str = "mcp__lab__get_weather";
 
 #[derive(Clone)]
-enum Reply {
+pub(crate) enum Reply {
     Say(&'static str),
     Call(&'static str, Value),
     Forever(&'static str, Value),
 }
 
 #[derive(Default)]
-struct Model {
+pub(crate) struct Model {
     replies: Mutex<VecDeque<Reply>>,
     requests: Mutex<Vec<Value>>,
     counter: AtomicUsize,
@@ -46,7 +46,7 @@ struct Remote {
     seen: Mutex<Vec<(String, Value, HeaderMap)>>,
 }
 
-fn script(replies: Vec<Reply>, reject_tools: bool) -> Arc<Model> {
+pub(crate) fn script(replies: Vec<Reply>, reject_tools: bool) -> Arc<Model> {
     Arc::new(Model { replies: Mutex::new(replies.into()), reject_tools, ..Model::default() })
 }
 
@@ -61,11 +61,11 @@ impl Model {
         }
     }
 
-    fn request(&self, index: usize) -> Value {
+    pub(crate) fn request(&self, index: usize) -> Value {
         self.requests.lock().unwrap()[index].clone()
     }
 
-    fn request_count(&self) -> usize {
+    pub(crate) fn request_count(&self) -> usize {
         self.requests.lock().unwrap().len()
     }
 }
@@ -76,7 +76,7 @@ fn event_stream(lines: Vec<String>) -> Response {
     Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(sent.boxed())).unwrap()
 }
 
-fn openai_model(model: Arc<Model>) -> Router {
+pub(crate) fn openai_model(model: Arc<Model>) -> Router {
     openai_model_at(model, "/v1")
 }
 

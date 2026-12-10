@@ -26,7 +26,7 @@ async fn mcp_at(server: &Server, path: &str, token: &str, body: Value) -> Value 
     body
 }
 
-fn fake_server() -> Router {
+pub(crate) fn fake_server() -> Router {
     gateway_server("authorization")
 }
 

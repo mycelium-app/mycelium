@@ -2,6 +2,7 @@ use crate::attachments;
 use crate::auth::AuthUser;
 use crate::chat_tools;
 use crate::chats;
+use crate::client_tools::{self, ClientTool};
 use crate::continuation;
 use crate::error::{ApiError, ApiResult};
 use crate::conversations::derived_title;
@@ -206,12 +207,25 @@ pub enum Sent {
     QueuedForOfflineNode,
 }
 
-pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PromptRequest>) -> ApiResult<Response> {
+#[derive(serde::Deserialize)]
+pub struct PromptWithTools {
+    #[serde(flatten)]
+    request: PromptRequest,
+    #[serde(default)]
+    client_tools: Vec<ClientTool>,
+}
+
+pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(body): Json<PromptWithTools>) -> ApiResult<Response> {
+    let PromptWithTools { request, client_tools: declared } = body;
     let entry = idempotency::enter(&state, id, request.client_id).await?;
     let claim = match entry {
         idempotency::Entry::Repeat(_) => return Ok(StatusCode::NO_CONTENT.into_response()),
         idempotency::Entry::Fresh(claim) => claim,
     };
+    let declared = client_tools::checked(declared)?;
+
+    client_tools::declare(&state, user.id, id, &declared).await?;
+
     let sent = send(&state, user.id, id, request).await?;
 
     if let Some(claim) = claim {

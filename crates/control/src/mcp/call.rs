@@ -1,4 +1,5 @@
 use crate::error::{ApiError, ApiResult};
+use crate::integration_access::Audience;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_GROUP_SQL, parse_enum};
 use axum::http::HeaderMap;
@@ -11,6 +12,7 @@ pub struct Caller<'a> {
     pub state: &'a AppState,
     pub node_id: Uuid,
     pub conversation_id: Option<Uuid>,
+    pub user: Option<Uuid>,
     pub headers: &'a HeaderMap,
 }
 
@@ -57,6 +59,10 @@ impl ToolReply {
 
 impl Caller<'_> {
     pub async fn owner(&self) -> ApiResult<Uuid> {
+        if let (None, Some(user)) = (self.conversation_id, self.user) {
+            return Ok(user);
+        }
+
         let conversation_id = self.conversation_id.ok_or_else(|| ApiError::bad_request("no_conversation", "This tool needs a conversation. Call it from inside a Mycelium conversation."))?;
         let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1 and node_id = $2").bind(conversation_id).bind(self.node_id).fetch_optional(&self.state.pool).await?;
 
@@ -82,8 +88,11 @@ impl Caller<'_> {
         Ok(sqlx::query_as::<_, (Uuid, String)>(sqlx::AssertSqlSafe(format!("select g.id, g.name from groups g where g.id = (select {CONVERSATION_GROUP_SQL} from conversations where id = $1)"))).bind(conversation_id).fetch_optional(&self.state.pool).await?)
     }
 
-    pub async fn group_id(&self) -> ApiResult<Option<Uuid>> {
-        Ok(self.group().await?.map(|(group_id, _)| group_id))
+    pub async fn audience(&self) -> ApiResult<Audience> {
+        match self.conversation().await? {
+            Some((conversation_id, _)) => Audience::of_conversation(self.state, conversation_id).await,
+            None => Ok(Audience::new(None, ModelClass::Cloud)),
+        }
     }
 
     pub async fn model_class(&self) -> ApiResult<ModelClass> {
