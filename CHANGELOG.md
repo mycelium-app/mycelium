@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.132
+
+- Switching the runner of a conversation in a turn is pending: it applies when the turn ends, before the next queued message starts, and a later request replaces it. If it cannot apply then, the conversation that asked is told why and the conversation keeps its runner.
+- A watch removed while its check is running sends nothing afterwards.
+- A forge Mycelium cannot reach is reported with the reason, such as a timeout.
+- A release or pipeline watch whose check can never succeed, such as on a project that hides its pipelines, says so once and stops checking.
+
 ## v0.34.131
 
 - A failed turn's unanswered messages are back in the queue before the conversation shows as failed, so no client sees one without the other.
