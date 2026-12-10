@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.131
+
+- A failed turn's unanswered messages are back in the queue before the conversation shows as failed, so no client sees one without the other.
+
 ## v0.34.130
 
 - Field limits: on Integration access, choose a group, tick an account and limit a field to the values allowed there. Mycelium refuses a call with any other value before it reaches the integration, fills in or refuses a call that leaves the field out, and can block tools that take no such field. The tool list offers only the allowed values. This applies to agents, assistants, model chats and Platform Chats.
