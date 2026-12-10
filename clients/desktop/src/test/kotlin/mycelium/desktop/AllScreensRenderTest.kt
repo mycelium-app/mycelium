@@ -47,6 +47,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
+private const val SettledNanos = 2_000_000_000L
 private const val Main = "11111111-1111-1111-1111-111111111111"
 private const val Codex = "55555555-5555-5555-5555-555555555555"
 private const val ChatA = "99999999-9999-9999-9999-999999999999"
@@ -357,6 +358,10 @@ class AllScreensRenderTest {
 
         for (frame in 1..8) {
             image = scene.render(200_000_000L + frame * 16_000_000L)
+        }
+
+        for (frame in 0..2) {
+            image = scene.render(SettledNanos + frame * 16_000_000L)
         }
 
         val out = File("build/screens/all/${if (phone) "phone-" else ""}$name.png")
