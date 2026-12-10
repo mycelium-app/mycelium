@@ -384,9 +384,7 @@ struct SentMessage {
     payload: Value,
 }
 
-pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<()> {
-    let mut tx = state.pool.begin().await?;
-    crate::store::lock_owned(&mut tx, id, owner).await?;
+pub(crate) async fn requeue_unanswered(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: Uuid) -> ApiResult<usize> {
     let (worked, said) = sqlx::query_as::<_, (bool, Option<String>)>(
         "with last_message as (select coalesce(max(seq), 0) as seq from events where conversation_id = $1 and kind = 'user_message')
          select coalesce(bool_or(payload->'update'->>'sessionUpdate' = 'tool_call'), false),
@@ -394,12 +392,12 @@ pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiRe
          from events, last_message where conversation_id = $1 and kind = 'acp_update' and events.seq > last_message.seq",
     )
     .bind(id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
     let answered = said.unwrap_or_default().lines().map(str::trim).any(|line| !line.is_empty() && detect(line, Utc::now(), Tz::UTC).is_none());
 
     if worked || answered {
-        return Ok(());
+        return Ok(0);
     }
 
     let unanswered = sqlx::query_as::<_, SentMessage>(
@@ -411,10 +409,10 @@ pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiRe
          order by events.seq",
     )
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let returned: Vec<SentMessage> = unanswered.into_iter().filter(|message| message.payload["origin"] != crate::goals::GOAL_ORIGIN && !message.payload["text"].as_str().is_some_and(|text| text.ends_with(CONTINUE_WORDS))).collect();
-    let first = sqlx::query_scalar::<_, i32>("select coalesce(min(position), 1) from queued_prompts where conversation_id = $1").bind(id).fetch_one(&mut *tx).await? - returned.len() as i32;
+    let first = sqlx::query_scalar::<_, i32>("select coalesce(min(position), 1) from queued_prompts where conversation_id = $1").bind(id).fetch_one(&mut **tx).await? - returned.len() as i32;
 
     for (position, message) in (first..).zip(&returned) {
         let shown = message.payload["redelivery_of"].as_i64().unwrap_or(message.event);
@@ -426,18 +424,11 @@ pub async fn return_unanswered(state: &AppState, owner: Uuid, id: Uuid) -> ApiRe
             .bind(message.payload.get("attachments").cloned().unwrap_or_else(|| json!([])))
             .bind(message.payload["origin"].as_str())
             .bind(shown)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
 
-    tx.commit().await?;
-
-    if !returned.is_empty() {
-        tracing::info!("{} unanswered messages of {id} went back to its queue", returned.len());
-        crate::store::publish_queue(state, owner, id).await?;
-    }
-
-    Ok(())
+    Ok(returned.len())
 }
 
 async fn latest_limit(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<Option<DateTime<Utc>>>> {

@@ -1,7 +1,9 @@
 use crate::common;
 use base64::Engine;
 use crate::common::{NodeLink, Server};
+use mycelium_proto::conversation::ConversationStatus;
 use mycelium_proto::link::NodeToControl;
+use mycelium_proto::stream::StreamMessage;
 use serde_json::json;
 use std::time::Duration;
 use uuid::Uuid;
@@ -345,6 +347,26 @@ async fn a_turn_whose_session_the_node_lost_in_a_restart_ends_and_puts_its_messa
 
     wait_for_status(&server, id, "failed").await;
     assert_eq!(queued_texts(&server, id).await, vec!["run it".to_string()]);
+}
+
+#[tokio::test]
+async fn a_client_sees_a_lost_turns_message_back_in_the_queue_before_it_sees_the_turn_failed() {
+    let server = recovering_server().await;
+    let mut link = server.online_node("laptop").await;
+    let id = prompted_conversation(&server, &mut link).await;
+    let mut stream = server.user.stream().await;
+
+    link.hello(vec![]).await;
+    age_agent_activity(&server, id).await;
+    let first = stream
+        .until(|message| match message {
+            StreamMessage::Queue { conversation_id, queue } if conversation_id == id && !queue.is_empty() => Some("queue"),
+            StreamMessage::Conversation(conversation) if conversation.id == id && conversation.status == ConversationStatus::Failed => Some("failed"),
+            _ => None,
+        })
+        .await;
+
+    assert_eq!(first, "queue");
 }
 
 #[tokio::test]

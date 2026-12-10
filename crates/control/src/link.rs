@@ -607,10 +607,9 @@ async fn reject_login(state: &AppState, node_id: Uuid, conversation_id: Uuid) ->
 
 async fn wait_for_a_free_session(state: &AppState, node_id: Uuid, conversation_id: Uuid, owner: Option<Uuid>, seq: i64, message: &str) -> ApiResult<()> {
     let notice = json!({"setting": "session", "message": format!("{message} This conversation starts on its own as soon as one finishes.")});
-    let recorded = record(state, node_id, conversation_id, Some(seq), EventKind::SessionNotice, notice, Some(ConversationStatus::Failed)).await?;
+    let recorded = record_requeuing(state, node_id, conversation_id, Some(seq), EventKind::SessionNotice, notice, Some(ConversationStatus::Failed), owner.is_some()).await?;
 
-    if let Some(owner) = owner.filter(|_| recorded) {
-        crate::usage_limits::return_unanswered(state, owner, conversation_id).await?;
+    if owner.is_some() && recorded {
         crate::usage_limits::schedule(state, conversation_id, chrono::Utc::now() + chrono::Duration::seconds(crate::usage_limits::RESUME_DELAY_SECONDS)).await?;
     }
 
@@ -640,7 +639,7 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     if sign_in_required {
         reject_login(state, node_id, conversation_id).await?;
     }
-    let recorded = record(state, node_id, conversation_id, seq, EventKind::Error, payload, Some(ConversationStatus::Failed)).await?;
+    let recorded = record_requeuing(state, node_id, conversation_id, seq, EventKind::Error, payload, Some(ConversationStatus::Failed), owner.is_some()).await?;
 
     if recorded && let Err(error) = crate::watches::conversation_ended(state, conversation_id, crate::watches::Ending::Failed).await {
         tracing::warn!("could not tell the watchers of {conversation_id} that it failed: {}", error.message());
@@ -648,12 +647,6 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
 
     if recorded && !hit_limit && let Err(error) = crate::message_proposals::withdraw_all_from(state, conversation_id).await {
         tracing::warn!("could not withdraw the pending messages of {conversation_id} after it failed: {}", error.message());
-    }
-
-    if let Some(owner) = owner.filter(|_| recorded)
-        && let Err(error) = crate::usage_limits::return_unanswered(state, owner, conversation_id).await
-    {
-        tracing::warn!("could not put the unanswered messages of {conversation_id} back in its queue: {}", error.message());
     }
 
     let session_unusable = !hit_limit && ["could not resume the session", "turn is already running", "session not found"].iter().any(|needle| message.to_lowercase().contains(needle));
@@ -814,14 +807,19 @@ async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, l
         let message = "The agent stopped while this conversation was running, so the last message may not have been handled. Send a message to carry on; it resumes from where it stopped.";
         let event = append_event(&mut tx, conversation_id, EventKind::Error, &json!({"message": message}), None).await?;
         let updated = set_status(&mut tx, conversation_id, ConversationStatus::Failed).await?;
+        let requeued = crate::usage_limits::requeue_unanswered(&mut tx, conversation_id).await?;
         tx.commit().await?;
 
         if let Some(event) = event {
             state.publish(Some(row.owner), StreamMessage::Event(event));
         }
 
+        if requeued > 0 {
+            tracing::info!("{requeued} unanswered messages of {conversation_id} went back to its queue");
+            crate::store::publish_queue(state, row.owner, conversation_id).await?;
+        }
+
         state.publish(Some(row.owner), StreamMessage::Conversation(updated.to_proto()?));
-        crate::usage_limits::return_unanswered(state, row.owner, conversation_id).await?;
     }
 
     Ok(())
@@ -942,6 +940,11 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
 }
 
 pub(crate) async fn record(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: Option<i64>, kind: EventKind, payload: Value, transition: Option<ConversationStatus>) -> ApiResult<bool> {
+    record_requeuing(state, node_id, conversation_id, seq, kind, payload, transition, false).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn record_requeuing(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: Option<i64>, kind: EventKind, payload: Value, transition: Option<ConversationStatus>, requeue: bool) -> ApiResult<bool> {
     let mut tx = state.pool.begin().await?;
     let Some(row) = lock_on_node(&mut tx, conversation_id, node_id).await? else {
         return Ok(false);
@@ -994,9 +997,18 @@ pub(crate) async fn record(state: &AppState, node_id: Uuid, conversation_id: Uui
         updated = Some(set_status(&mut tx, conversation_id, status).await?);
     }
 
+    let requeued = match requeue && event.is_some() {
+        true => crate::usage_limits::requeue_unanswered(&mut tx, conversation_id).await?,
+        false => 0,
+    };
+
     tx.commit().await?;
 
-    if answered_returns > 0 {
+    if requeued > 0 {
+        tracing::info!("{requeued} unanswered messages of {conversation_id} went back to its queue");
+    }
+
+    if answered_returns > 0 || requeued > 0 {
         crate::store::publish_queue(state, row.owner, conversation_id).await?;
     }
 
