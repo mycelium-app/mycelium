@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.126
+
+- The macOS Apple silicon desktop download is back. The v0.34.125 release went out without it after GitHub refused the upload.
+
 ## v0.34.125
 
 - Error boxes, such as the alert at the top of a screen and the "There is a problem" summary in dialogs, keep their rounded corners on a red-tinted surface and no longer have a border.
