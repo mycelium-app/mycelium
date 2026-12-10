@@ -165,6 +165,7 @@ const SILENT_ROUTES: &[&str] = &[
     "PUT /api/v1/account-prices",
     "POST /auth/logout",
     "POST /auth/token-exchange",
+    "POST /api/v1/conversations/{id}/tool-results",
     "DELETE /api/v1/sessions/{id}",
     "POST /api/v1/nodes/{id}/logins",
     "POST /api/v1/nodes/{id}/watch",

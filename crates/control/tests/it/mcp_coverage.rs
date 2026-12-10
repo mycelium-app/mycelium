@@ -277,6 +277,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/conversations/{id}/responses/{request_id}", "response editor for an approval in progress"),
     ("POST", "/api/v1/conversations/{id}/responses/{request_id}", "response editor for an approval in progress"),
     ("POST", "/api/v1/conversations/{id}/responses/{request_id}/filter", "response editor for an approval in progress"),
+    ("GET", "/api/v1/conversations/{id}/stream", "server-sent events for a Platform app such as Chats; agents read a conversation with read_conversation"),
+    ("POST", "/api/v1/conversations/{id}/tool-results", "a Platform app such as Chats answers a tool it runs itself"),
     ("POST", "/api/v1/chats/import", "binary chat export upload"),
     ("GET", "/api/v1/indexing", "UI progress of the search index"),
     ("POST", "/api/v1/exercises/{id}/start", "the person starts practising"),
