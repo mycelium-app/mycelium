@@ -129,5 +129,9 @@ impl ActualServer {
         let response = self.bridge_request(reqwest::Method::PATCH, &format!("{sync_id}/transactions/{transaction}"), encryption_password).json(&json!({"transaction": {"notes": notes}})).send().await.unwrap();
 
         assert!(response.status().is_success(), "change notes: {}", response.status());
+
+        let pushed = self.bridge_request(reqwest::Method::GET, &format!("{sync_id}/accounts"), encryption_password).send().await.unwrap();
+
+        assert!(pushed.status().is_success(), "push notes: {}", pushed.status());
     }
 }
