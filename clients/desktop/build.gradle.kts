@@ -12,6 +12,8 @@ dependencies {
     implementation(libs.compose.desktop)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.unixsocket)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.compose.ui.test)

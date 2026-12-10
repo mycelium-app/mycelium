@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import mycelium.state.KeyCombo
 import mycelium.state.PickedFile
 import mycelium.ui.ButtonVariant
 import mycelium.ui.Label
 import mycelium.ui.MyButton
+import mycelium.ui.ScreenCapture
 import mycelium.ui.Tokens
 
 const val DefaultEventPageSize = 500
@@ -73,6 +75,17 @@ interface Platform {
 
     @Composable
     fun ChatWindows(content: @Composable (String) -> Unit) = Unit
+
+    val reportsScreen: Boolean get() = false
+
+    val reportShortcutEverywhere: StateFlow<Boolean> get() = NotEverywhere
+
+    fun bindReportShortcut(shortcut: KeyCombo) = Unit
+
+    fun bringToFront() = Unit
+
+    @Composable
+    fun ScreenReportWindows(toastShown: Boolean, overlay: @Composable (ScreenCapture, close: () -> Unit) -> Unit, toast: @Composable () -> Unit) = Unit
 
     fun currentPath(): String
 
@@ -157,3 +170,5 @@ interface Platform {
 expect fun reportUncaughtErrors(report: (Throwable) -> Unit)
 
 private val NoChatWindows: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+
+private val NotEverywhere: StateFlow<Boolean> = MutableStateFlow(false)

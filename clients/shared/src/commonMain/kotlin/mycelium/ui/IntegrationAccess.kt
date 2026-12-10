@@ -42,10 +42,10 @@ fun accessPlaces(groups: List<mycelium.api.Group>): List<AccessPlace> =
 
 private fun accessKey(server: ChatToolServer, scope: AccessScope): String = "access:${server.id}:${scope.kind}:${scope.groupId.orEmpty()}"
 
-private const val PendingShownAfterMillis = 500L
+internal const val PendingShownAfterMillis = 500L
 
 @Composable
-private fun shownAfterDelay(busy: Boolean): Boolean {
+internal fun shownAfterDelay(busy: Boolean): Boolean {
     var shown by remember { mutableStateOf(false) }
 
     LaunchedEffect(busy) {

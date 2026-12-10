@@ -46,6 +46,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon, val summary: Str
     Experiments("Experiments", MyIcon.Sliders),
     Schedules("Schedules", MyIcon.Calendar, "Prompts that start conversations on a timetable"),
     Ides("IDEs", MyIcon.Code, "Where Open in IDE opens a folder"),
+    Shortcuts("Shortcuts", MyIcon.Keyboard, "Keyboard shortcuts that work over any app"),
     AccountsAndNodes("Accounts and nodes", MyIcon.Server, "Nodes, their agent versions, and the accounts signed in on them"),
     ChatModels("Chat models", MyIcon.Sliders, "Model providers for chats, speech and decisions"),
     Agents("Agents", MyIcon.ClaudeMark),
@@ -62,7 +63,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon, val summary: Str
 }
 
 internal val SettingsGroups = listOf(
-    "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides),
+    "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides, SettingsSection.Shortcuts),
     "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Schedules, SettingsSection.Connections),
     "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing),
     "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges),
@@ -87,7 +88,8 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
     val choose: (SettingsSection) -> Unit = { entry -> section = entry; openNode = null }
     val waitingProposals = waitingInstructionProposals(state)
     val opensIdes = LocalPlatform.current?.opensIdes == true
-    val groups = SettingsGroups.map { (group, entries) -> group to entries.filter { it != SettingsSection.Ides || opensIdes } }
+    val reportsScreen = LocalPlatform.current?.reportsScreen == true
+    val groups = SettingsGroups.map { (group, entries) -> group to entries.filter { (it != SettingsSection.Ides || opensIdes) && (it != SettingsSection.Shortcuts || reportsScreen) } }
 
     LaunchedEffect(Unit) {
         attempt { store.refreshInstructionProposals() }
@@ -222,6 +224,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
             SettingsSection.Experiments -> ExperimentsSettings(store)
             SettingsSection.Schedules -> Unit
             SettingsSection.Ides -> LocalPlatform.current?.let { IdesSettings(it) }
+            SettingsSection.Shortcuts -> LocalPlatform.current?.let { ShortcutsSettings(it) }
             SettingsSection.AccountsAndNodes -> {
                 platform?.let { NodesSettings(store, it, onOpenNode) }
                 AccountsSettings(store)

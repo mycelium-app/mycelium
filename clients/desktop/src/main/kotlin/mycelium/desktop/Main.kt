@@ -63,6 +63,13 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.window.WindowPosition
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.WindowPlacement
+import mycelium.state.KeyCombo
+import mycelium.state.ReportShortcutPreference
+import mycelium.state.reportShortcut
+import mycelium.ui.ScreenCapture
 
 @Serializable
 private data class StoredConnection(val baseUrl: String, val token: String)
@@ -205,6 +212,71 @@ private object DesktopPlatform : Platform {
 
                     CompositionLocalProvider(LocalDensity provides Density(density.density * scale.value, density.fontScale)) {
                         content(id)
+                    }
+                }
+            }
+        }
+    }
+
+    private val reporter = ScreenReporter(reportShortcut(loadPreference(ReportShortcutPreference)))
+
+    var mainWindow: java.awt.Window? = null
+
+    override val reportsScreen = true
+
+    override val reportShortcutEverywhere: StateFlow<Boolean> get() = reporter.everywhere
+
+    override fun bindReportShortcut(shortcut: KeyCombo) = reporter.bind(shortcut)
+
+    fun startReporting() = reporter.bind(reportShortcut(loadPreference(ReportShortcutPreference)))
+
+    fun reportShortcutPressed(event: AwtKeyEvent): Boolean = reporter.handles(event)
+
+    override fun bringToFront() {
+        val frame = mainWindow ?: return
+
+        val minimised = frame as? Frame
+
+        if (minimised != null && minimised.extendedState and Frame.ICONIFIED != 0) {
+            minimised.extendedState = Frame.NORMAL
+        }
+
+        frame.toFront()
+        frame.requestFocus()
+    }
+
+    @Composable
+    override fun ScreenReportWindows(toastShown: Boolean, overlay: @Composable (ScreenCapture, close: () -> Unit) -> Unit, toast: @Composable () -> Unit) {
+        val shown by reporter.shot.collectAsState()
+
+        shown?.let { shot ->
+            key(shot) {
+                val bounds = shot.bounds
+                val state = if (bounds == null) {
+                    rememberWindowState(placement = WindowPlacement.Fullscreen)
+                } else {
+                    rememberWindowState(position = WindowPosition(bounds.x.dp, bounds.y.dp), size = DpSize(bounds.width.dp, bounds.height.dp))
+                }
+
+                Window(onCloseRequest = reporter::close, title = "Report from anywhere", state = state, undecorated = true, resizable = false, alwaysOnTop = true) {
+                    val density = LocalDensity.current
+
+                    CompositionLocalProvider(LocalDensity provides Density(density.density * scale.value, density.fontScale)) {
+                        overlay(shot.capture, reporter::close)
+                    }
+                }
+            }
+        }
+
+        if (toastShown) {
+            val state = rememberWindowState(position = WindowPosition(Alignment.BottomEnd), size = DpSize.Unspecified)
+
+            Window(onCloseRequest = {}, title = "Mycelium", state = state, undecorated = true, transparent = true, resizable = false, alwaysOnTop = true, focusable = false) {
+                val density = LocalDensity.current
+
+                CompositionLocalProvider(LocalDensity provides Density(density.density * scale.value, density.fontScale)) {
+                    Box(Modifier.padding(ToastMargin)) {
+                        toast()
                     }
                 }
             }
@@ -452,6 +524,8 @@ private object FileDrop : DragAndDropTarget {
     }
 }
 
+private val ToastMargin = 16.dp
+
 private val ScaleSteps = listOf(0.5f, 0.6f, 0.67f, 0.75f, 0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
 
 internal fun nextScale(current: Float, keyCode: Int): Float? = when (keyCode) {
@@ -471,7 +545,12 @@ fun main() = application {
         Thread { jcefAvailable }.start()
     }
 
+    LaunchedEffect(Unit) {
+        DesktopPlatform.startReporting()
+    }
+
     remember {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(DesktopPlatform::reportShortcutPressed)
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher { event ->
             if (!event.isControlDown) {
                 return@addKeyEventDispatcher false
@@ -493,6 +572,12 @@ fun main() = application {
         onPreviewKeyEvent = TerminalShortcut::handle,
     ) {
         val density = LocalDensity.current
+
+        DisposableEffect(window) {
+            DesktopPlatform.mainWindow = window
+
+            onDispose { DesktopPlatform.mainWindow = null }
+        }
 
         CompositionLocalProvider(LocalDensity provides Density(density.density * DesktopPlatform.scale.value, density.fontScale)) {
             Box(Modifier.fillMaxSize().dragAndDropTarget(shouldStartDragAndDrop = { true }, target = FileDrop)) {
