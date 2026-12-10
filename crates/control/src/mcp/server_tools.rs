@@ -4,7 +4,6 @@ use crate::chat_tools;
 use crate::error::ApiResult;
 use crate::mcp_client::{McpConnection, McpError};
 use crate::response_editor;
-use crate::integration_access::Audience;
 use mycelium_proto::api::IntegrationStatus;
 use uuid::Uuid;
 
@@ -18,9 +17,9 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         return Ok(ToolReply::invalid("Unknown tool. Use a tool from tools/list."));
     };
 
-    let audience = Audience::new(caller.group_id().await?, caller.model_class().await?);
+    let audience = caller.audience().await?;
 
-    if !server.allows(audience) {
+    if !server.allows(&audience) {
         return Ok(ToolReply::text(&format!("{} is not available to this conversation. Change its access in Settings, Integrations, Access.", server.name), true));
     }
 

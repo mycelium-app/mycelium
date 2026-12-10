@@ -1,5 +1,6 @@
 use crate::chat_tool_servers::{OWN_SERVER, ServerRow, bearer, list_owned, refreshable_after_rejection, renew};
 use crate::chats::{chat_node, record};
+use crate::client_tools;
 use crate::error::ApiResult;
 use crate::integrations::FoundImage;
 use crate::mcp;
@@ -19,6 +20,7 @@ use uuid::Uuid;
 
 pub const TOOL_SEARCH: &str = "tool_search";
 pub const TOOLS_INSTRUCTIONS: &str = "You can use tools. Only tool_search and the tools it has returned are loaded: call tool_search with a few keywords for what you need, then call the tool it returns by its name. Each tool call waits for the person to approve it, so call a tool only when it helps.";
+const CLIENT_SERVER: &str = "Chats";
 const SEARCH_RESULTS: usize = 5;
 const LISTED_TOOLS_PER_SERVER: usize = 40;
 const MAX_TOOL_NAME: usize = 64;
@@ -35,6 +37,7 @@ enum Source {
     Own,
     Remote { server: Box<ServerRow> },
     BuiltIn { server: Box<ServerRow> },
+    Client,
 }
 
 #[derive(Clone)]
@@ -50,7 +53,7 @@ pub struct Tool {
 impl Tool {
     fn server_row(&self) -> Option<&ServerRow> {
         match &self.source {
-            Source::Own => None,
+            Source::Own | Source::Client => None,
             Source::Remote { server } | Source::BuiltIn { server } => Some(server),
         }
     }
@@ -142,7 +145,7 @@ impl Toolbox {
         let audience = Audience::of_conversation(state, conversation_id).await?;
         let provider = sqlx::query_scalar::<_, String>("select p.name from conversations c join model_providers p on p.id = c.provider_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
-        for server in list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.allows(audience)) {
+        for server in list_owned(state, owner).await?.into_iter().filter(|server| server.enabled && server.allows(&audience)) {
             for stored in server.tool_list() {
                 let source = match server.integration() {
                     Some(_) => Source::BuiltIn { server: Box::new(server.clone()) },
@@ -151,6 +154,13 @@ impl Toolbox {
 
                 tools.push(Tool { name: model_name(&server.tool_prefix, &stored.name), server: server.name.clone(), original: stored.name, description: stored.description, schema: response_editor::with_filter_property(stored.input_schema), source });
             }
+        }
+
+        for declared in client_tools::declared(state, conversation_id).await? {
+            let name = format!("{}{}", client_tools::PREFIX, declared.name);
+
+            loaded.insert(name.clone());
+            tools.push(Tool { name, server: CLIENT_SERVER.to_string(), original: declared.name, description: declared.description, schema: declared.input_schema, source: Source::Client });
         }
 
         let searched = sqlx::query_scalar::<_, String>(
@@ -212,7 +222,7 @@ impl Toolbox {
     pub fn instructions(&self) -> String {
         let mut servers: Vec<(&str, Vec<&str>)> = Vec::new();
 
-        for tool in self.tools.iter().filter(|tool| !matches!(tool.source, Source::Own)) {
+        for tool in self.tools.iter().filter(|tool| matches!(tool.source, Source::Remote { .. } | Source::BuiltIn { .. })) {
             match servers.iter_mut().find(|(name, _)| *name == tool.server) {
                 Some((_, names)) => names.push(&tool.original),
                 None => servers.push((&tool.server, vec![&tool.original])),
@@ -259,6 +269,10 @@ impl Toolbox {
     }
 
     fn needs_approval(&self, tool: &Tool, input: &Value) -> bool {
+        if matches!(tool.source, Source::Client) {
+            return false;
+        }
+
         let Some(server) = tool.server_row() else {
             return !self.always_allowed.contains(&tool.name);
         };
@@ -280,13 +294,18 @@ impl Toolbox {
             return Ok((expired_text(&server.name), true));
         }
 
-        if crate::file_arguments::any_in(input) || input.get(crate::file_arguments::SAVE_PROPERTY).is_some() {
+        if !matches!(tool.source, Source::Client) && (crate::file_arguments::any_in(input) || input.get(crate::file_arguments::SAVE_PROPERTY).is_some()) {
             return Ok(("A chat has no folder to read files from, so a file argument cannot be used here. Give the text itself.".to_string(), true));
         }
 
         match &tool.source {
             Source::Own if tool.original == "walkthrough" => Ok(("A walkthrough is about the changes in a workspace, and this chat has no workspace. Open a conversation on a node to write one.".to_string(), true)),
             Source::Own => mcp::call_in_process(state, self.chat_node, conversation_id, Some(tool_call), &tool.original, input).await,
+            Source::Client => {
+                let answer = client_tools::call(state, conversation_id, &tool.original, input).await?;
+
+                Ok((answer.text(), answer.is_error))
+            }
             Source::BuiltIn { server } => {
                 let Some(integration) = server.integration() else {
                     return Ok((format!("{} is not a built-in integration Mycelium knows. Remove it and add it again.", tool.server), true));

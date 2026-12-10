@@ -153,6 +153,7 @@ impl ConversationRow {
             routing: self.routing.as_deref().and_then(mycelium_proto::routing::Routing::parse),
             scratch: self.scratch,
             unread: self.unread,
+            url: None,
         })
     }
 

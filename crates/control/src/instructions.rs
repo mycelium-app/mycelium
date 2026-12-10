@@ -248,6 +248,12 @@ pub async fn teach_me_layer(state: &AppState, conversation_id: Uuid) -> ApiResul
     Ok(on.then(|| TEACH_ME_INSTRUCTIONS.to_string()))
 }
 
+pub async fn system_layer(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
+    let system = sqlx::query_scalar::<_, Option<String>>("select chat_system from conversations where id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+    Ok(system.flatten())
+}
+
 pub async fn session_layer(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
     let revision = current_revision(state).await?;
 
@@ -256,6 +262,7 @@ pub async fn session_layer(state: &AppState, conversation_id: Uuid) -> ApiResult
     let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
     let extensions = extensions_of(state, owner).await?;
     let teach_me = teach_me_layer(state, conversation_id).await?;
+    let system = system_layer(state, conversation_id).await?;
     let layers: Vec<String> = conversation_layers(state, conversation_id, false)
         .await?
         .into_iter()
@@ -263,6 +270,7 @@ pub async fn session_layer(state: &AppState, conversation_id: Uuid) -> ApiResult
         .chain(extensions.rich_markdown.then(|| RICH_MARKDOWN_INSTRUCTIONS.to_string()))
         .chain(extensions.mycelium_tools.then(tools_instructions))
         .chain(teach_me)
+        .chain(system)
         .collect();
 
     Ok((!layers.is_empty()).then(|| layers.join("\n\n")))

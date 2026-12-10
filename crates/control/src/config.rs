@@ -13,6 +13,7 @@ pub const STEER_TIMEOUT: Duration = Duration::from_secs(5);
 pub const STOP_DEADLINE: Duration = Duration::from_secs(30);
 pub const LOST_SESSION_GRACE: Duration = Duration::from_secs(120);
 pub const TOOLS_LISTING_GRACE: Duration = Duration::from_secs(90);
+pub const CLIENT_TOOL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub const DATABASE_POOL_SIZE: u32 = 10;
 pub const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 pub const STREAM_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -121,6 +122,7 @@ pub struct Config {
     pub stop_deadline: Duration,
     pub lost_session_grace: Duration,
     pub tools_listing_grace: Duration,
+    pub client_tool_timeout: Duration,
     pub database_pool_size: u32,
     pub database_acquire_timeout: Duration,
     pub stream_recheck_interval: Duration,
@@ -238,6 +240,7 @@ impl Config {
             stop_deadline: STOP_DEADLINE,
             lost_session_grace: LOST_SESSION_GRACE,
             tools_listing_grace: TOOLS_LISTING_GRACE,
+            client_tool_timeout: CLIENT_TOOL_TIMEOUT,
             database_pool_size: optional(lookup, "MYCELIUM_DATABASE_POOL_SIZE").map(|size| size.trim().parse()).transpose()?.unwrap_or(DATABASE_POOL_SIZE),
             database_acquire_timeout: optional(lookup, "MYCELIUM_DATABASE_ACQUIRE_TIMEOUT_SECONDS").map(|seconds| seconds.trim().parse().map(Duration::from_secs)).transpose()?.unwrap_or(DATABASE_ACQUIRE_TIMEOUT),
             stream_recheck_interval: STREAM_RECHECK_INTERVAL,

@@ -28,6 +28,7 @@ mod chat_tool_servers;
 mod chat_tool_setup;
 mod chat_tools;
 mod chats;
+mod client_tools;
 mod config;
 mod continuation;
 mod conversations;
@@ -76,6 +77,7 @@ mod mcp_tokens;
 mod memories;
 mod message_proposals;
 mod conversation_connections;
+mod conversation_stream;
 mod watches;
 mod group_connections;
 mod decision_chat;
@@ -145,7 +147,7 @@ pub use forge_cache::FORGE_CACHE_TTL;
 pub use activity_sweep::conversation_sweeps;
 pub use routing::CONVERSATIONS_WAITING_FOR_A_NODE;
 pub use traces::recorder;
-pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, VERSION_CHECK_INTERVAL};
+pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, CLIENT_TOOL_TIMEOUT, VERSION_CHECK_INTERVAL};
 
 use anyhow::Result;
 use axum::Router;
@@ -288,6 +290,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/conversations/{id}/move-plan", get(moves::plan))
         .route("/api/v1/conversations/{id}/move", get(moves::current).post(moves::request).delete(moves::cancel))
         .route("/api/v1/conversations/{id}/events", get(conversations::events))
+        .route("/api/v1/conversations/{id}/stream", get(conversation_stream::stream))
+        .route("/api/v1/conversations/{id}/tool-results", post(client_tools::answer))
         .route("/api/v1/conversations/{id}/session", get(conversations::session))
         .route("/api/v1/conversations/{id}/files", get(conversations::files))
         .route("/api/v1/conversations/{id}/git/status", get(git::status))

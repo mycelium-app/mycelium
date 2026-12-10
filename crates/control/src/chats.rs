@@ -4,10 +4,11 @@ use crate::attachments;
 use crate::auth::AuthUser;
 use crate::activity::record_turn;
 use crate::chat_tools::{self, Toolbox};
+use crate::client_tools::{self, ClientTool};
 use crate::conversations::{self, derived_title};
 use crate::error::{ApiError, ApiResult};
 use crate::idempotency;
-use crate::instructions::{assistant_chat_layers, extensions_of, teach_me_layer};
+use crate::instructions::{assistant_chat_layers, extensions_of, system_layer, teach_me_layer};
 use crate::model_providers::{self, ChatImage, ChatMessage, ProviderError, ProviderRow, ReportedUsage, ToolCall, ToolResult};
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, ConversationRow, append_event, enqueue, enum_text, find_owned, lock_owned, publish_queue, set_status};
@@ -15,10 +16,11 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use mycelium_proto::api::{CreateChatRequest, CreateConversationRequest};
-use mycelium_proto::routing::Routing;
+use mycelium_proto::routing::{ANY_NODE, Routing};
 use base64::Engine;
 use mycelium_proto::conversation::{AgentId, Attachment, Conversation, ConversationStatus, EventKind, SideKind};
 use mycelium_proto::stream::StreamMessage;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
@@ -84,23 +86,85 @@ pub async fn end_interrupted(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request): Json<CreateChatRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
-    let entry = idempotency::enter(&state, user.id, request.client_id).await?;
+#[derive(Deserialize)]
+pub struct ChatsRequest {
+    #[serde(flatten)]
+    request: CreateChatRequest,
+    #[serde(default)]
+    routing: Option<String>,
+    #[serde(default)]
+    any_model: bool,
+    #[serde(default)]
+    system: Option<String>,
+    #[serde(default)]
+    tools: Option<Vec<Uuid>>,
+    #[serde(default)]
+    client_tools: Vec<ClientTool>,
+}
+
+#[derive(Default)]
+pub struct ChatSettings {
+    pub system: Option<String>,
+    pub tools: Option<Vec<Uuid>>,
+    pub client_tools: Vec<ClientTool>,
+}
+
+pub async fn save_settings(executor: impl sqlx::PgExecutor<'_>, id: Uuid, settings: &ChatSettings) -> ApiResult<()> {
+    sqlx::query("update conversations set chat_system = $2, chat_tool_servers = $3, client_tools = $4 where id = $1")
+        .bind(id)
+        .bind(&settings.system)
+        .bind(&settings.tools)
+        .bind(sqlx::types::Json(&settings.client_tools))
+        .execute(executor)
+        .await?;
+
+    Ok(())
+}
+
+pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request): Json<ChatsRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
+    let entry = idempotency::enter(&state, user.id, request.request.client_id).await?;
     let claim = match entry {
-        idempotency::Entry::Repeat(Some(first)) => return Ok((StatusCode::CREATED, Json(find_owned(&state.pool, first, user.id).await?.to_proto()?))),
+        idempotency::Entry::Repeat(Some(first)) => return Ok((StatusCode::CREATED, Json(with_url(&state, find_owned(&state.pool, first, user.id).await?.to_proto()?)))),
         idempotency::Entry::Repeat(None) => return Err(ApiError::not_found("That conversation")),
         idempotency::Entry::Fresh(claim) => claim,
     };
     let created = create_unclaimed(&state, &user, request).await?;
 
     if let Some(claim) = claim {
-        claim.done(Some(created.1.0.id)).await?;
+        claim.done(Some(created.id)).await?;
     }
 
-    Ok(created)
+    Ok((StatusCode::CREATED, Json(with_url(&state, created))))
 }
 
-async fn create_unclaimed(state: &AppState, user: &AuthUser, request: CreateChatRequest) -> ApiResult<(StatusCode, Json<Conversation>)> {
+async fn settings_of(state: &AppState, owner: Uuid, request: &mut ChatsRequest) -> ApiResult<ChatSettings> {
+    let system = request.system.take().map(|system| system.trim().to_string()).filter(|system| !system.is_empty());
+    let client_tools = client_tools::checked(std::mem::take(&mut request.client_tools))?;
+
+    if let Some(tools) = &request.tools {
+        let servers = crate::chat_tool_servers::list_owned(state, owner).await?;
+        let unknown = tools.iter().find(|tool| !servers.iter().any(|server| server.id == **tool));
+
+        if let Some(unknown) = unknown {
+            return Err(ApiError::bad_request("tools_invalid", format!("{unknown} is not one of your tool servers. Use the server_id values from /api/v1/chat-tool-servers/access.")));
+        }
+    }
+
+    Ok(ChatSettings { system, tools: request.tools.take(), client_tools })
+}
+
+async fn create_unclaimed(state: &AppState, user: &AuthUser, mut chats: ChatsRequest) -> ApiResult<Conversation> {
+    let settings = settings_of(state, user.id, &mut chats).await?;
+    let routing = match chats.routing.as_deref().map(str::trim) {
+        Some(text) => Some(Routing::parse(text).ok_or_else(|| ApiError::bad_request("routing_invalid", "The routing is any_model, claude_any, codex_any or vibe_any."))?),
+        None => chats.any_model.then_some(Routing::AnyModel),
+    };
+    let mut request = chats.request;
+
+    if request.provider_id.is_none() && request.agent.is_none() {
+        request.agent = routing.and_then(Routing::agent);
+    }
+
     if let Some(agent) = request.agent {
         let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty());
         let signed_in = routing::candidates(state, user.id, agent, request.node_id).await?;
@@ -112,34 +176,61 @@ async fn create_unclaimed(state: &AppState, user: &AuthUser, request: CreateChat
 
             return Err(ApiError::conflict("no_node_online", format!("No node with {name} signed in{signed_in_as} is online. Start one from Nodes, or choose another account.")));
         };
-        let smart = account.is_none().then(|| Routing::for_agent(agent));
+        let smart = account.is_none().then(|| routing.unwrap_or(Routing::for_agent(agent)));
         let started = CreateConversationRequest {
-            mode: None,
-            config: None,
             node_id: chosen.node_id,
             agent,
             account: Some(chosen.account.clone()),
-            cwd: String::new(),
-            project_id: None,
-            branch: None,
-            worktree_path: None,
-            title: None,
-            prompt: request.prompt,
-            parent_id: None,
-            side_kind: None,
             model: request.model,
             routing: smart,
-            client_id: None,
+            ..agent_chat(request.prompt)
         };
-        let conversation = conversations::start_for(state, user.id, started, None, true).await?;
 
-        return Ok((StatusCode::CREATED, Json(conversation)));
+        return conversations::start_for(state, user.id, started, None, true, Some(&settings)).await;
+    }
+
+    if request.provider_id.is_none() && routing == Some(Routing::AnyModel) {
+        let started = CreateConversationRequest { node_id: request.node_id.unwrap_or(ANY_NODE), agent: AgentId::Claude, account: None, model: None, routing, ..agent_chat(request.prompt) };
+
+        return conversations::start_for(state, user.id, started, None, true, Some(&settings)).await;
     }
 
     let side_kind = request.parent_id.map(|_| SideKind::Side);
+    let prompt = request.prompt.take();
     let conversation = start(state, user.id, request, side_kind, None).await?;
 
-    Ok((StatusCode::CREATED, Json(conversation)))
+    save_settings(&state.pool, conversation.id, &settings).await?;
+    sqlx::query("update conversations set routing = coalesce($2, routing) where id = $1").bind(conversation.id).bind(routing.map(Routing::as_str)).execute(&state.pool).await?;
+
+    match prompt.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => send(state, user.id, conversation.id, text, Vec::new()).await,
+        None => Ok(conversation),
+    }
+}
+
+fn agent_chat(prompt: Option<String>) -> CreateConversationRequest {
+    CreateConversationRequest {
+        mode: None,
+        config: None,
+        node_id: ANY_NODE,
+        agent: AgentId::Claude,
+        account: None,
+        cwd: String::new(),
+        project_id: None,
+        branch: None,
+        worktree_path: None,
+        title: None,
+        prompt,
+        parent_id: None,
+        side_kind: None,
+        model: None,
+        routing: None,
+        client_id: None,
+    }
+}
+
+pub fn with_url(state: &AppState, conversation: Conversation) -> Conversation {
+    Conversation { url: Some(format!("{}/?chat={}", state.config.public_url, conversation.id)), ..conversation }
 }
 
 pub async fn start(state: &AppState, owner: Uuid, request: CreateChatRequest, side_kind: Option<SideKind>, assistant_id: Option<Uuid>) -> ApiResult<Conversation> {
@@ -534,6 +625,10 @@ async fn relay(state: &AppState, owner: Uuid, id: Uuid, provider: &ProviderRow, 
 
     if let Some(teach_me) = teach_me_layer(state, id).await? {
         base_instructions = format!("{base_instructions}\n\n{teach_me}");
+    }
+
+    if let Some(system) = system_layer(state, id).await? {
+        base_instructions = format!("{base_instructions}\n\n{system}");
     }
 
     let mut toolbox = Toolbox::open(state, owner, id).await?;
