@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.34.122
+
+- Report from anywhere: in the desktop app, Ctrl+Alt+I freezes the screen over any app. Drag to pick an area, or press Enter for the whole screen, then mark it up with Arrow, Box, Pen, Text or Hide in three colours. The form under the selection sends it as a new issue, with the group and project you used last, or to a chat or assistant, with a message. The marked-up area is attached as an image, and a toast links to where it went. Settings, Shortcuts changes or resets the combination. Without the desktop's GlobalShortcuts portal, the shortcut works only while Mycelium has focus, and that page says so.
+- Settings, Integrations has an Access view that sets which models and groups can use each integration account: cloud models, local models and each group, with a switch per account or for all of them at once. Every place that offers or calls integration tools uses the same rule. Accounts that were limited to chosen groups before keep that limit, so ungrouped conversations and new groups do not gain them. The Availability tab on each account is gone.
+- Chat models opens with the Default model, then what needs attention (a sign-in on a node, an offline node, an account at its usage limit, a provider that needs an API key), then Connected providers, which lists signed-in agents and API providers once each, with Manage for the full provider table. The Default model is saved on the control plane and applies on every device; without one, new chats and conversations start on Automatic.
+- "Any model" is now called Automatic everywhere. The model picker never refuses a model: it shows whether each is ready, needs a sign-in, is on an offline node or is at its usage limit, and choosing one that needs a sign-in opens that sign-in on its node. When nothing is ready the picker offers the sign-in or the key that would fix it.
+- Add key and Replace key set the API key of an existing model provider. Mycelium checks the key by listing the provider's models and refreshes them; the key is never shown again.
+- The Mycelium API for Platform apps such as Chats:
+  - `POST /auth/token-exchange` swaps a Platform access token for a scoped Mycelium token, for issuers listed in `MYCELIUM_TOKEN_EXCHANGE_ISSUERS` and clients in `MYCELIUM_TOKEN_EXCHANGE_CLIENT_IDS` (default `chats`). It never creates a user: a sign-in links to an existing user by its verified email address.
+  - `GET /api/v1/models` lists Automatic, every signed-in agent account with its models and every provider model, with whether each can run now and, if not, why and when usage returns.
+  - `POST /api/v1/chats` takes a routing choice, extra instructions, the integration servers to offer and tools the caller runs itself. Those tool calls arrive on `GET /api/v1/conversations/{id}/stream`, which streams one conversation's events, and the caller answers them at `POST /api/v1/conversations/{id}/tool-results`.
+  - `GET /api/v1/chat-tool-servers/access` says which integration servers a model may use, with each server's name, description and tool prefix.
+  - `POST /api/v1/mcp` accepts a scoped token, for listing and calling the integration tools a cloud model may use.
+  - Conversations carry `url`, their address in the web app, and `project`. Retry can take a model and client tools.
+- Actual Budget gains `list_payees`, `update_transaction`, which also categorises, and `set_budget_amount`. `list_accounts` returns balances, `list_categories` returns category groups, and `get_budget_month` returns the month's totals. The writes ask first.
+- The error toast offers Try again.
+
 ## v0.34.121
 
 - The Issues list has a row of views above the search. "All open" and one view for each label that starts with "needs ", such as "Needs you" and "Needs testing", with its open count, come first, then your own saved views. Choosing a view fills in the search query, and a view shows as selected while the query matches it.
