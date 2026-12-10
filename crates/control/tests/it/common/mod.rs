@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 pub const TEST_SECRET_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 pub const WAIT: Duration = Duration::from_secs(60);
+const TEST_DATABASE_IDLE_SECONDS: i64 = 60;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -52,14 +53,25 @@ pub async fn create_database() -> String {
 
         panic!("MYCELIUM_TEST_DATABASE_URL is not set, so these tests cannot run. Start the test database with `mise run test-db`, then run them with `mise run test-rust`, or set MYCELIUM_TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:55499/postgres. To skip them on purpose, set MYCELIUM_TEST_SKIP_DATABASE=1.");
     };
-    let name = format!("test_{}_{}", std::process::id(), Uuid::new_v4().simple());
+    let now = chrono::Utc::now().timestamp();
+    let name = format!("test_{}_{now}_{}", std::process::id(), Uuid::new_v4().simple());
     let mut connection = PgConnection::connect(&admin).await.unwrap();
-    let existing: Vec<String> = sqlx::query_scalar("select datname from pg_database where datname ~ '^test_[0-9]+_'").fetch_all(&mut connection).await.unwrap();
-    let finished = existing.into_iter().filter(|database| {
-        let creator = database.split('_').nth(1).unwrap_or_default();
+    let existing: Vec<(String, i32)> = sqlx::query_as("select d.datname::text, coalesce(s.numbackends, 0) from pg_database d left join pg_stat_database s on s.datname = d.datname where d.datname ~ '^test_[0-9]+_'")
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+    let finished = existing
+        .into_iter()
+        .filter(|(database, connected)| {
+            let mut parts = database.split('_').skip(1);
+            let creator = parts.next().unwrap_or_default();
+            let created = parts.next().and_then(|part| part.parse::<i64>().ok());
+            let creator_gone = !std::path::Path::new("/proc").join(creator).exists();
+            let ours_and_idle = creator == std::process::id().to_string() && *connected == 0 && created.is_some_and(|created| now - created > TEST_DATABASE_IDLE_SECONDS);
 
-        !std::path::Path::new("/proc").join(creator).exists()
-    });
+            creator_gone || ours_and_idle
+        })
+        .map(|(database, _)| database);
 
     for stale in finished {
         sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {stale} with (force)"))).execute(&mut connection).await.ok();
