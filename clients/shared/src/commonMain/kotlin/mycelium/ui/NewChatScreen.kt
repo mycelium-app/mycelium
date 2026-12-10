@@ -167,6 +167,8 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                                 anyChosen = anyModel,
                                 onFavourite = favourites.toggle,
                                 onPickAny = { anyModel = true; agentProblem = null },
+                                onSignIn = rememberModelSignIn(store),
+                                onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
                                 onPickModel = { picked -> anyModel = false; pickedKey = picked.key; agentProblem = null },
                                 accounts = accounts,
                                 account = pin?.id,

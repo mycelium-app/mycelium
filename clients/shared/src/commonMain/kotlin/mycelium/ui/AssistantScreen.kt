@@ -320,6 +320,8 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
                         onFavourite = favourites.toggle,
                         onPickAny = { place.model = null },
                         onPickModel = { place.model = it.choice() },
+                        onSignIn = rememberModelSignIn(store),
+                        onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
                     ),
                 )
             },

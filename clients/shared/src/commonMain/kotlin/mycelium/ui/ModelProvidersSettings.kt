@@ -40,11 +40,12 @@ private val DataHandling = listOf(Choice("cloud", "Cloud"), Choice("zdr", "Zero 
 
 const val SpeechAnchor = "speech"
 const val AddSpeechProviderAnchor = "add-speech-provider"
+const val AddProviderAnchor = "add-provider"
 
 private const val OpenRouterUrl = "https://openrouter.ai/api/v1"
 
 @Composable
-fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeechProvider: Boolean = false) {
+fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeechProvider: Boolean = false, addProvider: Boolean = false) {
     val colors = MyTheme.colors
     var providers by remember { mutableStateOf<List<ModelProvider>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
@@ -76,6 +77,13 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
             adding = true
             forSpeech = true
             kind = "openai_compatible"
+        }
+    }
+
+    LaunchedEffect(addProvider) {
+        if (addProvider) {
+            adding = true
+            forSpeech = false
         }
     }
 
@@ -117,9 +125,11 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+        ChatModelsOverview(store, providers, loaded, onAddProvider = { adding = true; forSpeech = false }, onRefresh = { provider -> store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } } })
+
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Chat models", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
+                Label("API providers", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
                 MyButton({ adding = true; forSpeech = false }, text = "Add a provider", icon = MyIcon.Plus, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             }
 
@@ -140,10 +150,14 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
                         val kindName = ProviderKinds.entries.firstOrNull { it.value == provider.kind }?.key ?: provider.kind
 
                         when (column) {
-                            0 -> TableCell.Slot(provider.baseUrl ?: kindName) {
-                                Column {
-                                    Label(provider.name, maxLines = 1)
-                                    Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                            0 -> TableCell.Slot(provider.baseUrl ?: kindName, Tokens.Size.IconSm + Tokens.Space.S2) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(providerIcon(provider.kind), colors.textMuted, Tokens.Size.IconSm)
+
+                                    Column {
+                                        Label(provider.name, maxLines = 1)
+                                        Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                    }
                                 }
                             }
 

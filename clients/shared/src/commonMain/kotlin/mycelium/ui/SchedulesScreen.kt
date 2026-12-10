@@ -421,6 +421,7 @@ internal fun ScheduleDialog(store: Store, state: AppState, editing: Schedule? = 
                                     accountPick = pinned?.id ?: anyAccountId(target.agent)
                                 },
                                 onPickAny = { accountPick = "$RoutingPrefix${Routing.AnyModel}"; modelPick = null },
+                                onSignIn = rememberModelSignIn(store),
                                 onFavourite = favourites.toggle,
                                 chosen = ModelChoice(agent = target.agent, model = modelPick).takeIf { shown != "$RoutingPrefix${Routing.AnyModel}" },
                                 anyChosen = shown == "$RoutingPrefix${Routing.AnyModel}",

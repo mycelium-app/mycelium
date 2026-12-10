@@ -666,6 +666,7 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                                         anyChosen = anyModel,
                                         onFavourite = favourites.toggle,
                                         onPickAny = { anyModel = true; pinnedAccount = null },
+                                        onSignIn = rememberModelSignIn(store),
                                         onPickModel = { picked ->
                                             if (picked.agent != chosenAgent) {
                                                 pinnedAccount = null

@@ -230,7 +230,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
                 AccountsSettings(store)
             }
             SettingsSection.ChatModels -> {
-                ModelProvidersSettings(store, revealSpeech = links.tab == SpeechAnchor, addSpeechProvider = links.tab == AddSpeechProviderAnchor)
+                ModelProvidersSettings(store, revealSpeech = links.tab == SpeechAnchor, addSpeechProvider = links.tab == AddSpeechProviderAnchor, addProvider = links.tab == AddProviderAnchor)
                 DecisionsSettings(store)
             }
             SettingsSection.Agents -> AgentsSettings(store)

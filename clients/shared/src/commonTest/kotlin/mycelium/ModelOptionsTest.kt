@@ -3,12 +3,15 @@ package mycelium
 import mycelium.api.AgentInfo
 import mycelium.api.HarnessModel
 import mycelium.api.HarnessModels
+import mycelium.api.LoginInfo
+import mycelium.api.LoginState
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.api.NodeSummary
 import mycelium.state.anyModelHint
 import mycelium.state.favouriteOptions
 import mycelium.state.isFavourite
+import mycelium.state.ModelStatus
 import mycelium.state.matching
 import mycelium.state.modelOptions
 import mycelium.state.withFavourite
@@ -133,5 +136,40 @@ class ModelOptionsTest {
         assertEquals(listOf("Ollama", "OpenRouter · anthropic", "OpenRouter · anthropic"), options.map { it.section })
         assertEquals(listOf("anthropic/claude-sonnet-5-5"), options.matching("router sonnet").map { it.name })
     }
-}
 
+    @Test
+    fun aModelWithNoSignedInAccountOnItsNodeNeedsSignInThere() {
+        val opus = modelOptions(listOf(Laptop), Laptop, emptyList()).first { it.model == "opus" }
+
+        assertEquals(ModelStatus.SignIn, opus.status)
+        assertEquals("laptop", opus.signInNode?.name)
+    }
+
+    @Test
+    fun aModelOnAnOfflineNodeSaysTheNodeIsOffline() {
+        val offline = Laptop.copy(online = false, logins = listOf(LoginInfo("claude", "sam@example.com", "oauth_token", LoginState.SignedIn)))
+
+        assertEquals(ModelStatus.NodeOffline, modelOptions(listOf(offline), offline, emptyList()).first { it.model == "opus" }.status)
+    }
+
+    @Test
+    fun aModelWhoseEverySignedInAccountIsSpentIsAtItsLimitAndOneWithRoomIsReady() {
+        val spent = LoginInfo("claude", "sam@example.com", "oauth_token", LoginState.SignedIn, outOfCredits = true)
+        val room = LoginInfo("claude", "work@example.org", "oauth_token", LoginState.SignedIn, usageLeft = 40)
+
+        val spentLaptop = Laptop.copy(logins = listOf(spent))
+
+        assertEquals(ModelStatus.AtLimit, modelOptions(listOf(spentLaptop), spentLaptop, emptyList()).first { it.model == "opus" }.status)
+        assertEquals(ModelStatus.Ready, modelOptions(listOf(Laptop.copy(logins = listOf(spent, room))), null, emptyList()).first { it.model == "opus" }.status)
+    }
+
+    @Test
+    fun withNoNodeChosenSignInIsOfferedOnAnOnlineNodeThatHasTheModel() {
+        val offline = Orion.copy(online = false)
+
+        val sol = modelOptions(listOf(Laptop, offline), null, emptyList()).first { it.model == "sol" }
+
+        assertEquals(ModelStatus.NodeOffline, sol.status)
+        assertEquals("laptop", modelOptions(listOf(Laptop, offline), null, emptyList()).first { it.model == "opus" }.signInNode?.name)
+    }
+}

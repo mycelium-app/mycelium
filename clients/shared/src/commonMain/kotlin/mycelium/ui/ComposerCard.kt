@@ -38,6 +38,7 @@ import mycelium.api.LoginState
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.state.ModelOption
+import mycelium.state.ModelStatus
 import mycelium.state.PickerAccount
 import mycelium.state.anyModelHint
 import mycelium.state.favouriteOptions
@@ -63,6 +64,8 @@ class ModelPickerControls(
     val onMove: (String) -> Unit = {},
     val focus: FocusRequester? = null,
     val problem: String? = null,
+    val onSignIn: ((ModelOption) -> Unit)? = null,
+    val onSetUp: (() -> Unit)? = null,
 )
 
 private const val ModelMenuTitle = "Model"
@@ -90,7 +93,8 @@ private fun ModelRow(option: ModelOption, controls: ModelPickerControls, favouri
         checked = chosen,
         leadingContent = { Icon(option.agent?.let(::agentIcon) ?: MyIcon.Chat, if (option.available) MyTheme.colors.textMuted else MyTheme.colors.textFaint) },
         greyed = !option.available,
-        description = "${option.harness}: ${option.name}${option.where?.let { ", ${it.replaceFirstChar(Char::lowercase)}" }.orEmpty()}",
+        hintContent = option.status.label?.takeIf { option.available }?.let { status -> { StatusMark(status, if (option.status == ModelStatus.SignIn) Tone.Attention else Tone.Failed, if (option.status == ModelStatus.SignIn) MyIcon.Key else MyIcon.Failed) } },
+        description = "${option.harness}: ${option.name}${(option.where ?: option.status.label.takeIf { option.available })?.let { ", ${it.replaceFirstChar(Char::lowercase)}" }.orEmpty()}",
         trailing = {
             MyButton(
                 { controls.onFavourite(option, !favourite) },
@@ -157,8 +161,15 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                 if (option.available) {
                     controls.onPickModel(option)
                     open = false
+
+                    if (option.status == ModelStatus.SignIn) {
+                        controls.onSignIn?.invoke(option)
+                    }
                 }
             }
+
+            val noneReady = controls.options.none { it.available && it.status == ModelStatus.Ready }
+            val signInFirst = controls.options.firstOrNull { it.available && it.status == ModelStatus.SignIn && it.signInNode != null }.takeIf { controls.onSignIn != null }
 
             fun chooseAccount(rowId: String?) {
                 controls.onPickAccount?.invoke(rowId) { problem -> if (problem == null) open = false else refusal = problem }
@@ -216,6 +227,29 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                     val scroll = rememberLazyListState()
 
                     LazyColumn(Modifier.heldHeight(Tokens.Size.MenuList).scrollbar(scroll), state = scroll) {
+                        if (noneReady && !searching && (signInFirst != null || controls.onSetUp != null)) {
+                            item(key = "set-up") {
+                                val node = signInFirst?.signInNode
+                                val label = if (signInFirst != null && node != null) "Sign in to ${signInFirst.harness} on ${node.name}" else "Add a provider"
+
+                                MenuItem(
+                                    label,
+                                    onClick = {
+                                        open = false
+
+                                        if (signInFirst != null) {
+                                            controls.onSignIn?.invoke(signInFirst)
+                                        } else {
+                                            controls.onSetUp?.invoke()
+                                        }
+                                    },
+                                    description = "No model is ready. $label",
+                                    leading = if (signInFirst != null) MyIcon.Key else MyIcon.Plus,
+                                )
+                                Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+                            }
+                        }
+
                         if (anyListed) {
                             item(key = "any") {
                                 MenuItem(

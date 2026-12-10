@@ -22,6 +22,7 @@ import mycelium.api.LoginState
 import mycelium.api.NodeSummary
 import mycelium.state.PickerAccount
 import mycelium.state.ModelOption
+import mycelium.state.ModelStatus
 import mycelium.ui.ModelPicker
 import mycelium.ui.ModelPickerControls
 import mycelium.state.UsageLimitNote
@@ -293,5 +294,67 @@ class ModelPickerTest {
 
         assertEquals("sonnet", picked?.model)
     }
-}
 
+    private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}) {
+        rule.setContent {
+            MyceliumTheme(true) {
+                ModelPicker(ModelPickerControls(label = "Any model", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp))
+            }
+        }
+
+        rule.onNodeWithContentDescription("Model: Any model").performClick()
+    }
+
+    @Test
+    fun pickingAModelThatNeedsSignInPicksItAndOpensSignInOnItsNode() {
+        val willow = nodes.first { it.name == "willow" }
+        var picked: ModelOption? = null
+        var signedIn: ModelOption? = null
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5"), ModelOption("codex", null, "sol", "GPT-6.1 Sol", status = ModelStatus.SignIn, signInNode = willow)), onPickModel = { picked = it }, onSignIn = { signedIn = it })
+
+        rule.onNodeWithContentDescription("Codex: GPT-6.1 Sol, sign in").performClick()
+
+        assertEquals("sol", picked?.model)
+        assertEquals("willow", signedIn?.signInNode?.name)
+    }
+
+    @Test
+    fun anOfflineOrSpentModelShowsItsOwnStatusAndCanStillBePicked() {
+        var picked: ModelOption? = null
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5", status = ModelStatus.AtLimit), ModelOption("codex", null, "sol", "GPT-6.1 Sol", status = ModelStatus.NodeOffline)), onPickModel = { picked = it })
+
+        rule.onNodeWithText("Usage limit reached").assertIsDisplayed()
+        rule.onNodeWithText("Node offline").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Codex: GPT-6.1 Sol, node offline").performClick()
+
+        assertEquals("sol", picked?.model)
+    }
+
+    @Test
+    fun withNoModelReadyThePickerOffersSignInOnTheNodeFirst() {
+        val willow = nodes.first { it.name == "willow" }
+        var signedIn: ModelOption? = null
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5", status = ModelStatus.SignIn, signInNode = willow)), onSignIn = { signedIn = it })
+
+        rule.onNodeWithText("Sign in to Claude Code on willow").performClick()
+
+        assertEquals("opus", signedIn?.model)
+    }
+
+    @Test
+    fun withNoModelAtAllThePickerOffersToAddAProvider() {
+        var setUp = false
+        showStatuses(emptyList(), onSetUp = { setUp = true })
+
+        rule.onNodeWithText("Add a provider").performClick()
+
+        assertTrue(setUp)
+    }
+
+    @Test
+    fun withAReadyModelThePickerOffersNoSetUp() {
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5")))
+
+        rule.onNodeWithText("Add a provider").assertDoesNotExist()
+    }
+}
