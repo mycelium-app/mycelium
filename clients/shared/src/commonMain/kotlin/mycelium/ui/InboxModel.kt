@@ -163,6 +163,8 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
 
         val waiting = if (!waitsOnPerson(conversation)) {
             emptyList()
+        } else if (pending.isEmpty() && conversation.flaggedAt == null && conversation.id !in state.events) {
+            emptyList()
         } else if (pending.isEmpty() && conversation.id !in approving) {
             val text = conversation.flagReason?.takeIf { it.isNotBlank() } ?: thread.filterIsInstance<ThreadItem.AgentMessage>().lastOrNull()?.text.orEmpty()
 

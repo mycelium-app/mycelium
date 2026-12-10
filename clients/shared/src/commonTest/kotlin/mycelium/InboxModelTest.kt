@@ -13,6 +13,7 @@ import mycelium.api.EventKinds
 import mycelium.api.MyceliumJson
 import mycelium.state.ThreadBuilder
 import mycelium.state.AppState
+import mycelium.ui.InboxRequest
 import mycelium.ui.inboxItems
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,6 +29,7 @@ class InboxModelTest {
     fun anAssistantConversationWaitingForAReplyIsInNeedsYou() {
         val state = AppState(
             conversations = listOf(waiting("archivist-chat", "archivist")).associateBy { it.id },
+            events = mapOf("archivist-chat" to emptyList()),
             assistants = listOf(
                 Assistant("archivist", "Archivist", createdAt = "2026-10-01T00:00:00Z"),
             ).associateBy { it.id },
@@ -100,6 +102,22 @@ class InboxModelTest {
         val items = inboxItems(AppState(conversations = chats, startProposals = mapOf("p1" to startProposal("p1", "i"))))
 
         assertEquals(listOf("i/start-p1"), items.map { it.key })
+    }
+
+    @Test
+    fun aWaitingConversationShowsNoFlagBeforeItsThreadLoadsAndItsApprovalAfter() {
+        val chats = mapOf("i" to conversation("i", ConversationStatus.Input))
+        val asked = Event("i", 1, EventKinds.PermissionRequest, MyceliumJson.parseToJsonElement("""{"request_id":"r1","toolCall":{"toolCallId":"t1","title":"git commit"},"options":[]}"""))
+
+        assertTrue(inboxItems(AppState(conversations = chats)).isEmpty())
+        assertTrue(inboxItems(AppState(conversations = chats, events = mapOf("i" to listOf(asked)))).single().request is InboxRequest.Approval)
+    }
+
+    @Test
+    fun aFlaggedConversationShowsItsFlagBeforeItsThreadLoads() {
+        val chats = mapOf("f" to conversation("f", ConversationStatus.Working).copy(flaggedAt = "2026-10-22T10:05:00Z", flagReason = "Pick a name"))
+
+        assertTrue(inboxItems(AppState(conversations = chats)).single().request is InboxRequest.Flag)
     }
 
     @Test
