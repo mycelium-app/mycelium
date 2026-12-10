@@ -284,7 +284,7 @@ fun SetupFlow(
             "Address" -> {
                 val problem = when {
                     kind == "zulip" && !address.trim().startsWith("http") -> "Enter the Zulip server address, starting with https://, for example https://example.zulipchat.com."
-                    kind == "actual" && !address.trim().startsWith("http") -> "Enter the address of your Actual HTTP API, starting with http:// or https://, for example http://localhost:5007."
+                    kind == "actual" && !address.trim().startsWith("http") -> "Enter the address of your Actual server, starting with http:// or https://, for example http://localhost:5006."
                     kind == "paperless" && !address.trim().startsWith("http") -> "Enter the Paperless-ngx address, starting with https://, for example https://paperless.example.com."
                     kind == "email" && (imapHost.isBlank() || smtpHost.isBlank()) -> "Enter the IMAP and SMTP servers, for example imap.example.com and smtp.example.com."
                     kind == "email" && imapPort.isNotBlank() && imapPort.trim().toIntOrNull() == null -> "Enter the IMAP port as a number, for example 993."
@@ -309,7 +309,7 @@ fun SetupFlow(
                     kind == "freeagent" && username.isBlank() -> "Enter your FreeAgent OAuth identifier."
                     kind == "freeagent" && token.isBlank() -> "Enter your FreeAgent OAuth secret."
                     kind == "actual" && budgetSyncId.isBlank() -> "Enter your budget's sync id, from Settings, Show advanced settings in Actual Budget."
-                    kind == "actual" && token.isBlank() -> "Enter the API key your Actual HTTP API is set up with."
+                    kind == "actual" && token.isBlank() -> "Enter the password you sign in to your Actual server with."
                     kind == "paperless" && token.isBlank() -> "Enter your Paperless-ngx API token."
                     kind in setOf("zulip", "email") && username.isBlank() -> if (kind == "zulip") "Enter your Zulip email address." else "Enter your email username."
                     token.isBlank() -> "Enter the credential for this account."
@@ -580,8 +580,7 @@ fun SetupFlow(
                 TextInput(smtpPort, { smtpPort = it }, label = "SMTP port, if not the usual one", placeholder = if (smtpSecurity == Tls) "465" else "587", mono = true)
                 Segmented(listOf(Tls, StartTls), smtpSecurity, { smtpSecurity = it }, "SMTP security")
             } else if (kind == "actual") {
-                Label("Actual Budget has no HTTP API of its own. Mycelium talks to the actual-http-api bridge, which you run beside your Actual server. Set it up first, then enter its address.", style = Tokens.Type.Meta, color = colors.textMuted)
-                TextInput(address, { address = it }, label = "Actual HTTP API address", placeholder = "http://localhost:5007", mono = true, onSubmit = ::next)
+                TextInput(address, { address = it }, label = "Actual server address", placeholder = "http://localhost:5006", mono = true, onSubmit = ::next)
             } else if (kind == "paperless") {
                 TextInput(address, { address = it }, label = "Paperless-ngx address", placeholder = "https://paperless.example.com", mono = true, onSubmit = ::next)
             } else if (kind == "stoat") {
@@ -616,9 +615,9 @@ fun SetupFlow(
                     Label("Use Sandbox with an app registered for a FreeAgent test account.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else if (kind == "actual") {
                     TextInput(budgetSyncId, { budgetSyncId = it }, label = "Budget sync id", mono = true)
-                    TextInput(token, { token = it }, label = "Actual HTTP API key", mono = true, masked = true)
+                    TextInput(token, { token = it }, label = "Server password", mono = true, masked = true)
                     TextInput(encryptionPassword, { encryptionPassword = it }, label = "Budget encryption password, if it has one", mono = true, masked = true, onSubmit = ::next)
-                    Label("Find the sync id in Actual under Settings, Show advanced settings. The API key is the API_KEY the bridge starts with.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    Label("Find the sync id in Actual under Settings, Show advanced settings.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else if (kind == "paperless") {
                     TextInput(token, { token = it }, label = "Paperless-ngx API token", mono = true, masked = true, onSubmit = ::next)
                     Label("Copy it from My Profile in Paperless-ngx.", style = Tokens.Type.Meta, color = colors.textMuted)

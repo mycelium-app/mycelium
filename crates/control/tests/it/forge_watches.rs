@@ -83,8 +83,12 @@ async fn serve_gitlab(fake: &Fake) -> String {
         StatusCode::CREATED
     }
 
-    async fn pipelines(State(fake): State<Fake>, Path(_): Path<String>) -> Json<Value> {
-        Json(Value::Array(fake.runs.lock().unwrap().clone()))
+    async fn pipelines(State(fake): State<Fake>, Path(_): Path<String>) -> Response {
+        if fake.runs_refused.load(Ordering::SeqCst) {
+            return (StatusCode::FORBIDDEN, Json(json!({"message": "403 Forbidden"}))).into_response();
+        }
+
+        Json(Value::Array(fake.runs.lock().unwrap().clone())).into_response()
     }
 
     let api = Router::new()
@@ -390,4 +394,20 @@ async fn a_connected_token_that_cannot_read_the_repository_is_named_as_the_cause
     let failed = prompt_for(&mut link, watcher).await;
 
     assert!(failed.contains("This token cannot read your account"), "{failed}");
+}
+
+#[tokio::test]
+async fn a_gitlab_project_that_hides_its_pipelines_is_not_blamed_on_the_token() {
+    let fake = Fake::default();
+    fake.runs_refused.store(true, Ordering::SeqCst);
+    let gitlab = serve_gitlab(&fake).await;
+    let server = quick_server("http://127.0.0.1:1").await;
+    let (mut link, watcher) = idle_watcher(&server).await;
+    let forge = connect_forge(&server, "gitlab", &gitlab, GITLAB_TOKEN).await;
+
+    tool(&server, &link, watcher, "watch_release", json!({"forge": forge.to_string(), "repository": "slop/app", "tag": "v1.0.0"})).await;
+    let failed = prompt_for(&mut link, watcher).await;
+
+    assert!(!failed.contains("This token cannot read your account"), "{failed}");
+    assert!(failed.contains("GitLab does not show pipelines for this project"), "{failed}");
 }

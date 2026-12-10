@@ -77,22 +77,21 @@ class NewIntegrationsTest {
     }
 
     @Test
-    fun actualBudgetSaysABridgeIsNeededAndSendsTheBudgetSyncId() {
+    fun actualBudgetConnectsToTheServerWithItsPasswordAndSendsTheBudgetSyncId() {
         open("actual")
 
-        rule.onNodeWithText("Actual Budget has no HTTP API of its own", substring = true).assertExists()
-        type("Actual HTTP API address", "http://bridge.local:5007")
+        type("Actual server address", "http://actual.local:5006")
         rule.onNodeWithText("Continue").performClick()
         waitForLabel("Budget sync id")
         rule.onNodeWithText("Continue").performClick()
         rule.onNodeWithText("Enter your budget's sync id, from Settings, Show advanced settings in Actual Budget.").assertExists()
         type("Budget sync id", "sync-1")
-        type("Actual HTTP API key", "api-key")
+        type("Server password", "server-password")
         rule.onNodeWithText("Continue").performClick()
         rule.onNodeWithText("Add integration").performClick()
 
         rule.waitUntil(5_000) { finished }
-        assertTrue(created().contains("\"budget_sync_id\":\"sync-1\"") && created().contains("\"url\":\"http://bridge.local:5007\""), created())
+        assertTrue(created().contains("\"budget_sync_id\":\"sync-1\"") && created().contains("\"url\":\"http://actual.local:5006\"") && created().contains("\"bearer_token\":\"server-password\""), created())
     }
 
     @Test

@@ -2,9 +2,9 @@ use serde_json::{Value, json};
 use std::process::Command;
 use std::time::Duration;
 
-pub const API_KEY: &str = "bridge-key-1";
+const API_KEY: &str = "bridge-key-1";
+pub const SERVER_PASSWORD: &str = "server-password-1";
 
-const SERVER_PASSWORD: &str = "server-password-1";
 const SERVER_IMAGE: &str = "actualbudget/actual-server:26.12.0-alpine";
 const BRIDGE_IMAGE: &str = "jhonderson/actual-http-api:26.12.0";
 const STARTUP: Duration = Duration::from_secs(240);
@@ -24,6 +24,7 @@ const api = require("@actual-app/api");
 
 pub struct ActualServer {
     pub address: String,
+    bridge: String,
     name: String,
 }
 
@@ -66,11 +67,12 @@ impl ActualServer {
 
         docker(&["network", "create", &name]);
 
-        let mut actual = ActualServer { address: String::new(), name: name.clone() };
+        let mut actual = ActualServer { address: String::new(), bridge: String::new(), name: name.clone() };
 
         docker(&["run", "-d", "--name", &server_name, "--network", &name, "-p", "127.0.0.1::5006", SERVER_IMAGE]);
 
-        let server = published(&server_name, "5006");
+        actual.address = published(&server_name, "5006");
+        let server = actual.address.clone();
 
         wait_for(&http, &format!("{server}/health"), "Actual server").await;
 
@@ -85,14 +87,14 @@ impl ActualServer {
             "-e", &format!("API_KEY={API_KEY}"),
             BRIDGE_IMAGE,
         ]);
-        actual.address = published(&bridge_name, "5007");
-        wait_for(&http, &format!("{}/v1/actualhttpapiversion", actual.address), "Actual HTTP API").await;
+        actual.bridge = published(&bridge_name, "5007");
+        wait_for(&http, &format!("{}/v1/actualhttpapiversion", actual.bridge), "Actual HTTP API").await;
 
         actual
     }
 
     pub async fn import(&self, budget: &Value) -> String {
-        let response = reqwest::Client::new().post(format!("{}/v1/budgets/import?type=ynab5", self.address)).header("x-api-key", API_KEY).header("content-type", "application/octet-stream").body(budget.to_string()).send().await.unwrap();
+        let response = reqwest::Client::new().post(format!("{}/v1/budgets/import?type=ynab5", self.bridge)).header("x-api-key", API_KEY).header("content-type", "application/octet-stream").body(budget.to_string()).send().await.unwrap();
         let status = response.status();
         let body: Value = response.json().await.unwrap();
 
@@ -105,5 +107,27 @@ impl ActualServer {
         let output = docker(&["exec", "-w", "/usr/src/app", &format!("{}-bridge", self.name), "node", "-e", ENCRYPT, sync_id, password]);
 
         output.lines().find_map(|line| line.strip_prefix("sync id ")).unwrap_or_else(|| panic!("no sync id in {output}")).to_string()
+    }
+
+    fn bridge_request(&self, method: reqwest::Method, path: &str, encryption_password: Option<&str>) -> reqwest::RequestBuilder {
+        let request = reqwest::Client::new().request(method, format!("{}/v1/budgets/{path}", self.bridge)).header("x-api-key", API_KEY);
+
+        match encryption_password {
+            Some(password) => request.header("budget-encryption-password", password),
+            None => request,
+        }
+    }
+
+    pub async fn transactions_seen_by_another_client(&self, sync_id: &str, account: &str, encryption_password: Option<&str>) -> Value {
+        let response = self.bridge_request(reqwest::Method::GET, &format!("{sync_id}/accounts/{account}/transactions?since_date=2026-01-01&until_date=2026-12-31"), encryption_password).send().await.unwrap();
+        let body: Value = response.json().await.unwrap();
+
+        body["data"].clone()
+    }
+
+    pub async fn change_notes_from_another_client(&self, sync_id: &str, transaction: &str, notes: &str, encryption_password: Option<&str>) {
+        let response = self.bridge_request(reqwest::Method::PATCH, &format!("{sync_id}/transactions/{transaction}"), encryption_password).json(&json!({"transaction": {"notes": notes}})).send().await.unwrap();
+
+        assert!(response.status().is_success(), "change notes: {}", response.status());
     }
 }

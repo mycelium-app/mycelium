@@ -51,6 +51,7 @@ pub enum ForgeError {
     WriteRefused(u16, String),
     CreateRefused,
     RateLimited,
+    PipelinesHidden,
     Failed(u16),
 }
 
@@ -74,6 +75,13 @@ fn missing_scope_message(kind: ForgeKind) -> &'static str {
 }
 
 impl ForgeError {
+    fn hiding_pipelines(self) -> ForgeError {
+        match self {
+            ForgeError::Failed(status) if status == StatusCode::FORBIDDEN.as_u16() => ForgeError::PipelinesHidden,
+            other => other,
+        }
+    }
+
     pub fn into_api(self, kind: ForgeKind, base_url: &str) -> ApiError {
         let name = display_name(kind);
 
@@ -85,6 +93,7 @@ impl ForgeError {
             ForgeError::WriteRefused(status, reason) => ApiError::bad_request("forge_write_refused", format!("{name} did not accept the change (status {status}: {reason}). The file there has not changed, so trying again will not help until that is resolved.")),
             ForgeError::CreateRefused => ApiError::bad_request("forge_repository_refused", format!("{name} did not create that repository. It may already exist, or the name may not be allowed. Choose a different name and try again.")),
             ForgeError::RateLimited => ApiError::bad_request("forge_rate_limited", format!("{name} has paused answering Mycelium because its rate limit is used up. It answers again after a short wait.")),
+            ForgeError::PipelinesHidden => ApiError::bad_request("forge_pipelines_hidden", format!("{name} does not show pipelines for this project. CI/CD is turned off for it, or this token's user cannot see its pipelines. Watch the tag where its pipelines run instead, such as a GitHub mirror.")),
             ForgeError::Failed(status) => ApiError::bad_request("forge_failed", format!("{name} answered with status {status}. Try again in a moment.")),
         }
     }
@@ -269,7 +278,7 @@ impl ForgeApi {
             StatusCode::FORBIDDEN if self.token.is_empty() => Err(ForgeError::Failed(StatusCode::FORBIDDEN.as_u16())),
             StatusCode::FORBIDDEN => {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
-                let other_reason = self.kind == ForgeKind::Gitlab && body["error"].as_str().is_some_and(|error| error != "insufficient_scope");
+                let other_reason = self.kind == ForgeKind::Gitlab && body["error"] != "insufficient_scope";
 
                 Err(if other_reason { ForgeError::Failed(StatusCode::FORBIDDEN.as_u16()) } else { ForgeError::MissingScope })
             }
@@ -1002,13 +1011,13 @@ impl ForgeApi {
                 Ok(found["workflow_runs"].as_array().map(|runs| runs.iter().filter_map(Run::from_github).collect()).unwrap_or_default())
             }
             (ForgeKind::Gitlab, RunQuery::Id(id)) => {
-                let pipeline = self.fetch(http, &format!("/projects/{}/pipelines/{}", encode_path(repository), encode_path(id))).await?;
+                let pipeline = self.fetch(http, &format!("/projects/{}/pipelines/{}", encode_path(repository), encode_path(id))).await.map_err(ForgeError::hiding_pipelines)?;
 
                 Ok(Run::from_gitlab(&pipeline).into_iter().collect())
             }
             (ForgeKind::Gitlab, RunQuery::Reference { reference, sha }) => {
                 let sha = sha.map(|sha| format!("&sha={}", encode_path(sha))).unwrap_or_default();
-                let found = self.fetch(http, &format!("/projects/{}/pipelines?per_page=20&ref={}{sha}", encode_path(repository), encode_path(reference))).await?;
+                let found = self.fetch(http, &format!("/projects/{}/pipelines?per_page=20&ref={}{sha}", encode_path(repository), encode_path(reference))).await.map_err(ForgeError::hiding_pipelines)?;
 
                 Ok(found.as_array().map(|pipelines| pipelines.iter().filter_map(Run::from_gitlab).collect()).unwrap_or_default())
             }
