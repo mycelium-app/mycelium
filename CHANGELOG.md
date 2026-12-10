@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.129
+
+- Everything in v0.34.128, which GitHub did not publish: the Inbox shows what a conversation waits on, never a stand-in Flagged card.
+- Release publishing tries an upload again when GitHub refuses it, and publishes a release that an earlier attempt left as a draft.
+
 ## v0.34.128
 
 - The Inbox no longer shows a conversation that is waiting on you as Flagged for you, with a reply form, before its thread has loaded. It appears once its thread is known, with the request it is actually waiting on. A conversation that has been flagged still appears straight away.
