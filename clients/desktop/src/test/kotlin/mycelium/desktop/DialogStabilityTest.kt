@@ -1,5 +1,7 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +27,48 @@ import kotlin.test.assertTrue
 class DialogStabilityTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test
+    fun swipingATouchDialogDownClosesIt() {
+        var dismissed by mutableStateOf(false)
+
+        rule.setContent {
+            MyceliumTheme {
+                CompositionLocalProvider(LocalTouch provides true) {
+                    Dialog(onDismiss = { dismissed = true }) {
+                        Label("Rename the conversation")
+                        MyButton({}, text = "Rename")
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithText("Rename the conversation").performTouchInput { swipeDown(startY = centerY, endY = centerY + 400f) }
+        rule.waitForIdle()
+
+        assertTrue(dismissed)
+    }
+
+    @Test
+    fun swipingDownOnAScrolledSheetScrollsItBackBeforeClosingIt() {
+        var dismissed by mutableStateOf(false)
+
+        rule.setContent {
+            MyceliumTheme {
+                CompositionLocalProvider(LocalTouch provides true) {
+                    BottomSheet(onDismiss = { dismissed = true }) {
+                        repeat(40) { MyButton({}, text = "Person ${it + 1}") }
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithText("Person 40").performScrollTo()
+        rule.onNode(hasScrollAction()).performTouchInput { swipeDown(startY = centerY, endY = centerY + 200f) }
+        rule.waitForIdle()
+
+        assertEquals(false, dismissed)
+    }
 
     @Test
     fun aDialogThatGrowsKeepsItsTitleAndButtonsWhereTheyAre() {

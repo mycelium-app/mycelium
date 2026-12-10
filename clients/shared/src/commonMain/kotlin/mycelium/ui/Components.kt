@@ -1,5 +1,13 @@
 package mycelium.ui
 
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.focus.focusProperties
@@ -966,6 +974,37 @@ fun BottomSheet(onDismiss: () -> Unit, loading: Boolean = false, content: @Compo
     val colors = MyTheme.colors
     val reserveHeight = remember { loading }
     val height = if (reserveHeight) Modifier.statusBarsPadding().padding(top = Tokens.Size.Touch).fillMaxHeight() else Modifier
+    val dismiss by rememberUpdatedState(onDismiss)
+    var swiped by remember { mutableFloatStateOf(0f) }
+    val swipeToClose = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val back = if (available.y < 0f) maxOf(available.y, -swiped) else 0f
+                swiped += back
+
+                return Offset(0f, back)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val down = maxOf(available.y, 0f)
+                swiped += down
+
+                return Offset(0f, down)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (swiped == 0f) return Velocity.Zero
+
+                if (swiped > SwipeToCloseDistance) {
+                    dismiss()
+                } else {
+                    swiped = 0f
+                }
+
+                return available
+            }
+        }
+    }
 
     Popup(popupPositionProvider = ScreenPopup, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         CompositionLocalProvider(LocalOpenList provides null) {
@@ -980,9 +1019,11 @@ fun BottomSheet(onDismiss: () -> Unit, loading: Boolean = false, content: @Compo
                     Modifier
                         .fillMaxWidth()
                         .then(height)
+                        .offset { IntOffset(0, swiped.roundToInt()) }
                         .pointerInput(Unit) { detectTapGestures { } }
                         .background(colors.bgRaised, RoundedCornerShape(topStart = Tokens.Radius.Card, topEnd = Tokens.Radius.Card))
                         .navigationBarsPadding()
+                        .nestedScroll(swipeToClose)
                         .verticalScrollWithBar()
                         .padding(vertical = Tokens.Space.S2),
                     content = content,
