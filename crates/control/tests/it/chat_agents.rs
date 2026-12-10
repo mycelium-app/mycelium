@@ -184,3 +184,43 @@ async fn a_side_chat_of_a_chat_on_an_agent_stays_in_chats_and_leaves_the_parents
 
     assert!(deleted.is_empty(), "deleting the side chat deleted the folder the parent still uses: {deleted:?}");
 }
+
+#[tokio::test]
+async fn a_chat_started_without_a_model_starts_on_the_saved_default_model() {
+    let server = Server::start().await;
+    let _link = node_signed_in(&server, "laptop", "sam@example.com").await;
+
+    let (saved, settings) = server.user.json(server.user.put("/api/v1/agent-settings").json(&json!({"any_model": [], "default_model": {"agent": "claude", "model": "sonnet"}}))).await;
+    let (status, chat) = server.user.json(server.user.post("/api/v1/chats").json(&json!({}))).await;
+
+    assert_eq!(saved, 200, "{settings}");
+    assert_eq!(settings["default_model"], json!({"agent": "claude", "model": "sonnet"}));
+    assert_eq!(status, 201, "{chat}");
+    assert_eq!((chat["agent"].clone(), chat["model"].clone(), chat["routing"].clone()), (json!("claude"), json!("sonnet"), json!("claude_any")));
+}
+
+#[tokio::test]
+async fn with_no_default_model_saved_a_chat_without_a_model_starts_on_automatic() {
+    let server = Server::start().await;
+    let _link = node_signed_in(&server, "laptop", "sam@example.com").await;
+
+    server.user.json(server.user.put("/api/v1/agent-settings").json(&json!({"any_model": [{"agent": "claude"}]}))).await;
+    let (_, settings) = server.user.json(server.user.get("/api/v1/agent-settings")).await;
+    let (status, chat) = server.user.json(server.user.post("/api/v1/chats").json(&json!({}))).await;
+
+    assert_eq!(settings["default_model"], json!({"any_model": true}));
+    assert_eq!(status, 201, "{chat}");
+    assert_eq!(chat["routing"], "any_model");
+}
+
+#[tokio::test]
+async fn saving_other_agent_settings_keeps_the_default_model_and_a_default_must_be_one_kind_of_choice() {
+    let server = Server::start().await;
+
+    server.user.json(server.user.put("/api/v1/agent-settings").json(&json!({"any_model": [], "default_model": {"agent": "codex"}}))).await;
+    let (_, kept) = server.user.json(server.user.put("/api/v1/agent-settings").json(&json!({"any_model": [{"agent": "claude"}]}))).await;
+    let (refused, problem) = server.user.json(server.user.put("/api/v1/agent-settings").json(&json!({"any_model": [], "default_model": {"model": "sonnet"}}))).await;
+
+    assert_eq!(kept["default_model"], json!({"agent": "codex"}));
+    assert_eq!((refused, problem["error"].clone()), (400, json!("default_model_invalid")));
+}

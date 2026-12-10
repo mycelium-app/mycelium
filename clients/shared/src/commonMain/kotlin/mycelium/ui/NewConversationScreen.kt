@@ -1,6 +1,5 @@
 package mycelium.ui
 
-import mycelium.state.DefaultModelPreference
 import mycelium.state.accountShortName
 import mycelium.state.favouriteOptions
 import mycelium.state.reportedEffort
@@ -88,9 +87,10 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
     val colors = MyTheme.colors
     val nodes = startableNodes(state)
     var nodeId by remember { mutableStateOf<String?>(null) }
-    val defaultModel = LocalPlatform.current?.loadPreference(DefaultModelPreference)
-    var pickedKey by remember { mutableStateOf(defaultModel?.takeIf { it != Routing.AnyModel }) }
-    var anyModel by remember { mutableStateOf(defaultModel == Routing.AnyModel) }
+    val settings = rememberAgentSettings(store)
+    var pickedKey by remember { mutableStateOf<String?>(null) }
+    var anyModelPicked by remember { mutableStateOf<Boolean?>(null) }
+    val anyModel = anyModelPicked ?: (pickedKey == null && settings.defaultModel?.anyModel == true)
     var anyNode by remember { mutableStateOf(false) }
     var setup by remember { mutableStateOf<ProjectSetup?>(null) }
     var setupJob by remember { mutableStateOf<Job?>(null) }
@@ -193,7 +193,7 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
     val favourites = rememberFavouriteModels(store)
     val options = remember(state.nodes, node) { modelOptions(state.nodes.values, node, emptyList()) }
     val favouriteOptions = favourites.list.favouriteOptions(options, emptyList()).filter { it.available }
-    val explicitOption = if (anyModel) null else (options + favouriteOptions).firstOrNull { it.key == pickedKey && it.available } ?: favouriteOptions.firstOrNull()
+    val explicitOption = if (anyModel) null else (options + favouriteOptions).firstOrNull { it.key == pickedKey && it.available } ?: options.firstOrNull { it.available && settings.defaultModel?.let(it::isChosen) == true } ?: favouriteOptions.firstOrNull()
     val chosenOption = if (anyModel) null else explicitOption ?: options.firstOrNull { it.available && it.agent in agents.map { held -> held.agent } }
     val chosenAgent = if (anyModel) agents.firstOrNull()?.agent else chosenOption?.agent?.takeIf { picked -> agents.any { it.agent == picked } } ?: agents.firstOrNull()?.agent
     val accounts = switchableAccounts(node, chosenAgent.orEmpty())
@@ -667,14 +667,14 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                                         chosen = chosenOption?.choice(),
                                         anyChosen = anyModel,
                                         onFavourite = favourites.toggle,
-                                        onPickAny = { anyModel = true; pinnedAccount = null },
+                                        onPickAny = { anyModelPicked = true; pinnedAccount = null },
                                         onSignIn = rememberModelSignIn(store),
                                         onPickModel = { picked ->
                                             if (picked.agent != chosenAgent) {
                                                 pinnedAccount = null
                                             }
 
-                                            anyModel = false
+                                            anyModelPicked = false
                                             pickedKey = picked.key
                                         },
                                         accounts = accountRows.filter { it.agent == chosenAgent },
@@ -688,7 +688,7 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
                                                     signIn = LoginSession(started.loginId, chosenAgent, pickedAccount.removePrefix(SignInPrefix), node.name)
                                                 }
                                             } else {
-                                                anyModel = false
+                                                anyModelPicked = false
                                                 pinnedAccount = pickedAccount
                                             }
 

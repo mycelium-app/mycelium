@@ -100,6 +100,8 @@ pub struct AgentSettings {
     pub any_model: Vec<ModelChoice>,
     #[serde(default)]
     pub node_preferences: std::collections::HashMap<Uuid, NodePreference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<ModelChoice>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -110,6 +112,8 @@ pub struct SaveAgentSettingsRequest {
     pub any_model: Vec<ModelChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_preferences: Option<std::collections::HashMap<Uuid, NodePreference>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<ModelChoice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

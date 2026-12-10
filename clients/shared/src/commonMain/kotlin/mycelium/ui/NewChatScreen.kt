@@ -33,7 +33,6 @@ import mycelium.api.newClientId
 import mycelium.api.ModelProvider
 import mycelium.state.PickerAccount
 import mycelium.api.Routing
-import mycelium.state.DefaultModelPreference
 import mycelium.state.Store
 import mycelium.state.favouriteOptions
 import mycelium.state.modelOptions
@@ -44,9 +43,10 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
     val colors = MyTheme.colors
     val state by store.state.collectAsState()
     var providers by remember { mutableStateOf<List<ModelProvider>?>(null) }
-    val defaultModel = LocalPlatform.current?.loadPreference(DefaultModelPreference)
-    var pickedKey by remember { mutableStateOf(defaultModel?.takeIf { it != Routing.AnyModel }) }
-    var anyModel by remember { mutableStateOf(defaultModel == Routing.AnyModel) }
+    val settings = rememberAgentSettings(store)
+    var pickedKey by remember { mutableStateOf<String?>(null) }
+    var anyModelPicked by remember { mutableStateOf<Boolean?>(null) }
+    val anyModel = anyModelPicked ?: (pickedKey == null && settings.defaultModel?.anyModel == true)
     var pinned by remember { mutableStateOf<PickerAccount?>(null) }
     var message by remember { mutableStateOf(TextFieldValue("")) }
     val attached = rememberAttachmentDrafts()
@@ -67,8 +67,8 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
     val favouriteOptions = favourites.list.favouriteOptions(options, loaded.orEmpty()).filter { it.available }
     val defaultChatModel = loaded?.firstOrNull { it.models.isNotEmpty() }?.let { provider -> provider.defaultModel?.takeIf { it in provider.models } ?: provider.models.first() }
     val chosenOption = when {
-        anyModel -> favouriteOptions.firstOrNull()
-        else -> (options + favouriteOptions).firstOrNull { it.key == pickedKey } ?: favouriteOptions.firstOrNull() ?: options.firstOrNull { it.providerId != null && it.model == defaultChatModel } ?: options.firstOrNull()
+        anyModel -> null
+        else -> (options + favouriteOptions).firstOrNull { it.key == pickedKey } ?: options.firstOrNull { settings.defaultModel?.let(it::isChosen) == true } ?: favouriteOptions.firstOrNull() ?: options.firstOrNull { it.providerId != null && it.model == defaultChatModel } ?: options.firstOrNull()
     }
     val pin = pinned?.takeIf { it.agent == chosenOption?.agent }
 
@@ -83,7 +83,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
     fun create() {
         val picked = chosenOption
 
-        if (picked == null || creating) {
+        if ((picked == null && !anyModel) || creating) {
             return
         }
 
@@ -97,7 +97,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
         messageError = null
         agentProblem = null
         val files = attached.drafts.map { it.file }
-        val request = if (picked.agent != null) CreateChatRequest(agent = picked.agent, account = pin?.account, nodeId = pin?.node?.id, model = picked.model.ifEmpty { null }, clientId = clientId) else CreateChatRequest(picked.providerId, picked.model, clientId = clientId)
+        val request = if (picked == null) CreateChatRequest(routing = Routing.AnyModel, clientId = clientId) else if (picked.agent != null) CreateChatRequest(agent = picked.agent, account = pin?.account, nodeId = pin?.node?.id, model = picked.model.ifEmpty { null }, clientId = clientId) else CreateChatRequest(picked.providerId, picked.model, clientId = clientId)
         creating = true
 
         store.act {
@@ -169,10 +169,10 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                                 chosen = chosenOption?.choice()?.takeIf { !anyModel },
                                 anyChosen = anyModel,
                                 onFavourite = favourites.toggle,
-                                onPickAny = { anyModel = true; agentProblem = null },
+                                onPickAny = { anyModelPicked = true; agentProblem = null },
                                 onSignIn = rememberModelSignIn(store),
                                 onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
-                                onPickModel = { picked -> anyModel = false; pickedKey = picked.key; agentProblem = null },
+                                onPickModel = { picked -> anyModelPicked = false; pickedKey = picked.key; agentProblem = null },
                                 accounts = accounts,
                                 account = pin?.id,
                                 focus = accountFocus,
@@ -184,7 +184,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                                     agentProblem = null
 
                                     if (row != null && row.agent != chosenOption?.agent) {
-                                        anyModel = false
+                                        anyModelPicked = false
                                         pickedKey = options.firstOrNull { it.agent == row.agent }?.key
                                     }
 

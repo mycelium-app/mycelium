@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -18,8 +20,13 @@ import androidx.compose.ui.semantics.semantics
 import mycelium.api.LoginState
 import mycelium.api.ModelProvider
 import mycelium.api.NodeSummary
-import mycelium.api.Routing
-import mycelium.state.DefaultModelPreference
+import mycelium.api.ModelChoice
+import mycelium.api.SaveAgentSettingsRequest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import mycelium.state.Automatic
+import mycelium.state.defaultChoice
+import mycelium.state.displayName
 import mycelium.state.ModelOption
 import mycelium.state.ModelStatus
 import mycelium.state.Store
@@ -184,40 +191,82 @@ private fun signedInNodes(online: List<NodeSummary>, agent: String): String =
 
 @Composable
 private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers: List<ModelProvider>) {
-    val platform = LocalPlatform.current
-    var saved by remember { mutableStateOf(platform?.loadPreference(DefaultModelPreference)) }
-    val chosen = options.firstOrNull { it.key == saved }
+    val colors = MyTheme.colors
+    var saved by remember { mutableStateOf<ModelChoice?>(null) }
+    var shown by remember { mutableStateOf<ModelChoice?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<ModelChoice?>(null) }
+    val pending = shownAfterDelay(saving)
+    val scope = rememberCoroutineScope()
     val favourites = rememberFavouriteModels(store)
-    val save = { value: String ->
-        saved = value
-        platform?.savePreference(DefaultModelPreference, value)
+    val current = shown ?: saved ?: Automatic
+    val chosen = options.firstOrNull { it.isChosen(current) }
+
+    LaunchedEffect(Unit) {
+        store.act { saved = store.api.agentSettings().defaultChoice }
     }
 
-    Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
-        Icon(MyIcon.Target, MyTheme.colors.textMuted)
+    fun save(choice: ModelChoice) {
+        shown = choice
+        failed = null
+        saving = true
 
-        Column(Modifier.weight(1f)) {
-            Label("Default model", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            Label("Applies when a chat, assistant or workspace has no preference", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        scope.launch {
+            try {
+                val fresh = store.api.agentSettings()
+
+                saved = store.api.saveAgentSettings(SaveAgentSettingsRequest(fresh.defaultModes, fresh.anyModel, defaultModel = choice)).defaultChoice
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = choice
+            } finally {
+                shown = null
+                saving = false
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+            Icon(MyIcon.Target, colors.textMuted)
+
+            Column(Modifier.weight(1f)) {
+                Label("Default model", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+                Label("Applies when a chat, assistant or workspace has no preference", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
+
+            if (pending) {
+                Label("Saving", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+            }
+
+            ModelPicker(
+                ModelPickerControls(
+                    label = chosen?.name ?: current.displayName(options, providers),
+                    tooltip = "Default model",
+                    options = options,
+                    favourites = favourites.list,
+                    providers = providers,
+                    chosen = current.takeIf { !it.anyModel },
+                    anyChosen = current.anyModel,
+                    onPickAny = { save(Automatic) },
+                    onPickModel = { save(it.choice()) },
+                    onFavourite = favourites.toggle,
+                    onSignIn = rememberModelSignIn(store),
+                ),
+            )
         }
 
-        ModelPicker(
-            ModelPickerControls(
-                label = chosen?.name ?: "Automatic",
-                tooltip = "Default model",
-                options = options,
-                favourites = favourites.list,
-                providers = providers,
-                chosen = chosen?.choice(),
-                anyChosen = chosen == null,
-                onPickAny = { save(Routing.AnyModel) },
-                onPickModel = { save(it.key) },
-                onFavourite = favourites.toggle,
-                onSignIn = rememberModelSignIn(store),
-            ),
-        )
+        failed?.let { retry ->
+            ErrorBanner(
+                "The default model was not saved. Check your connection, then try again.",
+                onDismiss = { failed = null },
+                actions = { MyButton({ save(retry) }, text = "Try again", variant = ButtonVariant.Outline, size = ButtonSize.Sm) },
+            )
+        }
     }
 }
+
 
 @Composable
 private fun OverviewRow(icon: MyIcon, title: String, detail: String, action: @Composable () -> Unit) {

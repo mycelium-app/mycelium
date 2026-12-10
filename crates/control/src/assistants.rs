@@ -1,3 +1,4 @@
+use crate::agent_settings;
 use crate::attachments::hex_digest;
 use crate::auth::AuthUser;
 use crate::chats;
@@ -445,7 +446,10 @@ pub async fn wake(state: &AppState, owner: Uuid, id: Uuid, request: PromptReques
             store::find_owned(&state.pool, row.id, owner).await?.to_proto()?
         }
         None => {
-            let chosen = overrides.model.clone().or(request.model.clone());
+            let chosen = match overrides.model.clone().or(request.model.clone()) {
+                Some(chosen) => Some(chosen),
+                None => agent_settings::read(state, owner).await?.default_model,
+            };
             let node_id = overrides.node_id.or(request.node_id).unwrap_or(ANY_NODE);
 
             match chosen {

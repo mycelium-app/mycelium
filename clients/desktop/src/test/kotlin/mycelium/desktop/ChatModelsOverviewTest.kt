@@ -6,18 +6,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -29,7 +30,6 @@ import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
 import mycelium.api.NodeSummary
 import mycelium.state.modelOptions
-import mycelium.ui.LocalPlatform
 import mycelium.ui.ModelPicker
 import mycelium.ui.ModelPickerControls
 import mycelium.state.Store
@@ -65,6 +65,9 @@ class ChatModelsOverviewTest {
     val scopes = TestScopes()
 
     private val requests = java.util.concurrent.CopyOnWriteArrayList<HttpRequestData>()
+    private val saves = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private var settingsJson = """{"default_model":{"any_model":true}}"""
+    private var saveFails = false
 
     private fun store(nodesJson: String, providersJson: String = "[]"): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -76,6 +79,19 @@ class ChatModelsOverviewTest {
                 path.endsWith("/logins") -> respond("""{"login_id":"l1"}""", HttpStatusCode.OK, json)
                 path.endsWith("/nodes") -> respond(nodesJson, HttpStatusCode.OK, json)
                 path.endsWith("/model-providers") -> respond(providersJson, HttpStatusCode.OK, json)
+                path.endsWith("/agent-settings") && request.method == HttpMethod.Put -> {
+                    val body = String(request.body.toByteArray())
+
+                    saves += body
+
+                    if (saveFails) {
+                        respond("""{"error":"unavailable","message":"Try again."}""", HttpStatusCode.ServiceUnavailable, json)
+                    } else {
+                        settingsJson = body
+                        respond(body, HttpStatusCode.OK, json)
+                    }
+                }
+                path.endsWith("/agent-settings") -> respond(settingsJson, HttpStatusCode.OK, json)
                 else -> respond("[]", HttpStatusCode.OK, json)
             }
         }
@@ -86,10 +102,8 @@ class ChatModelsOverviewTest {
         return store
     }
 
-    private val platform = PreferencePlatform()
-
     private fun show(store: Store, manageProviders: Boolean = false) {
-        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalPlatform provides platform) { ModelProvidersSettings(store, manageProviders = manageProviders) } } }
+        rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store, manageProviders = manageProviders) } }
         rule.waitUntil(5_000) { requests.any { it.url.encodedPath.endsWith("/model-providers") } }
         rule.waitForIdle()
     }
@@ -106,18 +120,49 @@ class ChatModelsOverviewTest {
     }
 
     @Test
-    fun choosingTheDefaultModelSavesItAndAutomaticSavesTheAnyModelValue() {
+    fun choosingTheDefaultModelSavesItToAgentSettingsAndAutomaticSavesTheAnyModelChoice() {
         show(store(ReadyJson, "[$SavantJson]"))
 
         rule.onNodeWithContentDescription("Model: Automatic").performClick()
         rule.onNodeWithContentDescription("Chat: savant").performClick()
 
-        assertEquals("|p1|savant", platform.saved["default-model"])
+        rule.onNodeWithContentDescription("Model: savant").assertIsDisplayed()
+        rule.waitUntil(5_000) { saves.isNotEmpty() }
+        assertTrue(saves.last().contains(""""default_model":{"provider_id":"p1","model":"savant"}"""), saves.last())
 
+        rule.waitForIdle()
         rule.onNodeWithContentDescription("Model: savant").performClick()
         rule.onNodeWithText("Automatic").performClick()
+        rule.waitUntil(5_000) { saves.size == 2 }
 
-        assertEquals("any_model", platform.saved["default-model"])
+        assertTrue(saves.last().contains(""""default_model":{"any_model":true}"""), saves.last())
+    }
+
+    @Test
+    fun aSavedDefaultModelIsShownWhenThePageOpens() {
+        settingsJson = """{"default_model":{"provider_id":"p1","model":"savant"}}"""
+        show(store(ReadyJson, "[$SavantJson]"))
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Model: savant").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aDefaultModelThatFailsToSaveGoesBackAndOffersTryAgain() {
+        saveFails = true
+        show(store(ReadyJson, "[$SavantJson]"))
+
+        rule.onNodeWithContentDescription("Model: Automatic").performClick()
+        rule.onNodeWithContentDescription("Chat: savant").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Model: Automatic").assertIsDisplayed()
+        rule.onNodeWithText("The default model was not saved. Check your connection, then try again.").assertIsDisplayed()
+
+        saveFails = false
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Model: savant").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithText("Try again").fetchSemanticsNodes().isEmpty() }
+
+        assertEquals(2, saves.size)
     }
 
     @Test

@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import mycelium.api.AccountPrice
+import mycelium.api.AgentSettings
 import mycelium.api.Conversation
 import mycelium.api.LoginInfo
 import mycelium.api.LoginState
@@ -55,8 +56,6 @@ fun bestLogin(logins: List<LoginInfo>, now: Instant = Clock.System.now()): Login
                 .thenBy { it.first.account },
         )
         .firstOrNull()?.first
-
-const val DefaultModelPreference = "default-model"
 
 fun routingName(routing: String): String = when (routing) {
     Routing.ClaudeAny -> "Claude Code, any account"
@@ -167,3 +166,7 @@ fun parseAmount(text: String): Double? {
 }
 
 const val AmountProblem = "Enter the amount as a number, like 1800 or 150.50"
+
+val Automatic = ModelChoice(anyModel = true)
+
+val AgentSettings.defaultChoice: ModelChoice get() = defaultModel ?: Automatic
