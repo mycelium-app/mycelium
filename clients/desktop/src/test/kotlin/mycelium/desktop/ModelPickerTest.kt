@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import mycelium.api.ModelChoice
+import mycelium.api.ModelProvider
 import mycelium.api.MyceliumJson
 import mycelium.api.LoginState
 import mycelium.api.NodeSummary
@@ -295,10 +296,10 @@ class ModelPickerTest {
         assertEquals("sonnet", picked?.model)
     }
 
-    private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}, onAddKey: (ModelOption) -> Unit = {}) {
+    private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}, providers: List<ModelProvider> = emptyList(), onAddKey: (ModelProvider) -> Unit = {}) {
         rule.setContent {
             MyceliumTheme(true) {
-                ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp, onAddKey = onAddKey))
+                ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = providers, onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp, onAddKey = onAddKey))
             }
         }
 
@@ -359,24 +360,21 @@ class ModelPickerTest {
     }
 
     @Test
-    fun pickingAModelWhoseProviderHasNoKeyPicksItAndAsksForTheKey() {
-        var picked: ModelOption? = null
-        var keyFor: ModelOption? = null
-        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5"), ModelOption(null, "p1", "savant", "savant", providerName = "SubQ", status = ModelStatus.NeedsKey)), onPickModel = { picked = it }, onAddKey = { keyFor = it })
+    fun aProviderThatNeedsAKeyIsListedAndChoosingItAsksForTheKey() {
+        val subq = ModelProvider("p1", "openai_compatible", "SubQ", baseUrl = "https://subq.example.com/v1", createdAt = "2026-01-01T00:00:00Z")
+        var keyFor: ModelProvider? = null
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5")), providers = listOf(subq), onAddKey = { keyFor = it })
 
-        rule.onNodeWithContentDescription("Chat: savant, add key").performClick()
+        rule.onNodeWithContentDescription("SubQ, add key").performClick()
 
-        assertEquals("savant", picked?.model)
-        assertEquals("p1", keyFor?.providerId)
+        assertEquals("p1", keyFor?.id)
     }
 
     @Test
-    fun withNoModelReadyThePickerOffersToAddTheMissingKey() {
-        var keyFor: ModelOption? = null
-        showStatuses(listOf(ModelOption(null, "p1", "savant", "savant", providerName = "SubQ", status = ModelStatus.NeedsKey)), onAddKey = { keyFor = it })
+    fun aKeylessProviderThatListsModelsIsNotOfferedAKey() {
+        val ollama = ModelProvider("p1", "openai_compatible", "Ollama", baseUrl = "http://box:11434/v1", models = listOf("qwen3"), createdAt = "2026-01-01T00:00:00Z")
+        showStatuses(listOf(ModelOption(null, "p1", "qwen3", "qwen3", providerName = "Ollama")), providers = listOf(ollama))
 
-        rule.onNodeWithText("Add a key for SubQ").performClick()
-
-        assertEquals("p1", keyFor?.providerId)
+        rule.onNodeWithContentDescription("Ollama, add key").assertDoesNotExist()
     }
 }

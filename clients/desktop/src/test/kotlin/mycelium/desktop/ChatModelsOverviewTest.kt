@@ -69,7 +69,7 @@ private const val ReadyJson = """[
 
 private const val SavantJson = """{"id":"p1","kind":"openai_compatible","name":"SubQ Savant","base_url":"https://api.example.com/v1","key_hint":"wxyz","models":["savant"],"created_at":"2026-12-09T10:00:00Z"}"""
 
-private const val KeylessJson = """{"id":"p2","kind":"openai_compatible","name":"SubQ","base_url":"https://subq.example.com/v1","models":["savant-mini"],"created_at":"2026-12-09T10:00:00Z"}"""
+private const val KeylessJson = """{"id":"p2","kind":"openai_compatible","name":"SubQ","base_url":"https://subq.example.com/v1","models":[],"created_at":"2026-12-09T10:00:00Z"}"""
 
 private const val KeyedJson = """{"id":"p2","kind":"openai_compatible","name":"SubQ","base_url":"https://subq.example.com/v1","key_hint":"••••9876","models":["savant-max","savant-mini"],"created_at":"2026-12-09T10:00:00Z"}"""
 
@@ -352,11 +352,20 @@ class ChatModelsOverviewTest {
     }
 
     @Test
-    fun theDefaultModelMenuOffersAddKeyForAModelWhoseProviderHasNoKey() {
+    fun aKeylessProviderThatListsModelsNeedsNoAttention() {
+        show(store(ReadyJson, """[{"id":"p3","kind":"openai_compatible","name":"Ollama","base_url":"http://box:11434/v1","models":["qwen3"],"created_at":"2026-12-09T10:00:00Z"}]"""))
+
+        rule.onNodeWithText("Ollama").assertIsDisplayed()
+        rule.onNodeWithText("Needs an API key").assertDoesNotExist()
+        rule.onNodeWithText("Needs attention").assertDoesNotExist()
+    }
+
+    @Test
+    fun theDefaultModelMenuOffersAddKeyForAProviderThatNeedsOne() {
         show(store(ReadyJson, "[$KeylessJson]"))
 
         rule.onNodeWithContentDescription("Model: Automatic").performClick()
-        rule.onNodeWithContentDescription("Chat: savant-mini, add key").performClick()
+        rule.onNodeWithContentDescription("SubQ, add key").performClick()
 
         rule.onNodeWithText("Add key for SubQ").assertIsDisplayed()
     }

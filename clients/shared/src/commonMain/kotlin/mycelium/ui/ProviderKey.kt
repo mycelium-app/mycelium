@@ -15,13 +15,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import mycelium.api.ModelProvider
 import mycelium.api.UpdateModelProviderRequest
-import mycelium.state.ModelOption
 import mycelium.state.Store
 
-class ProviderKeys(val open: (ModelProvider) -> Unit, val openFor: (ModelOption) -> Unit, val saving: String?)
+class ProviderKeys(val open: (ModelProvider) -> Unit, val saving: String?)
 
 @Composable
-fun rememberProviderKeys(store: Store, providers: List<ModelProvider>, onChanged: (ModelProvider) -> Unit): ProviderKeys {
+fun rememberProviderKeys(store: Store, onChanged: (ModelProvider) -> Unit): ProviderKeys {
     var editing by remember { mutableStateOf<ModelProvider?>(null) }
     var saving by remember { mutableStateOf<String?>(null) }
 
@@ -45,11 +44,7 @@ fun rememberProviderKeys(store: Store, providers: List<ModelProvider>, onChanged
         ProviderKeyDialog(provider, onSave = { key -> editing = null; save(provider, key) }, onDismiss = { editing = null })
     }
 
-    return ProviderKeys(
-        open = { editing = it },
-        openFor = { option -> providers.firstOrNull { it.id == option.providerId }?.let { editing = it } },
-        saving = saving,
-    )
+    return ProviderKeys(open = { editing = it }, saving = saving)
 }
 
 @Composable

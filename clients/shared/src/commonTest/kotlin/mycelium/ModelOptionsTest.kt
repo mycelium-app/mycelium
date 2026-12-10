@@ -12,7 +12,7 @@ import mycelium.state.anyModelHint
 import mycelium.state.favouriteOptions
 import mycelium.state.isFavourite
 import mycelium.state.ModelStatus
-import mycelium.state.isLocalAddress
+import mycelium.state.needsKey
 import mycelium.state.matching
 import mycelium.state.modelOptions
 import mycelium.state.withFavourite
@@ -175,21 +175,11 @@ class ModelOptionsTest {
     }
 
     @Test
-    fun aRemoteProviderWithoutAKeyOffersItsModelsAsNeedingAKey() {
-        val keyless = ModelProvider("p1", "openai_compatible", "SubQ", baseUrl = "https://subq.example.com/v1", models = listOf("savant"), createdAt = "2026-01-01T00:00:00Z")
-        val keyed = keyless.copy(id = "p2", keyHint = "wxyz")
+    fun aProviderNeedsAKeyOnlyWhenItHasNoKeyAndListsNoModels() {
+        val keylessWithModels = ModelProvider("p1", "openai_compatible", "Ollama", baseUrl = "http://box:11434/v1", models = listOf("qwen3"), createdAt = "2026-01-01T00:00:00Z")
+        val keylessWithoutModels = keylessWithModels.copy(id = "p2", name = "SubQ", models = emptyList())
+        val keyedWithoutModels = keylessWithoutModels.copy(id = "p3", keyHint = "••••wxyz")
 
-        val statuses = modelOptions(emptyList(), null, listOf(keyless, keyed)).associate { it.providerId to it.status }
-
-        assertEquals(mapOf<String?, ModelStatus>("p1" to ModelStatus.NeedsKey, "p2" to ModelStatus.Ready), statuses)
-    }
-
-    @Test
-    fun providersOnThisNetworkWorkWithoutAKey() {
-        val local = listOf("http://localhost:11434/v1", "http://box:11434/v1", "http://192.168.1.20:8080/v1", "http://172.20.0.4/v1", "http://100.101.2.3:11434", "http://[::1]:11434/v1", "http://workstation.tail1234.ts.net:11434/v1", "http://nas.local/v1")
-        val remote = listOf("https://subq.example.com/v1", "https://openrouter.ai/api/v1", "http://172.40.0.4/v1", "http://8.8.8.8/v1", null)
-
-        assertEquals(local, local.filter(::isLocalAddress))
-        assertEquals(emptyList<String?>(), remote.filter(::isLocalAddress))
+        assertEquals(listOf("p2"), listOf(keylessWithModels, keylessWithoutModels, keyedWithoutModels).filter { it.needsKey() }.map { it.id })
     }
 }

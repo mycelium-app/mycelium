@@ -268,7 +268,7 @@ private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers:
                     onPickModel = { save(it.choice()) },
                     onFavourite = favourites.toggle,
                     onSignIn = rememberModelSignIn(store),
-                    onAddKey = keys.openFor,
+                    onAddKey = keys.open,
                 ),
             )
         }

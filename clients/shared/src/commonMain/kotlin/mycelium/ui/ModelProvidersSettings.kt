@@ -69,7 +69,7 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
     var managing by remember { mutableStateOf(manageProviders) }
     val runner = rememberAction()
     val speech = remember { BringIntoViewRequester() }
-    val keys = rememberProviderKeys(store, providers) { changed -> providers = providers.replacing(changed) }
+    val keys = rememberProviderKeys(store) { changed -> providers = providers.replacing(changed) }
 
     LaunchedEffect(Unit) {
         load()

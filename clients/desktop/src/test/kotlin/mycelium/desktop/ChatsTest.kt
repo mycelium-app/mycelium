@@ -63,11 +63,11 @@ private object ChatPlatform : Platform {
 private fun conversation(id: String, title: String, agent: String, updatedAt: String, provider: String? = if (agent == "chat") "p1" else null, scratch: Boolean = false) =
     """{"id":"$id","scratch":$scratch,"owner":"u","node_id":"n1","agent":"$agent","cwd":"/work/app","title":"$title","status":"review","model":${if (provider == null) "null" else "\"llama3.2\""},${if (provider == null) "" else """"provider_id":"$provider","""}"created_at":"$updatedAt","updated_at":"$updatedAt"}"""
 
-private const val Anthropic = """{"id":"p2","kind":"anthropic","name":"Anthropic","key_hint":"wxyz","models":["claude-sonnet-5-5"],"default_model":"claude-sonnet-5-5","created_at":"2026-10-22T10:00:00Z"}"""
+private const val Anthropic = """{"id":"p2","kind":"anthropic","name":"Anthropic","models":["claude-sonnet-5-5"],"default_model":"claude-sonnet-5-5","created_at":"2026-10-22T10:00:00Z"}"""
 
 private const val Provider = """{"id":"p1","kind":"openai_compatible","name":"Ollama","base_url":"http://box:11434/v1","models":["llama3.2","qwen3"],"default_model":"llama3.2","created_at":"2026-10-22T10:00:00Z"}"""
 
-private const val OpenRouter = """{"id":"p3","kind":"openai_compatible","name":"OpenRouter","key_hint":"abcd","base_url":"https://openrouter.ai/api/v1","models":["anthropic/claude-sonnet-5-5","anthropic/claude-haiku-5-5","openai/gpt-5"],"default_model":"openai/gpt-5","created_at":"2026-10-22T10:00:00Z"}"""
+private const val OpenRouter = """{"id":"p3","kind":"openai_compatible","name":"OpenRouter","base_url":"https://openrouter.ai/api/v1","models":["anthropic/claude-sonnet-5-5","anthropic/claude-haiku-5-5","openai/gpt-5"],"default_model":"openai/gpt-5","created_at":"2026-10-22T10:00:00Z"}"""
 
 class ChatsTest {
     @get:Rule
