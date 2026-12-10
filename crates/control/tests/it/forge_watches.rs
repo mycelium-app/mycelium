@@ -27,6 +27,10 @@ struct FakeForge {
     runs: Mutex<Vec<Value>>,
     release: Mutex<Option<Value>>,
     release_lookups: AtomicUsize,
+    pipeline_lookups: AtomicUsize,
+    runs_held: AtomicBool,
+    runs_arrived: tokio::sync::Notify,
+    runs_released: tokio::sync::Notify,
 }
 
 type Fake = Arc<FakeForge>;
@@ -45,6 +49,11 @@ fn github_api(fake: &Fake) -> Router {
     async fn runs(State(fake): State<Fake>, Path(_): Path<(String, String)>, headers: HeaderMap) -> Response {
         if headers.contains_key("authorization") {
             fake.runs_authorised.store(true, Ordering::SeqCst);
+        }
+
+        if fake.runs_held.load(Ordering::SeqCst) {
+            fake.runs_arrived.notify_one();
+            fake.runs_released.notified().await;
         }
 
         if fake.runs_rate_limited.load(Ordering::SeqCst) {
@@ -84,6 +93,8 @@ async fn serve_gitlab(fake: &Fake) -> String {
     }
 
     async fn pipelines(State(fake): State<Fake>, Path(_): Path<String>) -> Response {
+        fake.pipeline_lookups.fetch_add(1, Ordering::SeqCst);
+
         if fake.runs_refused.load(Ordering::SeqCst) {
             return (StatusCode::FORBIDDEN, Json(json!({"message": "403 Forbidden"}))).into_response();
         }
@@ -350,6 +361,25 @@ async fn a_release_watch_that_cannot_be_checked_tells_the_watcher_why_once_and_k
 }
 
 #[tokio::test]
+async fn a_watch_removed_while_its_check_is_running_tells_the_watcher_nothing() {
+    let fake = Fake::default();
+    fake.runs_held.store(true, Ordering::SeqCst);
+    fake.runs_rate_limited.store(true, Ordering::SeqCst);
+    let public = serve(github_api(&fake)).await;
+    let server = quick_server(&public).await;
+    let (mut link, watcher) = idle_watcher(&server).await;
+
+    tool(&server, &link, watcher, "watch_release", json!({"forge": "github.com", "repository": "acme/app", "tag": "v1.0.0"})).await;
+    fake.runs_arrived.notified().await;
+    let watch = sqlx::query_scalar::<_, Uuid>("select id from watches where watcher_id = $1 and kind = 'release'").bind(watcher).fetch_one(&server.pool).await.unwrap();
+    tool(&server, &link, watcher, "unwatch", json!({"watch": watch.to_string()})).await;
+    fake.runs_held.store(false, Ordering::SeqCst);
+    fake.runs_released.notify_one();
+
+    assert!(quiet_for(&mut link, watcher).await, "a removed watch told its watcher");
+}
+
+#[tokio::test]
 async fn a_release_watch_on_github_com_reads_the_public_api_even_with_a_github_com_forge_connected() {
     let fake = Fake::default();
     *fake.runs.lock().unwrap() = vec![run(7, "v1.0.0", "completed", Some("success"))];
@@ -410,4 +440,23 @@ async fn a_gitlab_project_that_hides_its_pipelines_is_not_blamed_on_the_token() 
 
     assert!(!failed.contains("This token cannot read your account"), "{failed}");
     assert!(failed.contains("GitLab does not show pipelines for this project"), "{failed}");
+}
+
+#[tokio::test]
+async fn a_watch_on_a_project_that_hides_its_pipelines_says_so_once_and_stops_checking() {
+    let fake = Fake::default();
+    fake.runs_refused.store(true, Ordering::SeqCst);
+    let gitlab = serve_gitlab(&fake).await;
+    let server = quick_server("http://127.0.0.1:1").await;
+    let (mut link, watcher) = idle_watcher(&server).await;
+    let forge = connect_forge(&server, "gitlab", &gitlab, GITLAB_TOKEN).await;
+
+    tool(&server, &link, watcher, "watch_release", json!({"forge": forge.to_string(), "repository": "slop/app", "tag": "v1.0.0"})).await;
+    let stopped = prompt_for(&mut link, watcher).await;
+    let lookups = fake.pipeline_lookups.load(Ordering::SeqCst);
+    let quiet = quiet_for(&mut link, watcher).await;
+
+    assert!(stopped.contains("Mycelium stopped watching slop/app v1.0.0: GitLab does not show pipelines for this project"), "{stopped}");
+    assert!(quiet, "the watcher was told again");
+    assert_eq!(fake.pipeline_lookups.load(Ordering::SeqCst), lookups, "the forge was still checked after the watch said it stopped");
 }

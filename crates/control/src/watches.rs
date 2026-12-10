@@ -39,42 +39,46 @@ impl Ending {
 }
 
 pub async fn deliver(state: &AppState, owner: Uuid, watch: Uuid, watcher: Uuid, key: &str, text: String) -> ApiResult<bool> {
-    let claimed = sqlx::query("insert into watch_notifications (watch_id, key) values ($1, $2) on conflict do nothing").bind(watch).bind(key).execute(&state.pool).await?;
+    let claimed = sqlx::query("insert into watch_notifications (watch_id, key) select id, $2 from watches where id = $1 and (ended_at is null or kind = 'timer') on conflict do nothing").bind(watch).bind(key).execute(&state.pool).await?;
 
     if claimed.rows_affected() == 0 {
         return Ok(false);
     }
 
-    let watcher = match crate::assistants::earlier_session_of(state, watcher).await? {
+    let told = tell(state, owner, watcher, text).await;
+
+    match told {
+        Ok(true) => Ok(true),
+        Ok(false) => {
+            end(state, owner, watch).await?;
+
+            Ok(false)
+        }
+        Err(error) => {
+            sqlx::query("delete from watch_notifications where watch_id = $1 and key = $2").bind(watch).bind(key).execute(&state.pool).await?;
+
+            Err(error)
+        }
+    }
+}
+
+pub async fn tell(state: &AppState, owner: Uuid, conversation: Uuid, text: String) -> ApiResult<bool> {
+    let conversation = match crate::assistants::earlier_session_of(state, conversation).await? {
         Some((_, Some(current))) => current,
         Some((assistant_id, None)) => {
-            let woken = crate::assistants::wake(state, owner, assistant_id, mycelium_proto::api::PromptRequest { text, origin: Some(EVENT_ORIGIN.to_string()), ..Default::default() }, &crate::assistants::StartOverrides::default()).await;
-
-            if let Err(error) = woken {
-                sqlx::query("delete from watch_notifications where watch_id = $1 and key = $2").bind(watch).bind(key).execute(&state.pool).await?;
-
-                return Err(error);
-            }
+            crate::assistants::wake(state, owner, assistant_id, mycelium_proto::api::PromptRequest { text, origin: Some(EVENT_ORIGIN.to_string()), ..Default::default() }, &crate::assistants::StartOverrides::default()).await?;
 
             return Ok(true);
         }
-        None => watcher,
+        None => conversation,
     };
-    let (archived, chat) = sqlx::query_as::<_, (bool, bool)>("select archived_at is not null, agent = $2 from conversations where id = $1").bind(watcher).bind(crate::chats::CHAT_AGENT).fetch_one(&state.pool).await?;
+    let (archived, chat) = sqlx::query_as::<_, (bool, bool)>("select archived_at is not null, agent = $2 from conversations where id = $1").bind(conversation).bind(crate::chats::CHAT_AGENT).fetch_one(&state.pool).await?;
 
     if archived {
-        end(state, owner, watch).await?;
-
         return Ok(false);
     }
 
-    let sent = send_event(state, owner, watcher, chat, text).await;
-
-    if let Err(error) = sent {
-        sqlx::query("delete from watch_notifications where watch_id = $1 and key = $2").bind(watch).bind(key).execute(&state.pool).await?;
-
-        return Err(error);
-    }
+    send_event(state, owner, conversation, chat, text).await?;
 
     Ok(true)
 }

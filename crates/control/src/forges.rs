@@ -46,7 +46,7 @@ pub struct ForgeRow {
 pub enum ForgeError {
     Rejected,
     MissingScope,
-    Unreachable,
+    Unreachable(String),
     Conflict,
     WriteRefused(u16, String),
     CreateRefused,
@@ -75,6 +75,20 @@ fn missing_scope_message(kind: ForgeKind) -> &'static str {
 }
 
 impl ForgeError {
+    fn unreachable(error: reqwest::Error) -> ForgeError {
+        if error.is_timeout() {
+            return ForgeError::Unreachable("it did not answer in time".to_string());
+        }
+
+        let mut cause: &dyn std::error::Error = &error;
+
+        while let Some(source) = cause.source() {
+            cause = source;
+        }
+
+        ForgeError::Unreachable(cause.to_string())
+    }
+
     fn hiding_pipelines(self) -> ForgeError {
         match self {
             ForgeError::Failed(status) if status == StatusCode::FORBIDDEN.as_u16() => ForgeError::PipelinesHidden,
@@ -88,7 +102,7 @@ impl ForgeError {
         match self {
             ForgeError::Rejected => ApiError::bad_request("forge_token_rejected", format!("{name} did not accept this token. Check that it has not expired and can read your account, then try again.")),
             ForgeError::MissingScope => ApiError::bad_request("forge_token_scope", missing_scope_message(kind)),
-            ForgeError::Unreachable => ApiError::bad_request("forge_unreachable", format!("Mycelium could not reach {base_url}. Check the address and try again.")),
+            ForgeError::Unreachable(cause) => ApiError::bad_request("forge_unreachable", format!("Mycelium could not reach {base_url} ({cause}). Check the address and try again.")),
             ForgeError::Conflict => ApiError::conflict("forge_file_changed", format!("The file changed on {name} since Mycelium last read it. Pull the latest version, then make your edit again.")),
             ForgeError::WriteRefused(status, reason) => ApiError::bad_request("forge_write_refused", format!("{name} did not accept the change (status {status}: {reason}). The file there has not changed, so trying again will not help until that is resolved.")),
             ForgeError::CreateRefused => ApiError::bad_request("forge_repository_refused", format!("{name} did not create that repository. It may already exist, or the name may not be allowed. Choose a different name and try again.")),
@@ -288,7 +302,7 @@ impl ForgeApi {
 
     async fn fetch(&self, http: &reqwest::Client, path: &str) -> Result<Value, ForgeError> {
         let request = self.authorised(http.get(format!("{}{path}", self.api_url())));
-        let response = crate::traces::send(request).await.map_err(|_| ForgeError::Unreachable)?;
+        let response = crate::traces::send(request).await.map_err(ForgeError::unreachable)?;
         let response = self.refused(response).await?;
         let status = response.status();
 
@@ -486,7 +500,7 @@ impl ForgeApi {
 
         self.invalidate();
 
-        let response = sent.map_err(|_| ForgeError::Unreachable)?;
+        let response = sent.map_err(ForgeError::unreachable)?;
         let response = self.refused(response).await?;
         let status = response.status();
 
@@ -556,7 +570,7 @@ impl ForgeApi {
 
         self.invalidate();
 
-        let response = sent.map_err(|_| ForgeError::Unreachable)?;
+        let response = sent.map_err(ForgeError::unreachable)?;
         let response = self.refused(response).await?;
         let status = response.status();
 
@@ -848,7 +862,7 @@ impl ForgeApi {
             }
         };
         let request = self.authorised(http.get(format!("{}{path}", self.api_url()))).header("accept", accept);
-        let response = crate::traces::send(request).await.map_err(|_| ForgeError::Unreachable)?;
+        let response = crate::traces::send(request).await.map_err(ForgeError::unreachable)?;
         let response = self.refused(response).await?;
         let status = response.status();
 
@@ -982,7 +996,7 @@ impl ForgeApi {
 
         self.invalidate();
 
-        let response = sent.map_err(|_| ForgeError::Unreachable)?;
+        let response = sent.map_err(ForgeError::unreachable)?;
         let response = self.refused(response).await?;
         let status = response.status();
 

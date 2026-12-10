@@ -17,6 +17,10 @@ impl ApiError {
         ApiError { status, error, message: message.into() }
     }
 
+    pub fn code(&self) -> &'static str {
+        self.error
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }

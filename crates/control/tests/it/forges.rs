@@ -153,6 +153,17 @@ async fn add_mcp_false_adds_none() {
 }
 
 #[tokio::test]
+async fn a_forge_mycelium_cannot_reach_is_refused_with_the_reason() {
+    let server = Server::start().await;
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+
+    let (status, answer) = connect_without_mcp(&server, &format!("http://{closed}")).await;
+
+    assert_eq!(status, 400, "{answer}");
+    assert!(answer.to_string().contains(&format!("Mycelium could not reach http://{closed} (Connection refused")), "{answer}");
+}
+
+#[tokio::test]
 async fn a_refused_token_still_connects_the_forge_with_an_mcp_error() {
     let server = Server::start().await;
     let gitlab = serve(fake_gitlab_mcp(false)).await;
