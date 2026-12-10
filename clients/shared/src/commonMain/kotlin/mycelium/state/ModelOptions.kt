@@ -13,6 +13,7 @@ enum class ModelStatus(val label: String?) {
     SignIn("Sign in"),
     NodeOffline("Node offline"),
     AtLimit("Usage limit reached"),
+    NeedsKey("Add key"),
 }
 
 data class ModelOption(
@@ -57,7 +58,7 @@ fun modelOptions(nodes: Collection<NodeSummary>, node: NodeSummary?, providers: 
             }
         }
     }
-    val chat = providers.flatMap { provider -> provider.models.map { ModelOption(null, provider.id, it, it, section = if ('/' in it) "${provider.name} · ${it.substringBefore('/')}" else provider.name, providerName = provider.name) } }
+    val chat = providers.flatMap { provider -> provider.models.map { ModelOption(null, provider.id, it, it, section = if ('/' in it) "${provider.name} · ${it.substringBefore('/')}" else provider.name, providerName = provider.name, status = if (provider.needsKey()) ModelStatus.NeedsKey else ModelStatus.Ready) } }
 
     return harness + chat
 }
@@ -107,6 +108,29 @@ fun ModelChoice.displayName(options: List<ModelOption>, providers: List<ModelPro
     val held = copy(account = null)
 
     return options.firstOrNull { it.isChosen(held) }?.name ?: modelChoiceName(held, providers)
+}
+
+fun ModelProvider.needsKey(): Boolean = keyHint == null && !isLocalAddress(baseUrl)
+
+fun isLocalAddress(baseUrl: String?): Boolean {
+    val authority = baseUrl?.substringAfter("://")?.substringBefore("/")?.lowercase() ?: return false
+
+    if (authority.startsWith("[")) {
+        val host = authority.substringAfter("[").substringBefore("]")
+
+        return host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80")
+    }
+
+    val host = authority.substringBefore(":")
+    val octets = host.split(".").map { it.toIntOrNull() }
+    val first = octets.firstOrNull()
+    val second = octets.getOrNull(1)
+
+    if (octets.size == 4 && octets.all { it != null }) {
+        return first == 127 || first == 10 || first == 192 && second == 168 || first == 172 && second in 16..31 || first == 100 && second in 64..127 || first == 169 && second == 254
+    }
+
+    return '.' !in host || listOf(".local", ".lan", ".internal", ".home.arpa", ".ts.net").any(host::endsWith)
 }
 
 fun LoginInfo.spent(): Boolean = outOfCredits == true || windows.any { it.usedPercent >= 100 } || windows.isEmpty() && usageLeft == 0

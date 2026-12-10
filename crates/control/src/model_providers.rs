@@ -719,25 +719,51 @@ pub async fn refresh(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<UpdateModelProviderRequest>) -> ApiResult<Json<ModelProvider>> {
     let name = request.name.as_deref().map(str::trim);
     let admin_key = request.admin_key.as_ref().map(|key| key.as_deref().map(str::trim).filter(|key| !key.is_empty()));
+    let api_key = request.api_key.as_deref().map(str::trim);
 
     if name.is_some_and(str::is_empty) {
         return Err(ApiError::bad_request("name_required", "Enter a name for this provider."));
     }
 
-    let current = find_owned(&state, id, user.id).await?;
+    if api_key.is_some_and(str::is_empty) {
+        return Err(ApiError::bad_request("api_key_required", "Enter an API key."));
+    }
+
+    let mut current = find_owned(&state, id, user.id).await?;
+    let keyed = match api_key {
+        Some(key) => {
+            let kind = current.parsed_kind()?;
+            current.api_key = Some(crate::secrets::Sealed::from(key));
+            let mut models = current.list_models(&state.http).await?.map_err(|error| error.into_api(&current.name, &current.address().unwrap_or_default()))?;
+
+            if models.is_empty() && kind == ModelProviderKind::Anthropic {
+                models = ANTHROPIC_PREFERRED.iter().map(|model| model.to_string()).collect();
+            }
+
+            let kept = current.default_model.clone().filter(|chosen| models.contains(chosen));
+            let chosen = kept.or_else(|| default_model(kind, &models));
+
+            Some((models, chosen))
+        }
+        None => None,
+    };
 
     if let Some(Some(admin_key)) = admin_key {
         require_admin_key_allowed(current.parsed_kind()?, admin_key)?;
         current.check_admin_key(&state.http, admin_key).await?;
     }
 
-    let row = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set name = coalesce($3, name), model_class = coalesce($4, model_class), admin_key = case when $5 then $6 else admin_key end where id = $1 and owner = $2 returning {PROVIDER_COLUMNS}")))
+    let row = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set name = coalesce($3, name), model_class = coalesce($4, model_class), admin_key = case when $5 then $6 else admin_key end, api_key = case when $7 then $8 else api_key end, models = case when $7 then $9 else models end, default_model = case when $7 then $10 else default_model end where id = $1 and owner = $2 returning {PROVIDER_COLUMNS}")))
         .bind(id)
         .bind(user.id)
         .bind(name)
         .bind(request.model_class.map(|class| enum_text(&class)))
         .bind(admin_key.is_some())
         .bind(admin_key.flatten().map(crate::secrets::Sealed::from))
+        .bind(keyed.is_some())
+        .bind(keyed.as_ref().and(current.api_key.as_ref()))
+        .bind(keyed.as_ref().map(|(models, _)| models))
+        .bind(keyed.as_ref().and_then(|(_, chosen)| chosen.as_ref()))
         .fetch_optional(&state.pool)
         .await?;
     let Some(row) = row else {

@@ -62,6 +62,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
         store.act { providers = store.api.modelProviders() }
     }
 
+    val keys = rememberProviderKeys(store, providers.orEmpty()) { changed -> providers = providers?.replacing(changed) }
     val loaded = providers
     val options = remember(state.nodes, loaded) { modelOptions(state.nodes.values, null, loaded.orEmpty()) }
     val favouriteOptions = favourites.list.favouriteOptions(options, loaded.orEmpty()).filter { it.available }
@@ -172,6 +173,7 @@ fun NewChatScreen(store: Store, onCreated: (Conversation) -> Unit, onOpenSetting
                                 onPickAny = { anyModelPicked = true; agentProblem = null },
                                 onSignIn = rememberModelSignIn(store),
                                 onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
+                                onAddKey = keys.openFor,
                                 onPickModel = { picked -> anyModelPicked = false; pickedKey = picked.key; agentProblem = null },
                                 accounts = accounts,
                                 account = pin?.id,

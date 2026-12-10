@@ -34,12 +34,14 @@ import mycelium.state.agentAccounts
 import mycelium.state.agentName
 import mycelium.state.agentStatus
 import mycelium.state.modelOptions
+import mycelium.state.needsKey
 import mycelium.state.spent
 
 sealed interface SetupNeed {
     data class SignIn(val pending: PendingSignIn) : SetupNeed
     data class NodeOffline(val node: NodeSummary) : SetupNeed
     data class AtLimit(val agent: String, val account: String) : SetupNeed
+    data class NeedsKey(val provider: ModelProvider) : SetupNeed
     data class NoModels(val provider: ModelProvider) : SetupNeed
     data object NothingReady : SetupNeed
 }
@@ -63,7 +65,8 @@ fun setupNeeds(nodes: Collection<NodeSummary>, providers: List<ModelProvider>): 
         (accountSignIns + firstSignIns).map(SetupNeed::SignIn) +
         offline.map(SetupNeed::NodeOffline) +
         atLimit.map { SetupNeed.AtLimit(it.agent, it.label) } +
-        providers.filter { it.models.isEmpty() }.map(SetupNeed::NoModels)
+        providers.filter { it.needsKey() }.map(SetupNeed::NeedsKey) +
+        providers.filter { it.models.isEmpty() && !it.needsKey() }.map(SetupNeed::NoModels)
 }
 
 fun providerIcon(kind: String): MyIcon = if (kind == "anthropic") MyIcon.ClaudeMark else MyIcon.Cloud
@@ -77,7 +80,7 @@ fun SetupNeed.agent(): String? = when (this) {
 }
 
 @Composable
-fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boolean, onAddProvider: () -> Unit, onRefresh: (ModelProvider) -> Unit, onManage: () -> Unit) {
+fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boolean, onAddProvider: () -> Unit, onRefresh: (ModelProvider) -> Unit, onManage: () -> Unit, keys: ProviderKeys) {
     val state by store.state.collectAsState()
     val nodes = state.nodes.values
     val needs = setupNeeds(nodes, providers).filter { loaded || it != SetupNeed.NothingReady }
@@ -88,7 +91,7 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
     val ready = providers.filter { it.models.isNotEmpty() }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-        DefaultModelRow(store, modelOptions(nodes, null, providers), providers)
+        DefaultModelRow(store, modelOptions(nodes, null, providers), providers, keys)
 
         if (needs.isNotEmpty()) {
             Section("Needs attention") {
@@ -115,15 +118,23 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
                             StatusMark("Usage limit reached", Tone.Attention, MyIcon.Clock)
                         }
 
+                        is SetupNeed.NeedsKey -> OverviewRow(providerIcon(need.provider.kind), need.provider.name, "Needs an API key") {
+                            MyButton({ keys.open(need.provider) }, text = "Add key", icon = MyIcon.Key, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Add an API key for ${need.provider.name}")
+                        }
+
                         is SetupNeed.NoModels -> OverviewRow(providerIcon(need.provider.kind), need.provider.name, "No models found") {
-                            MyButton({ onRefresh(need.provider) }, text = "Refresh models", icon = MyIcon.Refresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Refresh models from ${need.provider.name}")
+                            if (shownAfterDelay(keys.saving == need.provider.id)) {
+                                SavingLabel()
+                            } else {
+                                MyButton({ onRefresh(need.provider) }, text = "Refresh models", icon = MyIcon.Refresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Refresh models from ${need.provider.name}")
+                            }
                         }
                     }
                 }
             }
         }
 
-        val attended = needs.filterIsInstance<SetupNeed.NoModels>().map { it.provider.id }.toSet()
+        val attended = needs.filterIsInstance<SetupNeed.NoModels>().map { it.provider.id }.toSet() + needs.filterIsInstance<SetupNeed.NeedsKey>().map { it.provider.id }
         val listed = ready.filter { it.id !in attended }
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
@@ -140,7 +151,11 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
 
             for (provider in listed) {
                 OverviewRow(providerIcon(provider.kind), provider.name, modelCount(provider.models.size)) {
-                    StatusMark("Ready", Tone.Done, MyIcon.Check)
+                    if (shownAfterDelay(keys.saving == provider.id)) {
+                        SavingLabel()
+                    } else {
+                        StatusMark("Ready", Tone.Done, MyIcon.Check)
+                    }
                 }
             }
 
@@ -190,7 +205,7 @@ private fun signedInNodes(online: List<NodeSummary>, agent: String): String =
     online.filter { node -> node.logins.any { it.agent == agent && it.state == LoginState.SignedIn } }.map { it.name }.sorted().joinToString(", ")
 
 @Composable
-private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers: List<ModelProvider>) {
+private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers: List<ModelProvider>, keys: ProviderKeys) {
     val colors = MyTheme.colors
     var saved by remember { mutableStateOf<ModelChoice?>(null) }
     var shown by remember { mutableStateOf<ModelChoice?>(null) }
@@ -237,7 +252,7 @@ private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers:
             }
 
             if (pending) {
-                Label("Saving", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                SavingLabel()
             }
 
             ModelPicker(
@@ -253,6 +268,7 @@ private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers:
                     onPickModel = { save(it.choice()) },
                     onFavourite = favourites.toggle,
                     onSignIn = rememberModelSignIn(store),
+                    onAddKey = keys.openFor,
                 ),
             )
         }
@@ -267,6 +283,11 @@ private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers:
     }
 }
 
+
+@Composable
+private fun SavingLabel() {
+    Label("Saving", style = Tokens.Type.Meta, color = MyTheme.colors.textFaint, maxLines = 1)
+}
 
 @Composable
 private fun OverviewRow(icon: MyIcon, title: String, detail: String, action: @Composable () -> Unit) {

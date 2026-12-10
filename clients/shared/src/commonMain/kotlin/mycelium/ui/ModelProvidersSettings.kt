@@ -69,6 +69,7 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
     var managing by remember { mutableStateOf(manageProviders) }
     val runner = rememberAction()
     val speech = remember { BringIntoViewRequester() }
+    val keys = rememberProviderKeys(store, providers) { changed -> providers = providers.replacing(changed) }
 
     LaunchedEffect(Unit) {
         load()
@@ -128,7 +129,7 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
         if (!managing) {
-            ChatModelsOverview(store, providers, loaded, onAddProvider = { adding = true; forSpeech = false }, onRefresh = { provider -> store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } } }, onManage = { managing = true })
+            ChatModelsOverview(store, providers, loaded, onAddProvider = { adding = true; forSpeech = false }, onRefresh = { provider -> store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } } }, onManage = { managing = true }, keys = keys)
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 MyButton({ store.openScreen("settings/accounts-and-nodes") }, text = "Advanced", icon = MyIcon.Sliders, muted = true, size = ButtonSize.Sm, description = "Advanced: accounts and nodes")
@@ -216,6 +217,10 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
                                             close()
                                             renamed = provider.name
                                             renaming = provider
+                                        })
+                                        MenuItem(if (provider.keyHint == null) "Add key" else "Replace key", onClick = {
+                                            close()
+                                            keys.open(provider)
                                         })
                                         if (provider.kind == "anthropic") {
                                             MenuItem(if (provider.hasAdminKey) "Change admin key" else "Add admin key", onClick = {

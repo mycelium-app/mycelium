@@ -295,10 +295,10 @@ class ModelPickerTest {
         assertEquals("sonnet", picked?.model)
     }
 
-    private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}) {
+    private fun showStatuses(options: List<ModelOption>, onPickModel: (ModelOption) -> Unit = {}, onSignIn: (ModelOption) -> Unit = {}, onSetUp: () -> Unit = {}, onAddKey: (ModelOption) -> Unit = {}) {
         rule.setContent {
             MyceliumTheme(true) {
-                ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp))
+                ModelPicker(ModelPickerControls(label = "Automatic", options = options, favourites = emptyList(), providers = emptyList(), onPickModel = onPickModel, onPickAny = {}, onFavourite = { _, _ -> }, anyChosen = true, onSignIn = onSignIn, onSetUp = onSetUp, onAddKey = onAddKey))
             }
         }
 
@@ -356,5 +356,27 @@ class ModelPickerTest {
         showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5")))
 
         rule.onNodeWithText("Add a provider").assertDoesNotExist()
+    }
+
+    @Test
+    fun pickingAModelWhoseProviderHasNoKeyPicksItAndAsksForTheKey() {
+        var picked: ModelOption? = null
+        var keyFor: ModelOption? = null
+        showStatuses(listOf(ModelOption("claude", null, "opus", "Claude Opus 5.5"), ModelOption(null, "p1", "savant", "savant", providerName = "SubQ", status = ModelStatus.NeedsKey)), onPickModel = { picked = it }, onAddKey = { keyFor = it })
+
+        rule.onNodeWithContentDescription("Chat: savant, add key").performClick()
+
+        assertEquals("savant", picked?.model)
+        assertEquals("p1", keyFor?.providerId)
+    }
+
+    @Test
+    fun withNoModelReadyThePickerOffersToAddTheMissingKey() {
+        var keyFor: ModelOption? = null
+        showStatuses(listOf(ModelOption(null, "p1", "savant", "savant", providerName = "SubQ", status = ModelStatus.NeedsKey)), onAddKey = { keyFor = it })
+
+        rule.onNodeWithText("Add a key for SubQ").performClick()
+
+        assertEquals("p1", keyFor?.providerId)
     }
 }

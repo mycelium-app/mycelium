@@ -1,5 +1,17 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import mycelium.ui.ProviderKeyDialog
+import mycelium.ui.ToastHost
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +69,10 @@ private const val ReadyJson = """[
 
 private const val SavantJson = """{"id":"p1","kind":"openai_compatible","name":"SubQ Savant","base_url":"https://api.example.com/v1","key_hint":"wxyz","models":["savant"],"created_at":"2026-12-09T10:00:00Z"}"""
 
+private const val KeylessJson = """{"id":"p2","kind":"openai_compatible","name":"SubQ","base_url":"https://subq.example.com/v1","models":["savant-mini"],"created_at":"2026-12-09T10:00:00Z"}"""
+
+private const val KeyedJson = """{"id":"p2","kind":"openai_compatible","name":"SubQ","base_url":"https://subq.example.com/v1","key_hint":"••••9876","models":["savant-max","savant-mini"],"created_at":"2026-12-09T10:00:00Z"}"""
+
 class ChatModelsOverviewTest {
     @get:Rule
     val rule = createComposeRule()
@@ -68,6 +84,8 @@ class ChatModelsOverviewTest {
     private val saves = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var settingsJson = """{"default_model":{"any_model":true}}"""
     private var saveFails = false
+    private val keyBodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private var keyRefused = false
 
     private fun store(nodesJson: String, providersJson: String = "[]"): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -79,6 +97,15 @@ class ChatModelsOverviewTest {
                 path.endsWith("/logins") -> respond("""{"login_id":"l1"}""", HttpStatusCode.OK, json)
                 path.endsWith("/nodes") -> respond(nodesJson, HttpStatusCode.OK, json)
                 path.endsWith("/model-providers") -> respond(providersJson, HttpStatusCode.OK, json)
+                path.endsWith("/model-providers/p2") && request.method == HttpMethod.Patch -> {
+                    keyBodies += String(request.body.toByteArray())
+
+                    if (keyRefused) {
+                        respond("""{"error":"provider_key_rejected","message":"SubQ did not accept this API key. Check that it has not expired and is for this service, then try again."}""", HttpStatusCode.BadRequest, json)
+                    } else {
+                        respond(KeyedJson, HttpStatusCode.OK, json)
+                    }
+                }
                 path.endsWith("/agent-settings") && request.method == HttpMethod.Put -> {
                     val body = String(request.body.toByteArray())
 
@@ -103,7 +130,14 @@ class ChatModelsOverviewTest {
     }
 
     private fun show(store: Store, manageProviders: Boolean = false) {
-        rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store, manageProviders = manageProviders) } }
+        rule.setContent {
+            MyceliumTheme(true) {
+                Box {
+                    ModelProvidersSettings(store, manageProviders = manageProviders)
+                    ToastHost(store, phone = false, raised = false)
+                }
+            }
+        }
         rule.waitUntil(5_000) { requests.any { it.url.encodedPath.endsWith("/model-providers") } }
         rule.waitForIdle()
     }
@@ -236,8 +270,8 @@ class ChatModelsOverviewTest {
 
     @Test
     fun theOverviewPickerAndConnectedProvidersRenderAt360And1280PixelsWide() {
-        for ((name, nodes) in listOf("attention" to SpentAndSignedOutJson, "connected" to ReadyJson)) {
-            val store = store(nodes, "[$SavantJson]")
+        for ((name, nodes, providers) in listOf(Triple("attention", SpentAndSignedOutJson, "[$SavantJson,$KeylessJson]"), Triple("connected", ReadyJson, "[$SavantJson]"))) {
+            val store = store(nodes, providers)
 
             for (width in listOf(360, 1280)) {
                 val shot = renderAt("chat-models-$name-$width", dark = true, phone = width < 600, width = width, height = 1100) {
@@ -279,5 +313,100 @@ class ChatModelsOverviewTest {
             assertTrue(shot.length() > 5_000)
         }
     }
-}
 
+    private fun enterKey(key: String) {
+        rule.onNode(hasContentDescription("API key", substring = true) and hasSetTextAction()).performTextInput(key)
+        rule.onNode(hasContentDescription("API key", substring = true) and hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+    }
+
+    @Test
+    fun aProviderWithoutAKeyNeedsAttentionAndAddingOneConnectsItWithItsRefreshedModels() {
+        show(store(ReadyJson, "[$KeylessJson]"))
+
+        rule.onNodeWithText("Needs an API key").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Add an API key for SubQ").performClick()
+        rule.onNodeWithText("Add key for SubQ").assertIsDisplayed()
+        enterKey("sk-subq-example-9876")
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 models").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("""{"api_key":"sk-subq-example-9876"}""", keyBodies.single())
+        rule.onNodeWithText("Needs an API key").assertDoesNotExist()
+    }
+
+    @Test
+    fun aKeyTheProviderRefusesGoesBackToNeedingAttentionAndOffersTryAgain() {
+        keyRefused = true
+        show(store(ReadyJson, "[$KeylessJson]"))
+
+        rule.onNodeWithContentDescription("Add an API key for SubQ").performClick()
+        enterKey("sk-subq-wrong")
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("SubQ did not accept this API key", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Needs an API key").assertIsDisplayed()
+
+        keyRefused = false
+        rule.onNodeWithContentDescription("Try again").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("2 models").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(listOf("""{"api_key":"sk-subq-wrong"}""", """{"api_key":"sk-subq-wrong"}"""), keyBodies.toList())
+    }
+
+    @Test
+    fun theDefaultModelMenuOffersAddKeyForAModelWhoseProviderHasNoKey() {
+        show(store(ReadyJson, "[$KeylessJson]"))
+
+        rule.onNodeWithContentDescription("Model: Automatic").performClick()
+        rule.onNodeWithContentDescription("Chat: savant-mini, add key").performClick()
+
+        rule.onNodeWithText("Add key for SubQ").assertIsDisplayed()
+    }
+
+    @Test
+    fun anEmptyKeyIsAskedForAndNotSent() {
+        show(store(ReadyJson, "[$KeylessJson]"))
+
+        rule.onNodeWithContentDescription("Add an API key for SubQ").performClick()
+        rule.onAllNodes(hasText("Add key") and hasClickAction()).onLast().performClick()
+
+        rule.onNode(hasContentDescription("Error: Enter an API key for SubQ", substring = true)).assertExists()
+        assertTrue(keyBodies.isEmpty())
+    }
+
+    @Test
+    fun connectedProvidersReplaceAKeyFromTheProviderMenu() {
+        show(store(ReadyJson, "[$KeyedJson]"), manageProviders = true)
+
+        rule.onNodeWithContentDescription("More for SubQ").performClick()
+        rule.onNodeWithText("Replace key").performClick()
+        rule.onNodeWithText("Replace key for SubQ").assertIsDisplayed()
+        enterKey("sk-subq-second-1234")
+
+        rule.waitUntil(5_000) { keyBodies.isNotEmpty() }
+        assertEquals("""{"api_key":"sk-subq-second-1234"}""", keyBodies.single())
+    }
+
+    @Test
+    fun theAddKeyDialogAndReplaceKeyMenuRenderAt360And1280PixelsWide() {
+        val keyless = MyceliumJson.decodeFromString<ModelProvider>(KeylessJson)
+        val store = store(ReadyJson, "[$KeyedJson]")
+
+        for (width in listOf(360, 1280)) {
+            val dialog = renderAt("add-key-dialog-$width", dark = true, phone = width < 600, width = width, height = 600) {
+                Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent)) { ProviderKeyDialog(keyless, onSave = {}, onDismiss = {}) }
+            }
+            val menu = renderAt("replace-key-menu-$width", dark = true, phone = width < 600, width = width, height = 900, interact = { scene -> click(scene, if (width < 600) Offset(315f, 331f) else Offset(631f, 250f)) }) {
+                Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(16.dp)) {
+                    Column(Modifier.widthIn(max = Tokens.Size.Page)) { ModelProvidersSettings(store, manageProviders = true) }
+                }
+            }
+
+            assertTrue(dialog.length() > 5_000)
+            assertTrue(menu.length() > 5_000)
+        }
+    }
+
+    private fun click(scene: androidx.compose.ui.ImageComposeScene, at: Offset) {
+        scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at)
+        scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
+    }
+}
