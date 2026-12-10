@@ -193,7 +193,7 @@ class TablesRenderTest {
     fun chatModelsRender() {
         val store = store()
 
-        everywhere("models", 500) { ModelProvidersSettings(store) }
+        everywhere("models", 500) { ModelProvidersSettings(store, manageProviders = true) }
     }
 
     @Test

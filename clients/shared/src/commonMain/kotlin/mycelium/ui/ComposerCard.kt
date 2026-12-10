@@ -38,11 +38,13 @@ import mycelium.api.LoginState
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.state.ModelOption
+import mycelium.state.ModelStatus
 import mycelium.state.PickerAccount
 import mycelium.state.anyModelHint
 import mycelium.state.favouriteOptions
 import mycelium.state.isFavourite
 import mycelium.state.matching
+import mycelium.state.needsKey
 
 class PickerRefusal(val message: String, val rowId: String, val nodeId: String, val nodeName: String)
 
@@ -63,6 +65,9 @@ class ModelPickerControls(
     val onMove: (String) -> Unit = {},
     val focus: FocusRequester? = null,
     val problem: String? = null,
+    val onSignIn: ((ModelOption) -> Unit)? = null,
+    val onSetUp: (() -> Unit)? = null,
+    val onAddKey: ((ModelProvider) -> Unit)? = null,
 )
 
 private const val ModelMenuTitle = "Model"
@@ -90,7 +95,16 @@ private fun ModelRow(option: ModelOption, controls: ModelPickerControls, favouri
         checked = chosen,
         leadingContent = { Icon(option.agent?.let(::agentIcon) ?: MyIcon.Chat, if (option.available) MyTheme.colors.textMuted else MyTheme.colors.textFaint) },
         greyed = !option.available,
-        description = "${option.harness}: ${option.name}${option.where?.let { ", ${it.replaceFirstChar(Char::lowercase)}" }.orEmpty()}",
+        hintContent = option.status.label?.takeIf { option.available }?.let { status ->
+            {
+                when (option.status) {
+                    ModelStatus.SignIn -> StatusMark(status, Tone.Attention, MyIcon.Key)
+                    ModelStatus.AtLimit -> StatusMark(status, Tone.Attention, MyIcon.Clock)
+                    else -> StatusMark(status, Tone.Failed, MyIcon.Failed)
+                }
+            }
+        },
+        description = "${option.harness}: ${option.name}${(option.where ?: option.status.label.takeIf { option.available })?.let { ", ${it.replaceFirstChar(Char::lowercase)}" }.orEmpty()}",
         trailing = {
             MyButton(
                 { controls.onFavourite(option, !favourite) },
@@ -145,7 +159,7 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
             val favourites = controls.favourites.favouriteOptions(controls.options, controls.providers)
             val searching = query.isNotBlank()
             val found = controls.options.matching(query)
-            val anyListed = controls.onPickAny != null && (!searching || "any model".contains(query.trim(), ignoreCase = true))
+            val anyListed = controls.onPickAny != null && (!searching || "automatic".contains(query.trim(), ignoreCase = true))
 
             LaunchedEffect(choosingAccount) {
                 if (!touch && !choosingAccount) {
@@ -157,8 +171,16 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                 if (option.available) {
                     controls.onPickModel(option)
                     open = false
+
+                    if (option.status == ModelStatus.SignIn) {
+                        controls.onSignIn?.invoke(option)
+                    }
                 }
             }
+
+            val noneReady = controls.options.none { it.available && it.status == ModelStatus.Ready }
+            val signInFirst = controls.options.firstOrNull { it.available && it.status == ModelStatus.SignIn && it.signInNode != null }.takeIf { controls.onSignIn != null }
+            val keyless = controls.providers.filter { it.needsKey() && it.name.contains(query.trim(), ignoreCase = true) }.takeIf { controls.onAddKey != null }.orEmpty()
 
             fun chooseAccount(rowId: String?) {
                 controls.onPickAccount?.invoke(rowId) { problem -> if (problem == null) open = false else refusal = problem }
@@ -216,13 +238,36 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                     val scroll = rememberLazyListState()
 
                     LazyColumn(Modifier.heldHeight(Tokens.Size.MenuList).scrollbar(scroll), state = scroll) {
+                        if (noneReady && !searching && (signInFirst != null || controls.onSetUp != null)) {
+                            item(key = "set-up") {
+                                val node = signInFirst?.signInNode
+                                val label = if (signInFirst != null && node != null) "Sign in to ${signInFirst.harness} on ${node.name}" else "Add a provider"
+
+                                MenuItem(
+                                    label,
+                                    onClick = {
+                                        open = false
+
+                                        if (signInFirst != null) {
+                                            controls.onSignIn?.invoke(signInFirst)
+                                        } else {
+                                            controls.onSetUp?.invoke()
+                                        }
+                                    },
+                                    description = "No model is ready. $label",
+                                    leading = if (signInFirst != null) MyIcon.Key else MyIcon.Plus,
+                                )
+                                Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+                            }
+                        }
+
                         if (anyListed) {
                             item(key = "any") {
                                 MenuItem(
-                                    "Any model",
+                                    "Automatic",
                                     onClick = { controls.onPickAny?.invoke(); open = false },
                                     checked = controls.anyChosen,
-                                    description = "Any model: ${anyModelHint(favourites)}",
+                                    description = "Automatic: ${anyModelHint(favourites)}",
                                     leading = MyIcon.Layers,
                                 )
                             }
@@ -240,7 +285,17 @@ fun ModelPicker(controls: ModelPickerControls, maxWidth: Dp = Tokens.Size.Accoun
                             items(options, key = { "model|${it.key}" }) { ModelRow(it, controls, favourite = controls.favourites.isFavourite(it), onChoose = ::choose) }
                         }
 
-                        if (found.isEmpty() && !anyListed && favourites.matching(query).isEmpty()) {
+                        items(keyless, key = { "key|${it.id}" }) { provider ->
+                            MenuItem(
+                                provider.name,
+                                onClick = { open = false; controls.onAddKey?.invoke(provider) },
+                                leading = providerIcon(provider.kind),
+                                hintContent = { StatusMark("Add key", Tone.Attention, MyIcon.Key) },
+                                description = "${provider.name}, add key",
+                            )
+                        }
+
+                        if (found.isEmpty() && keyless.isEmpty() && !anyListed && favourites.matching(query).isEmpty()) {
                             item { MenuLabel("No matching models") }
                         }
 

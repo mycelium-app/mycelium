@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import mycelium.api.AccountPrice
+import mycelium.api.AgentSettings
 import mycelium.api.Conversation
 import mycelium.api.LoginInfo
 import mycelium.api.LoginState
@@ -60,7 +61,7 @@ fun routingName(routing: String): String = when (routing) {
     Routing.ClaudeAny -> "Claude Code, any account"
     Routing.CodexAny -> "Codex, any account"
     Routing.VibeAny -> "Mistral Vibe, any account"
-    else -> "Any model"
+    else -> "Automatic"
 }
 
 fun modelChoiceName(choice: ModelChoice, providers: List<ModelProvider>): String {
@@ -89,7 +90,7 @@ fun anyAccountId(agent: String): String = RoutingPrefix + when (agent) {
 
 fun routingButtonText(id: String?): String? = when (id?.removePrefix(RoutingPrefix)?.takeIf { id.startsWith(RoutingPrefix) }) {
     Routing.ClaudeAny, Routing.CodexAny, Routing.VibeAny -> "Any account"
-    Routing.AnyModel -> "Any model"
+    Routing.AnyModel -> "Automatic"
     else -> null
 }
 
@@ -111,8 +112,8 @@ fun routedLabel(conversation: Conversation, providers: List<ModelProvider>): Str
     val account = conversation.account
 
     return when {
-        routing == Routing.AnyModel && conversation.runsOnModel -> "Any model: ${providers.firstOrNull { it.id == conversation.providerId }?.name ?: "Chat"}${conversation.model?.let { " · $it" }.orEmpty()}"
-        routing == Routing.AnyModel -> "Any model: ${agentName(conversation.agent)}${account?.let { ", $it" }.orEmpty()}"
+        routing == Routing.AnyModel && conversation.runsOnModel -> "Automatic: ${providers.firstOrNull { it.id == conversation.providerId }?.name ?: "Chat"}${conversation.model?.let { " · $it" }.orEmpty()}"
+        routing == Routing.AnyModel -> "Automatic: ${agentName(conversation.agent)}${account?.let { ", $it" }.orEmpty()}"
         else -> "Any account${account?.let { ": $it" }.orEmpty()}"
     }
 }
@@ -165,3 +166,7 @@ fun parseAmount(text: String): Double? {
 }
 
 const val AmountProblem = "Enter the amount as a number, like 1800 or 150.50"
+
+val Automatic = ModelChoice(anyModel = true)
+
+val AgentSettings.defaultChoice: ModelChoice get() = defaultModel ?: Automatic

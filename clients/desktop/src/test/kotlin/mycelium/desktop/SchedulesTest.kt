@@ -201,8 +201,8 @@ class SchedulesTest {
         rule.onNodeWithText("New schedule").performClick()
         rule.onNodeWithContentDescription("Prompt").performTextInput("Go")
         rule.onNodeWithContentDescription("Folder").performTextInput("/work/app")
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Model: Any model").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("Model: Any model").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Model: Automatic").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Model: Automatic").performClick()
         rule.onNodeWithContentDescription("Claude Code: Claude Sonnet 5.5").performClick()
         rule.onNodeWithText("Add schedule").performClick()
 

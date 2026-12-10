@@ -1,10 +1,19 @@
 package mycelium.state
 
 import mycelium.api.Conversation
+import mycelium.api.LoginInfo
+import mycelium.api.LoginState
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.api.NodeSummary
 import mycelium.api.Routing
+
+enum class ModelStatus(val label: String?) {
+    Ready(null),
+    SignIn("Sign in"),
+    NodeOffline("Node offline"),
+    AtLimit("Usage limit reached"),
+}
 
 data class ModelOption(
     val agent: String?,
@@ -15,6 +24,8 @@ data class ModelOption(
     val where: String? = null,
     val section: String? = null,
     val providerName: String? = null,
+    val status: ModelStatus = ModelStatus.Ready,
+    val signInNode: NodeSummary? = null,
 ) {
     val key: String = "${agent.orEmpty()}|${providerId.orEmpty()}|$model"
 
@@ -33,12 +44,16 @@ fun modelOptions(nodes: Collection<NodeSummary>, node: NodeSummary?, providers: 
         val names = reported.associate { it.second.id to it.second.name }
 
         if (holders.isEmpty()) {
-            listOf(ModelOption(agent, null, DefaultModelId, agentName(agent), node == null || node.agents.any { it.agent == agent && it.available }))
+            val installed = nodes.filter { held -> held.agents.any { it.agent == agent && it.available } }
+            val (status, signInNode) = agentStatus(agent, node?.let(::listOf) ?: installed)
+
+            listOf(ModelOption(agent, null, DefaultModelId, agentName(agent), node == null || node.agents.any { it.agent == agent && it.available }, status = status, signInNode = signInNode))
         } else {
             holders.map { (id, held) ->
                 val here = node == null || held.any { it.id == node.id }
+                val (status, signInNode) = if (here) agentStatus(agent, node?.let(::listOf) ?: held) else ModelStatus.Ready to null
 
-                ModelOption(agent, null, id, names.getValue(id), here, if (here) null else "On ${held.minOf { it.name }}")
+                ModelOption(agent, null, id, names.getValue(id), here, if (here) null else "On ${held.minOf { it.name }}", status = status, signInNode = signInNode)
             }
         }
     }
@@ -74,7 +89,7 @@ fun anyModelHint(favourites: List<ModelOption>): String =
 
 fun conversationModelLabel(conversation: Conversation, currentModel: String?, options: List<ModelOption>): String {
     if (conversation.routing == Routing.AnyModel) {
-        return "Any model"
+        return "Automatic"
     }
 
     val held = ModelChoice(agent = conversation.agent.takeIf { conversation.hasSession }, providerId = conversation.providerId, model = (if (conversation.runsOnModel) conversation.model else currentModel)?.ifEmpty { null })
@@ -86,10 +101,26 @@ fun conversationModelLabel(conversation: Conversation, currentModel: String?, op
 
 fun ModelChoice.displayName(options: List<ModelOption>, providers: List<ModelProvider>): String {
     if (anyModel) {
-        return "Any model"
+        return "Automatic"
     }
 
     val held = copy(account = null)
 
     return options.firstOrNull { it.isChosen(held) }?.name ?: modelChoiceName(held, providers)
+}
+
+fun ModelProvider.needsKey(): Boolean = keyHint == null && models.isEmpty()
+
+fun LoginInfo.spent(): Boolean = outOfCredits == true || windows.any { it.usedPercent >= 100 } || windows.isEmpty() && usageLeft == 0
+
+fun agentStatus(agent: String, targets: List<NodeSummary>): Pair<ModelStatus, NodeSummary?> {
+    val online = targets.filter { it.online }.sortedBy { it.name }
+    val signedIn = online.flatMap { held -> held.logins.filter { it.agent == agent && it.state == LoginState.SignedIn } }
+
+    return when {
+        online.isEmpty() -> ModelStatus.NodeOffline to null
+        signedIn.isEmpty() -> ModelStatus.SignIn to online.first()
+        signedIn.all { it.spent() } -> ModelStatus.AtLimit to null
+        else -> ModelStatus.Ready to null
+    }
 }

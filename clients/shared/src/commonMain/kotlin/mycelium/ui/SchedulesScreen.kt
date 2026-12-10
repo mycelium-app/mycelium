@@ -412,7 +412,7 @@ internal fun ScheduleDialog(store: Store, state: AppState, editing: Schedule? = 
 
                         ModelPicker(
                             ModelPickerControls(
-                                label = if (shown == "$RoutingPrefix${Routing.AnyModel}") "Any model" else options.firstOrNull { it.model == modelPick.orEmpty() }?.name ?: pinned?.label ?: "Any model",
+                                label = if (shown == "$RoutingPrefix${Routing.AnyModel}") "Automatic" else options.firstOrNull { it.model == modelPick.orEmpty() }?.name ?: pinned?.label ?: "Automatic",
                                 options = options,
                                 favourites = favourites.list,
                                 providers = emptyList(),
@@ -421,6 +421,7 @@ internal fun ScheduleDialog(store: Store, state: AppState, editing: Schedule? = 
                                     accountPick = pinned?.id ?: anyAccountId(target.agent)
                                 },
                                 onPickAny = { accountPick = "$RoutingPrefix${Routing.AnyModel}"; modelPick = null },
+                                onSignIn = rememberModelSignIn(store),
                                 onFavourite = favourites.toggle,
                                 chosen = ModelChoice(agent = target.agent, model = modelPick).takeIf { shown != "$RoutingPrefix${Routing.AnyModel}" },
                                 anyChosen = shown == "$RoutingPrefix${Routing.AnyModel}",

@@ -99,7 +99,7 @@ class UsageApiScreenshotTest {
         val engine = MockEngine { respond("[$provider]", HttpStatusCode.OK, json) }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
 
-        rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store) } }
+        rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store, manageProviders = true) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Anthropic").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("More for Anthropic").performClick()
         rule.onNodeWithText("Change admin key").performClick()

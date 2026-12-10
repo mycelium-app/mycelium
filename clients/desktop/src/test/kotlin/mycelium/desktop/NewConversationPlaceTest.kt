@@ -121,6 +121,19 @@ class NewConversationPlaceTest {
     }
 
     @Test
+    fun aSavedAutomaticDefaultModelStartsTheConversationOnAutomatic() {
+        var created: Conversation? = null
+        show(store(settings = """{"default_model":{"any_model":true}}"""), onCreated = { created = it })
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Model: Automatic").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Message").performTextInput("Plan the restore")
+        rule.onNodeWithContentDescription("Message").performKeyInput { pressKey(Key.Enter) }
+
+        rule.waitUntil(5_000) { created != null && bodies.isNotEmpty() }
+        assertTrue(bodies.single().contains("\"routing\":\"any_model\""), bodies.single())
+    }
+
+    @Test
     fun aFirstFavouriteThatNamesOnlyClaudeCodeStartsOnClaudeCodeWithAnyOfItsAccounts() {
         var created: Conversation? = null
         show(store(TwoAccountsJson, HarnessFirstSettings), onCreated = { created = it })

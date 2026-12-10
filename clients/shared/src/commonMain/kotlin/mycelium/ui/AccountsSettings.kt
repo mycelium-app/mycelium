@@ -36,6 +36,19 @@ import mycelium.state.splitSignedOut
 
 data class PendingSignIn(val node: NodeSummary, val agent: String, val account: String?)
 
+fun signInsNeeded(held: Collection<NodeSummary>): List<PendingSignIn> {
+    val accounts = agentAccounts(held)
+    val nodes = held.sortedBy { it.name }
+    val agents = (accounts.map { it.agent } + nodes.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }).distinct()
+
+    return agents.flatMap { agent -> splitSignedOut(accounts.filter { it.agent == agent }).accounts }.flatMap { account ->
+        account.nodes
+            .filter { it.state == LoginState.SignedOut || it.state == LoginState.Expired }
+            .mapNotNull { on -> nodes.firstOrNull { it.id == on.nodeId && it.online } }
+            .map { PendingSignIn(it, account.agent, account.label) }
+    }
+}
+
 @Composable
 fun AccountsSettings(store: Store) {
     val colors = MyTheme.colors
@@ -58,12 +71,7 @@ fun AccountsSettings(store: Store) {
         queue = pending.drop(1)
         pending.firstOrNull()?.let(startSignIn)
     }
-    val needYou = listed.flatMap { account ->
-        account.nodes
-            .filter { it.state == LoginState.SignedOut || it.state == LoginState.Expired }
-            .mapNotNull { on -> nodes.firstOrNull { it.id == on.nodeId && it.online } }
-            .map { PendingSignIn(it, account.agent, account.label) }
-    }
+    val needYou = signInsNeeded(state.nodes.values)
 
     LaunchedEffect(Unit) {
         prices = store.accountPrices().orEmpty()

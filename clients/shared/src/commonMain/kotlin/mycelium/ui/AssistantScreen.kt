@@ -276,6 +276,7 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
     val node = place.nodeId?.let { state.nodes[it] }
     val options = remember(state.nodes, providers, node) { modelOptions(state.nodes.values, node, providers) }
     val chosenOption = place.model?.let { choice -> options.firstOrNull { it.isChosen(choice) } }
+    val keys = rememberProviderKeys(store) { changed -> providers = providers.replacing(changed) }
 
     LaunchedEffect(assistant.id) {
         store.act { store.refreshAssistantActions(assistant.id) }
@@ -311,7 +312,7 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
             model = {
                 ModelPicker(
                     ModelPickerControls(
-                        label = chosenOption?.name ?: "Any model",
+                        label = chosenOption?.name ?: "Automatic",
                         options = options,
                         favourites = favourites.list,
                         providers = providers,
@@ -320,6 +321,9 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
                         onFavourite = favourites.toggle,
                         onPickAny = { place.model = null },
                         onPickModel = { place.model = it.choice() },
+                        onSignIn = rememberModelSignIn(store),
+                        onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
+                        onAddKey = keys.open,
                     ),
                 )
             },

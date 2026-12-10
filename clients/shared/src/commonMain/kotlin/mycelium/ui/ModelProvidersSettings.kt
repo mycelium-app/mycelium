@@ -40,11 +40,13 @@ private val DataHandling = listOf(Choice("cloud", "Cloud"), Choice("zdr", "Zero 
 
 const val SpeechAnchor = "speech"
 const val AddSpeechProviderAnchor = "add-speech-provider"
+const val AddProviderAnchor = "add-provider"
+const val ManageProvidersAnchor = "providers"
 
 private const val OpenRouterUrl = "https://openrouter.ai/api/v1"
 
 @Composable
-fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeechProvider: Boolean = false) {
+fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeechProvider: Boolean = false, addProvider: Boolean = false, manageProviders: Boolean = false) {
     val colors = MyTheme.colors
     var providers by remember { mutableStateOf<List<ModelProvider>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
@@ -64,8 +66,10 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
     var adminKey by remember { mutableStateOf("") }
     var adminKeyFor by remember { mutableStateOf<ModelProvider?>(null) }
     var forSpeech by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(manageProviders) }
     val runner = rememberAction()
     val speech = remember { BringIntoViewRequester() }
+    val keys = rememberProviderKeys(store) { changed -> providers = providers.replacing(changed) }
 
     LaunchedEffect(Unit) {
         load()
@@ -76,6 +80,13 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
             adding = true
             forSpeech = true
             kind = "openai_compatible"
+        }
+    }
+
+    LaunchedEffect(addProvider) {
+        if (addProvider) {
+            adding = true
+            forSpeech = false
         }
     }
 
@@ -117,106 +128,130 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Chat models", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
-                MyButton({ adding = true; forSpeech = false }, text = "Add a provider", icon = MyIcon.Plus, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        if (!managing) {
+            ChatModelsOverview(store, providers, loaded, onAddProvider = { adding = true; forSpeech = false }, onRefresh = { provider -> store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } } }, onManage = { managing = true }, keys = keys)
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                MyButton({ store.openScreen("settings/accounts-and-nodes") }, text = "Advanced", icon = MyIcon.Sliders, muted = true, size = ButtonSize.Sm, description = "Advanced: accounts and nodes")
+                MyButton({ adding = true; forSpeech = false }, text = "Add provider", icon = MyIcon.Plus, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                BackButton("Chat models", { managing = false })
+                Label("Connected providers", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
             }
 
-            ListSearch(query, { query = it }, "providers")
+            ConnectedAgents(store)
 
-            ListFrame("providers", loaded, "providers" in loadFailures, shown.size, load, if (query.isBlank()) "No providers. Choose Add a provider to add one." else "No providers match.") {
-                Table(
-                    listOf(
-                        Col("Provider", 110.dp, max = 280.dp, weight = 1f),
-                        Col("Key", 88.dp, priority = 1),
-                        Col("Models", 96.dp, rigid = true),
-                        Col("Data handling", 150.dp, rigid = true, priority = 1),
-                        ActionColumn,
-                    ),
-                    shown.size,
-                    { row, column ->
-                        val provider = shown[row]
-                        val kindName = ProviderKinds.entries.firstOrNull { it.value == provider.kind }?.key ?: provider.kind
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Label("API providers", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
+                    MyButton({ adding = true; forSpeech = false }, text = "Add a provider", icon = MyIcon.Plus, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                }
 
-                        when (column) {
-                            0 -> TableCell.Slot(provider.baseUrl ?: kindName) {
-                                Column {
-                                    Label(provider.name, maxLines = 1)
-                                    Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
-                                }
-                            }
+                ListSearch(query, { query = it }, "providers")
 
-                            1 -> if (provider.hasAdminKey) {
-                                TableCell.Slot("Ends in ${provider.keyHint}") {
-                                    Column {
-                                        Label(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted, maxLines = 1)
-                                        Label("Admin key ...${provider.adminKeyHint}", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                ListFrame("providers", loaded, "providers" in loadFailures, shown.size, load, if (query.isBlank()) "No providers. Choose Add a provider to add one." else "No providers match.") {
+                    Table(
+                        listOf(
+                            Col("Provider", 110.dp, max = 280.dp, weight = 1f),
+                            Col("Key", 88.dp, priority = 1),
+                            Col("Models", 96.dp, rigid = true),
+                            Col("Data handling", 150.dp, rigid = true, priority = 1),
+                            ActionColumn,
+                        ),
+                        shown.size,
+                        { row, column ->
+                            val provider = shown[row]
+                            val kindName = ProviderKinds.entries.firstOrNull { it.value == provider.kind }?.key ?: provider.kind
+
+                            when (column) {
+                                0 -> TableCell.Slot(provider.baseUrl ?: kindName, Tokens.Size.IconSm + Tokens.Space.S2) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(providerIcon(provider.kind), colors.textMuted, Tokens.Size.IconSm)
+
+                                        Column {
+                                            Label(provider.name, maxLines = 1)
+                                            Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                        }
                                     }
                                 }
-                            } else {
-                                TableCell.Text(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted)
-                            }
-                            2 -> TableCell.Slot(if (provider.models.isEmpty()) "No models found" else "${provider.models.size} models", Tokens.Space.S8) {
-                                MyButton(
-                                    { expanded = if (expanded == provider.id) null else provider.id; search = "" },
-                                    text = if (provider.models.isEmpty()) "No models found" else "${provider.models.size} models",
-                                    description = "${if (expanded == provider.id) "Hide" else "Browse"} models from ${provider.name}",
-                                    trailingIcon = if (expanded == provider.id) MyIcon.ChevronDown else MyIcon.ChevronRight,
-                                    muted = true,
-                                    size = ButtonSize.Sm,
-                                )
-                            }
 
-                            3 -> TableCell.Slot(DataHandling.maxBy { it.name.length }.name, Tokens.Space.S8) {
-                                OptionMenu("Data handling", DataHandling, provider.modelClass, { chosen ->
-                                    store.act {
-                                        val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(modelClass = chosen))
-                                        providers = providers.map { if (it.id == updated.id) updated else it }
+                                1 -> if (provider.hasAdminKey) {
+                                    TableCell.Slot("Ends in ${provider.keyHint}") {
+                                        Column {
+                                            Label(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted, maxLines = 1)
+                                            Label("Admin key ...${provider.adminKeyHint}", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                        }
                                     }
-                                }, size = ButtonSize.Sm)
-                            }
+                                } else {
+                                    TableCell.Text(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted)
+                                }
+                                2 -> TableCell.Slot(if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size), Tokens.Space.S8) {
+                                    MyButton(
+                                        { expanded = if (expanded == provider.id) null else provider.id; search = "" },
+                                        text = if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size),
+                                        description = "${if (expanded == provider.id) "Hide" else "Browse"} models from ${provider.name}",
+                                        trailingIcon = if (expanded == provider.id) MyIcon.ChevronDown else MyIcon.ChevronRight,
+                                        muted = true,
+                                        size = ButtonSize.Sm,
+                                    )
+                                }
 
-                            else -> TableCell.Slot {
-                                RowMenu(provider.name) { close ->
-                                    MenuItem("Refresh models", onClick = {
-                                        close()
-                                        store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } }
-                                    })
-                                    MenuItem("Rename", onClick = {
-                                        close()
-                                        renamed = provider.name
-                                        renaming = provider
-                                    })
-                                    if (provider.kind == "anthropic") {
-                                        MenuItem(if (provider.hasAdminKey) "Change admin key" else "Add admin key", onClick = {
+                                3 -> TableCell.Slot(DataHandling.maxBy { it.name.length }.name, Tokens.Space.S8) {
+                                    OptionMenu("Data handling", DataHandling, provider.modelClass, { chosen ->
+                                        store.act {
+                                            val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(modelClass = chosen))
+                                            providers = providers.map { if (it.id == updated.id) updated else it }
+                                        }
+                                    }, size = ButtonSize.Sm)
+                                }
+
+                                else -> TableCell.Slot {
+                                    RowMenu(provider.name) { close ->
+                                        MenuItem("Refresh models", onClick = {
                                             close()
-                                            adminKeyFor = provider
+                                            store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } }
                                         })
-                                    }
+                                        MenuItem("Rename", onClick = {
+                                            close()
+                                            renamed = provider.name
+                                            renaming = provider
+                                        })
+                                        MenuItem(if (provider.keyHint == null) "Add key" else "Replace key", onClick = {
+                                            close()
+                                            keys.open(provider)
+                                        })
+                                        if (provider.kind == "anthropic") {
+                                            MenuItem(if (provider.hasAdminKey) "Change admin key" else "Add admin key", onClick = {
+                                                close()
+                                                adminKeyFor = provider
+                                            })
+                                        }
 
-                                    if (provider.hasAdminKey) {
-                                        MenuItem("Remove admin key", onClick = {
+                                        if (provider.hasAdminKey) {
+                                            MenuItem("Remove admin key", onClick = {
+                                                close()
+                                                store.act {
+                                                    val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(adminKey = ""))
+                                                    providers = providers.map { if (it.id == updated.id) updated else it }
+                                                }
+                                            })
+                                        }
+
+                                        MenuItem("Remove provider", onClick = {
                                             close()
                                             store.act {
-                                                val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(adminKey = ""))
-                                                providers = providers.map { if (it.id == updated.id) updated else it }
+                                                store.api.deleteModelProvider(provider.id)
+                                                providers = providers.filter { it.id != provider.id }
                                             }
                                         })
                                     }
-
-                                    MenuItem("Remove provider", onClick = {
-                                        close()
-                                        store.act {
-                                            store.api.deleteModelProvider(provider.id)
-                                            providers = providers.filter { it.id != provider.id }
-                                        }
-                                    })
                                 }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
 

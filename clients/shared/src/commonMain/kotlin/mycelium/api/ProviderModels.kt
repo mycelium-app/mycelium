@@ -37,6 +37,7 @@ data class UpdateModelProviderRequest(
     val name: String? = null,
     @SerialName("model_class") val modelClass: String? = null,
     @SerialName("admin_key") val adminKey: String? = null,
+    @SerialName("api_key") val apiKey: String? = null,
 )
 
 @Serializable
@@ -49,4 +50,5 @@ data class CreateChatRequest(
     val account: String? = null,
     @SerialName("node_id") val nodeId: String? = null,
     @SerialName("client_id") val clientId: String? = null,
+    val routing: String? = null,
 )

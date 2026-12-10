@@ -220,7 +220,7 @@ class AssistantRenderTest {
     fun theFirstMessageStartsOnTheNodeChosenInTheHeaderAndAnyModel() {
         show(Route.Assistant("as2"))
         waitFor("Any node")
-        rule.onNodeWithContentDescription("Model: Any model").assertExists()
+        rule.onNodeWithContentDescription("Model: Automatic").assertExists()
         snap("7.24-first-message")
         rule.onNodeWithContentDescription("Node: Any node").performClick()
         rule.onAllNodesWithText("willow").onLast().performClick()

@@ -3,6 +3,7 @@ use crate::routing;
 use crate::attachments;
 use crate::auth::AuthUser;
 use crate::activity::record_turn;
+use crate::agent_settings;
 use crate::chat_tools::{self, Toolbox};
 use crate::client_tools::{self, ClientTool};
 use crate::conversations::{self, derived_title};
@@ -155,11 +156,24 @@ async fn settings_of(state: &AppState, owner: Uuid, request: &mut ChatsRequest) 
 
 async fn create_unclaimed(state: &AppState, user: &AuthUser, mut chats: ChatsRequest) -> ApiResult<Conversation> {
     let settings = settings_of(state, user.id, &mut chats).await?;
-    let routing = match chats.routing.as_deref().map(str::trim) {
+    let mut routing = match chats.routing.as_deref().map(str::trim) {
         Some(text) => Some(Routing::parse(text).ok_or_else(|| ApiError::bad_request("routing_invalid", "The routing is any_model, claude_any, codex_any or vibe_any."))?),
         None => chats.any_model.then_some(Routing::AnyModel),
     };
     let mut request = chats.request;
+
+    if routing.is_none() && request.provider_id.is_none() && request.agent.is_none() {
+        let chosen = agent_settings::read(state, user.id).await?.default_model.unwrap_or_else(agent_settings::automatic);
+
+        if chosen.any_model {
+            routing = Some(Routing::AnyModel);
+        } else {
+            request.agent = chosen.agent;
+            request.provider_id = chosen.provider_id;
+            request.model = request.model.or(chosen.model);
+            request.account = request.account.or(chosen.account);
+        }
+    }
 
     if request.provider_id.is_none() && request.agent.is_none() {
         request.agent = routing.and_then(Routing::agent);

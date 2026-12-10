@@ -22,6 +22,7 @@ data class AgentSettings(
     @SerialName("account_modes") val accountModes: List<AccountMode> = emptyList(),
     @SerialName("any_model") val anyModel: List<ModelChoice> = emptyList(),
     @SerialName("node_preferences") val nodePreferences: Map<String, String> = emptyMap(),
+    @SerialName("default_model") val defaultModel: ModelChoice? = null,
 )
 
 @Serializable
@@ -29,6 +30,7 @@ data class SaveAgentSettingsRequest(
     @SerialName("default_modes") val defaultModes: DefaultModes = DefaultModes(),
     @SerialName("any_model") val anyModel: List<ModelChoice> = emptyList(),
     @SerialName("node_preferences") val nodePreferences: Map<String, String>? = null,
+    @SerialName("default_model") val defaultModel: ModelChoice? = null,
 )
 
 object NodePreference {

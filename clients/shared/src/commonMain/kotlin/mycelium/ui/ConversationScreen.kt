@@ -375,6 +375,8 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
             anyChosen = anyModel,
             onFavourite = favourites.toggle,
             onPickAny = { store.act { store.continueOn(id, "$RoutingPrefix${Routing.AnyModel}") } },
+            onSignIn = rememberModelSignIn(store),
+            onSetUp = { store.openScreen("settings/chat-models/$AddProviderAnchor") },
             onPickModel = { option ->
                 store.act {
                     when {
