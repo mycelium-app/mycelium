@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.127
+
+- Rounded containers no longer have a border. Menus, popovers, tooltips, toasts and the selection bar float on a shadow, and cards, notices, panels, tables and image tiles stand apart by their surface colour. Tags, chips and issue labels are filled, outline buttons take the selected fill, and the segmented control has no outline. Text fields, checkboxes, radios, project icons, focus rings and puzzle and calendar tiles keep their edge.
+
 ## v0.34.126
 
 - The macOS Apple silicon desktop download is back. The v0.34.125 release went out without it after GitHub refused the upload.
