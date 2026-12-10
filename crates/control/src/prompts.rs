@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use mycelium_proto::api::{ConfigRequest, ModelChoice, MoveQueuedRequest, PatchQueueRequest, PermissionAnswer, PromptRequest, RevokePermissionRequest};
 use mycelium_proto::conversation::{Attachment, Conversation, ConversationStatus, EventKind, QueuedPrompt};
 use mycelium_proto::link::ControlToNode;
+use mycelium_proto::routing::Routing;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -414,7 +415,11 @@ async fn answer_again(state: &AppState, owner: Uuid, id: Uuid, request: RetryReq
 
     client_tools::declare(state, owner, id, &declared).await?;
 
-    if let Some(choice) = request.model {
+    if request.model.as_ref().is_some_and(|choice| choice.any_model) {
+        let current = Target { agent: row.agent.clone(), account: None, provider_id: None, model: None, node_id: None, cwd: None };
+
+        crate::routing::choose(state, owner, id, Routing::AnyModel, current).await?;
+    } else if let Some(choice) = request.model {
         let target = match (choice.provider_id, choice.agent) {
             (Some(provider_id), _) => Target { agent: chats::CHAT_AGENT.to_string(), account: None, provider_id: Some(provider_id), model: choice.model, node_id: None, cwd: None },
             (None, Some(agent)) => Target { agent: agent.as_str().to_string(), account: choice.account, provider_id: None, model: choice.model, node_id: None, cwd: None },

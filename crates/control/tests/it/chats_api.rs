@@ -413,3 +413,29 @@ async fn retrying_a_failed_agent_session_sends_the_last_message_again_without_sh
     assert_eq!((status, resent.as_str()), (204, "Tidy the beds"));
     assert_eq!(shown_messages(&events), 1);
 }
+
+#[tokio::test]
+async fn retrying_a_failed_agent_session_on_any_model_sends_the_last_message_again_on_the_routed_account() {
+    let chats = chats(Vec::new()).await;
+    let mut link = chats.server.online_node_as("atlas", crate::common::CURRENT_NODE_VERSION).await;
+    crate::continue_elsewhere::allow_any_model_on(&chats.server, &mut link).await;
+    let conversation = chats.server.create_conversation(link.id, Some("Tidy the beds")).await;
+    link.expect_start_session().await;
+    link.start_session(conversation.id, "acp-1").await;
+    crate::continue_elsewhere::expect_prompt(&mut link).await;
+    link.send(mycelium_proto::link::NodeToControl::SessionFailed { conversation_id: conversation.id, seq: 1, message: "crashed".into() }).await;
+    eventually("the failed session", || async { (chats.server.conversation(conversation.id).await["status"] == "failed").then_some(()) }).await;
+
+    let (status, refused) = chats.call(reqwest::Method::POST, &format!("/api/v1/conversations/{}/retry", conversation.id), json!({"model": {"any_model": true}})).await;
+    assert_eq!(status, 204, "{refused}");
+    let resent = loop {
+        match crate::continue_elsewhere::next_command(&mut link).await {
+            mycelium_proto::link::ControlToNode::StartSession { .. } => link.start_session(conversation.id, "acp-2").await,
+            mycelium_proto::link::ControlToNode::Prompt { text, .. } => break text,
+            _ => {}
+        }
+    };
+
+    assert_eq!(resent, "Tidy the beds");
+    assert_eq!(chats.server.conversation(conversation.id).await["routing"], json!("any_model"));
+}
