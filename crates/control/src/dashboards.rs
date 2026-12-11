@@ -20,8 +20,8 @@ pub struct RangeQuery {
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Series {
-    name: String,
-    points: Vec<(i64, f64)>,
+    pub name: String,
+    pub points: Vec<(i64, f64)>,
 }
 
 #[derive(Serialize)]
@@ -39,7 +39,7 @@ fn range_seconds(text: &str) -> ApiResult<i64> {
     }
 }
 
-fn find_panel<'a>(panels: &'a [Value], id: i64) -> Option<&'a Value> {
+pub fn find_panel<'a>(panels: &'a [Value], id: i64) -> Option<&'a Value> {
     for panel in panels {
         if panel["id"].as_i64() == Some(id) {
             return Some(panel);
@@ -106,24 +106,4 @@ pub async fn panel_data(State(state): State<AppState>, user: AuthUser, Path((id,
     }
 
     Ok(Json(PanelData { series }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_prometheus_matrix_becomes_named_series_with_millisecond_times() {
-        let response = json!({"status": "success", "data": {"result": [{"metric": {"__name__": "up", "job": "restic"}, "values": [[1700000000, "1.5"], [1700000060, "2"]]}]}});
-
-        assert_eq!(series_from_prometheus(&response, None), vec![Series { name: "job=restic".into(), points: vec![(1_700_000_000_000, 1.5), (1_700_000_060_000, 2.0)] }]);
-    }
-
-    #[test]
-    fn a_panel_nested_in_a_row_is_found_by_id() {
-        let panels = vec![json!({"id": 1, "type": "row", "panels": [{"id": 5, "type": "stat"}]})];
-
-        assert_eq!(find_panel(&panels, 5).map(|panel| panel["type"].clone()), Some(json!("stat")));
-    }
 }

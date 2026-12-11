@@ -26,20 +26,20 @@ const DISCORD_INTENTS: u64 = (1 << 9) | (1 << 12) | (1 << 15);
 const PEOPLE_LIMIT: usize = 10;
 
 #[derive(sqlx::FromRow)]
-struct TriggerRow {
-    id: Uuid,
-    integration: String,
-    position: i32,
-    server_id: Option<Uuid>,
-    guild_id: Option<String>,
-    guild_name: Option<String>,
-    assistant_id: Option<Uuid>,
-    project_id: Option<Uuid>,
-    agent: Option<String>,
-    channels: Vec<String>,
-    senders: Vec<String>,
-    sender_names: Vec<String>,
-    created_at: chrono::DateTime<chrono::Utc>,
+pub struct TriggerRow {
+    pub id: Uuid,
+    pub integration: String,
+    pub position: i32,
+    pub server_id: Option<Uuid>,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    pub assistant_id: Option<Uuid>,
+    pub project_id: Option<Uuid>,
+    pub agent: Option<String>,
+    pub channels: Vec<String>,
+    pub senders: Vec<String>,
+    pub sender_names: Vec<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl TriggerRow {
@@ -69,17 +69,17 @@ impl TriggerRow {
     }
 }
 
-struct Mention {
-    id: String,
-    direct: bool,
-    guild: Option<String>,
-    channel: String,
-    author_id: String,
-    author: String,
-    content: String,
+pub struct Mention {
+    pub id: String,
+    pub direct: bool,
+    pub guild: Option<String>,
+    pub channel: String,
+    pub author_id: String,
+    pub author: String,
+    pub content: String,
 }
 
-fn first_match<'a>(rules: &'a [TriggerRow], account: Uuid, mention: &Mention) -> Option<&'a TriggerRow> {
+pub fn first_match<'a>(rules: &'a [TriggerRow], account: Uuid, mention: &Mention) -> Option<&'a TriggerRow> {
     rules.iter().find(|rule| rule.matches(account, mention))
 }
 
@@ -568,69 +568,4 @@ async fn start_agent(state: &AppState, owner: Uuid, project_id: Uuid, agent: &st
     };
 
     crate::conversations::start(state, owner, request).await.map(|_| ())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rule(position: i32, server_id: Option<Uuid>, guild: Option<&str>, senders: &[&str]) -> TriggerRow {
-        TriggerRow {
-            id: Uuid::new_v4(),
-            integration: "discord".to_string(),
-            position,
-            server_id,
-            guild_id: guild.map(str::to_string),
-            guild_name: None,
-            assistant_id: Some(Uuid::new_v4()),
-            project_id: None,
-            agent: None,
-            channels: Vec::new(),
-            senders: senders.iter().map(|sender| sender.to_string()).collect(),
-            sender_names: Vec::new(),
-            created_at: chrono::Utc::now(),
-        }
-    }
-
-    fn mention(guild: Option<&str>, author: &str) -> Mention {
-        Mention { id: "100".to_string(), direct: guild.is_none(), guild: guild.map(str::to_string), channel: "20".to_string(), author_id: author.to_string(), author: author.to_string(), content: "hello".to_string() }
-    }
-
-    #[test]
-    fn the_first_rule_that_matches_wins_even_when_a_later_one_also_matches() {
-        let account = Uuid::new_v4();
-        let rules = vec![rule(0, None, Some("70"), &["2"]), rule(1, None, Some("70"), &[]), rule(2, None, None, &[])];
-
-        assert_eq!(first_match(&rules, account, &mention(Some("70"), "2")).map(|rule| rule.position), Some(0));
-        assert_eq!(first_match(&rules, account, &mention(Some("70"), "3")).map(|rule| rule.position), Some(1));
-        assert_eq!(first_match(&rules, account, &mention(Some("71"), "3")).map(|rule| rule.position), Some(2));
-    }
-
-    #[test]
-    fn any_server_also_takes_direct_messages_and_a_named_server_does_not() {
-        let account = Uuid::new_v4();
-        let named = vec![rule(0, None, Some("70"), &[])];
-        let any = vec![rule(0, None, None, &[])];
-
-        assert!(first_match(&named, account, &mention(None, "2")).is_none());
-        assert!(first_match(&any, account, &mention(None, "2")).is_some());
-    }
-
-    #[test]
-    fn an_empty_sender_list_means_everyone_and_nothing_matching_is_ignored() {
-        let account = Uuid::new_v4();
-        let rules = vec![rule(0, None, Some("70"), &["2"])];
-
-        assert!(first_match(&rules, account, &mention(Some("70"), "3")).is_none());
-        assert!(first_match(&[rule(0, None, Some("70"), &[])], account, &mention(Some("70"), "3")).is_some());
-    }
-
-    #[test]
-    fn a_rule_kept_for_one_account_ignores_the_others() {
-        let (kept, other) = (Uuid::new_v4(), Uuid::new_v4());
-        let rules = vec![rule(0, Some(kept), None, &[])];
-
-        assert!(first_match(&rules, kept, &mention(Some("70"), "2")).is_some());
-        assert!(first_match(&rules, other, &mention(Some("70"), "2")).is_none());
-    }
 }

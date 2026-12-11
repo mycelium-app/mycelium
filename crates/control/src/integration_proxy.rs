@@ -69,7 +69,7 @@ pub fn granted_text(base: &str, server_id: Uuid, token_path: &str, scopes: &[Str
     )
 }
 
-fn is_read(surface: &ApiSurface, method: &Method, path: &str) -> bool {
+pub fn is_read(surface: &ApiSurface, method: &Method, path: &str) -> bool {
     if method == Method::GET || method == Method::HEAD {
         return true;
     }
@@ -77,7 +77,7 @@ fn is_read(surface: &ApiSurface, method: &Method, path: &str) -> bool {
     method == Method::POST && path.rsplit('.').next().is_some_and(|action| surface.post_reads.contains(&action.trim_end_matches('/')))
 }
 
-fn climbs_out(path: &str) -> bool {
+pub fn climbs_out(path: &str) -> bool {
     let decoded = path.replace("%2e", ".").replace("%2E", ".").replace("%2f", "/").replace("%2F", "/").replace("%5c", "\\").replace("%5C", "\\");
 
     decoded.split(['/', '\\']).any(|segment| segment == "..")
@@ -223,39 +223,4 @@ pub async fn grants(State(state): State<AppState>, user: AuthUser, Path(server_i
     let grants = rows.into_iter().map(|row| IntegrationApiGrant { token_id: row.token_id, conversation_id: row.conversation_id, conversation_title: row.conversation_title, scopes: row.scopes, expires_at: row.expires_at, calls: row.calls }).collect();
 
     Ok(Json(grants))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const OUTLINE: ApiSurface = ApiSurface { path: "/api/", post_reads: &["list", "info", "search", "search_titles", "drafts", "viewed", "archived", "deleted", "documents"] };
-
-    #[test]
-    fn outline_post_endpoints_that_only_read_count_as_reads() {
-        assert!(is_read(&OUTLINE, &Method::POST, "documents.list"));
-        assert!(is_read(&OUTLINE, &Method::POST, "documents.search"));
-        assert!(is_read(&OUTLINE, &Method::POST, "collections.documents"));
-        assert!(!is_read(&OUTLINE, &Method::POST, "documents.create"));
-        assert!(!is_read(&OUTLINE, &Method::DELETE, "documents.info"));
-        assert!(is_read(&OUTLINE, &Method::GET, "anything"));
-    }
-
-    #[test]
-    fn only_proxy_paths_name_a_server() {
-        let id = Uuid::new_v4();
-
-        assert_eq!(server_of(&format!("/api/v1/integrations/{id}/proxy/documents.list")), Some(id));
-        assert_eq!(server_of(&format!("/api/v1/chat-tool-servers/{id}")), None);
-    }
-
-    #[test]
-    fn dot_segments_are_refused_however_they_are_written() {
-        assert!(climbs_out("../auth.info"));
-        assert!(climbs_out("documents.list/../../auth.info"));
-        assert!(climbs_out("%2e%2e/auth.info"));
-        assert!(climbs_out("a%2F..%2Fb"));
-        assert!(!climbs_out("documents.list"));
-        assert!(!climbs_out("files/a..b"));
-    }
 }

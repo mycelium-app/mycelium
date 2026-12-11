@@ -59,7 +59,7 @@ pub fn always_asks(tool: &str) -> bool {
     WRITES.contains(&tool)
 }
 
-fn signature(parameters: &[(&str, String)], secret: &str) -> String {
+pub fn signature(parameters: &[(&str, String)], secret: &str) -> String {
     let mut sorted: Vec<&(&str, String)> = parameters.iter().filter(|(name, _)| *name != "format").collect();
 
     sorted.sort_by(|left, right| left.0.cmp(right.0));
@@ -259,16 +259,4 @@ pub async fn sign_out(State(state): State<AppState>, user: AuthUser, Path(id): P
     state.publish(Some(user.id), StreamMessage::IntegrationsChanged);
 
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::signature;
-
-    #[test]
-    fn api_sig_sorts_parameters_and_appends_the_secret() {
-        let parameters = [("method", "auth.getSession".to_string()), ("token", "abc".to_string()), ("api_key", "key".to_string()), ("format", "json".to_string())];
-
-        assert_eq!(signature(&parameters, "secret"), "6629efc98b97f7c35ff32314185ffaa1");
-    }
 }

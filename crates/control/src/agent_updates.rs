@@ -9,20 +9,20 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const LONGEST_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const LONGEST_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
 
 static OFFERS: LazyLock<Mutex<HashMap<(Uuid, String), Offer>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static QUEUEING_NODES: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[derive(Debug, Clone)]
-struct Offer {
-    target: String,
-    attempts: u32,
-    at: Instant,
+pub struct Offer {
+    pub target: String,
+    pub attempts: u32,
+    pub at: Instant,
 }
 
 impl Offer {
-    fn next(previous: Option<&Offer>, target: &str, now: Instant, first_retry: Duration) -> Option<Offer> {
+    pub fn next(previous: Option<&Offer>, target: &str, now: Instant, first_retry: Duration) -> Option<Offer> {
         let Some(previous) = previous.filter(|previous| previous.target == target) else {
             return Some(Offer { target: target.to_string(), attempts: 1, at: now });
         };
@@ -110,32 +110,4 @@ pub async fn offer_to_online_nodes(state: &AppState) -> ApiResult<()> {
     }
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_same_update_is_offered_again_after_a_wait_that_doubles_up_to_a_day() {
-        let start = Instant::now();
-        let hour = Duration::from_secs(3600);
-        let first = Offer::next(None, "2.0.0", start, hour).unwrap();
-        let second = Offer::next(Some(&first), "2.0.0", start + hour, hour).unwrap();
-        let tenth = Offer { attempts: 10, ..first.clone() };
-
-        assert!(Offer::next(Some(&first), "2.0.0", start + hour / 2, hour).is_none());
-        assert!(Offer::next(Some(&second), "2.0.0", start + hour * 2, hour).is_none());
-        assert!(Offer::next(Some(&second), "2.0.0", start + hour * 3, hour).is_some());
-        assert!(Offer::next(Some(&tenth), "2.0.0", start + hour * 23, hour).is_none());
-        assert!(Offer::next(Some(&tenth), "2.0.0", start + hour * 24, hour).is_some());
-    }
-
-    #[test]
-    fn a_newer_release_is_offered_at_once() {
-        let start = Instant::now();
-        let first = Offer::next(None, "2.0.0", start, LONGEST_RETRY).unwrap();
-
-        assert_eq!(Offer::next(Some(&first), "2.1.0", start, LONGEST_RETRY).unwrap().attempts, 1);
-    }
 }

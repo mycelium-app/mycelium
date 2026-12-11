@@ -149,6 +149,161 @@ pub use routing::CONVERSATIONS_WAITING_FOR_A_NODE;
 pub use traces::recorder;
 pub use config::{AGENT_UPDATE_RETRY, Cidr, Config, DEVICE_CODE_LIFETIME, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, CLIENT_TOOL_TIMEOUT, VERSION_CHECK_INTERVAL};
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support {
+    pub mod agent_settings {
+        pub use crate::agent_settings::*;
+    }
+    pub mod agent_updates {
+        pub use crate::agent_updates::*;
+    }
+    pub mod artifact_kinds {
+        pub use crate::artifact_kinds::*;
+    }
+    pub mod assistants {
+        pub use crate::assistants::*;
+    }
+    pub mod chat_tool_servers {
+        pub use crate::chat_tool_servers::*;
+    }
+    pub mod caldav {
+        pub use crate::caldav::*;
+    }
+    pub mod config {
+        pub use crate::config::*;
+    }
+    pub mod dashboards {
+        pub use crate::dashboards::*;
+    }
+    pub mod decision_chat {
+        pub use crate::decision_chat::*;
+    }
+    pub mod file_arguments {
+        pub use crate::file_arguments::*;
+    }
+    pub mod forges {
+        pub use crate::forges::*;
+    }
+    pub mod imports {
+        pub use crate::imports::*;
+    }
+    pub mod integration_policy {
+        pub use crate::integration_policy::*;
+    }
+    pub mod integration_proxy {
+        pub use crate::integration_proxy::*;
+    }
+    pub mod integrations {
+        pub use crate::integrations::*;
+    }
+    pub mod lastfm {
+        pub use crate::lastfm::*;
+    }
+    pub mod local_speech {
+        pub use crate::local_speech::*;
+    }
+    pub mod mcp {
+        pub use crate::mcp::*;
+    }
+    pub mod mcp_instructions {
+        pub use crate::mcp::instructions::*;
+    }
+    pub mod mcp_terminals {
+        pub use crate::mcp::terminals::*;
+    }
+    pub mod memories {
+        pub use crate::memories::*;
+    }
+    pub mod mention_triggers {
+        pub use crate::mention_triggers::*;
+    }
+    pub mod model_providers {
+        pub use crate::model_providers::*;
+    }
+    pub mod node_pick {
+        pub use crate::node_pick::*;
+    }
+    pub mod novnc {
+        pub use crate::novnc::*;
+    }
+    pub mod open_outline {
+        pub use crate::open_outline::*;
+    }
+    pub mod outbound {
+        pub use crate::outbound::*;
+    }
+    pub mod outline_patch {
+        pub use crate::outline_patch::*;
+    }
+    pub mod pricing {
+        pub use crate::pricing::*;
+    }
+    pub mod provider_usage {
+        pub use crate::provider_usage::*;
+    }
+    pub mod remote_images {
+        pub use crate::remote_images::*;
+    }
+    pub mod response_editor {
+        pub use crate::response_editor::*;
+    }
+    pub mod response_filter {
+        pub use crate::response_filter::*;
+    }
+    pub mod rfb {
+        pub use crate::rfb::*;
+    }
+    pub mod routing {
+        pub use crate::routing::*;
+    }
+    pub mod schedules {
+        pub use crate::schedules::*;
+    }
+    pub mod secrets {
+        pub use crate::secrets::*;
+    }
+    pub mod state {
+        pub use crate::state::*;
+    }
+    pub mod stoat {
+        pub use crate::stoat::*;
+    }
+    pub mod subscription_prices {
+        pub use crate::subscription_prices::*;
+    }
+    pub mod traces {
+        pub use crate::traces::*;
+    }
+    pub mod store {
+        pub use crate::store::*;
+    }
+    pub mod transcriptions {
+        pub use crate::transcriptions::*;
+    }
+    pub mod transcripts {
+        pub use crate::transcripts::*;
+    }
+    pub mod typst {
+        pub use crate::typst::*;
+    }
+    pub mod usage_history {
+        pub use crate::usage_history::*;
+    }
+    pub mod usage_limits {
+        pub use crate::usage_limits::*;
+    }
+    pub mod versions {
+        pub use crate::versions::*;
+    }
+    pub mod wellness {
+        pub use crate::wellness::*;
+    }
+    pub mod workflows {
+        pub use crate::workflows::*;
+    }
+}
+
 use anyhow::Result;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;

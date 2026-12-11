@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn document_id(given: &str) -> &str {
+pub fn document_id(given: &str) -> &str {
     let last = given.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
 
     if Uuid::parse_str(last).is_ok() {
@@ -75,19 +75,4 @@ pub async fn open(state: &AppState, owner: Uuid, conversation_id: Uuid, audience
     }
 
     Ok(Ok(format!("Opened {title} beside the conversation: {page}")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_document_is_found_by_id_url_id_or_address() {
-        let id = "6a1b2c3d-0000-4000-8000-000000000001";
-
-        assert_eq!(document_id(id), id);
-        assert_eq!(document_id("aB3dE5fG"), "aB3dE5fG");
-        assert_eq!(document_id("https://docs.example/doc/release-notes-aB3dE5fG/"), "aB3dE5fG");
-        assert_eq!(document_id(&format!("https://docs.example/doc/{id}")), id);
-    }
 }

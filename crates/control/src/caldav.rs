@@ -50,10 +50,10 @@ impl Failure {
 
 #[derive(Clone)]
 pub struct Calendar {
-    href: Url,
-    name: String,
-    colour: Option<String>,
-    read_only: bool,
+    pub href: Url,
+    pub name: String,
+    pub colour: Option<String>,
+    pub read_only: bool,
 }
 
 pub struct Discovery {
@@ -83,7 +83,7 @@ struct Entry {
 }
 
 #[derive(Debug, PartialEq)]
-enum When {
+pub enum When {
     Date(NaiveDate),
     Instant(DateTime<Utc>),
 }
@@ -134,7 +134,7 @@ pub fn host_of(address: &str) -> String {
     Url::parse(address).ok().and_then(|parsed| parsed.host_str().map(str::to_string)).unwrap_or_else(|| address.to_string())
 }
 
-async fn send_once(http: &reqwest::Client, credentials: &Credentials, method: &reqwest::Method, url: &Url, headers: &[(&str, &str)], body: &Option<String>) -> Result<reqwest::Response, Failure> {
+pub async fn send_once(http: &reqwest::Client, credentials: &Credentials, method: &reqwest::Method, url: &Url, headers: &[(&str, &str)], body: &Option<String>) -> Result<reqwest::Response, Failure> {
     let mut target = url.clone();
 
     for _ in 0..=REDIRECT_HOPS {
@@ -235,7 +235,7 @@ fn entries(body: &str) -> Vec<Entry> {
         .collect()
 }
 
-fn calendars_in(body: &str, base: &Url) -> Vec<Calendar> {
+pub fn calendars_in(body: &str, base: &Url) -> Vec<Calendar> {
     entries(body)
         .into_iter()
         .filter(|entry| entry.is_calendar)
@@ -326,7 +326,7 @@ fn text(arguments: &Value, key: &str) -> Result<String, String> {
     }
 }
 
-fn parse_when(given: &str, timezone: Option<&str>) -> Result<When, String> {
+pub fn parse_when(given: &str, timezone: Option<&str>) -> Result<When, String> {
     let given = given.trim();
     let invalid = || format!("{given} is not a date or time. Use RFC 3339, such as 2026-03-02T09:00:00Z, or a date such as 2026-03-02.");
 
@@ -449,7 +449,7 @@ fn time_json(value: &str, parameters: &[(String, String)]) -> (Value, bool) {
     }
 }
 
-fn events_in(ics: &str, calendar: &str, href: &str, etag: Option<&str>) -> Vec<Value> {
+pub fn events_in(ics: &str, calendar: &str, href: &str, etag: Option<&str>) -> Vec<Value> {
     let mut events = Vec::new();
     let mut current: Option<serde_json::Map<String, Value>> = None;
     let mut nested = 0;
@@ -641,7 +641,7 @@ async fn events_between(http: &reqwest::Client, credentials: &Credentials, calen
     Ok(events)
 }
 
-fn event_url(calendars: &[Calendar], href: &str) -> Result<(Url, Calendar), String> {
+pub fn event_url(calendars: &[Calendar], href: &str) -> Result<(Url, Calendar), String> {
     let base = calendars.first().map(|calendar| calendar.href.clone()).ok_or("The account has no calendars.")?;
     let url = base.join(href.trim()).map_err(|_| format!("{href} is not an event href. Use the href from list_events."))?;
     let owner = calendars.iter().find(|calendar| url.origin() == calendar.href.origin() && url.path().starts_with(calendar.href.path())).ok_or_else(|| format!("{href} is not in one of the account's calendars."))?;
@@ -804,91 +804,5 @@ pub async fn calendars(State(state): State<AppState>, user: AuthUser, Path(serve
     match listed {
         Ok(calendars) => Ok(Json(Value::Array(calendars.iter().map(|calendar| json!({"name": calendar.name, "read_only": calendar.read_only})).collect()))),
         Err(failure) => Err(ApiError::bad_request("caldav_unavailable", failure.message(&host_of(&credentials.address), &credentials.account))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn calendar_at(href: &str) -> Calendar {
-        Calendar { href: Url::parse(href).unwrap(), name: "Work".to_string(), colour: None, read_only: false }
-    }
-
-    #[test]
-    fn an_event_href_on_another_host_is_refused_even_when_its_path_matches() {
-        let calendars = [calendar_at("http://cal.example.com/sam/work/")];
-
-        assert!(event_url(&calendars, "http://evil.example.net/sam/work/a.ics").is_err());
-        assert!(event_url(&calendars, "http://cal.example.com:8443/sam/work/a.ics").is_err());
-        assert!(event_url(&calendars, "/sam/work/a.ics").is_ok());
-        assert!(event_url(&calendars, "http://cal.example.com/sam/work/a.ics").is_ok());
-    }
-
-    async fn serve(router: axum::Router) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-
-        tokio::spawn(async move { axum::serve(listener, router).await });
-
-        format!("http://127.0.0.1:{}", address.port())
-    }
-
-    #[tokio::test]
-    async fn a_redirect_to_another_origin_does_not_carry_the_app_password() {
-        use std::sync::{Arc, Mutex};
-
-        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
-        let recorded = seen.clone();
-        let target = serve(axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
-            let recorded = recorded.clone();
-
-            async move {
-                recorded.lock().unwrap().push(headers.get("authorization").and_then(|value| value.to_str().ok()).map(str::to_string));
-
-                "ok"
-            }
-        }))
-        .await;
-        let destination = format!("{target}/landing");
-        let front = serve(axum::Router::new().fallback(move || {
-            let destination = destination.clone();
-
-            async move { axum::response::Redirect::temporary(&destination) }
-        }))
-        .await;
-        let credentials = Credentials { address: front.clone(), account: "sam".into(), secret: "app-password".into(), settings: json!({}), session: None };
-        let http = crate::outbound::client().unwrap();
-        let response = send_once(&http, &credentials, &reqwest::Method::GET, &Url::parse(&front).unwrap(), &[], &None).await.ok().unwrap();
-
-        assert_eq!(response.status().as_u16(), 200);
-        assert_eq!(*seen.lock().unwrap(), vec![None]);
-    }
-
-    #[test]
-    fn a_calendar_without_write_privileges_is_read_only() {
-        let body = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/sam/family/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Family</d:displayname><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
-        let calendars = calendars_in(body, &Url::parse("http://cal.example.com/sam/").unwrap());
-
-        assert_eq!(calendars.len(), 1);
-        assert!(calendars[0].read_only);
-        assert_eq!(calendars[0].name, "Family");
-    }
-
-    #[test]
-    fn an_event_is_read_with_unfolded_escaped_text_and_all_day_dates() {
-        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Lunch\\, with\r\n  Sam\r\nDTSTART;VALUE=DATE:20260302\r\nDTEND;VALUE=DATE:20260303\r\nBEGIN:VALARM\r\nSUMMARY:ignored\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let events = events_in(ics, "Home", "/a.ics", Some("\"1\""));
-
-        assert_eq!(events[0]["summary"], "Lunch, with Sam");
-        assert_eq!(events[0]["start"], "2026-03-02");
-        assert_eq!(events[0]["all_day"], true);
-    }
-
-    #[test]
-    fn a_local_time_is_read_in_the_given_time_zone() {
-        let when = parse_when("2026-07-01T09:00:00", Some("Europe/London")).unwrap();
-
-        assert_eq!(when, When::Instant(Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap()));
     }
 }

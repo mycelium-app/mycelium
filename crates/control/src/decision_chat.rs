@@ -24,7 +24,7 @@ struct Candidate {
     meaning: String,
 }
 
-struct Prompt {
+pub struct Prompt {
     kind: Kind,
     options: Vec<Candidate>,
     text: String,
@@ -41,7 +41,7 @@ fn meaning_of(value: &Value) -> String {
     value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string())
 }
 
-fn prompt_for(name: &str, question: &Value, subject: &Value) -> Result<Prompt, String> {
+pub fn prompt_for(name: &str, question: &Value, subject: &Value) -> Result<Prompt, String> {
     let kind = match question["type"].as_str().unwrap_or_default() {
         "noul" => Kind::Noul,
         "choice" => Kind::Choice,
@@ -116,7 +116,7 @@ fn spoken_option(response: &Value, options: &[Candidate]) -> Option<usize> {
     options.iter().position(|option| option.label.to_lowercase() == first_word)
 }
 
-fn answer_from(prompt: &Prompt, response: &Value) -> Result<Value, String> {
+pub fn answer_from(prompt: &Prompt, response: &Value) -> Result<Value, String> {
     let reported = probabilities_over(&top_logprobs_of(response), &prompt.options);
     let (shares, probabilities_reported) = match reported {
         Some(shares) => (shares, true),
@@ -221,69 +221,4 @@ pub async fn ask(state: &AppState, provider: &ProviderRow, model: &str, subject:
     }
 
     Ok(Value::Object(answers))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn answer(question: Value, response: Value) -> Value {
-        let prompt = prompt_for("q", &question, &json!("A customer asks where their refund is.")).unwrap();
-
-        answer_from(&prompt, &response).unwrap()
-    }
-
-    fn with_top(entries: &[(&str, f64)]) -> Value {
-        let top: Vec<Value> = entries.iter().map(|(token, probability)| json!({"token": token, "logprob": probability.ln()})).collect();
-
-        json!({"choices": [{"message": {"content": entries[0].0}, "logprobs": {"content": [{"token": entries[0].0, "top_logprobs": top}]}}]})
-    }
-
-    #[test]
-    fn a_yes_or_no_question_is_the_probability_of_yes_normalised_over_the_yes_and_no_tokens() {
-        let reply = answer(json!({"type": "noul", "instructions": "Urgent?"}), with_top(&[("Yes", 0.6), (" yes", 0.1), ("No", 0.1), ("Maybe", 0.2)]));
-
-        assert!((reply["noul"].as_f64().unwrap() - 0.875).abs() < 1e-9, "{reply}");
-        assert!(reply.get("probabilities_reported").is_none());
-    }
-
-    #[test]
-    fn a_choice_reports_each_option_by_name_with_the_best_as_the_choice() {
-        let reply = answer(json!({"type": "choice", "instructions": "Which team?", "criteria": {"billing": "money", "support": "how to"}}), with_top(&[("B", 0.7), ("A", 0.3)]));
-
-        assert_eq!(reply["choice"], "support");
-        assert!((reply["probabilities"]["billing"].as_f64().unwrap() - 0.3).abs() < 1e-9);
-        assert!((reply["confidence"].as_f64().unwrap() - 0.7).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_score_counts_levels_from_one() {
-        let reply = answer(json!({"type": "score", "instructions": "How angry?", "criteria": ["calm", "annoyed", "furious"]}), with_top(&[("3", 0.5), ("2", 0.5)]));
-
-        assert!(reply["score"] == 3 || reply["score"] == 2);
-        assert_eq!(reply["probabilities"]["1"], 0.0);
-    }
-
-    #[test]
-    fn without_token_probabilities_the_spoken_option_is_certain_and_the_answer_says_so() {
-        let reply = answer(json!({"type": "noul", "instructions": "Urgent?"}), json!({"choices": [{"message": {"content": "No."}}]}));
-
-        assert_eq!(reply["noul"], 0.0);
-        assert_eq!(reply["probabilities_reported"], false);
-    }
-
-    #[test]
-    fn a_reply_that_names_no_option_decides_nothing() {
-        let prompt = prompt_for("q", &json!({"type": "noul", "instructions": "Urgent?"}), &json!("x")).unwrap();
-
-        assert!(answer_from(&prompt, &json!({"choices": [{"message": {"content": "It depends."}}]})).is_err());
-    }
-
-    #[test]
-    fn a_box_question_and_a_choice_without_criteria_are_refused_in_words() {
-        let subject = json!("x");
-
-        assert!(prompt_for("where", &json!({"type": "box", "instructions": "the button"}), &subject).err().unwrap().contains("Jev server"));
-        assert!(prompt_for("team", &json!({"type": "choice", "instructions": "Which?"}), &subject).err().unwrap().contains("needs criteria"));
-    }
 }

@@ -117,7 +117,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     })
 }
 
-fn apply_edits(text: &str, edits: &[(&str, &str)]) -> Result<String, String> {
+pub fn apply_edits(text: &str, edits: &[(&str, &str)]) -> Result<String, String> {
     let mut edited = text.to_string();
 
     for (number, (old, new)) in edits.iter().enumerate() {
@@ -131,16 +131,4 @@ fn apply_edits(text: &str, edits: &[(&str, &str)]) -> Result<String, String> {
     }
 
     Ok(edited)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::apply_edits;
-
-    #[test]
-    fn edits_apply_in_order_and_a_missing_or_repeated_old_text_is_refused() {
-        assert_eq!(apply_edits("# Rules\nBe brief.\n", &[("Be brief.", "Be brief.\nNever commit unasked.")]).unwrap(), "# Rules\nBe brief.\nNever commit unasked.\n");
-        assert!(apply_edits("# Rules\nBe brief.", &[("Be kind.", "x")]).unwrap_err().contains("is not in the text"));
-        assert!(apply_edits("- a\n- a", &[("- a", "- b")]).unwrap_err().contains("appears 2 times"));
-    }
 }

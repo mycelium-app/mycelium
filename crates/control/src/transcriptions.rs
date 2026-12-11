@@ -18,7 +18,7 @@ fn failed() -> ApiError {
     ApiError::new(StatusCode::BAD_GATEWAY, "transcription_failed", "The speech provider could not transcribe the recording. Try again, or check the provider in Settings, Dictation.")
 }
 
-fn openrouter_body(model: &str, audio: &[u8]) -> Value {
+pub fn openrouter_body(model: &str, audio: &[u8]) -> Value {
     json!({"model": model, "input_audio": {"data": base64::engine::general_purpose::STANDARD.encode(audio), "format": "wav"}})
 }
 
@@ -63,16 +63,4 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, body: Bytes) 
     let text = reply["text"].as_str().unwrap_or_default().trim();
 
     Ok(Json(json!({"text": text})))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn openrouter_takes_the_recording_as_base64_wav_in_json() {
-        let body = openrouter_body("mistralai/voxtral-mini-transcribe-3-0", b"RIFF");
-
-        assert_eq!(body, json!({"model": "mistralai/voxtral-mini-transcribe-3-0", "input_audio": {"data": "UklGRg==", "format": "wav"}}));
-    }
 }

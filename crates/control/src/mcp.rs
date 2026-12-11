@@ -12,7 +12,7 @@ mod earlier_turns;
 mod environment;
 mod feed;
 mod goal_and_usage;
-mod instructions;
+pub(crate) mod instructions;
 mod issues;
 mod integration_tools;
 mod learning;
@@ -24,7 +24,7 @@ mod schedules;
 mod screens;
 mod server_tools;
 mod ssh_access;
-mod terminals;
+pub(crate) mod terminals;
 mod todos;
 mod traces;
 mod workflows;
@@ -86,7 +86,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Surface {
 pub const WORKSPACE_ONLY_TOOLS: [&str; 2] = ["find_integration_tools", "call_integration_tool"];
 
 #[derive(Clone, Copy)]
-enum Area {
+pub enum Area {
     IntegrationTools,
     ServerTools,
     Workflows,
@@ -117,7 +117,7 @@ enum Area {
     Issues,
 }
 
-fn area_of(tool: &str) -> Option<Area> {
+pub fn area_of(tool: &str) -> Option<Area> {
     match tool {
         "find_integration_tools" => Some(Area::IntegrationTools),
         "start_workflow" | "start_subagent" | "list_places" | "get_workflow" => Some(Area::Workflows),
@@ -525,17 +525,4 @@ pub async fn call_in_process(state: &AppState, node_id: Uuid, conversation_id: U
     let text: Vec<&str> = answer["result"]["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect();
 
     Ok((text.join("\n"), answer["result"]["isError"].as_bool().unwrap_or(false)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_defined_tool_has_an_area() {
-        let definitions = tool_definitions();
-        let unrouted: Vec<&str> = definitions.as_array().into_iter().flatten().filter_map(|tool| tool["name"].as_str()).filter(|name| *name != "call_integration_tool" && area_of(name).is_none()).collect();
-
-        assert!(unrouted.is_empty(), "no area for {unrouted:?}");
-    }
 }

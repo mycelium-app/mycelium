@@ -166,7 +166,7 @@ fn messages(body: &Value) -> Value {
     )
 }
 
-fn events_host_belongs_to(events: &url::Url, address: &str) -> bool {
+pub fn events_host_belongs_to(events: &url::Url, address: &str) -> bool {
     let (Some(events), Some(account)) = (events.host_str(), url::Url::parse(address).ok().and_then(|parsed| parsed.host_str().map(str::to_string))) else {
         return false;
     };
@@ -366,22 +366,5 @@ pub async fn call(http: &reqwest::Client, credentials: &Credentials, tool: &str,
     match run(http, credentials, tool, arguments).await {
         Ok(value) => CallOutput { text: value.to_string(), is_error: false, binary: None, images: Vec::new() },
         Err(reason) => failure(reason),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_events_address_must_sit_on_the_servers_own_domain() {
-        let events = |address: &str| url::Url::parse(address).unwrap();
-
-        assert!(events_host_belongs_to(&events("wss://stoat.chat/events"), "https://stoat.chat/api"));
-        assert!(events_host_belongs_to(&events("wss://ws.stoat.chat"), "https://api.stoat.chat"));
-        assert!(events_host_belongs_to(&events("ws://127.0.0.1:9000"), "http://127.0.0.1:9001"));
-        assert!(!events_host_belongs_to(&events("wss://evil.example.net/events"), "https://api.stoat.chat"));
-        assert!(!events_host_belongs_to(&events("wss://stoat.chat.evil.example.net"), "https://stoat.chat"));
-        assert!(!events_host_belongs_to(&events("ws://127.0.0.2:9000"), "http://127.0.0.1:9001"));
     }
 }

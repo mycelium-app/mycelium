@@ -2823,6 +2823,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "md-5",
+ "mycelium-control",
  "mycelium-node",
  "mycelium-proto",
  "pbkdf2",
