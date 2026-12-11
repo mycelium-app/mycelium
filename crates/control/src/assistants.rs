@@ -623,8 +623,8 @@ pub async fn put_secret(State(state): State<AppState>, user: AuthUser, Path((id,
         .bind(request.description.as_deref())
         .execute(&state.pool)
         .await?;
-        redact_stored(&state, id, value).await?;
         push_secrets(&state, id).await?;
+        redact_stored(&state, id, value).await?;
     } else {
         sqlx::query(
             "insert into assistant_secrets (assistant_id, name, description) values ($1, $2, $3)
@@ -963,16 +963,20 @@ async fn redact_stored(state: &AppState, assistant_id: Uuid, value: &str) -> Api
     }
 
     let quoted = serde_json::to_string(value).unwrap_or_default();
-    let escaped = quoted.trim_matches('"');
+    let escaped = quoted.trim_matches('"').to_string();
+    let pool = state.pool.clone();
+    let redacting = tokio::spawn(async move {
+        sqlx::query(
+            "update events set payload = replace(payload::text, $2, '[redacted]')::jsonb
+             where conversation_id in (select id from conversations where assistant_id = $1) and position($2 in payload::text) > 0",
+        )
+        .bind(assistant_id)
+        .bind(escaped)
+        .execute(&pool)
+        .await
+    });
 
-    sqlx::query(
-        "update events set payload = replace(payload::text, $2, '[redacted]')::jsonb
-         where conversation_id in (select id from conversations where assistant_id = $1) and position($2 in payload::text) > 0",
-    )
-    .bind(assistant_id)
-    .bind(escaped)
-    .execute(&state.pool)
-    .await?;
+    redacting.await.map_err(|error| ApiError::internal(format!("redact a secret: {error}")))??;
 
     Ok(())
 }
@@ -1007,8 +1011,8 @@ pub async fn secret_tool(state: &AppState, conversation_id: Option<Uuid>, tool: 
         .bind(description.as_deref())
         .execute(&state.pool)
         .await?;
-        redact_stored(state, id, &value).await?;
         push_secrets(state, id).await?;
+        redact_stored(state, id, &value).await?;
         publish(state, owner, id).await?;
 
         return Ok((format!("Stored {name}. It reaches working folder sessions as an environment variable when they start."), false));

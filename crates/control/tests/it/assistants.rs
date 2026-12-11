@@ -725,6 +725,34 @@ async fn a_changed_secret_reaches_the_running_session_at_once_and_restarts_it_be
 }
 
 #[tokio::test]
+async fn a_filled_secret_reaches_the_running_session_even_when_the_person_gives_up_waiting_for_the_redaction() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let assistant = harness_assistant(&server, &mut link).await;
+    let id = assistant["id"].as_str().unwrap();
+    let started = prompt_on_node(&server.user, id, "Check GlitchTip", link.id).await;
+    let conversation: Uuid = started["id"].as_str().unwrap().parse().unwrap();
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    link.start_session(conversation, "acp-1").await;
+    link.expect_prompt().await;
+
+    let mut slow_redaction = server.pool.begin().await.unwrap();
+    sqlx::query("lock table events in exclusive mode").execute(&mut *slow_redaction).await.unwrap();
+    let gave_up = server.user.put(&format!("/api/v1/assistants/{id}/secrets/GLITCHTIP_API_TOKEN")).json(&json!({"value": "glitchtip-token-0123"})).timeout(std::time::Duration::from_millis(500)).send().await;
+
+    assert!(gave_up.is_err());
+
+    let rewritten = next_matching(&mut link, |message| match message {
+        ControlToNode::SecretsChanged { env, .. } => Some(env.clone()),
+        _ => None,
+    })
+    .await;
+    slow_redaction.rollback().await.unwrap();
+
+    assert_eq!(rewritten, vec![("GLITCHTIP_API_TOKEN".to_string(), "glitchtip-token-0123".to_string())]);
+}
+
+#[tokio::test]
 async fn request_secret_creates_a_waiting_secret_the_person_can_fill() {
     let server = Server::start().await;
     let calls = vec![("mcp__mycelium__assistant_request_secret", json!({"name": "JELLYFIN_KEY", "description": "From Jellyfin, Dashboard, API keys"}))];
