@@ -71,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.window.WindowPlacement
 import mycelium.state.KeyCombo
 import mycelium.state.ReportShortcutPreference
+import mycelium.state.ShortcutReach
 import mycelium.state.reportShortcut
 import mycelium.ui.ScreenCapture
 
@@ -232,9 +233,11 @@ private object DesktopPlatform : Platform {
 
     override val reportsScreen = true
 
-    override val reportShortcutEverywhere: StateFlow<Boolean> get() = reporter.everywhere
+    override val reportShortcutReach: StateFlow<ShortcutReach> get() = reporter.reached
 
     override fun bindReportShortcut(shortcut: KeyCombo) = reporter.bind(shortcut)
+
+    override fun reportScreen() = reporter.pressed()
 
     fun startReporting() = reporter.bind(reportShortcut(loadPreference(ReportShortcutPreference)))
 

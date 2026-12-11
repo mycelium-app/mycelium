@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import mycelium.Platform
 import mycelium.state.KeyCombo
 import mycelium.state.ReportShortcutPreference
+import mycelium.state.ShortcutReach
 import mycelium.state.reportShortcut
 
 private val ShortcutKeys: Map<Key, String> = listOf(
@@ -72,7 +73,7 @@ fun ShortcutsSettings(platform: Platform) {
     var shortcut by remember { mutableStateOf(reportShortcut(platform.loadPreference(ReportShortcutPreference))) }
     var recording by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val everywhere by platform.reportShortcutEverywhere.collectAsState()
+    val reach by platform.reportShortcutReach.collectAsState()
     val recorder = remember { FocusRequester() }
 
     fun use(combo: KeyCombo) {
@@ -90,14 +91,19 @@ fun ShortcutsSettings(platform: Platform) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
                 Label("Report from anywhere", style = Tokens.Type.UiStrong)
                 Label(
-                    if (everywhere) {
-                        "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works over any app."
-                    } else {
-                        "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works only while Mycelium has focus: this desktop does not let apps set shortcuts that work everywhere."
+                    when (reach) {
+                        ShortcutReach.Everywhere -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works over any app."
+                        ShortcutReach.Asking -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Asking the desktop to let it work over any app."
+                        ShortcutReach.Refused -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works only while Mycelium has focus: the desktop's prompt to let it work over any app was dismissed or turned down."
+                        ShortcutReach.FocusOnly -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works only while Mycelium has focus: this desktop does not let apps set shortcuts that work everywhere."
                     },
                     style = Tokens.Type.Meta,
                     color = colors.textMuted,
                 )
+
+                if (reach == ShortcutReach.Refused) {
+                    MyButton({ platform.bindReportShortcut(shortcut) }, text = "Ask again", description = "Ask the desktop again to let the shortcut work over any app", variant = ButtonVariant.Outline)
+                }
             }
 
             if (recording) {

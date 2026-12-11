@@ -3,6 +3,7 @@ package mycelium.desktop
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import mycelium.state.ShortcutReach
 import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.Struct
 import org.freedesktop.dbus.annotations.DBusInterfaceName
@@ -80,8 +81,8 @@ internal class DesktopPortal(private val onReportShortcut: () -> Unit) {
         }
     }
 
-    fun bindReportShortcut(trigger: String, description: String): Boolean {
-        val bus = connection ?: return false
+    fun bindReportShortcut(trigger: String, description: String): ShortcutReach {
+        val bus = connection ?: return ShortcutReach.FocusOnly
 
         return runCatching {
             val portal = bus.getRemoteObject(PortalBus, PortalPath, PortalGlobalShortcuts::class.java, true)
@@ -89,15 +90,15 @@ internal class DesktopPortal(private val onReportShortcut: () -> Unit) {
             session?.let { open -> runCatching { bus.getRemoteObject(PortalBus, open, PortalSession::class.java, true).close() } }
             session = null
 
-            val created = request(bus, SessionMinutes) { token -> portal.createSession(mapOf("handle_token" to Variant(token), "session_handle_token" to Variant(newToken()))) } ?: return false
-            val opened = created["session_handle"]?.value?.toString() ?: return false
+            val created = request(bus, SessionMinutes) { token -> portal.createSession(mapOf("handle_token" to Variant(token), "session_handle_token" to Variant(newToken()))) } ?: return ShortcutReach.Refused
+            val opened = created["session_handle"]?.value?.toString() ?: return ShortcutReach.FocusOnly
             val shortcut = PortalShortcut(ReportShortcutId, mapOf("description" to Variant(description), "preferred_trigger" to Variant(trigger)))
-            val bound = request(bus, BindMinutes) { token -> portal.bindShortcuts(DBusPath(opened), listOf(shortcut), "", mapOf("handle_token" to Variant(token))) }
+            val bound = runCatching { request(bus, BindMinutes) { token -> portal.bindShortcuts(DBusPath(opened), listOf(shortcut), "", mapOf("handle_token" to Variant(token))) } }.getOrNull()
 
             session = opened
 
-            bound != null
-        }.getOrDefault(false)
+            if (bound != null) ShortcutReach.Everywhere else ShortcutReach.Refused
+        }.getOrDefault(ShortcutReach.FocusOnly)
     }
 
     fun screenshot(): String? {

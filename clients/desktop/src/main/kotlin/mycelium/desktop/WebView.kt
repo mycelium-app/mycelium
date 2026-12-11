@@ -54,6 +54,10 @@ import kotlinx.coroutines.delay
 
 private const val SessionCookie = "mycelium_client"
 
+private const val DisableFeatures = "--disable-features="
+
+private const val ChromiumGlobalShortcuts = "GlobalShortcutsPortal"
+
 private fun cacheFolder(): String {
     val base = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() } ?: (System.getProperty("user.home") + "/.cache")
     val folder = java.io.File(base, "mycelium/jcef")
@@ -63,10 +67,20 @@ private fun cacheFolder(): String {
     return folder.absolutePath
 }
 
+internal fun chromiumArgs(args: Array<String>): Array<String> {
+    val disabled = args.firstOrNull { it.startsWith(DisableFeatures) }
+
+    if (disabled == null) {
+        return args + "$DisableFeatures$ChromiumGlobalShortcuts"
+    }
+
+    return args.map { if (it == disabled) "$it,$ChromiumGlobalShortcuts" else it }.toTypedArray()
+}
+
 private object Jcef {
     val app: CefApp by lazy {
         val config = JCefAppConfig.getInstance()
-        val args = config.appArgs
+        val args = chromiumArgs(config.appArgs)
         val settings = config.cefSettings
         val cache = cacheFolder()
 

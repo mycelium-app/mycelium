@@ -17,6 +17,7 @@ import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import mycelium.state.KeyCombo
+import mycelium.state.ShortcutReach
 import mycelium.ui.ScreenCapture
 
 internal fun KeyCombo.awtKeyCode(): Int = if (key.startsWith("F") && key.length > 1) KeyEvent.VK_F1 + key.drop(1).toInt() - 1 else key[0].code
@@ -33,7 +34,7 @@ internal class ScreenReporter(
 ) {
     private val shownShot = MutableStateFlow<ScreenShot?>(null)
 
-    private val boundEverywhere = MutableStateFlow(false)
+    private val reach = MutableStateFlow(ShortcutReach.Asking)
 
     private val capturing = AtomicBoolean(false)
 
@@ -41,13 +42,13 @@ internal class ScreenReporter(
 
     val shot: StateFlow<ScreenShot?> = shownShot
 
-    val everywhere: StateFlow<Boolean> = boundEverywhere
+    val reached: StateFlow<ShortcutReach> = reach
 
     fun bind(combo: KeyCombo) {
         shortcut = combo
-        boundEverywhere.value = false
+        reach.value = ShortcutReach.Asking
         inBackground {
-            boundEverywhere.value = portal?.bindReportShortcut(combo.portalTrigger, "Report from anywhere") == true
+            reach.value = portal?.bindReportShortcut(combo.portalTrigger, "Report from anywhere") ?: ShortcutReach.FocusOnly
         }
     }
 

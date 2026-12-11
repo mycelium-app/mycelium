@@ -22,18 +22,19 @@ import kotlinx.coroutines.flow.StateFlow
 import mycelium.Platform
 import mycelium.state.KeyCombo
 import mycelium.state.ReportShortcutPreference
+import mycelium.state.ShortcutReach
 import mycelium.state.reportShortcut
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.ShortcutsSettings
 import org.junit.Rule
 
-private class ShortcutPlatform(everywhere: Boolean) : Platform by PlatformStub {
+private class ShortcutPlatform(reach: ShortcutReach) : Platform by PlatformStub {
     val preferences = mutableMapOf<String, String>()
     val bound = mutableListOf<KeyCombo>()
 
     override val reportsScreen = true
 
-    override val reportShortcutEverywhere: StateFlow<Boolean> = MutableStateFlow(everywhere)
+    override val reportShortcutReach: StateFlow<ShortcutReach> = MutableStateFlow(reach)
 
     override fun loadPreference(key: String): String? = preferences[key]
 
@@ -94,7 +95,7 @@ class ReportShortcutTest {
 
     @Test
     fun changingTheShortcutRecordsTheNextCombinationAndRebindsIt() {
-        val platform = ShortcutPlatform(everywhere = true)
+        val platform = ShortcutPlatform(ShortcutReach.Everywhere)
         rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
 
         rule.onNodeWithText("Ctrl+Alt+I").assertExists()
@@ -114,9 +115,26 @@ class ReportShortcutTest {
 
     @Test
     fun withoutAGlobalShortcutsPortalTheSettingSaysItOnlyWorksWithMyceliumFocused() {
-        val platform = ShortcutPlatform(everywhere = false)
+        val platform = ShortcutPlatform(ShortcutReach.FocusOnly)
         rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
 
         rule.onNodeWithText("Works only while Mycelium has focus", substring = true).assertExists()
+    }
+
+    @Test
+    fun aDismissedPromptSaysSoAndAskingAgainRebindsTheShortcut() {
+        val platform = ShortcutPlatform(ShortcutReach.Refused)
+        rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
+
+        rule.onNodeWithText("dismissed or turned down", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Ask the desktop again to let the shortcut work over any app").performClick()
+
+        assertEquals(listOf(KeyCombo.Default), platform.bound)
+    }
+
+    @Test
+    fun embeddedChromiumIsToldNotToAskTheDesktopForShortcutsOfItsOwn() {
+        assertEquals(listOf("--no-sandbox", "--disable-features=GlobalShortcutsPortal"), chromiumArgs(arrayOf("--no-sandbox")).toList())
+        assertEquals(listOf("--disable-features=Vulkan,GlobalShortcutsPortal"), chromiumArgs(arrayOf("--disable-features=Vulkan")).toList())
     }
 }

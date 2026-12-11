@@ -36,8 +36,14 @@ import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private class SidebarTogglePlatform : Platform {
+    var screenReports = 0
+    override val reportsScreen = true
+    override fun reportScreen() {
+        screenReports += 1
+    }
     val preferences = mutableMapOf<String, String>()
     override val originUrl: String? = null
     override val signsInThroughTheBrowser = false
@@ -164,5 +170,18 @@ class SidebarToggleTest {
         }
 
         assertEquals(1, count("Hide the sidebar"))
+    }
+
+    @Test
+    fun theCameraInTheRailStartsReportFromAnywhereAndSitsDirectlyAboveWellness() {
+        show(1280.dp)
+
+        val camera = rule.onNodeWithContentDescription("Report from anywhere").fetchSemanticsNode().boundsInRoot
+        val wellness = rule.onNodeWithContentDescription("Wellness & Learning").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithContentDescription("Report from anywhere").performClick()
+
+        assertEquals(1, platform.screenReports)
+        assertEquals(camera.left, wellness.left)
+        assertTrue(camera.bottom <= wellness.top && wellness.top - camera.bottom < camera.height, "camera $camera, wellness $wellness")
     }
 }

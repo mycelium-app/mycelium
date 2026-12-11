@@ -52,6 +52,8 @@ data class KeyCombo(val key: String, val ctrl: Boolean = false, val alt: Boolean
 
 fun reportShortcut(saved: String?): KeyCombo = KeyCombo.parse(saved) ?: KeyCombo.Default
 
+enum class ShortcutReach { Asking, Everywhere, Refused, FocusOnly }
+
 data class Spot(val x: Float, val y: Float)
 
 data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float) {

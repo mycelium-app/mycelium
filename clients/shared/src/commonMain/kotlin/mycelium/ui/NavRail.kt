@@ -144,6 +144,10 @@ internal fun NavRail(
                 }
 
                 Column(Modifier.padding(top = Tokens.Space.S2), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                    if (platform.reportsScreen) {
+                        RailButton(platform::reportScreen, MyIcon.Camera, "Report from anywhere")
+                    }
+
                     RailButton({ onRoute(Route.Wellness) }, MyIcon.Leaf, "Wellness & Learning", selected = route == Route.Wellness, tint = colors.leaf)
                     UsageBars(store, state, route, onRoute)
                     RailButton(appearance.onToggleDark, if (appearance.dark) MyIcon.Sun else MyIcon.Moon, if (appearance.dark) "Switch to light mode" else "Switch to dark mode")

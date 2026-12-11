@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import mycelium.state.KeyCombo
 import mycelium.state.PickedFile
+import mycelium.state.ShortcutReach
 import mycelium.ui.ButtonVariant
 import mycelium.ui.Label
 import mycelium.ui.MyButton
@@ -78,9 +79,11 @@ interface Platform {
 
     val reportsScreen: Boolean get() = false
 
-    val reportShortcutEverywhere: StateFlow<Boolean> get() = NotEverywhere
+    val reportShortcutReach: StateFlow<ShortcutReach> get() = FocusOnly
 
     fun bindReportShortcut(shortcut: KeyCombo) = Unit
+
+    fun reportScreen() = Unit
 
     fun bringToFront() = Unit
 
@@ -169,4 +172,4 @@ interface Platform {
 
 private val NoChatWindows: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 
-private val NotEverywhere: StateFlow<Boolean> = MutableStateFlow(false)
+private val FocusOnly: StateFlow<ShortcutReach> = MutableStateFlow(ShortcutReach.FocusOnly)
