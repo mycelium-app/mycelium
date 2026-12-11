@@ -147,6 +147,12 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "POST /api/v1/issue-views",
     "PATCH /api/v1/issue-views/{id}",
     "DELETE /api/v1/issue-views/{id}",
+    "PUT /api/v1/error-reporting",
+    "PUT /api/v1/error-reporting/parts/{part}",
+    "DELETE /api/v1/error-reporting/parts/{part}",
+    "POST /api/v1/error-reporting/routes",
+    "DELETE /api/v1/error-reporting/routes/{id}",
+    "POST /hooks/glitchtip/{id}/{secret}",
 ];
 
 const SILENT_ROUTES: &[&str] = &[
