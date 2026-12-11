@@ -1,4 +1,5 @@
 use crate::boot::run_while_ready;
+use crate::config::FORGE_SYNC_MOST_DOUBLINGS;
 use crate::conversations;
 use crate::error::ApiResult;
 use crate::forges::{self, ForgeApi};
@@ -8,17 +9,22 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::Instant;
 use uuid::Uuid;
 
-const SYNC_INTERVAL: Duration = Duration::from_secs(60);
+#[derive(Default)]
+struct Synced {
+    signature: Option<u64>,
+    due: Option<Instant>,
+    failures: u32,
+}
 
-type Signatures = Arc<Mutex<HashMap<(Uuid, String), u64>>>;
+type Repositories = Arc<Mutex<HashMap<(Uuid, String), Synced>>>;
 
 pub async fn sync_regularly(state: AppState) {
-    let signatures = Signatures::default();
+    let repositories = Repositories::default();
 
-    run_while_ready(&state, "sync issues and pull requests from the forges", state.config.scheduler_tick.min(SYNC_INTERVAL), || sync(&state, &signatures)).await;
+    run_while_ready(&state, "sync issues and pull requests from the forges", state.config.scheduler_tick.min(state.config.forge_sync_interval), || sync(&state, &repositories)).await;
 }
 
 fn signature<Item: serde::Serialize>(items: &[Item]) -> u64 {
@@ -29,10 +35,19 @@ fn signature<Item: serde::Serialize>(items: &[Item]) -> u64 {
     hasher.finish()
 }
 
-async fn sync(state: &AppState, signatures: &Signatures) -> ApiResult<()> {
-    let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>("select distinct owner, forge_id, repository from projects where forge_id is not null and repository is not null").fetch_all(&state.pool).await?;
+async fn sync(state: &AppState, repositories: &Repositories) -> ApiResult<()> {
+    let projects = sqlx::query_as::<_, (Uuid, Uuid, String)>("select distinct owner, forge_id, repository from projects where forge_id is not null and repository is not null").fetch_all(&state.pool).await?;
+    let interval = state.config.forge_sync_interval;
 
-    for (owner, forge_id, repository) in repositories {
+    for (owner, forge_id, repository) in projects {
+        let key = (forge_id, repository.clone());
+        let now = Instant::now();
+        let due = repositories.lock().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(|synced| synced.due).is_none_or(|due| due <= now);
+
+        if !due {
+            continue;
+        }
+
         let Ok(forge) = forges::find_owned(state, forge_id, owner).await else {
             continue;
         };
@@ -40,11 +55,27 @@ async fn sync(state: &AppState, signatures: &Signatures) -> ApiResult<()> {
             continue;
         };
         let api = api.cached(&state.forge_cache).refreshing(true);
-        let (Ok(issues), Ok(pull_requests)) = (api.issues(&state.http, &repository, "").await, api.pull_requests(&state.http, &repository).await) else {
-            continue;
+        let fetched = match api.issues(&state.http, &repository, "").await {
+            Ok(issues) => api.pull_requests(&state.http, &repository).await.map(|pull_requests| (issues, pull_requests)),
+            Err(cause) => Err(cause),
         };
-        let current = signature(&issues) ^ signature(&pull_requests).rotate_left(1);
-        let previous = signatures.lock().unwrap_or_else(PoisonError::into_inner).insert((forge_id, repository.clone()), current);
+        let (previous, current) = {
+            let mut known = repositories.lock().unwrap_or_else(PoisonError::into_inner);
+            let synced = known.entry(key).or_default();
+
+            let Ok((issues, pull_requests)) = fetched else {
+                synced.failures += 1;
+                synced.due = Some(now + interval * 2u32.pow(synced.failures.min(FORGE_SYNC_MOST_DOUBLINGS)));
+
+                continue;
+            };
+
+            let current = signature(&issues) ^ signature(&pull_requests).rotate_left(1);
+            synced.failures = 0;
+            synced.due = Some(now + interval);
+
+            (synced.signature.replace(current), current)
+        };
 
         if previous.is_none_or(|known| known == current) {
             continue;

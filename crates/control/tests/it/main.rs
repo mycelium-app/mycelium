@@ -37,6 +37,7 @@ mod experiments;
 mod file_arguments;
 mod forge_cache;
 mod forge_watches;
+mod forge_sync;
 mod error_reporting;
 mod forges;
 mod freeagent;

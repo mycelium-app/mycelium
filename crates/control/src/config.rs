@@ -9,6 +9,8 @@ pub const AGENT_UPDATE_RETRY: Duration = Duration::from_secs(60 * 60);
 pub const MCP_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
+pub const FORGE_SYNC_INTERVAL: Duration = Duration::from_secs(60);
+pub const FORGE_SYNC_MOST_DOUBLINGS: u32 = 5;
 pub const STEER_TIMEOUT: Duration = Duration::from_secs(5);
 pub const STOP_DEADLINE: Duration = Duration::from_secs(30);
 pub const LOST_SESSION_GRACE: Duration = Duration::from_secs(120);
@@ -116,6 +118,7 @@ pub struct Config {
     pub update_hook_token: Option<String>,
     pub scheduler_tick: Duration,
     pub forge_watch_interval: Duration,
+    pub forge_sync_interval: Duration,
     pub github_api_url: String,
     pub forge_cache_ttl: Duration,
     pub steer_timeout: Duration,
@@ -235,6 +238,7 @@ impl Config {
             update_hook_token: optional(lookup, "MYCELIUM_UPDATE_HOOK_TOKEN"),
             scheduler_tick: SCHEDULER_TICK,
             forge_watch_interval: FORGE_WATCH_INTERVAL,
+            forge_sync_interval: FORGE_SYNC_INTERVAL,
             github_api_url: optional(lookup, "MYCELIUM_GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()).trim_end_matches('/').to_string(),
             forge_cache_ttl: crate::forge_cache::FORGE_CACHE_TTL,
             steer_timeout: STEER_TIMEOUT,
