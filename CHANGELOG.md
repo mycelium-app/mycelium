@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.134
+
+- Error reporting: Settings, Error reporting takes a GlitchTip address, an API token and a DSN for each part of Mycelium (server, web app, desktop app, Android app and nodes). Each part reports its errors through the Sentry SDK with the Mycelium version as the release. Message content, request bodies, tokens and email addresses are removed before a report leaves the device. Nothing is sent while a part has no DSN.
+- Errors to issues: map a GlitchTip project to a Mycelium project and its owner chat, and give GlitchTip the webhook address shown. A new error, or one that comes back after it was resolved, opens one issue labelled `error report` for the owner chat, or comments on the issue that is already open. Warnings and lower wait until they reach the users-a-day or events-a-day limit, 5 and 50 by default.
+- Each release is announced to GlitchTip with its version when the repository sets `GLITCHTIP_URL`.
+- GlitchTip is in the integration catalogue, through its own MCP server.
+- Client events hold connection, visibility and timing events only. Errors go to GlitchTip, and an older app's error reports are accepted and dropped.
+
 ## v0.34.133
 
 - The control plane's unit tests run in its integration test binary, so a test build compiles the crate once instead of twice. A full test build now peaks at 4.7 GB with two jobs (it was killed at the 5 GB cap before) and takes 3 min 42 s instead of 7 min.
