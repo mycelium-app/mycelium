@@ -593,6 +593,7 @@ impl Daemon {
             ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
+            ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
             ControlToNode::Prompt { conversation_id, prompt_id, text, attachments } => self.to_running_session(conversation_id, Command::Prompt { prompt_id, text, attachments }),
             ControlToNode::Steer { conversation_id, request_id, text, attachments } => self.steer(conversation_id, request_id, text, attachments),
             ControlToNode::Cancel { conversation_id } => self.to_running_session(conversation_id, Command::Cancel),
@@ -1289,7 +1290,15 @@ impl Daemon {
 }
 
 pub async fn run() -> Result<()> {
-    let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))).try_init();
+    {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+
+        let logs = tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")));
+        let _ = tracing_subscriber::registry().with(logs).with(sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR)).try_init();
+        mycelium_reporting::bind(None);
+    }
 
     let path = config_path();
     let config = NodeConfig::load(&path)?;

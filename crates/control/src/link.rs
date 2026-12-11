@@ -731,6 +731,7 @@ async fn replace_agents(state: &AppState, node_id: Uuid, agents: &[AgentInfo]) -
 #[allow(clippy::too_many_arguments)]
 async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: String, os: String, arch: String, agents: Vec<AgentInfo>, sessions: Vec<SessionPosition>, kubernetes: Option<KubernetesNode>) -> ApiResult<()> {
     crate::instructions::push_to(state, node_id, false).await?;
+    crate::error_reporting::push_to(state, node_id).await?;
 
     let mut tx = state.pool.begin().await?;
     sqlx::query("update nodes set version = $2, hostname = $3, os = $4, arch = $5, kubernetes = $6, last_seen_at = now() where id = $1")

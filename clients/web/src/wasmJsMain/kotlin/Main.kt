@@ -9,6 +9,7 @@ import mycelium.PageReading
 import mycelium.App
 import mycelium.Connection
 import mycelium.DeviceInfo
+import mycelium.ErrorReporting
 import mycelium.Dictation
 import mycelium.DictationProblem
 import mycelium.Platform
@@ -203,6 +204,8 @@ private class WebDictation : Dictation {
 }
 
 private object WebPlatform : Platform {
+    override fun reportErrors(reporting: ErrorReporting?) = bindErrorReports(reporting)
+
     private var notificationOpener: ((String) -> Unit)? = null
 
     private var fileListener: ((List<PickedFile>) -> Unit)? = null

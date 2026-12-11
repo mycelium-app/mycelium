@@ -18,7 +18,11 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import mycelium.PageReading
+import io.sentry.Sentry
+import io.sentry.android.core.SentryAndroid
 import mycelium.Connection
+import mycelium.ErrorReporting
+import mycelium.configureSentry
 import mycelium.DeviceInfo
 import mycelium.Dictation
 import mycelium.Platform
@@ -42,6 +46,11 @@ class AndroidPlatform(private val context: Context, private val launchPicker: ()
     private val settings = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     override val signsInThroughTheBrowser = false
+
+    override fun reportErrors(reporting: ErrorReporting?) {
+        Sentry.close()
+        reporting?.let { SentryAndroid.init(context) { options -> configureSentry(options, it) } }
+    }
 
     override val originUrl: String? = null
     override val eventPageSize = 100

@@ -129,6 +129,7 @@ pub enum StreamMessage {
         conversation_id: Uuid,
     },
     ForgeChanged,
+    ErrorReportingChanged,
     WellnessChanged,
     AppsChanged,
     Device {

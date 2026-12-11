@@ -23,7 +23,10 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import mycelium.ui.TerminalShortcut
+import io.sentry.Sentry
 import mycelium.App
+import mycelium.ErrorReporting
+import mycelium.configureSentry
 import mycelium.AudioRecorder
 import mycelium.CommandOutcome
 import mycelium.Connection
@@ -84,6 +87,11 @@ private object DesktopPlatform : Platform {
     override val signsInThroughTheBrowser = false
 
     override val originUrl: String? = null
+
+    override fun reportErrors(reporting: ErrorReporting?) {
+        Sentry.close()
+        reporting?.let { Sentry.init { options -> configureSentry(options, it) } }
+    }
 
     override fun loadConnection(): Connection? {
         if (!Files.exists(connectionFile)) {

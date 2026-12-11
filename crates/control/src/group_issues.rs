@@ -169,6 +169,7 @@ impl EntryRow {
 pub enum Actor {
     Person,
     Agent { conversation_id: Uuid, name: String, assistant: bool },
+    Service { name: String },
 }
 
 impl Actor {
@@ -308,7 +309,7 @@ pub async fn publish(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<Group
 async fn touch(state: &AppState, issue_id: Uuid, actor: &Actor) -> ApiResult<()> {
     let sql = match actor {
         Actor::Person => "update group_issues set updated_at = now(), read_at = now() where id = $1",
-        Actor::Agent { .. } => "update group_issues set updated_at = now() where id = $1",
+        Actor::Agent { .. } | Actor::Service { .. } => "update group_issues set updated_at = now() where id = $1",
     };
 
     sqlx::query(sql).bind(issue_id).execute(&state.pool).await?;
@@ -320,6 +321,7 @@ async fn record(state: &AppState, owner: Uuid, issue_id: Uuid, actor: &Actor, ki
     let (author_name, author_conversation_id, author_is_assistant) = match actor {
         Actor::Person => (None, None, false),
         Actor::Agent { conversation_id, name, assistant } => (Some(name.clone()), Some(*conversation_id), *assistant),
+        Actor::Service { name } => (Some(name.clone()), None, false),
     };
     let row = sqlx::query_as::<_, EntryRow>(
         sqlx::AssertSqlSafe(format!("insert into group_issue_entries (issue_id, kind, author_name, author_conversation_id, author_is_assistant, body, detail) values ($1, $2, $3, $4, $5, $6, $7) returning {ENTRY_COLUMNS}")),
@@ -610,6 +612,7 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
     let (author_conversation_id, author_name) = match actor {
         Actor::Person => (None, None),
         Actor::Agent { conversation_id, name, .. } => (Some(*conversation_id), Some(name.clone())),
+        Actor::Service { name } => (None, Some(name.clone())),
     };
 
     if let Some(project_id) = request.project_id {
@@ -620,7 +623,7 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
     sqlx::query("select id from groups where id = $1 for update").bind(group_id).execute(&mut *transaction).await?;
     let id = sqlx::query_scalar::<_, Uuid>(
         "insert into group_issues (owner, group_id, number, title, body, labels, project_id, type_id, status, owner_conversation_id, release_estimate, author_conversation_id, author_name, read_at)
-         values ($1, $2, coalesce((select max(number) from group_issues where group_id = $2), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $11::uuid is null then now() end) returning id",
+         values ($1, $2, coalesce((select max(number) from group_issues where group_id = $2), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, case when $11::uuid is null and $12::text is null then now() end) returning id",
     )
     .bind(owner)
     .bind(group_id)

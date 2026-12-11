@@ -39,5 +39,6 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.browser)
+    implementation(libs.sentry.android)
     implementation(libs.kotlinx.serialization.json)
 }

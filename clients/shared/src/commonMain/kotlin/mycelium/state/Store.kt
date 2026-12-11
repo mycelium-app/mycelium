@@ -45,6 +45,7 @@ import kotlin.random.Random
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import mycelium.DefaultEventPageSize
+import mycelium.ErrorReporting
 import mycelium.Platform
 import mycelium.api.Directories
 import mycelium.api.DirectoryEntry
@@ -251,6 +252,7 @@ class Store(
                             streamedConversations.value = emptySet()
                             mutableState.update { it.copy(connected = true, streamOpenings = it.streamOpenings + 1) }
                             report("connection", "open", mapOf("attempt" to attempt, "down_for_ms" to lostAt?.elapsedNow()?.inWholeMilliseconds))
+                            act { refreshErrorReporting() }
                             attempt = 0
                             lostAt = null
                             launch { refreshOverStream() }
@@ -378,6 +380,10 @@ class Store(
 
         if (message is StreamMessage.AppsChanged && mutableState.value.apps != null) {
             act { refreshApps() }
+        }
+
+        if (message is StreamMessage.ErrorReportingChanged) {
+            act { refreshErrorReporting() }
         }
 
         announceFinished(before, message)
@@ -1454,6 +1460,13 @@ class Store(
         val apps = api.apps()
 
         mutableState.update { it.copy(apps = apps) }
+    }
+
+    suspend fun refreshErrorReporting() {
+        val platform = platform ?: return
+        val reporting = api.clientErrorReporting(clientKind(platform.device().os))
+
+        platform.reportErrors(reporting.dsn?.let { ErrorReporting(it, reporting.environment, reporting.user) })
     }
 
     suspend fun createArtifact(request: CreateArtifactRequest): Artifact {

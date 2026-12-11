@@ -8,6 +8,8 @@ agp = "9.4.1"
 activity = "1.13.0"
 browser = "1.10.0"
 dbus-java = "5.2.2"
+sentry = "8.68.0"
+sentry-browser = "11.27.0"
 
 [libraries]
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
@@ -34,6 +36,8 @@ androidx-browser = { module = "androidx.browser:browser", version.ref = "browser
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
 dbus-java-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
+sentry-java = { module = "io.sentry:sentry", version.ref = "sentry" }
+sentry-android = { module = "io.sentry:sentry-android", version.ref = "sentry" }
 
 [plugins]
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

@@ -542,6 +542,12 @@ pub enum ControlToNode {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_over: bool,
     },
+    ErrorReporting {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dsn: Option<String>,
+        #[serde(default)]
+        environment: String,
+    },
     Prompt {
         conversation_id: Uuid,
         prompt_id: Uuid,

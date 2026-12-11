@@ -382,6 +382,31 @@ class MyceliumApi(
         call("/forges/$id") { client.delete(it) { authorise() } }
     }
 
+    suspend fun errorReporting(): ErrorReportingSettings = call("/error-reporting") { client.get(it) { authorise() } }.body()
+
+    suspend fun updateErrorReporting(request: UpdateErrorReportingRequest) {
+        call("/error-reporting") { client.put(it) { authorise(); json(request) } }
+    }
+
+    suspend fun setErrorReportingDsn(part: String, dsn: String) {
+        call("/error-reporting/parts/$part") { client.put(it) { authorise(); json(SetErrorReportingDsnRequest(dsn)) } }
+    }
+
+    suspend fun removeErrorReportingDsn(part: String) {
+        call("/error-reporting/parts/$part") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun clientErrorReporting(part: String): ClientErrorReporting = call("/error-reporting/client?part=$part") { client.get(it) { authorise() } }.body()
+
+    suspend fun glitchtipProjects(): List<GlitchtipProject> = call("/error-reporting/glitchtip-projects") { client.get(it) { authorise() } }.body()
+
+    suspend fun createErrorReportRoute(request: CreateErrorReportRouteRequest): ErrorReportRoute =
+        call("/error-reporting/routes") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun removeErrorReportRoute(id: String) {
+        call("/error-reporting/routes/$id") { client.delete(it) { authorise() } }
+    }
+
     suspend fun modelProviders(): List<ModelProvider> = call("/model-providers") { client.get(it) { authorise() } }.body()
 
     suspend fun decisionProviders(): List<DecisionProvider> = call("/decision-providers") { client.get(it) { authorise() } }.body()

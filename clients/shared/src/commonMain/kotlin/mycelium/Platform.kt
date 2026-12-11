@@ -47,7 +47,7 @@ interface Platform {
 
     val clientSession: String? get() = null
 
-    fun onUncaughtError(report: (Throwable) -> Unit) = reportUncaughtErrors(report)
+    fun reportErrors(reporting: ErrorReporting?) = Unit
 
     fun loadConnection(): Connection?
 
@@ -166,8 +166,6 @@ interface Platform {
 
     fun listenForNotificationOpens(listener: ((String) -> Unit)?) = Unit
 }
-
-expect fun reportUncaughtErrors(report: (Throwable) -> Unit)
 
 private val NoChatWindows: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 

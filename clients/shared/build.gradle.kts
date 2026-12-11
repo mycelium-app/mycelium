@@ -78,6 +78,14 @@ kotlin {
             implementation(libs.ktor.client.mock)
             implementation(libs.kotlinx.coroutines.test)
         }
+        val sentryJavaMain by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.sentry.java)
+            }
+        }
+        jvmMain.get().dependsOn(sentryJavaMain)
+        androidMain.get().dependsOn(sentryJavaMain)
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
             implementation(libs.ktor.client.encoding)

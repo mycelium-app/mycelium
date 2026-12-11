@@ -6,23 +6,23 @@ fn report(events: Value) -> Value {
     json!({"session_id": "tab-1", "client": "web", "version": "0.34.40", "events": events})
 }
 
-fn an_error(message: &str) -> Value {
-    json!({"at": "2026-11-15T09:00:00Z", "kind": "error", "message": message, "detail": {"stack": "at App (mycelium-web.js:1:2)"}})
+fn a_disconnect(message: &str) -> Value {
+    json!({"at": "2026-11-15T09:00:00Z", "kind": "connection", "message": message, "detail": {"close_code": 1006}})
 }
 
 #[tokio::test]
-async fn an_error_a_client_reports_is_stored_and_read_back_with_where_it_came_from() {
+async fn a_disconnect_a_client_reports_is_stored_and_read_back_with_where_it_came_from() {
     let server = Server::start().await;
     let user = &server.user;
 
-    let (status, _) = user.json(user.post("/api/v1/client-events").header("user-agent", "Mozilla/5.0 (iPad; CPU OS 27_2 like Mac OS X) AppleWebKit/605.1.15").json(&report(json!([an_error("Size(1011 x 2147483647) is out of range")])))).await;
+    let (status, _) = user.json(user.post("/api/v1/client-events").header("user-agent", "Mozilla/5.0 (iPad; CPU OS 27_2 like Mac OS X) AppleWebKit/605.1.15").json(&report(json!([a_disconnect("Size(1011 x 2147483647) is out of range")])))).await;
     let (_, read) = user.json(user.get("/api/v1/client-events")).await;
     let event = &read["events"][0];
 
     assert_eq!(status, 204);
-    assert_eq!(event["kind"], "error");
+    assert_eq!(event["kind"], "connection");
     assert_eq!(event["message"], "Size(1011 x 2147483647) is out of range");
-    assert_eq!(event["detail"]["stack"], "at App (mycelium-web.js:1:2)");
+    assert_eq!(event["detail"]["close_code"], 1006);
     assert_eq!((event["client"].as_str(), event["version"].as_str(), event["session_id"].as_str()), (Some("web"), Some("0.34.40"), Some("tab-1")));
     assert!(event["user_agent"].as_str().unwrap().contains("iPad"), "{event}");
 }
@@ -45,11 +45,25 @@ async fn tokens_and_secrets_in_a_report_are_never_stored() {
 }
 
 #[tokio::test]
+async fn an_older_app_s_error_reports_are_accepted_and_never_stored() {
+    let server = Server::start().await;
+    let user = &server.user;
+    let older = json!([{"at": "2026-11-15T09:00:00Z", "kind": "error", "message": "Size out of range"}, {"at": "2026-11-15T09:00:01Z", "kind": "webgl", "message": "lost"}, a_disconnect("closed 1006")]);
+
+    let (status, _) = user.json(user.post("/api/v1/client-events").json(&report(older))).await;
+    let (_, read) = user.json(user.get("/api/v1/client-events")).await;
+    let kinds: Vec<&str> = read["events"].as_array().unwrap().iter().map(|event| event["kind"].as_str().unwrap()).collect();
+
+    assert_eq!(status, 204);
+    assert_eq!(kinds, ["connection"]);
+}
+
+#[tokio::test]
 async fn a_report_with_an_unknown_kind_or_too_many_events_is_refused_with_how_to_fix_it() {
     let server = Server::start().await;
     let user = &server.user;
     let unknown = json!([{"at": "2026-11-15T09:00:00Z", "kind": "keystroke", "message": "x"}]);
-    let too_many: Vec<Value> = (0..51).map(|index| an_error(&format!("error {index}"))).collect();
+    let too_many: Vec<Value> = (0..51).map(|index| a_disconnect(&format!("error {index}"))).collect();
 
     let (unknown_status, unknown_body) = user.json(user.post("/api/v1/client-events").json(&report(unknown))).await;
     let (many_status, many_body) = user.json(user.post("/api/v1/client-events").json(&report(Value::Array(too_many)))).await;
@@ -66,7 +80,7 @@ async fn a_client_that_reports_too_often_is_told_to_wait() {
     let mut statuses = Vec::new();
 
     for index in 0..40 {
-        let (status, _) = user.json(user.post("/api/v1/client-events").json(&report(json!([an_error(&format!("error {index}"))])))).await;
+        let (status, _) = user.json(user.post("/api/v1/client-events").json(&report(json!([a_disconnect(&format!("error {index}"))])))).await;
         statuses.push(status);
     }
 
@@ -85,7 +99,7 @@ async fn reports_beyond_a_persons_cap_drop_their_oldest_events() {
         .await
         .unwrap();
 
-    user.json(user.post("/api/v1/client-events").json(&report(json!([an_error("newest")])))).await;
+    user.json(user.post("/api/v1/client-events").json(&report(json!([a_disconnect("newest")])))).await;
     let kept = sqlx::query_scalar::<_, i64>("select count(*) from client_events where owner = $1").bind(owner).fetch_one(&server.pool).await.unwrap();
     let oldest_gone = sqlx::query_scalar::<_, bool>("select not exists (select 1 from client_events where owner = $1 and message = 'old 1')").bind(owner).fetch_one(&server.pool).await.unwrap();
 
@@ -124,12 +138,12 @@ async fn read_client_events_returns_the_persons_own_events_filtered_by_client_an
     let conversation = begun(&server, &mut link, "Why does the iPad reconnect?").await;
     end_turn(&mut link, conversation, 1).await;
 
-    user.json(user.post("/api/v1/client-events").json(&report(json!([an_error("on the web"), {"at": "2026-11-15T09:01:00Z", "kind": "connection", "message": "closed 1006", "detail": {"close_code": 1006}}])))).await;
-    user.json(user.post("/api/v1/client-events").json(&json!({"session_id": "desk-1", "client": "desktop", "version": "0.34.40", "events": [an_error("on the desktop")]}))).await;
-    alex.json(alex.post("/api/v1/client-events").json(&report(json!([an_error("alex's error")])))).await;
+    user.json(user.post("/api/v1/client-events").json(&report(json!([a_disconnect("on the web"), {"at": "2026-11-15T09:01:00Z", "kind": "visibility", "message": "hidden"}])))).await;
+    user.json(user.post("/api/v1/client-events").json(&json!({"session_id": "desk-1", "client": "desktop", "version": "0.34.40", "events": [a_disconnect("on the desktop")]}))).await;
+    alex.json(alex.post("/api/v1/client-events").json(&report(json!([a_disconnect("alex's error")])))).await;
 
     let all = tool(&server, &link, conversation, "read_client_events", json!({})).await;
-    let connections = tool(&server, &link, conversation, "read_client_events", json!({"client": "web", "kind": "connection"})).await;
+    let connections = tool(&server, &link, conversation, "read_client_events", json!({"client": "web", "kind": "visibility"})).await;
     let read: Value = serde_json::from_str(&text(&all)).unwrap();
     let filtered: Value = serde_json::from_str(&text(&connections)).unwrap();
     let messages: Vec<&str> = read["events"].as_array().unwrap().iter().map(|event| event["message"].as_str().unwrap()).collect();
@@ -138,5 +152,5 @@ async fn read_client_events_returns_the_persons_own_events_filtered_by_client_an
     assert_eq!(messages.len(), 3, "{messages:?}");
     assert!(!messages.contains(&"alex's error"), "{messages:?}");
     assert_eq!(filtered["events"].as_array().unwrap().len(), 1, "{filtered}");
-    assert_eq!(filtered["events"][0]["detail"]["close_code"], 1006);
+    assert_eq!(filtered["events"][0]["message"], "hidden");
 }

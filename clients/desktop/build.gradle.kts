@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.dbus.java.core)
     implementation(libs.dbus.java.unixsocket)
+    implementation(libs.sentry.java)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.compose.ui.test)

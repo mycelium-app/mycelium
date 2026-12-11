@@ -33,7 +33,7 @@ pub struct KnownApp {
     pub api: Option<ApiSurface>,
 }
 
-pub const KNOWN_APPS: [KnownApp; 2] = [KnownApp {
+pub const KNOWN_APPS: [KnownApp; 3] = [KnownApp {
     id: "outline",
     stored_kind: "mcp",
     stored_in_settings: true,
@@ -52,6 +52,16 @@ pub const KNOWN_APPS: [KnownApp; 2] = [KnownApp {
     default_path: "/mcp/",
     keeps_path: |path| !matches!(path, "" | "/"),
     key_header: "x-litellm-api-key",
+    api: None,
+}, KnownApp {
+    id: "glitchtip",
+    stored_kind: "mcp",
+    stored_in_settings: true,
+    key_prompt: "Enter a GlitchTip API token with the project:read and event:read scopes. Create one in GlitchTip under Profile, Auth Tokens.",
+    refused: "GlitchTip refused that API token. Check it was copied whole, has the project:read and event:read scopes, and has not been revoked.",
+    default_path: "/mcp",
+    keeps_path: |path| path.trim_end_matches('/').ends_with("/mcp"),
+    key_header: DEFAULT_KEY_HEADER,
     api: None,
 }];
 

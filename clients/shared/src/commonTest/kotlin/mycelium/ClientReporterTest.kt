@@ -19,14 +19,14 @@ class ClientReporterTest {
         val sent = mutableListOf<ClientEventReport>()
         val reporter = ClientReporter("web", "tab-1", backgroundScope, { sent += it }, now = { At })
 
-        reporter.report("error", "Size(1011 x 2147483647) is out of range")
+        reporter.report("visibility", "hidden")
         reporter.report("connection", "closed", mapOf("close_code" to 1006, "reason" to null))
         advanceTimeBy(10_001)
         runCurrent()
 
         val report = sent.single()
         assertEquals(Triple("tab-1", "web", ClientVersion), Triple(report.sessionId, report.client, report.version))
-        assertEquals(listOf("Size(1011 x 2147483647) is out of range", "closed"), report.events.map { it.message })
+        assertEquals(listOf("hidden", "closed"), report.events.map { it.message })
         assertEquals(JsonPrimitive(1006), report.events[1].detail["close_code"])
         assertFalse("reason" in report.events[1].detail)
         assertEquals("2026-11-15T09:00:00Z", report.events[0].at)

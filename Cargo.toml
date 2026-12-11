@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/control", "crates/node", "crates/keeper", "crates/artifacts", "crates/cli"]
+members = ["crates/proto", "crates/reporting", "crates/control", "crates/node", "crates/keeper", "crates/artifacts", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 mycelium-proto = { path = "crates/proto" }
+mycelium-reporting = { path = "crates/reporting" }
 mycelium-control = { path = "crates/control" }
 mycelium-node = { path = "crates/node" }
 mycelium-keeper = { path = "crates/keeper" }
@@ -27,6 +28,7 @@ chrono = { version = "0.4.45", features = ["serde"] }
 chrono-tz = "0.10.4"
 clap = { version = "4.6.7", features = ["derive", "env"] }
 tracing = "0.1.44"
+sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls", "tracing"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 thiserror = "2.0.21"
 anyhow = "1.0.104"

@@ -98,6 +98,7 @@ data class AppState(
     val integrationsRevision: Int = 0,
     val watchesRevision: Map<String, Int> = emptyMap(),
     val forgeRevision: Int = 0,
+    val errorReportingRevision: Int = 0,
     val chatToolServers: List<mycelium.api.ChatToolServer> = emptyList(),
     val mentionTriggers: List<mycelium.api.MentionTrigger> = emptyList(),
     val apps: List<mycelium.api.AppSummary>? = null,
@@ -261,6 +262,7 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.IntegrationsChanged -> state.copy(integrationsRevision = state.integrationsRevision + 1)
     is StreamMessage.WatchesChanged -> state.copy(watchesRevision = state.watchesRevision + (message.conversationId to (state.watchesRevision[message.conversationId] ?: 0) + 1))
     is StreamMessage.ForgeChanged -> state.copy(forgeRevision = state.forgeRevision + 1)
+    is StreamMessage.ErrorReportingChanged -> state.copy(errorReportingRevision = state.errorReportingRevision + 1)
 
     is StreamMessage.WellnessChanged -> state
     is StreamMessage.AppsChanged -> state

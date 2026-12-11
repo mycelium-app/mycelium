@@ -57,6 +57,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon, val summary: Str
     Connections("Agent connections", MyIcon.Send, "Permissions for conversations to message each other"),
     ChatTools("Integrations", MyIcon.Sliders, "Services and tools available to conversations"),
     Forges("Forges", MyIcon.Forge),
+    ErrorReporting("Error reporting", MyIcon.Alert, "Errors from every part of Mycelium, sent to GlitchTip"),
     Indexing("Indexing", MyIcon.Search),
     Account("Account", MyIcon.Settings, "Sign out and version"),
 }
@@ -65,7 +66,7 @@ internal val SettingsGroups = listOf(
     "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides, SettingsSection.Shortcuts),
     "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Schedules, SettingsSection.Connections),
     "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing),
-    "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges),
+    "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges, SettingsSection.ErrorReporting),
     "Your account" to listOf(SettingsSection.Sessions, SettingsSection.Account),
 )
 
@@ -241,6 +242,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
             SettingsSection.Connections -> ConversationConnectionsSettings(store)
             SettingsSection.ChatTools -> ChatToolsSettings(store, startIntegration)
             SettingsSection.Forges -> ForgesSettings(store)
+            SettingsSection.ErrorReporting -> ErrorReportingSettings(store)
             SettingsSection.Indexing -> IndexingSettings(store)
             SettingsSection.Account -> AccountSettings(store, me, controlPlane, onSignOut)
         }

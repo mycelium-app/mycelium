@@ -263,12 +263,15 @@ async fn connecting_a_supported_node_finds_a_logo_for_an_existing_project_and_pr
 
     link.hello_as("v0.9.0", vec![]).await;
 
-    let request_id = match link.raw().await {
-        ControlToNode::Git { request_id, cwd, command } => {
-            assert_eq!((cwd.as_str(), command), ("/work/app", GitCommand::FindLogo));
-            request_id
+    let request_id = loop {
+        match link.raw().await {
+            ControlToNode::Git { request_id, cwd, command } => {
+                assert_eq!((cwd.as_str(), command), ("/work/app", GitCommand::FindLogo));
+                break request_id;
+            }
+            ControlToNode::ErrorReporting { .. } => {}
+            other => panic!("expected logo discovery, got {other:?}"),
         }
-        other => panic!("expected logo discovery, got {other:?}"),
     };
     link.send(NodeToControl::GitResult { request_id, ok: true, output: found(&PNG), error: None }).await;
     common::eventually("automatic project logo", || async {

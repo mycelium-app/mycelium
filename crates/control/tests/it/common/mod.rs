@@ -282,7 +282,7 @@ impl NodeLink {
             let message = self.raw().await;
 
             match message {
-                ControlToNode::Ack { .. } => {}
+                ControlToNode::Ack { .. } | ControlToNode::ErrorReporting { .. } => {}
                 ControlToNode::Git { request_id, command: mycelium_proto::link::GitCommand::FindLogo, .. } => {
                     self.send(NodeToControl::GitResult { request_id, ok: true, output: Value::Null, error: None }).await;
                 }
@@ -365,9 +365,12 @@ impl NodeLink {
     }
 
     pub async fn expect_ack(&mut self) -> (Uuid, i64) {
-        match self.raw().await {
-            ControlToNode::Ack { conversation_id, seq } => (conversation_id, seq),
-            other => panic!("expected ack, got {other:?}"),
+        loop {
+            match self.raw().await {
+                ControlToNode::Ack { conversation_id, seq } => return (conversation_id, seq),
+                ControlToNode::ErrorReporting { .. } => {}
+                other => panic!("expected ack, got {other:?}"),
+            }
         }
     }
 
@@ -468,6 +471,7 @@ impl Server {
             stream_recheck_interval: mycelium_control::STREAM_RECHECK_INTERVAL,
             stream_heartbeat_interval: mycelium_control::STREAM_HEARTBEAT_INTERVAL,
             stream_capacity: mycelium_control::STREAM_CAPACITY,
+            environment: "test".into(),
             trace_kept_in_full: mycelium_control::TRACE_KEPT_IN_FULL,
             git_timeout: mycelium_control::GIT_TIMEOUT,
             public_fetch: Default::default(),

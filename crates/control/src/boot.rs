@@ -101,6 +101,10 @@ pub async fn migrate_until_ready(state: AppState) {
                     tracing::error!("could not end the chats that were replying when the control plane stopped: {cause:?}");
                 }
 
+                if let Err(cause) = crate::error_reporting::bind_server(&state).await {
+                    tracing::error!("could not start reporting errors to GlitchTip: {}", cause.message());
+                }
+
                 set_readiness(&state, Readiness::Ready);
 
                 return;

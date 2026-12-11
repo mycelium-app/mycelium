@@ -21,7 +21,8 @@ const LONGEST_TEXT: usize = 2000;
 const LARGEST_DETAIL: usize = 16 * 1024;
 const DEFAULT_READ: i64 = 100;
 const LARGEST_READ: i64 = 500;
-pub const KINDS: [&str; 7] = ["error", "rejection", "notice", "webgl", "connection", "visibility", "timing"];
+pub const KINDS: [&str; 3] = ["connection", "visibility", "timing"];
+const RETIRED_KINDS: [&str; 4] = ["error", "rejection", "notice", "webgl"];
 const CLIENTS: [&str; 3] = ["web", "desktop", "android"];
 const REDACTED: &str = "[redacted]";
 const SECRET_PREFIXES: [&str; 10] = ["myc_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "sk-", "xoxb-", "xoxp-"];
@@ -63,13 +64,13 @@ async fn store(state: &AppState, owner: Uuid, report: &Report, user_agent: &str)
         return Err(ApiError::bad_request("client_event_client", format!("Give the client as one of {}.", CLIENTS.join(", "))));
     }
 
-    if let Some(event) = report.events.iter().find(|event| !KINDS.contains(&event.kind.as_str())) {
+    if let Some(event) = report.events.iter().find(|event| !KINDS.contains(&event.kind.as_str()) && !RETIRED_KINDS.contains(&event.kind.as_str())) {
         return Err(ApiError::bad_request("client_event_kind", format!("{} is not a kind of client event. Use one of {}.", event.kind, KINDS.join(", "))));
     }
 
     let mut tx = state.pool.begin().await?;
 
-    for event in &report.events {
+    for event in report.events.iter().filter(|event| KINDS.contains(&event.kind.as_str())) {
         sqlx::query("insert into client_events (owner, at, session_id, client, version, user_agent, kind, message, detail) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(owner)
             .bind(event.at)

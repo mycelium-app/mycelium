@@ -95,6 +95,8 @@ sealed interface StreamMessage {
 
     data object ForgeChanged : StreamMessage
 
+    data object ErrorReportingChanged : StreamMessage
+
     data object WellnessChanged : StreamMessage
 
     data object AppsChanged : StreamMessage
@@ -187,6 +189,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "integrations_changed" -> StreamMessage.IntegrationsChanged
         "watches_changed" -> StreamMessage.WatchesChanged(element.requireString("conversation_id"))
         "forge_changed" -> StreamMessage.ForgeChanged
+        "error_reporting_changed" -> StreamMessage.ErrorReportingChanged
         "wellness_changed" -> StreamMessage.WellnessChanged
         "apps_changed" -> StreamMessage.AppsChanged
         "open_screen" -> StreamMessage.ScreenOpened(element.requireString("route"))

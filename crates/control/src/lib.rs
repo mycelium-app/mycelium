@@ -22,6 +22,7 @@ mod boot;
 mod outbound;
 mod caldav;
 mod client_events;
+mod error_reporting;
 mod coolify;
 mod chat_import;
 mod chat_tool_servers;
@@ -320,7 +321,8 @@ fn install_tracing() {
     use tracing_subscriber::util::SubscriberInitExt;
 
     let logs = tracing_subscriber::fmt::layer().with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")));
-    let _ = tracing_subscriber::registry().with(logs).with(traces::recorder()).try_init();
+    let _ = tracing_subscriber::registry().with(logs).with(traces::recorder()).with(sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR)).try_init();
+    mycelium_reporting::bind(None);
 }
 
 pub async fn serve() -> Result<()> {
@@ -359,6 +361,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(workflows::run_regularly(state.clone()));
     tokio::spawn(usage_limits::resume_regularly(state.clone()));
     tokio::spawn(activity_sweep::sweep_regularly(state.clone()));
+    tokio::spawn(error_reporting::recheck_regularly(state.clone()));
     tokio::spawn(goals::nudge_regularly(state.clone()));
     tokio::spawn(conversations::wake_regularly(state.clone()));
     tokio::spawn(watches::deliver_regularly(state.clone()));
@@ -679,6 +682,13 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/group-issues/{id}/comments/{entry_id}", patch(group_issues::edit_comment).delete(group_issues::delete_comment))
         .route("/api/v1/inbox/feed", get(inbox_feed::feed))
         .route("/api/v1/client-events", get(client_events::list).post(client_events::create))
+        .route("/api/v1/error-reporting", get(error_reporting::read).put(error_reporting::update))
+        .route("/api/v1/error-reporting/client", get(error_reporting::client))
+        .route("/api/v1/error-reporting/parts/{part}", put(error_reporting::set_dsn).delete(error_reporting::remove_dsn))
+        .route("/api/v1/error-reporting/glitchtip-projects", get(error_reporting::glitchtip_projects))
+        .route("/api/v1/error-reporting/routes", post(error_reporting::create_route))
+        .route("/api/v1/error-reporting/routes/{id}", delete(error_reporting::remove_route))
+        .route("/hooks/glitchtip/{id}/{secret}", post(error_reporting::webhook))
         .route("/api/v1/traces", get(traces::list))
         .route("/api/v1/api-access-requests", get(api_access::list))
         .route("/api/v1/api-access-requests/{id}/approve", post(api_access::approve))

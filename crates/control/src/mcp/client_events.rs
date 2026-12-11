@@ -7,7 +7,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "read_client_events",
-            "description": "Read what the person's Mycelium apps reported about themselves: uncaught errors and rejected promises with their stack, the notices the web page showed, lost WebGL graphics, and connection events such as disconnects with their close code, reconnect attempts and the page being hidden or shown. Each event names its client (web, desktop or android), version, user agent and session. Newest first, kept for 14 days. It never holds message content.",
+            "description": "Read how the person's Mycelium apps kept their connection: disconnects with their close code, reconnect attempts, how long the conversation list and conversations took to show, and the page being hidden or shown. Errors go to GlitchTip instead. Each event names its client (web, desktop or android), version, user agent and session. Newest first, kept for 14 days. It never holds message content.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
