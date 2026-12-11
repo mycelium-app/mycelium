@@ -3,7 +3,7 @@ use crate::attachments;
 use crate::pod::{PodLaunch, PodRuntime};
 use crate::acp::{Action, Command, Direction, SessionSnapshot, SessionState, StartPlan};
 use anyhow::{Context, Result, bail};
-use mycelium_keeper::{Client, connect as connect_keeper, socket_path};
+use mycelium_keeper::{Client, connect as connect_keeper, lock_path, socket_path};
 use mycelium_proto::conversation::AgentId;
 use mycelium_proto::link::NodeToControl;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 const KEEPER_SOCKET_ATTEMPTS: usize = 250;
 const KEEPER_SOCKET_RETRY: Duration = Duration::from_millis(20);
+const PREVIOUS_KEEPER_ATTEMPTS: usize = 750;
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
 
 #[cfg(unix)]
@@ -685,6 +686,25 @@ async fn connect_socket(dir: &Path) -> Result<Client> {
     bail!("The keeper for this conversation did not start. Check {}.", dir.join("stderr.log").display());
 }
 
+async fn wait_for_the_previous_keeper(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock_path(dir))?;
+
+    for _ in 0..PREVIOUS_KEEPER_ATTEMPTS {
+        match lock.try_lock() {
+            Ok(()) => {
+                lock.unlock()?;
+
+                return Ok(());
+            }
+            Err(std::fs::TryLockError::WouldBlock) => tokio::time::sleep(KEEPER_SOCKET_RETRY).await,
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+
+    bail!("The previous keeper for this conversation is still running and did not stop. Stop it, then send the message again.");
+}
+
 async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
     #[cfg(unix)]
     let socket = socket_path(dir);
@@ -698,15 +718,10 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
         );
     }
 
-    for _ in 0..KEEPER_SOCKET_ATTEMPTS {
-        if connect_keeper(dir).await.is_err() {
-            break;
-        }
-
-        tokio::time::sleep(KEEPER_SOCKET_RETRY).await;
-    }
-
+    wait_for_the_previous_keeper(dir).await?;
     clear_session_files(dir)?;
+
+    let stderr = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("stderr.log"))?;
 
     let mut command = tokio::process::Command::new(&launch.keeper_binary);
     command
@@ -718,7 +733,7 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
         .envs(launch.agent_env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr);
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
@@ -738,6 +753,55 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn fake_keeper(dir: &Path, script: &str) -> Launch {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let binary = dir.join("fake-keeper");
+        std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_keeper_starts_only_once_the_previous_keeper_has_let_go_of_the_session() {
+        let tools = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let started = session.path().join("started");
+        let launch = fake_keeper(tools.path(), &format!("touch {}", started.display()));
+        let previous = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock_path(session.path())).unwrap();
+        previous.try_lock().unwrap();
+        let watched = started.clone();
+        let previous_keeper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let started_too_early = watched.exists();
+            drop(previous);
+
+            started_too_early
+        });
+
+        launch_keeper(session.path(), &launch).await.unwrap();
+
+        assert!(!previous_keeper.join().unwrap(), "the new keeper started while the previous one still held the session");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn why_a_keeper_could_not_start_is_kept_in_the_session_s_stderr_log() {
+        let tools = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let launch = fake_keeper(tools.path(), "echo 'Error: Another keeper already runs the agent' >&2");
+
+        launch_keeper(session.path(), &launch).await.unwrap();
+        let error = connect_socket(session.path()).await.unwrap_err().to_string();
+        let log = std::fs::read_to_string(session.path().join("stderr.log")).unwrap();
+
+        assert!(error.contains("stderr.log"), "{error}");
+        assert!(log.contains("Another keeper already runs the agent"), "{log}");
+    }
 
     #[tokio::test]
     async fn a_state_directory_too_deep_for_a_unix_socket_is_refused_with_the_fix() {

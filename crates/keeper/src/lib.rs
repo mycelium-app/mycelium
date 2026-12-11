@@ -317,7 +317,7 @@ async fn serve_client(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite 
 }
 
 fn hold_session(dir: &Path) -> Result<std::fs::File> {
-    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join("keeper.lock"))?;
+    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock_path(dir))?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => bail!("Another keeper already runs the agent for {}.", dir.display()),
@@ -392,6 +392,10 @@ fn stop_with_keeper(agent: &mut Command) {
 
 #[cfg(not(target_os = "linux"))]
 fn stop_with_keeper(_agent: &mut Command) {}
+
+pub fn lock_path(dir: &Path) -> PathBuf {
+    dir.join("keeper.lock")
+}
 
 pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join("keeper.sock")
