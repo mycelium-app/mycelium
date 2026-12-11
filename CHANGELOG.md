@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.135
+
+- Release builds again: the web app's lock file includes the GlitchTip reporting packages, so Mycelium v0.34.134's error reporting reaches every client. Mycelium v0.34.134 was not published.
+
 ## v0.34.134
 
 - Error reporting: Settings, Error reporting takes a GlitchTip address, an API token and a DSN for each part of Mycelium (server, web app, desktop app, Android app and nodes). Each part reports its errors through the Sentry SDK with the Mycelium version as the release. Message content, request bodies, tokens and email addresses are removed before a report leaves the device. Nothing is sent while a part has no DSN.
