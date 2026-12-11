@@ -54,7 +54,7 @@ pub struct IssueRow {
     unread: bool,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
-    closed_at: Option<DateTime<Utc>>,
+    pub closed_at: Option<DateTime<Utc>>,
     pinned_at: Option<DateTime<Utc>>,
     pub type_id: Uuid,
     collapsed: bool,
@@ -432,6 +432,17 @@ pub async fn set_status(state: &AppState, owner: Uuid, issue: &IssueRow, actor: 
     Ok(())
 }
 
+pub async fn set_open(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Actor, open: bool) -> ApiResult<()> {
+    if issue.open == open {
+        return Ok(());
+    }
+
+    sqlx::query("update group_issues set open = $2, closed_at = case when $2 then null else now() end where id = $1").bind(issue.id).bind(open).execute(&state.pool).await?;
+    record(state, owner, issue.id, actor, if open { IssueEntryKind::Reopened } else { IssueEntryKind::Closed }, "", Detail::default()).await?;
+
+    Ok(())
+}
+
 pub async fn set_labels(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Actor, labels: Vec<String>) -> ApiResult<()> {
     let added: Vec<String> = labels.iter().filter(|label| !issue.labels.contains(label)).cloned().collect();
     let removed: Vec<String> = issue.labels.iter().filter(|label| !labels.contains(label)).cloned().collect();
@@ -646,7 +657,24 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
 
     transaction.commit().await?;
 
-    find(state, owner, id).await
+    let opened = find(state, owner, id).await?;
+    let opener = match actor {
+        Actor::Person => Some("The person".to_string()),
+        Actor::Service { name } => Some(name.clone()),
+        Actor::Agent { .. } => None,
+    };
+
+    if let Some(opener) = opener {
+        let group_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(group_id).fetch_one(&state.pool).await?;
+
+        notify_assistants(state, owner, group_id, format!("{opener} opened issue #{} \"{}\" in {group_name}. Read it with read_issue, and pick it up if it is yours.", opened.number, opened.title));
+
+        if let Some(conversation_id) = request.owner_conversation_id {
+            crate::watches::tell(state, owner, conversation_id, format!("{opener} opened issue #{} \"{}\" in {group_name} and made you its owner. Read it with read_issue, and pick it up.", opened.number, opened.title)).await?;
+        }
+    }
+
+    Ok(opened)
 }
 
 fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String) {
@@ -733,8 +761,6 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
     let opened = open(&state, user.id, group.id, &Actor::Person, NewIssue { title: request.title, body: request.body, labels: request.labels, project_id: request.project_id, type_id: request.type_id, status: IssueStatus::Reported, owner_conversation_id: None, release_estimate: None }).await?;
     let issue = publish(&state, user.id, opened.id).await?;
 
-    notify_assistants(&state, user.id, group.id, format!("The person opened issue #{} \"{}\" in {}. Read it with read_issue, and pick it up if it is yours.", issue.number, issue.title, group.name));
-
     Ok((StatusCode::CREATED, Json(issue)))
 }
 
@@ -782,9 +808,8 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         record(&state, user.id, issue.id, &actor, IssueEntryKind::Project, "", Detail { to: name, ..Detail::default() }).await?;
     }
 
-    if let Some(open) = request.open.filter(|open| *open != issue.open) {
-        sqlx::query("update group_issues set open = $2, closed_at = case when $2 then null else now() end where id = $1").bind(issue.id).bind(open).execute(&state.pool).await?;
-        record(&state, user.id, issue.id, &actor, if open { IssueEntryKind::Reopened } else { IssueEntryKind::Closed }, "", Detail::default()).await?;
+    if let Some(open) = request.open {
+        set_open(&state, user.id, &issue, &actor, open).await?;
     }
 
     if let Some(pinned) = request.pinned {

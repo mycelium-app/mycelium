@@ -17,6 +17,7 @@ struct Fake {
     envelopes: Vec<String>,
     bearer: Vec<String>,
     events_today: usize,
+    last_seen: Option<String>,
 }
 
 type Shared = Arc<Mutex<Fake>>;
@@ -40,10 +41,19 @@ fn fake_glitchtip(shared: Shared) -> Router {
         Json(json!([issue("7", "error")]))
     }
 
-    async fn one_issue(Path(id): Path<String>) -> Json<Value> {
+    async fn one_issue(State(shared): State<Shared>, Path(id): Path<String>) -> Json<Value> {
         let level = if id == "9" { "warning" } else { "error" };
+        let mut found = issue(&id, level);
 
-        Json(issue(&id, level))
+        if let Some(last_seen) = shared.lock().unwrap().last_seen.clone() {
+            found["lastSeen"] = json!(last_seen);
+        }
+
+        if id == "5" {
+            found["title"] = json!("Error: Test error from the bridge");
+        }
+
+        Json(found)
     }
 
     async fn events(State(shared): State<Shared>) -> Json<Value> {
@@ -229,6 +239,67 @@ async fn a_new_error_opens_one_issue_for_the_owner_chat_and_a_repeat_comments_on
     let told = format!("{queued}{events:?}");
 
     assert!(told.contains("GlitchTip reported an error in app"));
+}
+
+#[tokio::test]
+async fn an_issue_glitchtip_opens_is_announced_to_the_group_s_assistant_and_its_owner_chat() {
+    let (server, _, _) = operator_with_glitchtip().await;
+    let link = server.online_node("atlas").await;
+    let (project_id, group_id) = project_in_a_group(&server, link.id).await;
+    let owner_chat = chat_in(&server, link.id, project_id).await;
+    let (provider, _) = crate::assistants::chat_provider(&server).await;
+    let assistant = crate::assistants::create(&server.user, json!({"name": "Project Manager", "group_id": group_id})).await;
+    let assistant_chat = crate::assistants::prompt_on(&server.user, assistant["id"].as_str().unwrap(), "Hello", crate::assistants::llama(&provider)).await;
+    let assistant_chat_id: Uuid = assistant_chat["id"].as_str().unwrap().parse().unwrap();
+    crate::assistants::finished_turns(&server, assistant_chat["id"].as_str().unwrap(), 1).await;
+    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id, "owner_conversation_id": owner_chat.id}))).await;
+    let path = route["webhook_url"].as_str().unwrap().split_once("/hooks/").map(|(_, rest)| format!("/hooks/{rest}")).unwrap();
+    let anonymous = server.anonymous();
+
+    anonymous.send(anonymous.post(&path).json(&json!({"attachments": [{"title": "TypeError", "title_link": "https://glitchtip.example.com/slop/issues/7"}]}))).await;
+
+    eventually("the group's assistant to hear about the new issue", || async { server.events(assistant_chat_id).await.iter().any(|event| event.to_string().contains("GlitchTip opened issue #1")).then_some(()) }).await;
+
+    let (_, queued) = server.user.json(server.user.get(&format!("/api/v1/conversations/{}/queue", owner_chat.id))).await;
+    let told = format!("{queued}{:?}", server.events(owner_chat.id).await);
+
+    assert!(told.contains("GlitchTip opened issue #1") && told.contains("made you its owner"), "{told}");
+}
+
+#[tokio::test]
+async fn a_closed_issue_stays_closed_on_a_repeated_alert_and_reopens_when_a_new_event_arrives() {
+    let (server, shared, _) = operator_with_glitchtip().await;
+    let link = server.online_node("atlas").await;
+    let (project_id, group_id) = project_in_a_group(&server, link.id).await;
+    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id}))).await;
+    let path = route["webhook_url"].as_str().unwrap().split_once("/hooks/").map(|(_, rest)| format!("/hooks/{rest}")).unwrap();
+    let alert = json!({"attachments": [{"title": "Error", "title_link": "https://glitchtip.example.com/slop/issues/5"}]});
+    let anonymous = server.anonymous();
+
+    anonymous.send(anonymous.post(&path).json(&alert)).await;
+
+    let (issue_id, title) = sqlx::query_as::<_, (Uuid, String)>("select id, title from group_issues where group_id = $1").bind(group_id).fetch_one(&server.pool).await.unwrap();
+
+    assert_eq!(title, "Error: Test error from the bridge");
+
+    let (status, _) = server.user.json(server.user.patch(&format!("/api/v1/group-issues/{issue_id}")).json(&json!({"open": false}))).await;
+
+    assert_eq!(status, 200);
+
+    anonymous.send(anonymous.post(&path).json(&alert)).await;
+
+    let after_repeat = sqlx::query_as::<_, (Uuid, bool)>("select id, open from group_issues where group_id = $1").bind(group_id).fetch_all(&server.pool).await.unwrap();
+
+    assert_eq!(after_repeat, vec![(issue_id, false)]);
+
+    shared.lock().unwrap().last_seen = Some((chrono::Utc::now() + chrono::Duration::minutes(1)).to_rfc3339());
+    anonymous.send(anonymous.post(&path).json(&alert)).await;
+
+    let after_new_event = sqlx::query_as::<_, (Uuid, bool)>("select id, open from group_issues where group_id = $1").bind(group_id).fetch_all(&server.pool).await.unwrap();
+    let comments = sqlx::query_scalar::<_, i64>("select count(*) from group_issue_entries where issue_id = $1 and kind = 'comment'").bind(issue_id).fetch_one(&server.pool).await.unwrap();
+
+    assert_eq!(after_new_event, vec![(issue_id, true)]);
+    assert_eq!(comments, 1);
 }
 
 #[tokio::test]

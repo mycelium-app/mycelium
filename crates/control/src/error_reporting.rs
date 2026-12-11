@@ -474,14 +474,21 @@ async fn report(state: &AppState, route: &RouteRow, issue_id: &str, issue: &Glit
     };
     let actor = Actor::Service { name: "GlitchTip".to_string() };
     let existing = sqlx::query_scalar::<_, Option<Uuid>>("select group_issue_id from error_report_issues where route_id = $1 and glitchtip_issue = $2").bind(route.id).bind(issue_id).fetch_optional(&state.pool).await?.flatten();
-    let open = match existing {
-        Some(id) => group_issues::find(state, route.owner, id).await.ok().filter(|found| found.open),
+    let linked = match existing {
+        Some(id) => group_issues::find(state, route.owner, id).await.ok(),
         None => None,
     };
     let release = issue.last_release.as_ref().map_or_else(|| "no release".to_string(), |release| format!("release {}", release.version));
-    let issue_row = match open {
+    let issue_row = match linked {
+        Some(found) if !found.open && issue.last_seen.zip(found.closed_at).is_none_or(|(seen, closed)| seen <= closed) => return Ok(()),
         Some(found) => {
+            group_issues::set_open(state, route.owner, &found, &actor, true).await?;
             group_issues::comment(state, route.owner, &found, &actor, &format!("GlitchTip reported this error again, in {release}: [{}]({}).", issue.title, issue.permalink)).await?;
+
+            if let Some(conversation_id) = route.owner_conversation_id {
+                crate::watches::tell(state, route.owner, conversation_id, format!("GlitchTip reported an error in {}: issue {} \"{}\" is yours. Read it with read_issue, fix the cause with a test that fails first, and ship it in the project's next release.", route.project_name, found.reference(), found.title)).await?;
+            }
+
             found
         }
         None => {
@@ -494,7 +501,7 @@ async fn report(state: &AppState, route: &RouteRow, issue_id: &str, issue: &Glit
                 issue.permalink,
                 if issue.culprit.is_empty() { "unknown" } else { &issue.culprit },
             );
-            let title: String = format!("Error: {}", issue.title).chars().take(200).collect();
+            let title: String = if issue.title.starts_with("Error: ") { issue.title.clone() } else { format!("Error: {}", issue.title) }.chars().take(200).collect();
             let created = group_issues::open(
                 state,
                 route.owner,
@@ -518,10 +525,6 @@ async fn report(state: &AppState, route: &RouteRow, issue_id: &str, issue: &Glit
     .bind(issue_row.id)
     .execute(&state.pool)
     .await?;
-
-    if let Some(conversation_id) = route.owner_conversation_id {
-        crate::watches::tell(state, route.owner, conversation_id, format!("GlitchTip reported an error in {}: issue {} \"{}\" is yours. Read it with read_issue, fix the cause with a test that fails first, and ship it in the project's next release.", route.project_name, issue_row.reference(), issue_row.title)).await?;
-    }
 
     Ok(())
 }
