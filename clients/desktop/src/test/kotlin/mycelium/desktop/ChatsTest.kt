@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -125,13 +126,13 @@ class ChatsTest {
         rule.onNodeWithContentDescription("Fix the build,", substring = true).assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithContentDescription("New chat").fetchSemanticsNodes().size)
 
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
 
         rule.onAllNodesWithContentDescription("New chat").onFirst().assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithContentDescription("New conversation").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithContentDescription("Fix the build,", substring = true).fetchSemanticsNodes().size)
 
-        rule.onNodeWithText("Workspaces").performClick()
+        rule.onNode(sidebarMode("Workspaces")).performClick()
 
         rule.onAllNodesWithContentDescription("New conversation").onFirst().assertIsDisplayed()
     }
@@ -139,7 +140,7 @@ class ChatsTest {
     @Test
     fun anAgentChatAndAModelChatStartAtTheSameX() {
         shell()
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
 
         val agentX = rule.onNodeWithText("Sketch a bookshelf", useUnmergedTree = true).getUnclippedBoundsInRoot().left
         val modelX = rule.onNodeWithText("Trip to Lisbon", useUnmergedTree = true).getUnclippedBoundsInRoot().left
@@ -150,7 +151,7 @@ class ChatsTest {
     @Test
     fun anAgentChatInChatsShowsItsStatusDotAndAgentIcon() {
         shell()
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
 
         assertEquals(4, rule.onAllNodesWithTag("agent-icon", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(4, rule.onAllNodesWithTag("status-dot", useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -159,8 +160,8 @@ class ChatsTest {
     @Test
     fun theChatsListRendersForComparisonWithTheArtboard() {
         shell()
-        rule.onNodeWithText("Chats").performClick()
-        val png = org.jetbrains.skia.Image.makeFromBitmap(rule.onRoot().captureToImage().asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes
+        rule.onNode(sidebarMode("Chats")).performClick()
+        val png = org.jetbrains.skia.Image.makeFromBitmap(rule.onAllNodes(isRoot()).onFirst().captureToImage().asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes
         val out = java.io.File("/tmp/mycelium-build-chats-row/shots/chats-list.png")
         out.parentFile.mkdirs()
         out.writeBytes(png)
@@ -171,7 +172,7 @@ class ChatsTest {
     @Test
     fun chatsAreGroupedUnderTodayThisWeekAndOlder() {
         shell()
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
 
         rule.onNodeWithText("Today").assertIsDisplayed()
         rule.onNodeWithText("This week").assertIsDisplayed()

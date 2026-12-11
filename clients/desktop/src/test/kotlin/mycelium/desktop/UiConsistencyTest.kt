@@ -105,7 +105,7 @@ class UiConsistencyTest {
     @Test
     fun theSidebarAssistantRowMenuClosesItsSession() {
         show("done", Route.Empty)
-        rule.onNodeWithText("Assistants").performClick()
+        rule.onNode(sidebarMode("Assistants")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Stand-up, ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
         assistantRow().performMouseInput { rightClick() }
@@ -119,7 +119,7 @@ class UiConsistencyTest {
     @Test
     fun shiftF10OnTheFocusedSidebarRowOpensTheSameMenu() {
         show("done", Route.Empty)
-        rule.onNodeWithText("Assistants").performClick()
+        rule.onNode(sidebarMode("Assistants")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Stand-up, ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
         assistantRow().requestFocus()

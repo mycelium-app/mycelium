@@ -311,6 +311,7 @@ fun MyButton(
     keptText: String? = null,
     flush: Boolean = false,
     reserve: List<String> = emptyList(),
+    role: Role = Role.Button,
 ) {
     val colors = MyTheme.colors
     val source = remember { MutableInteractionSource() }
@@ -349,6 +350,7 @@ fun MyButton(
             outlined
                 .pressable(
                     onClick = onClick,
+                    role = role,
                     description = description,
                     shape = ControlShape,
                     base = when {

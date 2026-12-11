@@ -323,6 +323,11 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
             }
         }
 
+        fun chooseMode(mode: String) {
+            showSidebar()
+            tab.choose(mode)
+        }
+
         LaunchedEffect(docked) {
             if (docked) {
                 overlayOpen = false
@@ -346,7 +351,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
             },
         ) {
             CompositionLocalProvider(LocalPlatform provides platform) {
-                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
+                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, ::chooseMode, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
             }
 
             if (docked) {
@@ -570,7 +575,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
                         .offset { IntOffset((-(1f - progress.value) * drawerWidthPx).roundToInt(), 0) }
                         .then(drag),
                 ) {
-                    NavRail(store, platform, state, route, { route = it; drawerOpen = false }, tab.value, shownScope, hours, sidebarShown = true, onToggleSidebar = null)
+                    NavRail(store, platform, state, route, { route = it; drawerOpen = false }, tab.value, tab.choose, shownScope, hours, sidebarShown = true, onToggleSidebar = null)
                     Sidebar(
                         store = store,
                         platform = platform,
@@ -833,8 +838,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
 
     Column(modifier.background(colors.bgPanel)) {
-        Segmented(listOf(AssistantsMode, WorkspacesMode, ChatsMode), mode, tab.choose, groupLabel = "Sidebar mode", modifier = Modifier.padding(Tokens.Space.S1_5))
-
         if (mode != ChatsMode && state.groups.isNotEmpty()) {
             val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds }
             val chosen = chosenGroups(groupsShown)

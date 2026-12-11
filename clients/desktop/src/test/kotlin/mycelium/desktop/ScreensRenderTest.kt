@@ -174,6 +174,11 @@ class ScreensRenderTest {
     }
 
     @Test
+    fun theRailWithItsSidebarModesRendersAt1280() {
+        assertTrue(renderAt("rail-modes-1280", true, false, width = 1280, content = shell(Route.New)).length() > 10_000)
+    }
+
+    @Test
     fun inboxWithActionItemsAndAFlaggedConversationRenders() {
         val flagged = conversation("22222222-2222-2222-2222-222222222222", "Restore flow copy", "done").removeSuffix("}") + ""","flagged_at":"2026-10-22T11:30:00Z","flag_reason":"Alex, which export format should the harbour report use?"}"""
         val withItems = conversation(ConversationId, "Roll out the atlas update", "done").removeSuffix("}") + ""","action_items":[{"id":"i1","text":"Update Mycelium on atlas: `docker compose pull && docker compose up -d`","created_at":"2026-10-22T11:40:00Z"},{"id":"i2","text":"Approve the example.com certificate renewal","created_at":"2026-10-22T11:20:00Z"}]}"""

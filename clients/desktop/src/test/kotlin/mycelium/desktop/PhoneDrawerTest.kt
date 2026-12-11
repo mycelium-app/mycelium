@@ -5,17 +5,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -94,7 +92,7 @@ class PhoneDrawerTest {
         }
     }
 
-    private fun drawerIsOpen() = rule.onAllNodesWithText("Chats").fetchSemanticsNodes().isNotEmpty()
+    private fun drawerIsOpen() = rule.onAllNodes(sidebarMode("Chats")).fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun swipingRightFromTheLeftEdgeOpensTheSidebar() {
@@ -166,14 +164,14 @@ class PhoneDrawerTest {
         rule.waitForIdle()
         assertEquals(true, drawerIsOpen())
 
-        rule.onRoot().performTouchInput { swipe(Offset(width * 0.7f, height / 2f), Offset(width * 0.1f, height / 2f)) }
+        rule.onAllNodes(isRoot()).onFirst().performTouchInput { swipe(Offset(width * 0.7f, height / 2f), Offset(width * 0.1f, height / 2f)) }
 
         rule.waitUntil(5_000) { !drawerIsOpen() }
         rule.waitForIdle()
     }
 
     @Test
-    fun theDrawerCarriesTheRailWithoutASidebarToggleAndItsTabsFitAt360() {
+    fun theDrawerCarriesTheRailWithItsModesAndNoSidebarToggleAt360() {
         show(Route.Chat("c1")) { content -> Box(Modifier.size(360.dp, 740.dp)) { content() } }
         rule.onNodeWithContentDescription("Conversations").performClick()
         rule.waitForIdle()
@@ -182,11 +180,10 @@ class PhoneDrawerTest {
         rule.onNodeWithContentDescription("Settings").assertExists()
         assertEquals(0, rule.onAllNodesWithContentDescription("Hide the sidebar").fetchSemanticsNodes().size)
 
-        for (tab in listOf("Assistants", "Workspaces", "Chats")) {
-            val layout = mutableListOf<TextLayoutResult>()
-
-            rule.onNode(hasText(tab) and hasAnyAncestor(hasContentDescription("Sidebar mode")), useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
-            assertEquals(false, layout.single().hasVisualOverflow, tab)
+        for (mode in listOf("Assistants", "Workspaces", "Chats")) {
+            rule.onNode(sidebarMode(mode)).assertExists()
         }
+
+        rule.captureScreen("rail-modes-360")
     }
 }

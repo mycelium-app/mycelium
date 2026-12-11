@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selectableGroup
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -56,6 +62,7 @@ internal fun NavRail(
     route: Route,
     onRoute: (Route) -> Unit,
     tab: String,
+    onMode: (String) -> Unit,
     scope: String,
     hours: HoursView,
     sidebarShown: Boolean,
@@ -67,6 +74,7 @@ internal fun NavRail(
     val everythingClosed = closedNotice(hours, groupChoiceOf(scope), 0, platform)?.let { it.groupId == null } == true
     val appClosed = !hours.appOpen
     val appearance = LocalAppearance.current
+    val chooseMode by rememberUpdatedState(onMode)
 
     LaunchedEffect(state.streamOpenings) {
         store.load(IssuesList) { store.refreshGroupIssues() }
@@ -91,6 +99,14 @@ internal fun NavRail(
                             RailButton({ onRoute(Route.NewChat) }, MyIcon.Plus, "New chat", selected = route == Route.NewChat)
                         } else {
                             RailButton({ onRoute(Route.New) }, MyIcon.Plus, "New conversation", selected = route == Route.New)
+                        }
+                    }
+
+                    Column(Modifier.semantics { contentDescription = "Sidebar mode"; selectableGroup() }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                        for ((mode, icon) in listOf(AssistantsMode to MyIcon.Agent, WorkspacesMode to MyIcon.Folder, ChatsMode to MyIcon.Chat)) {
+                            val on = tab == mode
+
+                            MyButton({ chooseMode(mode) }, Modifier.semantics { selected = on }, icon = icon, description = mode, size = ButtonSize.Lg, muted = true, selected = on, role = Role.RadioButton)
                         }
                     }
 

@@ -142,7 +142,7 @@ class GroupSelectorTest {
         saved["conversation-group-filter"] = "g1,g2"
         show()
 
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
 
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithContentDescription("Group: ", substring = true).fetchSemanticsNodes().size)

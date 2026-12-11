@@ -68,10 +68,10 @@ class SidebarModeTest {
         rule.onNodeWithText("Fix the build").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix the build").fetchSemanticsNodes().size == 2 }
 
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
         rule.onAllNodesWithText("Fix the build").assertCountEquals(0)
 
-        rule.onNodeWithText("Workspaces").performClick()
+        rule.onNode(sidebarMode("Workspaces")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix the build").fetchSemanticsNodes().size == 2 }
     }
 
@@ -94,11 +94,11 @@ class SidebarModeTest {
         runBlocking { store.refresh() }
         rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
 
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
         rule.onNodeWithText("Plan the trip").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Plan the trip").fetchSemanticsNodes().size == 2 }
 
-        rule.onNodeWithText("Chats").assertIsSelected()
+        rule.onNode(sidebarMode("Chats")).assertIsSelected()
     }
 
     @Test
@@ -121,10 +121,10 @@ class SidebarModeTest {
 
         rule.onAllNodesWithContentDescription("Garden helper, Idle").assertCountEquals(0)
 
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Chats")).performClick()
         rule.onAllNodesWithContentDescription("Garden helper, Idle").assertCountEquals(0)
 
-        rule.onNodeWithText("Assistants").performClick()
+        rule.onNode(sidebarMode("Assistants")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Garden helper, Idle").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Show all assistants").assertExists()
     }
@@ -146,10 +146,10 @@ class SidebarModeTest {
         rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
 
-        rule.onNodeWithText("Workspaces").assertIsSelected()
-        rule.onNodeWithText("Chats").performClick()
+        rule.onNode(sidebarMode("Workspaces")).assertIsSelected()
+        rule.onNode(sidebarMode("Chats")).performClick()
         rule.onAllNodesWithText("All groups").assertCountEquals(0)
-        rule.onNodeWithText("Assistants").performClick()
+        rule.onNode(sidebarMode("Assistants")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
     }
 }
