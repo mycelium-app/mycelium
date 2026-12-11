@@ -699,13 +699,13 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let super::earlier_turns::Page { messages, more } = super::earlier_turns::page(state, target_id, &arguments).await?;
             let searching = arguments.get("query").and_then(Value::as_str).is_some_and(|query| !query.trim().is_empty());
             let newest_shown = arguments.get("before").and_then(Value::as_i64).unwrap_or(i64::MAX);
-            let oldest_shown = if more { messages.first().map_or(0, |(seq, _, _)| *seq) } else { 0 };
+            let oldest_shown = if more { messages.first().map_or(0, |(seq, _, _, _)| *seq) } else { 0 };
             let errors = if searching {
                 Vec::new()
             } else {
                 sqlx::query_as::<_, (i64, String, String)>("select seq, kind, coalesce(payload->>'message', '') from events where conversation_id = $1 and kind = 'error' and seq >= $2 and seq < $3 order by seq").bind(target_id).bind(oldest_shown).bind(newest_shown).fetch_all(&state.pool).await?
             };
-            let mut shown: Vec<(i64, String, String)> = messages.iter().cloned().chain(errors).collect();
+            let mut shown: Vec<(i64, String, String)> = messages.iter().map(|(seq, kind, text, _)| (*seq, kind.clone(), text.clone())).chain(errors).collect();
             shown.sort_by_key(|(seq, _, _)| *seq);
             let mut latest = crate::watches::latest_result(state, target_id).await?;
             let failed = status == enum_text(&ConversationStatus::Failed);
@@ -731,7 +731,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let latest_seq = latest.as_ref().map(|(seq, _)| *seq);
             parts.extend(shown.iter().filter(|(seq, _, _)| Some(*seq) != latest_seq).map(|(seq, kind, text)| block(*seq, &if kind == "error" { "error".to_string() } else { super::earlier_turns::speaker(kind).to_lowercase() }, text)));
 
-            if let (true, Some((oldest, _, _))) = (more, messages.first()) {
+            if let (true, Some((oldest, _, _, _))) = (more, messages.first()) {
                 parts.push(format!("Call again with before={oldest} for older messages."));
             }
 

@@ -553,6 +553,41 @@ async fn read_earlier_turns_pages_back_and_searches_this_conversation_only() {
     assert_eq!(elsewhere, "No earlier messages match.");
 }
 
+#[tokio::test]
+async fn find_in_a_conversation_lists_matching_messages_newest_first_and_pages_back() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app"}))).await;
+    let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+
+    match next_command(&mut link).await {
+        ControlToNode::StartSession { .. } => link.start_session(id, "s-find").await,
+        other => panic!("expected start_session, got {other:?}"),
+    }
+
+    said(&server, &mut link, id, "Which hangar holds the zeppelin?", "The north hangar holds the zeppelin.", 3).await;
+    said(&server, &mut link, id, "And the glider?", "The glider is outside.", 10).await;
+    said(&server, &mut link, id, "Move the zeppelin south", "Moved.", 20).await;
+
+    let (status, found) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/find?q=zeppelin"))).await;
+    let texts: Vec<&str> = found["messages"].as_array().unwrap().iter().map(|message| message["text"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> = found["messages"].as_array().unwrap().iter().map(|message| message["kind"].as_str().unwrap()).collect();
+
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(texts, ["Move the zeppelin south", "The north hangar holds the zeppelin.", "Which hangar holds the zeppelin?"]);
+    assert_eq!(kinds, ["user_message", "turn_end", "user_message"]);
+    assert!(found["messages"][0]["at"].is_string() && found["more"] == false, "{found}");
+
+    let newest = found["messages"][0]["seq"].as_i64().unwrap();
+    let (_, older) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/find?q=zeppelin&before={newest}"))).await;
+    assert_eq!(older["messages"].as_array().unwrap().len(), 2, "{older}");
+
+    let (empty, _) = server.user.json(server.user.get(&format!("/api/v1/conversations/{id}/find?q=%20"))).await;
+    let stranger = server.second_user("alex@example.com").await;
+    let (hidden, _) = stranger.json(stranger.get(&format!("/api/v1/conversations/{id}/find?q=zeppelin"))).await;
+    assert_eq!((empty, hidden), (400, 404));
+}
+
 pub fn limit_message() -> String {
     let resets = chrono::Utc::now() + chrono::Duration::hours(2);
 

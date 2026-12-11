@@ -22,7 +22,7 @@ pub fn definitions() -> Value {
 }
 
 pub struct Page {
-    pub messages: Vec<(i64, String, String)>,
+    pub messages: Vec<(i64, String, String, chrono::DateTime<chrono::Utc>)>,
     pub more: bool,
 }
 
@@ -34,8 +34,8 @@ pub async fn page(state: &AppState, conversation_id: Uuid, arguments: &Value) ->
     let query = arguments.get("query").and_then(Value::as_str).map(str::trim).filter(|query| !query.is_empty());
     let before = arguments.get("before").and_then(Value::as_i64).unwrap_or(i64::MAX);
     let limit = arguments.get("limit").and_then(Value::as_i64).unwrap_or(10).clamp(1, 50);
-    let mut messages = sqlx::query_as::<_, (i64, String, String)>(
-        "select s.seq, e.kind, s.text from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq
+    let mut messages = sqlx::query_as::<_, (i64, String, String, chrono::DateTime<chrono::Utc>)>(
+        "select s.seq, e.kind, s.text, e.created_at from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq
          where s.conversation_id = $1 and s.seq < $2 and ($3::text is null or s.tsv @@ websearch_to_tsquery('english', $3))
          order by s.seq desc limit $4",
     )

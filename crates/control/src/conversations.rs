@@ -17,7 +17,7 @@ use crate::store::{CONVERSATION_COLUMNS, append_event, enum_text, find_owned, lo
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use mycelium_proto::api::{CreateChatRequest, CreateConversationRequest, EventsQuery, PatchConversationRequest, StartSideChatRequest};
+use mycelium_proto::api::{CreateChatRequest, CreateConversationRequest, EventsQuery, FindQuery, FoundMessage, FoundMessages, PatchConversationRequest, StartSideChatRequest};
 use mycelium_proto::conversation::{AgentId, Conversation, ConversationStatus, Event, EventKind, SideKind};
 use mycelium_proto::link::{ControlToNode, GitCommand};
 use mycelium_proto::routing::ANY_NODE;
@@ -61,6 +61,8 @@ const SIDEBAR_PAGE: i64 = 50;
 const ARCHIVE_PAGE: i64 = 100;
 const ARCHIVED_ROW: &str = "owner = $1 and archived_at is not null and side_kind is distinct from 'check'";
 const LARGEST_PAGE: i64 = 200;
+const FIND_PAGE: i64 = 50;
+const FOUND_TEXT_CHARS: usize = 4000;
 const NESTING_DEPTH: usize = 6;
 const SIDEBAR_ROW: &str = "owner = $1 and archived_at is null and side_kind is distinct from 'check' and side_kind is distinct from 'subagent' and assistant_id is null
      and (managed_by is null or flagged_at is not null or not exists (select 1 from conversations manager where manager.id = conversations.managed_by and manager.archived_at is null))
@@ -1060,6 +1062,22 @@ pub async fn events(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     }
 
     Ok(Json(events))
+}
+
+pub async fn find(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Query(query): Query<FindQuery>) -> ApiResult<Json<FoundMessages>> {
+    find_owned(&state.pool, id, user.id).await?;
+
+    let text = query.q.trim();
+
+    if text.is_empty() {
+        return Err(ApiError::bad_request("query_required", "Enter something to find."));
+    }
+
+    let arguments = serde_json::json!({"query": text, "before": query.before, "limit": FIND_PAGE});
+    let crate::mcp::earlier_turns::Page { messages, more } = crate::mcp::earlier_turns::page(&state, id, &arguments).await?;
+    let messages = messages.into_iter().rev().map(|(seq, kind, text, at)| FoundMessage { seq, kind, at, text: text.chars().take(FOUND_TEXT_CHARS).collect() }).collect();
+
+    Ok(Json(FoundMessages { messages, more }))
 }
 
 pub async fn session(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<Value>>> {

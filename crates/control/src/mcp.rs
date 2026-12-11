@@ -8,7 +8,7 @@ pub(crate) mod call;
 mod client_events;
 mod conversations;
 mod decide;
-mod earlier_turns;
+pub(crate) mod earlier_turns;
 mod environment;
 mod feed;
 mod goal_and_usage;

@@ -448,6 +448,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/conversations/{id}/move-plan", get(moves::plan))
         .route("/api/v1/conversations/{id}/move", get(moves::current).post(moves::request).delete(moves::cancel))
         .route("/api/v1/conversations/{id}/events", get(conversations::events))
+        .route("/api/v1/conversations/{id}/find", get(conversations::find))
         .route("/api/v1/conversations/{id}/stream", get(conversation_stream::stream))
         .route("/api/v1/conversations/{id}/tool-results", post(client_tools::answer))
         .route("/api/v1/conversations/{id}/session", get(conversations::session))
