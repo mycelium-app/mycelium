@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.133
+
+- The control plane's unit tests run in its integration test binary, so a test build compiles the crate once instead of twice. A full test build now peaks at 4.7 GB with two jobs (it was killed at the 5 GB cap before) and takes 3 min 42 s instead of 7 min.
+
 ## v0.34.132
 
 - Switching the runner of a conversation in a turn is pending: it applies when the turn ends, before the next queued message starts, and a later request replaces it. If it cannot apply then, the conversation that asked is told why and the conversation keeps its runner.
