@@ -106,7 +106,8 @@ class GroupsSettingsTest {
     private fun show(groups: String = "$SlopGroup,$WorkGroup"): Store {
         val store = store(groups)
         rule.setContent { MyceliumTheme(true) { var open by remember { mutableStateOf<String?>(null) }; Box(Modifier.verticalScrollWithBar()) { GroupsSettings(store, open, { open = it }) } } }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Groups").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { "groups" in store.loaded.value }
+        rule.waitForIdle()
 
         return store
     }
