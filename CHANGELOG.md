@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.138
+
+- A conversation uses about 90% less data. Measured on a seeded server, a session of start, open, switch, one streamed turn and five idle minutes drops from 322 KB to 13 KB on web and desktop, and from 148 KB to 13 KB on Android.
+- The live session stream is compressed with permessage-deflate. Desktop and Android ask for it; browsers already do.
+- Each tool output reaches the apps once, and the output of read, search and fetch tools arrives as the one line their row shows. The stored conversation keeps the full output.
+- Every app opens a conversation with its latest 100 events. Web and desktop loaded 500.
+- An unchanged Inbox activity poll is answered with 304 Not Modified and no body.
+
 ## v0.34.137
 
 - Stop and Send stay on screen when an agent offers many options. Mycelium v0.34.136 pushed them out of view in a crowded composer.
