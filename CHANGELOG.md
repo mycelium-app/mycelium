@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.141
+
+- The .deb installs its desktop entry as app.mycelium.desktop.desktop, the name the desktop's shortcut portal needs to register Mycelium, so the report shortcut can work over any app on Debian and Ubuntu too. An upgrade replaces the old mycelium-mycelium.desktop entry.
+
 ## v0.34.140
 
 - One rail item is active at a time. Assistants, Workspaces and Chats each show their own open item, or "Choose a conversation or start a new one." when nothing is open, and never a page opened from Inbox, Issues or another rail item. Each mode reopens what it last had open.
