@@ -85,7 +85,7 @@ fun List<BarControl>.inGroups(vararg groups: BarGroup): List<BarControl> = filte
 fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, render: @Composable (BarControl) -> Unit) {
     FlowRow(
         modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -93,17 +93,15 @@ fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, rende
             controls.inGroups(BarGroup.Tools).forEach { render(it) }
         }
 
-        Box(Modifier.weight(1f))
-
-        for (control in controls.inGroups(BarGroup.Pickers)) {
-            if (control == BarControl.Model) {
-                Box(Modifier.weight(1f, fill = false)) { render(control) }
-            } else {
-                render(control)
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            for (control in controls.inGroups(BarGroup.Pickers)) {
+                if (control == BarControl.Model) {
+                    Box(Modifier.weight(1f, fill = false)) { render(control) }
+                } else {
+                    render(control)
+                }
             }
-        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
             controls.inGroups(BarGroup.Status, BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
         }
     }

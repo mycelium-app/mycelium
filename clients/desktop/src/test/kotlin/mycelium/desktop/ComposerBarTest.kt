@@ -198,6 +198,28 @@ class ComposerBarTest {
     }
 
     @Test
+    fun attachFilesIsTheFirstControlAtTheStartOfTheRow() {
+        showBar(conversation(scratch = true))
+        val attach = rule.onNode(described("Attach files")).getBoundsInRoot()
+        val field = rule.onNode(hasSetTextAction()).getBoundsInRoot()
+
+        assertTrue(attach.left - field.left < 16.dp, "Attach files starts the row under the message field: $attach, $field")
+
+        for (label in listOf("Dictate", "Teach me", "Model: ", "Mode: ", "Conversation usage", "Send")) {
+            assertTrue(rule.onNode(described(label)).getBoundsInRoot().left > attach.left, "$label comes after Attach files")
+        }
+    }
+
+    @Test
+    fun atPhoneWidthAttachFilesStillStartsTheRow() {
+        showBar(conversation(), width = 360)
+        val attach = rule.onNode(described("Attach files")).getBoundsInRoot()
+        val field = rule.onNode(hasSetTextAction()).getBoundsInRoot()
+
+        assertTrue(attach.left - field.left < 16.dp, "Attach files starts the row under the message field: $attach, $field")
+    }
+
+    @Test
     fun atPhoneWidthNothingScrollsSidewaysAndEveryControlStaysInsideTheBar() {
         showBar(conversation(), width = 360)
 
