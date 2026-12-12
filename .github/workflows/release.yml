@@ -175,6 +175,7 @@ jobs:
         run: |
           mkdir -p dist
           cp clients/desktop/build/compose/binaries/main/deb/*.deb dist/mycelium-desktop-linux-x86_64.deb
+          ci/deb-desktop-entry.sh dist/mycelium-desktop-linux-x86_64.deb
           tar -C clients/desktop/build/compose/binaries/main/app -czf dist/mycelium-desktop-linux-x86_64.tar.gz mycelium
           tar -C clients/web/build/dist/wasmJs/productionExecutable -czf dist/mycelium-web.tar.gz .
           cd dist && for file in *; do sha256sum "$file" | cut -d' ' -f1 > "$file.sha256"; done
