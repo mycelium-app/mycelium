@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.140
+
+- One rail item is active at a time. Assistants, Workspaces and Chats each show their own open item, or "Choose a conversation or start a new one." when nothing is open, and never a page opened from Inbox, Issues or another rail item. Each mode reopens what it last had open.
+- Esc in an open conversation, chat or assistant thread closes it and shows the placeholder. In a field with text, or with a dialog, menu or popover open, Esc keeps its usual meaning.
+- Report from anywhere draws its overlay 4 to 5 times faster: the capture is scaled to the window once instead of on every frame, and a hidden area's mosaic is worked out once.
+- Inbox cards from an assistant show the assistant's name, not the id of its folder.
+- Settings, Shortcuts tells a turned-down prompt apart from a desktop shortcut service that failed, and from a desktop that has no shortcut service. Mycelium now registers its app id, app.mycelium.desktop, before asking, which KDE requires, and the Nix package installs its desktop entry under that id. Each step of the request is recorded as a "shortcut" client event.
+
 ## v0.34.139
 
 - Background jobs report the real error to GlitchTip, not "Something went wrong on the server". A job that fails once and succeeds on the next tick is logged as a warning, not reported as an error.
