@@ -1,6 +1,25 @@
 package mycelium.desktop
 
+import java.io.File
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.EncodedImageFormat
+import mycelium.ui.LocalTouch
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -42,7 +61,9 @@ import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
+import kotlin.math.abs
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
@@ -63,6 +84,8 @@ private object ChatPlatform : Platform {
 
 private fun conversation(id: String, title: String, agent: String, updatedAt: String, provider: String? = if (agent == "chat") "p1" else null, scratch: Boolean = false) =
     """{"id":"$id","scratch":$scratch,"owner":"u","node_id":"n1","agent":"$agent","cwd":"/work/app","title":"$title","status":"review","model":${if (provider == null) "null" else "\"llama3.2\""},${if (provider == null) "" else """"provider_id":"$provider","""}"created_at":"$updatedAt","updated_at":"$updatedAt"}"""
+
+private val SingleLineRowHeight = 30.dp
 
 private const val Anthropic = """{"id":"p2","kind":"anthropic","name":"Anthropic","models":["claude-sonnet-5-5"],"default_model":"claude-sonnet-5-5","created_at":"2026-10-22T10:00:00Z"}"""
 
@@ -91,7 +114,7 @@ class ChatsTest {
         conversation("s1", "Sketch a bookshelf", "claude", now.toString(), scratch = true),
     ).joinToString(",", "[", "]")
 
-    private fun shell(route: Route = Route.Empty) {
+    private fun shell(route: Route = Route.Empty, screen: DpSize? = null) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             requests += request
@@ -115,7 +138,24 @@ class ChatsTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ChatPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
+        rule.setContent {
+            MyceliumTheme(true) {
+                if (screen == null) {
+                    Shell(store, ChatPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route)
+                } else {
+                    CompositionLocalProvider(LocalTouch provides (screen.width < 600.dp)) {
+                        Box(Modifier.size(screen).testTag("screen")) { Shell(store, ChatPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun captureChats(name: String) {
+        val bitmap = rule.onNodeWithTag("screen").captureToImage().asSkiaBitmap()
+        val out = File("build/screens/$name-dark.png")
+        out.parentFile.mkdirs()
+        out.writeBytes(Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.PNG)!!.bytes)
     }
 
     @Test
@@ -146,6 +186,40 @@ class ChatsTest {
         val modelX = rule.onNodeWithText("Trip to Lisbon", useUnmergedTree = true).getUnclippedBoundsInRoot().left
 
         assertEquals(modelX, agentX)
+    }
+
+    @Test
+    fun aChatWithoutASecondLineIsOneLineWithItsTitleAndTrailingItemsOnOneCentreLine() {
+        shell()
+        rule.onNode(sidebarMode("Chats")).performClick()
+
+        for (title in listOf("Sketch a bookshelf", "Trip to Lisbon")) {
+            val row = rule.onNodeWithContentDescription(title, substring = true).getUnclippedBoundsInRoot()
+            val text = rule.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val icon = rule.onAllNodes(hasTestTag("agent-icon") and hasAnyAncestor(hasContentDescription(title, substring = true)), useUnmergedTree = true).onFirst().getUnclippedBoundsInRoot()
+
+            assertTrue(row.height <= SingleLineRowHeight, "$title row is ${row.height} tall")
+            assertTrue(abs(((text.top + text.bottom) / 2 - (icon.top + icon.bottom) / 2).value) <= 1f, "$title title centre ${(text.top + text.bottom) / 2}, icon centre ${(icon.top + icon.bottom) / 2}")
+        }
+    }
+
+    @Test
+    fun chatRowsRenderAt1280() {
+        shell(Route.NewChat, DpSize(1280.dp, 800.dp))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Sketch a bookshelf", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+
+        captureChats("chat-rows-1280")
+    }
+
+    @Test
+    fun chatRowsRenderAt360() {
+        shell(Route.NewChat, DpSize(360.dp, 760.dp))
+        rule.onNodeWithTag("screen").performTouchInput { swipe(Offset(4f, height / 2f), Offset(width * 0.8f, height / 2f)) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Sketch a bookshelf", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+
+        captureChats("chat-rows-360")
     }
 
     @Test

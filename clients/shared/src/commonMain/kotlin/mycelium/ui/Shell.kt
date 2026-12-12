@@ -1151,6 +1151,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             val narrow = LocalNarrowSidebar.current && !inChatsSection && row.hasSession
+            val twoLine = narrow || (row.hasSession && place.isNotEmpty())
             val end: @Composable () -> Unit = {
                 Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
                     Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
@@ -1196,7 +1197,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             if (!inChatsSection) {
-                val iconSize = if (row.hasSession) Tokens.Size.TwoLineRowIcon else Tokens.Size.IconSm
+                val iconSize = if (twoLine) Tokens.Size.TwoLineRowIcon else Tokens.Size.IconSm
 
                 Box(Modifier.width(Tokens.Space.S8), contentAlignment = Alignment.Center) {
                     Box {
@@ -1247,7 +1248,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
                     }
                 }
 
-                if (row.hasSession) {
+                if (twoLine) {
                     Row(if (narrow) Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm) else Modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
                         if (isWorktree(row, project)) {
                             Icon(MyIcon.Branch, colors.textMuted, Tokens.Size.IconSm)
