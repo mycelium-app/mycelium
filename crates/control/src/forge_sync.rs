@@ -65,7 +65,7 @@ async fn sync(state: &AppState, repositories: &Repositories) -> ApiResult<()> {
 
             let Ok((issues, pull_requests)) = fetched else {
                 synced.failures += 1;
-                synced.due = Some(now + interval * 2u32.pow(synced.failures.min(FORGE_SYNC_MOST_DOUBLINGS)));
+                synced.due = Some(Instant::now() + interval * 2u32.pow(synced.failures.min(FORGE_SYNC_MOST_DOUBLINGS)));
 
                 continue;
             };
