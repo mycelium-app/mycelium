@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.137
+
+- Stop and Send stay on screen when an agent offers many options. Mycelium v0.34.136 pushed them out of view in a crowded composer.
+
 ## v0.34.136
 
 - Find in a conversation: Ctrl+F (Cmd+F on macOS) opens a find box at the top right that searches the whole conversation, including turns not loaded yet. It lists matching messages newest first with who wrote them, when (UTC) and a snippet. Up and Down move the selection, Enter or a click jumps to the message and loads older turns when needed, matches in the transcript are highlighted, and Escape closes it where you are. On a phone the list fills the width under the header.
