@@ -177,6 +177,24 @@ fun ScreenReportOverlay(store: Store, state: AppState, capture: ScreenCapture, o
     val cell = with(density) { MosaicCell.toPx() }
     val reach = with(density) { HandleReach.toPx() }
     val scale = if (size.width == 0) 1f else capture.image.width.toFloat() / size.width
+    val mosaics = remember(capture, size) { mutableMapOf<Area, List<MosaicTile>>() }
+    val backdrop = remember(capture, size) {
+        if (size.width == 0 || size.height == 0) {
+            return@remember null
+        }
+
+        val whole = Size(size.width.toFloat(), size.height.toFloat())
+        val clear = ImageBitmap(size.width, size.height)
+        val shaded = ImageBitmap(size.width, size.height)
+
+        CanvasDrawScope().draw(density, LayoutDirection.Ltr, BitmapCanvas(clear), whole) { drawImage(capture.image, dstSize = size) }
+        CanvasDrawScope().draw(density, LayoutDirection.Ltr, BitmapCanvas(shaded), whole) {
+            drawImage(clear)
+            drawRect(Shade)
+        }
+
+        Backdrop(clear, shaded)
+    }
 
     fun commitTyping() {
         val at = typingAt ?: return
@@ -340,25 +358,26 @@ fun ScreenReportOverlay(store: Store, state: AppState, capture: ScreenCapture, o
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawImage(capture.image, dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
+            val shown = backdrop ?: return@Canvas
             val area = selection
 
-            if (area == null) {
-                drawRect(Shade)
+            drawImage(shown.shaded)
 
+            if (area == null) {
                 return@Canvas
             }
 
+            val corner = IntOffset(area.left.roundToInt(), area.top.roundToInt())
+            val within = IntSize(area.width.roundToInt(), area.height.roundToInt())
+
+            drawImage(shown.clear, corner, within, corner, within)
             clipRect(area.left, area.top, area.right, area.bottom) {
                 val inProgress = stroking?.let { markFor(it.tool, colour, it.from, it.spots.last(), it.spots) }
 
-                drawMarks(marks.toList() + listOfNotNull(inProgress), capture.image, scale, measurer, stroke, cell)
+                drawMarks(marks.toList(), { hidden -> mosaics.getOrPut(hidden) { mosaicCells(capture.image, hidden, scale, cell) } }, measurer, stroke)
+                drawMarks(listOfNotNull(inProgress), { hidden -> mosaicCells(capture.image, hidden, scale, cell) }, measurer, stroke)
             }
 
-            drawRect(Shade, Offset.Zero, Size(this.size.width, area.top))
-            drawRect(Shade, Offset(0f, area.bottom), Size(this.size.width, this.size.height - area.bottom))
-            drawRect(Shade, Offset(0f, area.top), Size(area.left, area.height))
-            drawRect(Shade, Offset(area.right, area.top), Size(this.size.width - area.right, area.height))
             drawRect(Color.White, Offset(area.left, area.top), Size(area.width, area.height), style = Stroke(SelectionOutline.toPx()))
 
             val handle = HandleSize.toPx()
@@ -813,7 +832,7 @@ fun ReportToast(progress: ReportProgress, onOpen: () -> Unit, onRetry: () -> Uni
     }
 }
 
-private fun DrawScope.drawMarks(marks: List<Mark>, image: ImageBitmap, scale: Float, measurer: TextMeasurer, stroke: Float, cell: Float) {
+private fun DrawScope.drawMarks(marks: List<Mark>, mosaic: (Area) -> List<MosaicTile>, measurer: TextMeasurer, stroke: Float) {
     for (mark in marks) {
         when (mark) {
             is Mark.Arrow -> drawArrow(mark, stroke)
@@ -827,7 +846,7 @@ private fun DrawScope.drawMarks(marks: List<Mark>, image: ImageBitmap, scale: Fl
             }
 
             is Mark.Text -> drawText(measurer, mark.text, Offset(mark.at.x, mark.at.y), MarkTextStyle.copy(color = Color(mark.colour.argb)))
-            is Mark.Hide -> drawMosaic(image, mark.area, scale, cell)
+            is Mark.Hide -> mosaic(mark.area).forEach { drawRect(it.colour, it.at, it.size) }
         }
     }
 }
@@ -851,7 +870,11 @@ private fun DrawScope.drawArrow(arrow: Mark.Arrow, stroke: Float) {
     drawPath(point, colour)
 }
 
-private fun DrawScope.drawMosaic(image: ImageBitmap, area: Area, scale: Float, cell: Float) {
+private class Backdrop(val clear: ImageBitmap, val shaded: ImageBitmap)
+
+private class MosaicTile(val colour: Color, val at: Offset, val size: Size)
+
+private fun mosaicCells(image: ImageBitmap, area: Area, scale: Float, cell: Float): List<MosaicTile> {
     val left = (area.left * scale).toInt().coerceIn(0, image.width - 1)
     val top = (area.top * scale).toInt().coerceIn(0, image.height - 1)
     val width = ((area.right * scale).toInt() - left).coerceIn(1, image.width - left)
@@ -860,6 +883,7 @@ private fun DrawScope.drawMosaic(image: ImageBitmap, area: Area, scale: Float, c
 
     image.readPixels(pixels, left, top, width, height)
 
+    val cells = mutableListOf<MosaicTile>()
     var y = area.top
 
     while (y < area.bottom) {
@@ -871,12 +895,14 @@ private fun DrawScope.drawMosaic(image: ImageBitmap, area: Area, scale: Float, c
             val sampleX = (((x + cellWidth / 2) * scale).toInt() - left).coerceIn(0, width - 1)
             val sampleY = (((y + cellHeight / 2) * scale).toInt() - top).coerceIn(0, height - 1)
 
-            drawRect(Color(pixels[sampleY * width + sampleX]), Offset(x, y), Size(cellWidth, cellHeight))
+            cells += MosaicTile(Color(pixels[sampleY * width + sampleX]), Offset(x, y), Size(cellWidth, cellHeight))
             x += cell
         }
 
         y += cell
     }
+
+    return cells
 }
 
 private fun annotatedShot(capture: ScreenCapture, area: Area, marks: List<Mark>, scale: Float, density: Density, measurer: TextMeasurer, stroke: Float, cell: Float): ImageBitmap {
@@ -889,7 +915,7 @@ private fun annotatedShot(capture: ScreenCapture, area: Area, marks: List<Mark>,
     CanvasDrawScope().draw(density, LayoutDirection.Ltr, BitmapCanvas(shot), Size(width.toFloat(), height.toFloat())) {
         drawImage(capture.image, IntOffset(left, top), IntSize(width, height), dstSize = IntSize(width, height))
         withTransform({ scale(scale, scale, Offset.Zero); translate(-area.left, -area.top) }) {
-            drawMarks(marks, capture.image, scale, measurer, stroke, cell)
+            drawMarks(marks, { hidden -> mosaicCells(capture.image, hidden, scale, cell) }, measurer, stroke)
         }
     }
 
