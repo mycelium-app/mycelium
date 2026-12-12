@@ -91,11 +91,11 @@ fun ShortcutsSettings(platform: Platform) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
                 Label("Report from anywhere", style = Tokens.Type.UiStrong)
                 Label(
-                    when (reach) {
-                        ShortcutReach.Everywhere -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works over any app."
-                        ShortcutReach.Asking -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Asking the desktop to let it work over any app."
-                        ShortcutReach.Refused -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works only while Mycelium has focus: the desktop's prompt to let it work over any app was dismissed or turned down."
-                        ShortcutReach.FocusOnly -> "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat. Works only while Mycelium has focus: this desktop does not let apps set shortcuts that work everywhere."
+                    "Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat." + when (reach) {
+                        ShortcutReach.Everywhere -> ""
+                        ShortcutReach.Asking -> " Waiting for the desktop to allow it."
+                        ShortcutReach.Refused -> " Works only while Mycelium has focus: the desktop's prompt to let it work over any app was dismissed or turned down."
+                        ShortcutReach.FocusOnly -> " Works only while Mycelium has focus: this desktop does not let apps set shortcuts that work everywhere."
                     },
                     style = Tokens.Type.Meta,
                     color = colors.textMuted,

@@ -119,6 +119,23 @@ class ReportShortcutTest {
         rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
 
         rule.onNodeWithText("Works only while Mycelium has focus", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Ask the desktop again to let the shortcut work over any app").assertDoesNotExist()
+    }
+
+    @Test
+    fun whileTheDesktopIsAskedTheSettingSaysItIsWaiting() {
+        val platform = ShortcutPlatform(ShortcutReach.Asking)
+        rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
+
+        rule.onNodeWithText("Waiting for the desktop to allow it.", substring = true).assertExists()
+    }
+
+    @Test
+    fun aShortcutThatWorksEverywhereNeedsNoExtraSentence() {
+        val platform = ShortcutPlatform(ShortcutReach.Everywhere)
+        rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
+
+        rule.onNodeWithText("Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat.").assertExists()
     }
 
     @Test
