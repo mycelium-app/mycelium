@@ -2,6 +2,7 @@ use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode};
+use crate::conversations::ClientEvents;
 use crate::state::{AppState, Streamed};
 use axum::extract::State;
 use axum::body::{Body, Bytes};
@@ -68,6 +69,7 @@ async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Recei
     let mut heartbeat = tokio::time::interval(state.config.stream_heartbeat_interval);
     recheck.tick().await;
     heartbeat.tick().await;
+    let mut shaped = ClientEvents::default();
 
     loop {
         tokio::select! {
@@ -90,7 +92,7 @@ async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Recei
                     }
 
                     let message = match streamed.message {
-                        StreamMessage::Event(event) => StreamMessage::Event(Event { payload: crate::conversations::without_repeated_tool_output(event.payload), ..event }),
+                        StreamMessage::Event(event) => StreamMessage::Event(Event { payload: shaped.shape(event.payload), ..event }),
                         message => message,
                     };
 

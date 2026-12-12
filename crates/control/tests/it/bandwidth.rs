@@ -179,9 +179,8 @@ async fn session_bandwidth_baseline() {
         ("error reporting", "/api/v1/error-reporting".to_string()),
     ];
     report(&server, "Start", &start).await;
-    report(&server, "Open (desktop, web: 500 events)", &open_paths(long, 500)).await;
-    report(&server, "Open (Android: 100 events)", &open_paths(long, 100)).await;
-    report(&server, "Switch back, nothing new", &switch_paths(long, last_seq, 500)).await;
+    report(&server, "Open (every app: 100 events)", &open_paths(long, 100)).await;
+    report(&server, "Switch back, nothing new", &switch_paths(long, last_seq, 100)).await;
 
     let streamed = begun(&server, &mut link, &prose(40, 3)).await;
     let mut stream = server.user.stream().await;
@@ -355,4 +354,41 @@ async fn a_tool_output_reaches_the_client_once_and_raw_output_only_when_it_is_th
         assert!(updates[0].get("rawOutput").is_none(), "{:?}", updates[0]);
         assert_eq!(updates[1]["rawOutput"]["result"]["content"][0]["text"], "3 issues");
     }
+}
+
+#[tokio::test]
+async fn a_read_tool_s_output_reaches_the_client_as_the_one_line_its_row_shows_and_a_command_s_in_full() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let conversation = begun(&server, &mut link, "Read the module and build it").await;
+    let mut stream = server.user.stream().await;
+    let read = "12 lines\nfn main() {}\nfn helper() {}";
+    let built = "Compiling app\nFinished in 3s";
+    let updates = [
+        json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "read", "title": "Read src/main.rs", "kind": "read", "status": "pending"}}),
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "read", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": read}}]}}),
+        json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "build", "title": "cargo build", "kind": "execute", "status": "pending"}}),
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "build", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": built}}]}}),
+    ];
+
+    for (seq, update) in updates.into_iter().enumerate() {
+        link.send(NodeToControl::AcpUpdate { conversation_id: conversation, seq: seq as i64 + 1, update }).await;
+    }
+
+    link.barrier(conversation, 5).await;
+
+    let mut streamed = Vec::new();
+
+    while let Some(text) = stream.text_within(Duration::from_millis(500)).await {
+        let message = serde_json::from_str::<Value>(&text).unwrap();
+
+        if message["type"] == "event" && message["payload"]["update"]["sessionUpdate"] == "tool_call_update" {
+            streamed.push(message["payload"]["update"]["content"][0]["content"]["text"].clone());
+        }
+    }
+
+    let listed = server.events(conversation).await.into_iter().map(|event| event["payload"]["update"].clone()).filter(|update| update["sessionUpdate"] == "tool_call_update").map(|update| update["content"][0]["content"]["text"].clone()).collect::<Vec<_>>();
+
+    assert_eq!(listed, vec![json!("12 lines"), json!(built)]);
+    assert_eq!(streamed, listed);
 }

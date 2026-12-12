@@ -24,6 +24,7 @@ use mycelium_proto::routing::ANY_NODE;
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const TITLE_LIMIT: usize = 60;
@@ -63,6 +64,7 @@ const ARCHIVED_ROW: &str = "owner = $1 and archived_at is not null and side_kind
 const LARGEST_PAGE: i64 = 200;
 const FIND_PAGE: i64 = 50;
 const FOUND_TEXT_CHARS: usize = 4000;
+const SUMMARISED_TOOL_KINDS: [&str; 3] = ["read", "search", "fetch"];
 const NESTING_DEPTH: usize = 6;
 const SIDEBAR_ROW: &str = "owner = $1 and archived_at is null and side_kind is distinct from 'check' and side_kind is distinct from 'subagent' and assistant_id is null
      and (managed_by is null or flagged_at is not null or not exists (select 1 from conversations manager where manager.id = conversations.managed_by and manager.archived_at is null))
@@ -1025,14 +1027,52 @@ pub async fn opened(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub fn without_repeated_tool_output(mut payload: Value) -> Value {
-    if let Some(update) = payload.get_mut("update").and_then(Value::as_object_mut)
-        && update.get("content").and_then(Value::as_array).is_some_and(|content| content.iter().any(|block| block["type"] == "content" && block["content"]["text"].as_str().is_some_and(|text| !text.is_empty())))
-    {
-        update.remove("rawOutput");
-    }
+#[derive(Default)]
+pub struct ClientEvents {
+    tool_kinds: HashMap<String, String>,
+}
 
-    payload
+impl ClientEvents {
+    pub fn shape(&mut self, mut payload: Value) -> Value {
+        let Some(update) = payload.get_mut("update").and_then(Value::as_object_mut) else {
+            return payload;
+        };
+        let tool_call_id = update.get("toolCallId").and_then(Value::as_str).map(str::to_string);
+
+        if update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call")
+            && let (Some(id), Some(kind)) = (&tool_call_id, update.get("kind").and_then(Value::as_str))
+        {
+            self.tool_kinds.insert(id.clone(), kind.to_string());
+        }
+
+        let finished = matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed"));
+        let kind = match (&tool_call_id, finished) {
+            (Some(id), true) => self.tool_kinds.remove(id),
+            (Some(id), false) => self.tool_kinds.get(id).cloned(),
+            (None, _) => None,
+        };
+        let Some(content) = update.get_mut("content").and_then(Value::as_array_mut) else {
+            return payload;
+        };
+        let texts = content.iter_mut().filter(|block| block["type"] == "content").filter_map(|block| block.pointer_mut("/content/text")).filter(|text| text.as_str().is_some_and(|text| !text.is_empty())).collect::<Vec<_>>();
+
+        if texts.is_empty() {
+            return payload;
+        }
+
+        let shown_as_one_line = kind.is_some_and(|kind| SUMMARISED_TOOL_KINDS.contains(&kind.as_str()));
+
+        if shown_as_one_line {
+            for text in texts {
+                let first = text.as_str().and_then(|text| text.lines().next()).unwrap_or_default().to_string();
+                *text = Value::String(first);
+            }
+        }
+
+        update.remove("rawOutput");
+
+        payload
+    }
 }
 
 pub async fn events(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Query(query): Query<EventsQuery>) -> ApiResult<Json<Vec<Event>>> {
@@ -1066,9 +1106,10 @@ pub async fn events(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     };
 
     let mut events = Vec::new();
+    let mut shaped = ClientEvents::default();
 
     for (seq, kind, payload, created_at) in rows {
-        events.push(Event { conversation_id: id, seq, kind: parse_enum(&kind)?, payload: without_repeated_tool_output(payload), created_at: Some(created_at) });
+        events.push(Event { conversation_id: id, seq, kind: parse_enum(&kind)?, payload: shaped.shape(payload), created_at: Some(created_at) });
     }
 
     Ok(Json(events))

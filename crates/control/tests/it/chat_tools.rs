@@ -267,6 +267,12 @@ impl Rig {
         self.server.events(id.parse().unwrap()).await
     }
 
+    async fn stored(&self, id: &str) -> Vec<Value> {
+        let rows = sqlx::query_as::<_, (String, Value)>("select kind, payload from events where conversation_id = $1 order by seq").bind(id.parse::<uuid::Uuid>().unwrap()).fetch_all(&self.server.pool).await.unwrap();
+
+        rows.into_iter().map(|(kind, payload)| json!({"kind": kind, "payload": payload})).collect()
+    }
+
     async fn turns_ended(&self, id: &str, count: usize) -> Vec<Value> {
         eventually("the turn to end", || async {
             let events = self.events(id).await;
@@ -357,7 +363,7 @@ async fn the_model_is_sent_tool_search_and_mycelium_tools_and_a_tool_it_finds_st
     assert!(later.contains(&WEATHER.to_string()));
     assert_eq!(rig.model.request(1)["messages"].as_array().unwrap().last().unwrap()["role"], "tool");
     assert!(rig.model.request(0)["messages"][0]["content"].as_str().unwrap().contains("tool_search"));
-    assert_eq!(updates(&events, "tool_call_update")[0]["rawOutput"]["loaded"], json!([WEATHER]));
+    assert_eq!(updates(&rig.stored(&id).await, "tool_call_update")[0]["rawOutput"]["loaded"], json!([WEATHER]));
     assert!(events.iter().all(|event| event["kind"] != "permission_request"));
 }
 
@@ -398,7 +404,8 @@ async fn tool_search_ranks_name_matches_above_description_matches_and_says_when_
     ])
     .await;
     let id = rig.chat("Look around").await;
-    let events = rig.turns_ended(&id, 1).await;
+    rig.turns_ended(&id, 1).await;
+    let events = rig.stored(&id).await;
     let answers = updates(&events, "tool_call_update");
     let text = |index: usize| answers[index]["content"][0]["content"]["text"].as_str().unwrap().to_string();
 
@@ -917,7 +924,7 @@ async fn a_switched_off_server_is_not_searched_and_the_token_never_reaches_the_t
     let id = rig.chat("Weather?").await;
     let events = rig.turns_ended(&id, 1).await;
 
-    assert_eq!(updates(&events, "tool_call_update")[0]["rawOutput"]["loaded"], json!([]));
+    assert_eq!(updates(&rig.stored(&id).await, "tool_call_update")[0]["rawOutput"]["loaded"], json!([]));
     assert!(!serde_json::to_string(&events).unwrap().contains(MCP_TOKEN));
 }
 
