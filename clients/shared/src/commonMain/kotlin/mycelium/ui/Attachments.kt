@@ -408,3 +408,7 @@ fun FilesBlock(files: List<FileRef>) {
         }
     }
 }
+
+data class FoundText(val query: String, val strong: Boolean)
+
+val LocalFoundText = staticCompositionLocalOf<FoundText?> { null }

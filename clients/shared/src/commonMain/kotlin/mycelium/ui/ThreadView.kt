@@ -50,6 +50,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.staticCompositionLocalOf
 import mycelium.state.isFilePath
 import mycelium.state.threadSubagentsOf
+import mycelium.state.foundItems
 import mycelium.state.BadgeGap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.buildAnnotatedString
@@ -197,6 +198,8 @@ fun ThreadView(
     lastActivityAt: String? = null,
     outbox: OutboxControls? = null,
     trailing: (@Composable () -> Unit)? = null,
+    found: FoundInThread? = null,
+    onJumped: () -> Unit = {},
 ) {
     val state = rememberLazyListState()
     val loadOlder by rememberUpdatedState(onLoadOlder)
@@ -245,6 +248,18 @@ fun ThreadView(
         if (target >= 0) {
             scope.launch { showTopOf(items.lastIndex - target) }
         }
+    }
+
+    val jumped by rememberUpdatedState(onJumped)
+    val strongKeys = remember(items, found?.selected) { found?.selected?.let { seq -> foundItems(items, seq).map { items[it].key }.toSet() }.orEmpty() }
+
+    LaunchedEffect(found?.jump, items) {
+        val seq = found?.jump ?: return@LaunchedEffect
+        val target = foundItems(items, seq).firstOrNull() ?: return@LaunchedEffect
+
+        follow.following = false
+        showTopOf(items.lastIndex - target)
+        jumped()
     }
 
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -320,7 +335,7 @@ fun ThreadView(
                                 onScrollToTop = if (asked + 1 >= index) null else ({ scope.launch { showTopOf(items.lastIndex - (asked + 1)) } }),
                             )
                         } else {
-                            CompositionLocalProvider(LocalImageJump provides jumpToImage, LocalImageGallery provides gallery, LocalShownImages provides shownImages, LocalPinnedKeys provides pinnedKeys) {
+                            CompositionLocalProvider(LocalImageJump provides jumpToImage, LocalImageGallery provides gallery, LocalShownImages provides shownImages, LocalPinnedKeys provides pinnedKeys, LocalFoundText provides found?.let { FoundText(it.query, item.key in strongKeys) }) {
                                 ThreadRow(item, onAnswer, onStopWorkflow, if (index == lastFailure) onRetry else null, if (index == lastFailure) onSignIn else null, signInFor, if (index == lastFailure) onDismissFailure else null, if (index == lastFailure) limitActions else null, agent, runsOnModel, working && index == items.lastIndex, outbox)
                             }
                         }
@@ -831,7 +846,10 @@ internal fun inlineText(text: String, color: Color, feedBadges: Boolean = false)
 
     val openPath = LocalPathOpener.current
 
-    return remember(text, color, colors.accent, colors.bgSelected, mono, platform, openPath, feedBadges) { inlineMarkup(text, color, colors.accent, mono, platform?.let { { url -> it.openUrl(url) } }, PathBadges(colors.bgSelected, openPath), feedBadges) }
+    val found = LocalFoundText.current
+    val marked = remember(text, color, colors.accent, colors.bgSelected, mono, platform, openPath, feedBadges) { inlineMarkup(text, color, colors.accent, mono, platform?.let { { url -> it.openUrl(url) } }, PathBadges(colors.bgSelected, openPath), feedBadges) }
+
+    return remember(marked, found, colors.statusAttention) { found?.let { marked.markFound(it.query, foundStyle(colors.statusAttention, it.strong)) } ?: marked }
 }
 
 @Composable

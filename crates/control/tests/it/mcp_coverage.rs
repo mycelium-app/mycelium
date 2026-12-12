@@ -127,6 +127,7 @@ const COVERED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/conversations/{id}/continue", "switch_conversation_runner"),
     ("GET", "/api/v1/conversations/{id}", "read_conversation"),
     ("GET", "/api/v1/conversations/{id}/events", "read_conversation"),
+    ("GET", "/api/v1/conversations/{id}/find", "read_earlier_turns"),
     ("GET", "/api/v1/conversations/{id}/terminals", "terminal_list"),
     ("POST", "/api/v1/terminals/{terminal_id}/input", "terminal_type"),
     ("POST", "/api/v1/conversations/{id}/environment", "environment_start"),

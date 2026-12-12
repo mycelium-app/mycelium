@@ -50,3 +50,9 @@ data class SearchHit(
     @SerialName("updated_at") val updatedAt: String,
     val snippet: String,
 )
+
+@Serializable
+data class FoundMessage(val seq: Long, val kind: String, val at: String, val text: String)
+
+@Serializable
+data class FoundMessages(val messages: List<FoundMessage> = emptyList(), val more: Boolean = false)

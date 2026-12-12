@@ -1375,6 +1375,9 @@ class MyceliumApi(
             }
         }.body()
 
+    suspend fun find(id: String, query: String, before: Long? = null): FoundMessages =
+        call("/conversations/$id/find") { client.get(it) { authorise(); parameter("q", query); before?.let { seq -> parameter("before", seq) } } }.body()
+
     suspend fun sendPrompt(id: String, text: String, attachments: List<Attachment> = emptyList(), clientId: String? = null): String? {
         val response = call("/conversations/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, attachments, clientId = clientId)) } }
 

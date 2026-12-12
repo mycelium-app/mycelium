@@ -24,6 +24,7 @@ import mycelium.state.modelOptions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -630,6 +632,26 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
             }
         }
 
+        var finding by remember(id) { mutableStateOf(false) }
+        var findQuery by remember(id) { mutableStateOf("") }
+        var findSelected by remember(id) { mutableStateOf<Long?>(null) }
+        var findJump by remember(id) { mutableStateOf<Long?>(null) }
+
+        LaunchedEffect(findJump) {
+            val seq = findJump ?: return@LaunchedEffect
+
+            while (true) {
+                val loaded = store.state.first { id !in it.loadingOlderEvents }
+                val oldest = loaded.events[id]?.firstOrNull()?.seq ?: break
+
+                if (oldest <= seq || !loaded.hasOlderEvents(id)) {
+                    break
+                }
+
+                runCatching { store.loadOlder(id) }.onFailure { return@LaunchedEffect }
+            }
+        }
+
         val terminalAvailable = conversation.hasWorkspace
 
         LaunchedEffect(id, terminalAvailable) {
@@ -641,7 +663,16 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
         Row(
             Modifier
                 .fillMaxSize()
-                .onPreviewKeyEvent { event -> terminalAvailable && TerminalShortcut.handle(event) }
+                .onPreviewKeyEvent { event ->
+                    when {
+                        terminalAvailable && TerminalShortcut.handle(event) -> true
+                        isFind(event) -> {
+                            finding = true
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 .onSizeChanged { areaWidth = with(density) { it.width.toDp() } },
         ) {
             Column(
@@ -782,6 +813,29 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
                 conversation.snoozedUntil?.let { until -> SnoozedLine(until, onWake = { store.snooze(conversation, null) }) }
 
+                if (finding) {
+                    BoxWithConstraints(Modifier.fillMaxWidth().height(0.dp)) {
+                        val available = maxWidth
+                        val findFills = available < Tokens.Size.Popover + Tokens.Space.S8
+
+                        Box(Modifier.align(Alignment.TopEnd).then(if (findFills) Modifier.fillMaxWidth() else Modifier.padding(end = Tokens.Space.S4).width(0.dp)).height(0.dp)) {
+                            FindInConversation(
+                                find = { query -> api.find(id, query) },
+                                onQuery = { findQuery = it },
+                                onSelect = { findSelected = it?.seq },
+                                onJump = { findJump = it.seq },
+                                onClose = {
+                                    finding = false
+                                    findQuery = ""
+                                    findSelected = null
+                                    findJump = null
+                                },
+                                width = if (findFills) available else Tokens.Size.Popover,
+                            )
+                        }
+                    }
+                }
+
                 CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions)) {
                     ThreadView(
                         items = awaitingPickUp(withoutReturned(thread, queue), agentWorking) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
@@ -814,6 +868,8 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                         working = agentWorking,
                         lastActivityAt = state.events[id]?.lastOrNull()?.createdAt,
                         trailing = queuedTrailing,
+                        found = if (finding && findQuery.isNotBlank()) FoundInThread(findQuery, findSelected, findJump) else null,
+                        onJumped = { findJump = null },
                     )
                 }
 
