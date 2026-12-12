@@ -4,9 +4,14 @@ use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode};
 use crate::state::{AppState, Streamed};
 use axum::extract::State;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::body::{Body, Bytes};
+use futures_util::{SinkExt, StreamExt};
+use yawc::close::CloseCode;
+use yawc::{Frame, HttpStream, IncomingUpgrade, OpCode, Options, WebSocket};
 use axum::response::Response;
 use tokio::sync::broadcast::{self, error::RecvError};
+use mycelium_proto::conversation::Event;
+use mycelium_proto::stream::StreamMessage;
 use uuid::Uuid;
 
 const FELL_BEHIND: u16 = 4000;
@@ -30,12 +35,19 @@ pub fn check_origin(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn connect(State(state): State<AppState>, headers: HeaderMap, user: AuthUser, upgrade: WebSocketUpgrade) -> ApiResult<Response> {
+pub async fn connect(State(state): State<AppState>, headers: HeaderMap, user: AuthUser, upgrade: IncomingUpgrade) -> ApiResult<Response> {
     check_origin(&state, &headers)?;
 
     let receiver = state.stream.subscribe();
+    let (response, upgraded) = upgrade.upgrade(Options::default().with_balanced_compression()).map_err(|_| ApiError::bad_request("not_a_websocket", "Open the stream as a WebSocket."))?;
 
-    Ok(upgrade.on_upgrade(move |socket| forward(state, user, receiver, socket)))
+    tokio::spawn(async move {
+        if let Ok(socket) = upgraded.await {
+            forward(state, user, receiver, socket).await;
+        }
+    });
+
+    Ok(response.map(Body::new))
 }
 
 async fn session_is_live(state: &AppState, session: Uuid) -> bool {
@@ -50,7 +62,7 @@ async fn session_is_live(state: &AppState, session: Uuid) -> bool {
     live.unwrap_or(true)
 }
 
-async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Receiver<Streamed>, mut socket: WebSocket) {
+async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Receiver<Streamed>, mut socket: WebSocket<HttpStream>) {
     let user_id = user.id;
     let mut recheck = tokio::time::interval(state.config.stream_recheck_interval);
     let mut heartbeat = tokio::time::interval(state.config.stream_heartbeat_interval);
@@ -67,7 +79,7 @@ async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Recei
                 }
             },
             _ = heartbeat.tick() => {
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if socket.send(Frame::ping(Bytes::new())).await.is_err() {
                     break;
                 }
             },
@@ -77,24 +89,30 @@ async fn forward(state: AppState, user: AuthUser, mut receiver: broadcast::Recei
                         continue;
                     }
 
-                    let Ok(text) = serde_json::to_string(&streamed.message) else {
+                    let message = match streamed.message {
+                        StreamMessage::Event(event) => StreamMessage::Event(Event { payload: crate::conversations::without_repeated_tool_output(event.payload), ..event }),
+                        message => message,
+                    };
+
+                    let Ok(text) = serde_json::to_string(&message) else {
                         continue;
                     };
 
-                    if socket.send(Message::Text(text.into())).await.is_err() {
+                    if socket.send(Frame::text(text)).await.is_err() {
                         break;
                     }
                 }
                 Err(RecvError::Lagged(missed)) => {
                     tracing::info!("closing the stream of {user_id}, which fell {missed} messages behind");
-                    let _ = socket.send(Message::Close(Some(CloseFrame { code: FELL_BEHIND, reason: "fell behind".into() }))).await;
+                    let _ = socket.send(Frame::close(CloseCode::from(FELL_BEHIND), "fell behind")).await;
                     break;
                 }
                 Err(RecvError::Closed) => break,
             },
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                Some(Ok(_)) => {}
+            incoming = socket.next() => match incoming {
+                Some(frame) if frame.opcode() == OpCode::Close => break,
+                None => break,
+                Some(_) => {}
             },
         }
     }

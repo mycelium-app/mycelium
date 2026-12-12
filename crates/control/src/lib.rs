@@ -125,6 +125,7 @@ mod versions;
 mod walkthrough_diff;
 mod walkthroughs;
 mod remote_images;
+mod revalidation;
 mod wellness;
 mod web;
 mod worktrees;
@@ -395,7 +396,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/workflows/{id}", get(workflows::get))
         .route("/api/v1/workflows/{id}/control", post(workflows::control))
         .route("/api/v1/workflows/{id}/rerun", post(workflows::rerun))
-        .route("/api/v1/activity", get(activity::get))
+        .route("/api/v1/activity", get(activity::get).layer(axum::middleware::from_fn(revalidation::revalidate)))
         .route("/api/v1/activity/conversations", get(activity::per_conversation))
         .route("/api/v1/sessions", get(sessions::list))
         .route("/api/v1/sessions/{id}", delete(sessions::end))

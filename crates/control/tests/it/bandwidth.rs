@@ -2,7 +2,12 @@ use crate::common::{NodeLink, Server};
 use crate::watches::begun;
 use mycelium_proto::link::NodeToControl;
 use serde_json::{Value, json};
+use futures_util::StreamExt;
 use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -180,6 +185,7 @@ async fn session_bandwidth_baseline() {
 
     let streamed = begun(&server, &mut link, &prose(40, 3)).await;
     let mut stream = server.user.stream().await;
+    let mut compressed = CompressedStream::open(&server).await;
     play_turn(&mut link, streamed, 1).await;
     let mut by_type = BTreeMap::<String, (usize, usize)>::new();
 
@@ -191,13 +197,162 @@ async fn session_bandwidth_baseline() {
     }
 
     let total: usize = by_type.values().map(|(_, bytes)| bytes).sum();
+    let messages: usize = by_type.values().map(|(count, _)| count).sum();
+    let wire = compressed.read_messages(messages).await;
 
     for (kind, (count, bytes)) in &by_type {
-        println!("| Stream one turn (87 updates) | {kind} ({count} messages) | {bytes} | {bytes} |");
+        println!("| Stream one turn (87 updates) | {kind} ({count} messages) | | {bytes} |");
     }
 
-    println!("| Stream one turn (87 updates) | **total** | **{total}** | **{total}** |");
+    println!("| Stream one turn (87 updates) | **total** | **{wire}** | **{total}** |");
 
     let activity = measure(&server, "/api/v1/activity?range=today").await;
-    println!("| Idle 5 min, Inbox open | activity?range=today, 20 polls | {} | {} |", activity.wire * 20, activity.raw * 20);
+    let unchanged = revalidated(&server, "/api/v1/activity?range=today").await;
+    println!("| Idle 5 min, Inbox open | activity?range=today, 1 poll + 19 unchanged | {} | {} |", activity.wire + unchanged * 19, activity.raw * 20);
+}
+
+struct Counting {
+    inner: tokio::net::TcpStream,
+    read: Arc<AtomicUsize>,
+}
+
+impl tokio::io::AsyncRead for Counting {
+    fn poll_read(mut self: Pin<&mut Self>, context: &mut Context<'_>, buffer: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        let polled = Pin::new(&mut self.inner).poll_read(context, buffer);
+        self.read.fetch_add(buffer.filled().len() - before, Ordering::Relaxed);
+
+        polled
+    }
+}
+
+impl tokio::io::AsyncWrite for Counting {
+    fn poll_write(mut self: Pin<&mut Self>, context: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(context, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(context)
+    }
+}
+
+struct CompressedStream {
+    socket: yawc::WebSocket<Counting>,
+    read: Arc<AtomicUsize>,
+}
+
+impl CompressedStream {
+    async fn open(server: &Server) -> CompressedStream {
+        let read = Arc::new(AtomicUsize::new(0));
+        let inner = tokio::net::TcpStream::connect(server.address).await.unwrap();
+        let url = url::Url::parse(&format!("{}/api/v1/stream", server.base.replacen("http", "ws", 1))).unwrap();
+        let request = yawc::HttpRequest::builder().header("cookie", &server.user.cookie);
+        let socket = yawc::WebSocket::handshake_with_request(url, Counting { inner, read: read.clone() }, yawc::Options::default().with_balanced_compression(), request).await.unwrap();
+        read.store(0, Ordering::Relaxed);
+
+        CompressedStream { socket, read }
+    }
+
+    async fn read_messages(&mut self, count: usize) -> usize {
+        let mut texts = 0;
+
+        while texts < count {
+            let frame = tokio::time::timeout(Duration::from_secs(10), self.socket.next()).await.unwrap().unwrap();
+
+            if frame.opcode() == yawc::OpCode::Text {
+                texts += 1;
+            }
+        }
+
+        self.read.load(Ordering::Relaxed)
+    }
+}
+
+async fn revalidated(server: &Server, path: &str) -> usize {
+    let http = reqwest::Client::new();
+    let url = format!("{}{path}", server.base);
+    let first = http.get(&url).header("cookie", &server.user.cookie).send().await.unwrap();
+    let tag = first.headers().get("etag").expect("the response carries an etag").clone();
+    let again = http.get(&url).header("cookie", &server.user.cookie).header("if-none-match", tag).header("accept-encoding", "gzip").send().await.unwrap();
+
+    assert_eq!(again.status().as_u16(), 304);
+
+    again.bytes().await.unwrap().len()
+}
+
+#[tokio::test]
+async fn an_unchanged_activity_poll_is_answered_with_not_modified_and_no_body() {
+    let server = Server::start().await;
+
+    assert_eq!(revalidated(&server, "/api/v1/activity?range=today").await, 0);
+}
+
+#[tokio::test]
+async fn the_stream_is_compressed_for_a_client_that_offers_compression_and_still_delivers_every_message() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let conversation = begun(&server, &mut link, "Read the module").await;
+    let mut plain = server.user.stream().await;
+    let mut compressed = CompressedStream::open(&server).await;
+
+    play_turn(&mut link, conversation, 1).await;
+
+    let mut texts = Vec::new();
+
+    while let Some(text) = plain.text_within(Duration::from_millis(1500)).await {
+        texts.push(text);
+    }
+
+    let mut received = Vec::new();
+
+    while received.len() < texts.len() {
+        let frame = tokio::time::timeout(Duration::from_secs(10), compressed.socket.next()).await.unwrap().unwrap();
+
+        if frame.opcode() == yawc::OpCode::Text {
+            received.push(frame.as_str().to_string());
+        }
+    }
+
+    let uncompressed: usize = texts.iter().map(String::len).sum();
+    let wire = compressed.read.load(Ordering::Relaxed);
+
+    assert_eq!(received, texts);
+    assert!(wire * 3 < uncompressed, "{wire} bytes on the wire for {uncompressed} bytes of messages");
+}
+
+#[tokio::test]
+async fn a_tool_output_reaches_the_client_once_and_raw_output_only_when_it_is_the_only_output() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let conversation = begun(&server, &mut link, "Read the module").await;
+    let mut stream = server.user.stream().await;
+    let shown = json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "read", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "fn main() {}"}}], "rawOutput": {"output": "fn main() {}"}}});
+    let raw_only = json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "mcp", "status": "completed", "rawOutput": {"result": {"content": [{"type": "text", "text": "3 issues"}]}}}});
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: conversation, seq: 1, update: shown }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: conversation, seq: 2, update: raw_only }).await;
+    link.barrier(conversation, 3).await;
+
+    let mut streamed = Vec::new();
+
+    while let Some(text) = stream.text_within(Duration::from_millis(500)).await {
+        let message = serde_json::from_str::<Value>(&text).unwrap();
+
+        if message["type"] == "event" && message["payload"]["update"]["sessionUpdate"] == "tool_call_update" {
+            streamed.push(message["payload"]["update"].clone());
+        }
+    }
+
+    let listed = server.events(conversation).await.into_iter().map(|event| event["payload"]["update"].clone()).filter(|update| update["sessionUpdate"] == "tool_call_update").collect::<Vec<_>>();
+
+    for updates in [listed, streamed] {
+        assert_eq!(updates.len(), 2, "{updates:?}");
+        assert_eq!(updates[0]["content"][0]["content"]["text"], "fn main() {}");
+        assert!(updates[0].get("rawOutput").is_none(), "{:?}", updates[0]);
+        assert_eq!(updates[1]["rawOutput"]["result"]["content"][0]["text"], "3 issues");
+    }
 }

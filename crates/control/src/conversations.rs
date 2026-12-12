@@ -1025,6 +1025,16 @@ pub async fn opened(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub fn without_repeated_tool_output(mut payload: Value) -> Value {
+    if let Some(update) = payload.get_mut("update").and_then(Value::as_object_mut)
+        && update.get("content").and_then(Value::as_array).is_some_and(|content| content.iter().any(|block| block["type"] == "content" && block["content"]["text"].as_str().is_some_and(|text| !text.is_empty())))
+    {
+        update.remove("rawOutput");
+    }
+
+    payload
+}
+
 pub async fn events(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Query(query): Query<EventsQuery>) -> ApiResult<Json<Vec<Event>>> {
     find_owned(&state.pool, id, user.id).await?;
 
@@ -1058,7 +1068,7 @@ pub async fn events(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     let mut events = Vec::new();
 
     for (seq, kind, payload, created_at) in rows {
-        events.push(Event { conversation_id: id, seq, kind: parse_enum(&kind)?, payload, created_at: Some(created_at) });
+        events.push(Event { conversation_id: id, seq, kind: parse_enum(&kind)?, payload: without_repeated_tool_output(payload), created_at: Some(created_at) });
     }
 
     Ok(Json(events))

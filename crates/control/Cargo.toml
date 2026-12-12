@@ -58,6 +58,7 @@ tokio-rustls.workspace = true
 webpki-roots.workspace = true
 rustls.workspace = true
 tokio-tungstenite.workspace = true
+yawc.workspace = true
 
 [dev-dependencies]
 mycelium-control = { path = ".", features = ["test-support"] }
