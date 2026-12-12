@@ -231,6 +231,16 @@ impl StreamClient {
         }
     }
 
+    pub async fn text_within(&mut self, wait: Duration) -> Option<String> {
+        loop {
+            match tokio::time::timeout(wait, self.socket.next()).await {
+                Ok(Some(Ok(Message::Text(text)))) => return Some(text.to_string()),
+                Ok(Some(Ok(_))) => {}
+                _ => return None,
+            }
+        }
+    }
+
     pub async fn until<T>(&mut self, mut pick: impl FnMut(StreamMessage) -> Option<T>) -> T {
         loop {
             let message = self.next().await;
