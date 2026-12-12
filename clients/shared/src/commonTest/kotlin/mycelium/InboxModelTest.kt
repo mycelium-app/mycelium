@@ -38,6 +38,19 @@ class InboxModelTest {
         assertEquals(listOf("archivist-chat"), inboxItems(state).map { it.conversation?.id })
     }
 
+    @Test
+    fun anAssistantConversationIsTitledWithTheAssistantsNameAndNotItsFolder() {
+        val inFolder = waiting("archivist-chat", "7c6bd1e0-8c21-417b-9eee-f6e1337a5a3f").copy(cwd = "/var/lib/mycelium/assistants/7c6bd1e0-8c21-417b-9eee-f6e1337a5a3f")
+        val state = AppState(
+            conversations = mapOf(inFolder.id to inFolder),
+            events = mapOf(inFolder.id to emptyList()),
+            assistants = listOf(Assistant("7c6bd1e0-8c21-417b-9eee-f6e1337a5a3f", "Release captain", createdAt = "2026-10-01T00:00:00Z")).associateBy { it.id },
+        )
+        val shown = inboxItems(state).single()
+
+        assertEquals(listOf("Release captain"), listOfNotNull(shown.projectName, shown.name))
+    }
+
     private fun conversation(id: String, status: ConversationStatus, managedBy: String? = null, archivedAt: String? = null) = Conversation(
         id = id, owner = "u", nodeId = "n", agent = "claude", cwd = "/work", title = id, status = status, managedBy = managedBy, archivedAt = archivedAt,
         createdAt = "2026-10-22T10:00:00Z", updatedAt = "2026-10-22T10:00:00Z",
