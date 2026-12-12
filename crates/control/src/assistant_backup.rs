@@ -104,7 +104,8 @@ pub fn trigger(state: &AppState, owner: Uuid, id: Uuid) {
 
     tokio::spawn(async move {
         if let Err(error) = back_up(&state, owner, id).await {
-            tracing::warn!("could not back up assistant {id}: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not back up assistant {id}: {}", cause);
         }
     });
 }

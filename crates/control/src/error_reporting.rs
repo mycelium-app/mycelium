@@ -411,7 +411,8 @@ pub async fn webhook(State(state): State<AppState>, Path((id, secret)): Path<(Uu
     for issue_id in &issue_ids {
         if let Err(error) = consider(&state, &route, issue_id, true).await {
             failed += 1;
-            tracing::warn!(route = %route.id, issue = %issue_id, "could not turn a GlitchTip alert into an issue: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!(route = %route.id, issue = %issue_id, "could not turn a GlitchTip alert into an issue: {}", cause);
         }
     }
 
@@ -532,7 +533,8 @@ async fn recheck(state: &AppState) -> ApiResult<()> {
         };
 
         if let Err(error) = consider(state, &route, &issue_id, false).await {
-            tracing::warn!(route = %route_id, issue = %issue_id, "could not check a held GlitchTip error: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!(route = %route_id, issue = %issue_id, "could not check a held GlitchTip error: {}", cause);
         }
     }
 

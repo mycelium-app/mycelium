@@ -429,7 +429,8 @@ pub async fn control(
     publish(&state, user.id, id).await?;
 
     if let Err(error) = notify_parent(&state, user.id, id).await {
-        tracing::warn!(%id, error = error.message(), "workflow result notification failed");
+        let cause = error.into_cause();
+        tracing::warn!(%id, error = %cause, "workflow result notification failed");
     }
 
     let workflow = load(&state, user.id, id).await?;
@@ -442,7 +443,8 @@ async fn stop_agent_run(state: &AppState, owner: Uuid, row: &Row, steps: &mut [W
         let stopped = prompts::stop(state, owner, conversation).await;
 
         if let Err(error) = stopped {
-            tracing::warn!(workflow = %row.id, %conversation, error = error.message(), "stopping a workflow run failed");
+            let cause = error.into_cause();
+            tracing::warn!(workflow = %row.id, %conversation, error = %cause, "stopping a workflow run failed");
         }
     }
 
@@ -510,7 +512,8 @@ async fn stop_children(state: &AppState, owner: Uuid, id: Uuid, by: Option<&Work
                 let stopped = prompts::stop(state, owner, conversation).await;
 
                 if let Err(error) = stopped {
-                    tracing::warn!(%workflow, %conversation, error = error.message(), "stopping a workflow step failed");
+                    let cause = error.into_cause();
+                    tracing::warn!(%workflow, %conversation, error = %cause, "stopping a workflow step failed");
                 }
             }
         }
@@ -569,7 +572,8 @@ async fn link_native(
             let connected = crate::conversation_connections::connect(state, owner, parent, conversation).await;
 
             if let Err(error) = connected {
-                tracing::warn!(%workflow, error = error.message(), "connecting the step conversation failed");
+                let cause = error.into_cause();
+                tracing::warn!(%workflow, error = %cause, "connecting the step conversation failed");
             }
         }
     }
@@ -615,25 +619,28 @@ async fn tick(state: &AppState) -> ApiResult<()> {
     .await?;
     for id in ids {
         if let Err(error) = advance(state, id).await {
-            tracing::warn!(%id, error = error.message(), "workflow step failed");
+            let shown = error.message().to_string();
+            let cause = error.into_cause();
+            tracing::warn!(%id, error = %cause, "workflow step failed");
             let owner: Uuid = sqlx::query_scalar("select owner from workflows where id=$1")
                 .bind(id)
                 .fetch_one(&state.pool)
                 .await?;
             stop_children(state, owner, id, None).await?;
-            let reason = WorkflowEndReason { reason: "failed".into(), step: None, error: Some(error.message().to_string()), by: None, round: None };
+            let reason = WorkflowEndReason { reason: "failed".into(), step: None, error: Some(shown.clone()), by: None, round: None };
             sqlx::query(
                 "update workflows set status='failed',output=$2,end_reason=$3,ended_at=now(),updated_at=now() where id=$1",
             )
             .bind(id)
-            .bind(error.message())
+            .bind(&shown)
             .bind(json!(reason))
             .execute(&state.pool)
             .await?;
             publish(state, owner, id).await?;
 
             if let Err(error) = notify_parent(state, owner, id).await {
-                tracing::warn!(%id, error = error.message(), "workflow result notification failed");
+                let cause = error.into_cause();
+                tracing::warn!(%id, error = %cause, "workflow result notification failed");
             }
         }
     }
@@ -921,7 +928,8 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
     publish(state, row.owner, id).await?;
 
     if let Err(error) = notify_parent(state, row.owner, id).await {
-        tracing::warn!(%id, error = error.message(), "workflow result notification failed");
+        let cause = error.into_cause();
+        tracing::warn!(%id, error = %cause, "workflow result notification failed");
     }
 
     Ok(())

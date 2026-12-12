@@ -8,13 +8,14 @@ pub struct ApiError {
     status: StatusCode,
     error: &'static str,
     message: String,
+    cause: Option<String>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, error: &'static str, message: impl Into<String>) -> ApiError {
-        ApiError { status, error, message: message.into() }
+        ApiError { status, error, message: message.into(), cause: None }
     }
 
     pub fn code(&self) -> &'static str {
@@ -42,9 +43,22 @@ impl ApiError {
     }
 
     pub fn internal(cause: impl std::fmt::Display) -> ApiError {
-        tracing::error!("{cause}");
+        let mut error = ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong on the server. Try again in a moment.");
+        error.cause = Some(cause.to_string());
 
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong on the server. Try again in a moment.")
+        error
+    }
+
+    pub fn into_cause(mut self) -> String {
+        self.cause.take().unwrap_or_else(|| std::mem::take(&mut self.message))
+    }
+}
+
+impl Drop for ApiError {
+    fn drop(&mut self) {
+        if let Some(cause) = self.cause.take() {
+            tracing::error!("{cause}");
+        }
     }
 }
 
@@ -55,7 +69,57 @@ impl From<sqlx::Error> for ApiError {
 }
 
 impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (self.status, Json(ErrorBody { error: self.error.to_string(), message: self.message })).into_response()
+    fn into_response(mut self) -> Response {
+        let message = std::mem::take(&mut self.message);
+
+        (self.status, Json(ErrorBody { error: self.error.to_string(), message })).into_response()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn errors_reported_by(run: impl FnOnce()) -> Vec<String> {
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let events = sentry::test::with_captured_events(|| {
+        let reporting = sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR);
+        let _reporting = tracing::subscriber::set_default(tracing_subscriber::registry().with(reporting));
+
+        run();
+    });
+
+    events.into_iter().map(|event| event.message.unwrap_or_default()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_internal_error_is_reported_once_with_its_cause_whether_it_is_answered_or_set_aside() {
+        let answered = errors_reported_by(|| {
+            let response = ApiError::internal("pool timed out while waiting for an open connection").into_response();
+
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        });
+        let set_aside = errors_reported_by(|| {
+            let shown = ApiError::internal("pool timed out while waiting for an open connection").message().to_string();
+
+            assert_eq!(shown, "Something went wrong on the server. Try again in a moment.");
+        });
+
+        assert_eq!(answered, ["pool timed out while waiting for an open connection"]);
+        assert_eq!(set_aside, ["pool timed out while waiting for an open connection"]);
+    }
+
+    #[test]
+    fn an_error_whose_cause_was_taken_is_not_reported_again() {
+        let reported = errors_reported_by(|| {
+            let cause = ApiError::internal("pool timed out while waiting for an open connection").into_cause();
+
+            assert_eq!(cause, "pool timed out while waiting for an open connection");
+        });
+
+        assert!(reported.is_empty(), "{reported:?}");
     }
 }

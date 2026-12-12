@@ -237,7 +237,8 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
         let told = prompts::continue_unless_queued(&state, user.id, conversation_id, &text).await;
 
         if let Err(error) = told {
-            tracing::warn!("could not tell conversation {conversation_id} about a declined assistant: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not tell conversation {conversation_id} about a declined assistant: {}", cause);
         }
     }
 

@@ -808,7 +808,8 @@ pub fn spawn_branch_refresh(state: &AppState, conversation_id: Uuid) {
 
     tokio::spawn(async move {
         if let Err(error) = refresh_branch(&state, conversation_id).await {
-            tracing::warn!("recording the branch of {conversation_id} failed: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("recording the branch of {conversation_id} failed: {}", cause);
         }
     });
 }

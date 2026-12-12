@@ -225,7 +225,8 @@ pub fn store_regularly(state: AppState) {
             }
 
             if let Err(cause) = store(&state, batch).await {
-                tracing::warn!("could not store traces: {}", cause.message());
+                let cause = cause.into_cause();
+                tracing::warn!("could not store traces: {}", cause);
             }
         }
     });

@@ -52,7 +52,8 @@ async fn warn_if_tools_never_listed(state: AppState, node_id: Uuid, conversation
     let recorded = crate::link::record(&state, node_id, conversation_id, None, EventKind::SessionNotice, payload, None).await;
 
     if let Err(error) = recorded {
-        tracing::warn!("could not record the missing tools notice of {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not record the missing tools notice of {conversation_id}: {}", cause);
     }
 }
 

@@ -277,7 +277,8 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
     announce(&state, owner, finished);
 
     if let Err(error) = pump(&state, conversation_id, false).await {
-        tracing::warn!("conversation {conversation_id} could not continue after a move: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("conversation {conversation_id} could not continue after a move: {}", cause);
     }
 }
 
@@ -437,7 +438,10 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
 
                     match restored.map_err(ApiError::from).and_then(|restored| restored.to_proto()) {
                         Ok(proto) => state.publish(Some(owner), StreamMessage::Conversation(proto)),
-                        Err(error) => tracing::warn!("could not put conversation {conversation_id} back after a failed move: {}", error.message()),
+                        Err(error) => {
+                            let cause = error.into_cause();
+                            tracing::warn!("could not put conversation {conversation_id} back after a failed move: {}", cause);
+                        }
                     }
 
                     Err(text)

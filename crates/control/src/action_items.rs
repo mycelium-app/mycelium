@@ -93,7 +93,8 @@ pub fn run_ended_in_background(state: &AppState, terminal_id: Uuid, end: RunEnd,
 
     tokio::spawn(async move {
         if let Err(error) = run_ended(&state, terminal_id, end, captured).await {
-            tracing::warn!("could not record the end of an action item run: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not record the end of an action item run: {}", cause);
         }
     });
 }

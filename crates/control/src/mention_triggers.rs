@@ -533,7 +533,8 @@ async fn route(state: &AppState, row: &ServerRow, credentials: &Credentials, men
     };
 
     if let Err(error) = delivered {
-        tracing::warn!(rule = %rule.id, reason = error.message(), "a mention could not reach where its rule sends it");
+        let cause = error.into_cause();
+        tracing::warn!(rule = %rule.id, reason = %cause, "a mention could not reach where its rule sends it");
     }
 }
 

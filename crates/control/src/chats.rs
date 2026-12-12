@@ -634,7 +634,8 @@ fn run_turn(state: AppState, owner: Uuid, id: Uuid, provider: ProviderRow, model
             Ok(()) => "end_turn",
             Err(error) => {
                 if let Err(cause) = record_failure(&state, owner, id, error.message()).await {
-                    tracing::warn!("could not record the failure of chat {id}: {}", cause.message());
+                    let cause = cause.into_cause();
+                    tracing::warn!("could not record the failure of chat {id}: {}", cause);
                 }
 
                 "error"
@@ -642,7 +643,8 @@ fn run_turn(state: AppState, owner: Uuid, id: Uuid, provider: ProviderRow, model
         };
 
         if let Err(cause) = finish(&state, owner, id, stop_reason, Some(usage)).await {
-            tracing::warn!("could not finish the reply of chat {id}: {}", cause.message());
+            let cause = cause.into_cause();
+            tracing::warn!("could not finish the reply of chat {id}: {}", cause);
         }
     })
 }

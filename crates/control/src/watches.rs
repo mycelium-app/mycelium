@@ -200,7 +200,10 @@ pub async fn conversation_ended(state: &AppState, conversation: Uuid, ending: En
                 sqlx::query("update watches set last_notice = $2 where id = $1").bind(watch).bind(&text).execute(&state.pool).await?;
             }
             Ok(false) => {}
-            Err(error) => tracing::warn!("could not tell {watcher} that {conversation} {}: {}", ending.words(), error.message()),
+            Err(error) => {
+                let cause = error.into_cause();
+                tracing::warn!("could not tell {watcher} that {conversation} {}: {}", ending.words(), cause);
+            }
         }
     }
 
@@ -234,7 +237,8 @@ async fn tick(state: &AppState) -> ApiResult<()> {
         let text = format!("From the wake-up this conversation set at {}:\n\n{}", set_at.format("%Y-%m-%d %H:%M UTC"), note.unwrap_or_default());
 
         if let Err(error) = deliver(state, owner, watch, watcher, "due", text).await {
-            tracing::warn!("could not wake {watcher}: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not wake {watcher}: {}", cause);
             sqlx::query("update watches set ended_at = null where id = $1").bind(watch).execute(&state.pool).await?;
         }
 

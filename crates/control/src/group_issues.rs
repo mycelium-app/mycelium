@@ -689,7 +689,8 @@ fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String
             let request = PromptRequest { text: text.clone(), origin: Some(crate::watches::EVENT_ORIGIN.to_string()), ..Default::default() };
 
             if let Err(error) = crate::assistants::wake(&state, owner, assistant, request, &crate::assistants::StartOverrides::default()).await {
-                tracing::warn!("could not tell assistant {assistant} about an issue: {}", error.message());
+                let cause = error.into_cause();
+                tracing::warn!("could not tell assistant {assistant} about an issue: {}", cause);
             }
         }
     });

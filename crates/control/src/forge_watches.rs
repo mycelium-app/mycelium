@@ -162,7 +162,8 @@ pub async fn start(state: &AppState, owner: Uuid, watcher: Uuid, kind: &str, pla
     let open = sqlx::query_as::<_, OpenWatch>(sqlx::AssertSqlSafe(format!("select {WATCH_COLUMNS} from watches where id = $1"))).bind(watch).fetch_one(&state.pool).await?;
 
     if let Err(error) = check(state, &open).await {
-        tracing::warn!("could not check watch {watch} after creating it: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not check watch {watch} after creating it: {}", cause);
     }
 
     Ok((watch, format!("{} tells Mycelium when it finishes.", forges::display_name(forges::parse_kind(&forge.kind)?))))
@@ -270,8 +271,6 @@ pub async fn poll(state: &AppState) -> ApiResult<()> {
 
     for watch in due {
         if let Err(error) = check(state, &watch).await {
-            tracing::warn!("could not check {} {} for watch {}: {}", watch.repository, watch.reference, watch.id, error.message());
-
             let label = Target::parse(&watch.reference).map(|target| target.label()).unwrap_or_else(|| watch.reference.clone());
             let lasting = matches!(error.code(), "forge_pipelines_hidden" | "forge_token_rejected" | "forge_token_scope");
             let text = match lasting {
@@ -279,8 +278,12 @@ pub async fn poll(state: &AppState) -> ApiResult<()> {
                 false => format!("Mycelium could not check {} {label}: {}\n\nIt keeps checking, and tells this conversation when it finishes.", watch.repository, error.message()),
             };
 
+            let cause = error.into_cause();
+            tracing::warn!("could not check {} {} for watch {}: {}", watch.repository, watch.reference, watch.id, cause);
+
             if let Err(error) = watches::deliver(state, watch.owner, watch.id, watch.watcher_id, CHECK_FAILED_KEY, text).await {
-                tracing::warn!("could not tell {} that watch {} cannot be checked: {}", watch.watcher_id, watch.id, error.message());
+                let cause = error.into_cause();
+                tracing::warn!("could not tell {} that watch {} cannot be checked: {}", watch.watcher_id, watch.id, cause);
             }
 
             if lasting {
@@ -368,7 +371,8 @@ pub async fn webhook(State(state): State<AppState>, Path(id): Path<Uuid>, header
         };
 
         if let Err(error) = reacted {
-            tracing::warn!("could not react to a {} webhook for watch {}: {}", forges::display_name(kind), watch.id, error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not react to a {} webhook for watch {}: {}", forges::display_name(kind), watch.id, cause);
         }
     }
 

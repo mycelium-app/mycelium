@@ -600,7 +600,10 @@ async fn start_run(state: &AppState, row: &ScheduleRow) -> ApiResult<Uuid> {
 
         match queued {
             Ok(_) => return Ok(conversation_id),
-            Err(error) => tracing::warn!("could not reuse conversation {conversation_id} for schedule {}: {}", row.id, error.message()),
+            Err(error) => {
+                let cause = error.into_cause();
+                tracing::warn!("could not reuse conversation {conversation_id} for schedule {}: {}", row.id, cause);
+            }
         }
     }
 

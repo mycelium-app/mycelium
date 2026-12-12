@@ -102,7 +102,8 @@ pub async fn migrate_until_ready(state: AppState) {
                 }
 
                 if let Err(cause) = crate::error_reporting::bind_server(&state).await {
-                    tracing::error!("could not start reporting errors to GlitchTip: {}", cause.message());
+                    let cause = cause.into_cause();
+                    tracing::error!("could not start reporting errors to GlitchTip: {}", cause);
                 }
 
                 set_readiness(&state, Readiness::Ready);
@@ -150,6 +151,8 @@ where
     Tick: FnMut() -> Ticked,
     Ticked: Future<Output = ApiResult<()>>,
 {
+    let mut failed_last_tick = false;
+
     loop {
         if !is_ready(state) {
             tokio::time::sleep(period.min(RETRY_INTERVAL)).await;
@@ -158,10 +161,18 @@ where
         }
 
         let ticked = tick().await;
+        let ticked_failed = ticked.is_err();
 
-        if let Err(cause) = ticked {
-            tracing::error!("could not {name}: {}", cause.message());
+        if let Err(failure) = ticked {
+            let cause = failure.into_cause();
+
+            match failed_last_tick {
+                true => tracing::error!("could not {name}: {cause}"),
+                false => tracing::warn!("could not {name}, trying again on the next tick: {cause}"),
+            }
         }
+
+        failed_last_tick = ticked_failed;
 
         tokio::time::sleep(period).await;
     }
@@ -191,5 +202,58 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
                 not_ready("database_unreachable", "The database is not reachable.".into())
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::{ApiError, errors_reported_by};
+
+    fn reported_while_ticking(failures: &[bool]) -> Vec<String> {
+        let period = Duration::from_secs(30);
+
+        errors_reported_by(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+
+            runtime.block_on(async {
+                let config = Config::from_lookup(&|name| match name {
+                    "MYCELIUM_PUBLIC_URL" => Some("http://localhost".into()),
+                    "MYCELIUM_DEV_LOGIN" => Some("sam@example.com".into()),
+                    "MYCELIUM_DATABASE_URL" => Some("postgres://127.0.0.1:1/none".into()),
+                    _ => None,
+                })
+                .unwrap();
+                let state = new_state(config).unwrap();
+                let mut ticks = failures.iter().copied();
+                set_readiness(&state, Readiness::Ready);
+
+                let running = run_while_ready(&state, "run the due schedules", period, || {
+                    let fails = ticks.next().unwrap_or(false);
+
+                    async move {
+                        match fails {
+                            true => Err(ApiError::internal("pool timed out while waiting for an open connection")),
+                            false => Ok(()),
+                        }
+                    }
+                });
+                let _ = tokio::time::timeout(period * (failures.len() as u32 + 1), running).await;
+            });
+        })
+    }
+
+    #[test]
+    fn a_tick_that_fails_once_and_succeeds_on_the_next_is_not_reported() {
+        let reported = reported_while_ticking(&[false, true, false, true, false]);
+
+        assert!(reported.is_empty(), "{reported:?}");
+    }
+
+    #[test]
+    fn a_tick_that_fails_again_on_the_retry_is_reported_with_the_underlying_error() {
+        let reported = reported_while_ticking(&[true, true, false]);
+
+        assert_eq!(reported, ["could not run the due schedules: pool timed out while waiting for an open connection"]);
     }
 }

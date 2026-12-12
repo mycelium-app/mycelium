@@ -222,7 +222,8 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             let recorded = record(state, node_id, conversation_id, Some(seq), EventKind::PermissionRequest, payload, Some(ConversationStatus::Input)).await?;
 
             if recorded && let Err(error) = crate::watches::conversation_ended(state, conversation_id, crate::watches::Ending::Waiting).await {
-                tracing::warn!("could not tell the watchers of {conversation_id} that it waits on the person: {}", error.message());
+                let cause = error.into_cause();
+                tracing::warn!("could not tell the watchers of {conversation_id} that it waits on the person: {}", cause);
             }
 
             Ok(())
@@ -340,7 +341,8 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             let indexed = crate::workflows::index_agent_run(state, conversation_id, &run_id, &line, usage_limited).await;
 
             if let Err(error) = indexed {
-                tracing::warn!(%conversation_id, error = error.message(), "indexing a workflow run failed");
+                let cause = error.into_cause();
+                tracing::warn!(%conversation_id, error = %cause, "indexing a workflow run failed");
             }
 
             if !matches!(line["type"].as_str(), Some("result" | "failed" | "ended")) {
@@ -626,7 +628,8 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     let goal_handled = if hit_limit { crate::goals::hold(state, conversation_id).await } else { crate::goals::session_failed(state, conversation_id).await };
 
     if let Err(error) = goal_handled {
-        tracing::warn!("goal handling after a failed session failed for {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("goal handling after a failed session failed for {conversation_id}: {}", cause);
     }
 
     let sign_in_required = limit.is_none() && message.to_lowercase().contains("authentication required");
@@ -642,11 +645,13 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     let recorded = record_requeuing(state, node_id, conversation_id, seq, EventKind::Error, payload, Some(ConversationStatus::Failed), owner.is_some()).await?;
 
     if recorded && let Err(error) = crate::watches::conversation_ended(state, conversation_id, crate::watches::Ending::Failed).await {
-        tracing::warn!("could not tell the watchers of {conversation_id} that it failed: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not tell the watchers of {conversation_id} that it failed: {}", cause);
     }
 
     if recorded && !hit_limit && let Err(error) = crate::message_proposals::withdraw_all_from(state, conversation_id).await {
-        tracing::warn!("could not withdraw the pending messages of {conversation_id} after it failed: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not withdraw the pending messages of {conversation_id} after it failed: {}", cause);
     }
 
     let session_unusable = !hit_limit && ["could not resume the session", "turn is already running", "session not found"].iter().any(|needle| message.to_lowercase().contains(needle));
@@ -675,7 +680,10 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
 
             match crate::routing::carry_on(state, owner, conversation_id, &text).await {
                 Ok(()) => switched = true,
-                Err(error) => tracing::warn!("carrying on {conversation_id} after it moved account failed: {}", error.message()),
+                Err(error) => {
+                    let cause = error.into_cause();
+                    tracing::warn!("carrying on {conversation_id} after it moved account failed: {}", cause);
+                }
             }
         }
     }
@@ -686,7 +694,10 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
                 record(state, node_id, conversation_id, None, EventKind::SessionNotice, json!({"setting": "usage_limit", "message": message}), None).await?;
             }
             Ok(None) => {}
-            Err(error) => tracing::warn!("could not say why {conversation_id} stayed at its limit: {}", error.message()),
+            Err(error) => {
+                let cause = error.into_cause();
+                tracing::warn!("could not say why {conversation_id} stayed at its limit: {}", cause);
+            }
         }
     }
 
@@ -925,7 +936,8 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
     crate::conversations::spawn_branch_refresh(state, conversation_id);
 
     if let Some(chosen) = before.model.as_deref() && updated.model.as_deref() != Some(chosen) && let Err(error) = crate::prompts::apply_model(state, updated.owner, conversation_id, Some(chosen), None).await {
-        tracing::warn!("could not set the model {chosen} chosen for conversation {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not set the model {chosen} chosen for conversation {conversation_id}: {}", cause);
     }
 
     if before.acp_session_id.is_none() && let Some(config) = before.options.as_ref().and_then(|options| options.get("initial_config")) {
@@ -934,7 +946,8 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
     }
 
     if let Err(error) = crate::agent_settings::apply_session_mode(state, &updated, before.mode.as_deref()).await {
-        tracing::warn!("could not set the mode of conversation {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not set the mode of conversation {conversation_id}: {}", cause);
     }
 
     pump(state, conversation_id, before.acp_session_id.is_none()).await
@@ -1113,7 +1126,8 @@ impl UpdateBatch {
                 let (state, owner, failed) = (state.clone(), row.owner, update["update"].clone());
                 tokio::spawn(async move {
                     if let Err(error) = crate::memories::after_failed_tool_call(&state, owner, node_id, conversation_id, &failed).await {
-                        tracing::warn!("could not show {conversation_id} the memories about its failed tool call: {}", error.message());
+                        let cause = error.into_cause();
+                        tracing::warn!("could not show {conversation_id} the memories about its failed tool call: {}", cause);
                     }
                 });
             }
@@ -1346,7 +1360,8 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
     };
 
     if let Err(error) = recorded {
-        tracing::warn!("could not record the turn of {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not record the turn of {conversation_id}: {}", cause);
     }
 
     crate::conversations::spawn_branch_refresh(state, conversation_id);
@@ -1379,18 +1394,21 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
     }
 
     if let Err(error) = crate::goals::turn_ended(state, conversation_id, &stop_reason).await {
-        tracing::warn!("goal handling after a turn failed for {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("goal handling after a turn failed for {conversation_id}: {}", cause);
     }
 
     if let Err(error) = crate::todos::turn_ended(state, conversation_id, &stop_reason).await {
-        tracing::warn!("could not ask {conversation_id} to update its to-do list: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not ask {conversation_id} to update its to-do list: {}", cause);
     }
 
     if !keeps_working && stop_reason != "cancelled" {
         let ending = if asked { crate::watches::Ending::Waiting } else { crate::watches::Ending::Done };
 
         if let Err(error) = crate::watches::conversation_ended(state, conversation_id, ending).await {
-            tracing::warn!("could not tell the watchers of {conversation_id} that its turn ended: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not tell the watchers of {conversation_id} that its turn ended: {}", cause);
         }
     }
 
@@ -1475,7 +1493,8 @@ async fn store_logins(state: &AppState, node_id: Uuid, logins: Vec<LoginInfo>) -
     tx.commit().await?;
 
     if let Err(error) = crate::routing::wake_waiting(state, node_id).await {
-        tracing::warn!("could not wake the conversations waiting for an account after node {node_id} reported usage: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not wake the conversations waiting for an account after node {node_id} reported usage: {}", cause);
     }
 
     let goals: Vec<Uuid> = sqlx::query_scalar("select g.conversation_id from goals g join conversations c on c.id = g.conversation_id where c.node_id = $1").bind(node_id).fetch_all(&state.pool).await?;
@@ -1526,7 +1545,8 @@ async fn store_transcript(state: &AppState, node_id: Uuid, path: String, offset:
     state.hub.send(node_id, ControlToNode::TranscriptAck { path: path.clone(), bytes: stored });
 
     if let Err(error) = crate::live_usage::record(state, node_id, &path, offset, stored).await {
-        tracing::warn!("live transcript usage could not be read: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("live transcript usage could not be read: {}", cause);
     }
 
 

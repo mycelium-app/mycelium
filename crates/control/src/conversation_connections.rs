@@ -126,7 +126,8 @@ pub async fn carry(state: &AppState, owner: Uuid, from: &[Uuid], to: Uuid) -> Ap
 
     for other in others.into_iter().filter(|other| *other != to && !from.contains(other)) {
         if let Err(error) = connect(state, owner, to, other).await {
-            tracing::warn!("could not carry the connection with {other} over to {to}: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not carry the connection with {other} over to {to}: {}", cause);
         }
     }
 

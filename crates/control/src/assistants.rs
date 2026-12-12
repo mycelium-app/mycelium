@@ -502,7 +502,8 @@ async fn end_session(state: &AppState, owner: Uuid, id: Uuid, conversation_id: U
     }
 
     if let Err(error) = conversations::close_for(state, owner, conversation_id).await {
-        tracing::warn!("could not close the working session of assistant {id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not close the working session of assistant {id}: {}", cause);
     }
 
     Ok(())
@@ -837,7 +838,10 @@ pub async fn copy_up(state: &AppState, owner: Uuid, node_id: Uuid, assistant_id:
             Ok(()) => {
                 sqlx::query("update assistant_files set folder_sha256 = sha256 where assistant_id = $1 and path = $2").bind(assistant_id).bind(&file.path).execute(&state.pool).await?;
             }
-            Err(error) => tracing::warn!("could not keep {} from assistant {assistant_id}: {}", file.path, error.message()),
+            Err(error) => {
+                let cause = error.into_cause();
+                tracing::warn!("could not keep {} from assistant {assistant_id}: {}", file.path, cause);
+            }
         }
     }
 
@@ -872,7 +876,8 @@ pub fn workspace_turn_ended(state: &AppState, owner: Uuid, node_id: Uuid, conver
         let assistant_id = sqlx::query_scalar::<_, Option<Uuid>>("select assistant_id from conversations where id = $1 and agent <> $2").bind(conversation_id).bind(chats::CHAT_AGENT).fetch_optional(&state.pool).await.ok().flatten().flatten();
 
         if let Some(assistant_id) = assistant_id && let Err(error) = copy_up(&state, owner, node_id, assistant_id).await {
-            tracing::warn!("could not copy the folder of assistant {assistant_id} back: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not copy the folder of assistant {assistant_id} back: {}", cause);
         }
     });
 }
@@ -886,7 +891,8 @@ pub async fn chat_turn_ended(state: &AppState, owner: Uuid, id: Uuid, stop_reaso
 
     tokio::spawn(async move {
         if let Err(error) = move_to_workspace(&state, owner, id).await {
-            tracing::warn!("could not move the thread of conversation {id} to a node: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not move the thread of conversation {id} to a node: {}", cause);
         }
     });
 

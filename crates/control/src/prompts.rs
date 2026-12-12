@@ -171,7 +171,8 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         let LockedTurn { cwd, acp_session_id, account, model, .. } = locked;
 
         if let Err(error) = state.add_session(node_id, conversation_id).await {
-            tracing::warn!("could not publish the new session of {conversation_id}: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not publish the new session of {conversation_id}: {}", cause);
         }
 
         state.hub.secrets_fresh(conversation_id);
@@ -309,11 +310,13 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
     }
 
     if let Err(error) = pump(state, id, false).await {
-        tracing::warn!("the message for {id} is queued but could not be delivered yet: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("the message for {id} is queued but could not be delivered yet: {}", cause);
     }
 
     if let Err(error) = publish_queue(state, owner, id).await {
-        tracing::warn!("could not publish the queue of {id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not publish the queue of {id}: {}", cause);
     }
 
     if !state.hub.is_online(row.node_id) {
@@ -369,7 +372,8 @@ pub async fn tell_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, te
     let told = send(state, owner, conversation_id, PromptRequest { text, ..Default::default() }).await;
 
     if let Err(error) = told {
-        tracing::warn!("could not tell conversation {conversation_id}: {}", error.message());
+        let cause = error.into_cause();
+        tracing::warn!("could not tell conversation {conversation_id}: {}", cause);
     }
 }
 
@@ -846,7 +850,8 @@ fn end_the_turn_if_the_node_does_not(state: &AppState, node_id: Uuid, id: Uuid) 
         tracing::warn!(conversation = %id, "the node did not end the turn after it was stopped, so the control plane ends it");
 
         if let Err(error) = crate::link::turn_end(&state, node_id, id, None, "cancelled".to_string(), None).await {
-            tracing::warn!("could not end the stopped turn of {id}: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not end the stopped turn of {id}: {}", cause);
         }
     });
 }

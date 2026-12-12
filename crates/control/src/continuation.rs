@@ -191,7 +191,8 @@ pub async fn apply_pending_runner(state: &AppState, owner: Uuid, id: Uuid) {
     let text = format!("Mycelium could not switch {title} ({id}) to the runner this conversation asked for when its turn ended, so it stays on its current runner: {}", error.message());
 
     if let Err(told) = crate::watches::tell(state, owner, pending.manager, text).await {
-        tracing::warn!("could not tell {} that {id} did not switch runner: {}", pending.manager, told.message());
+        let cause = told.into_cause();
+        tracing::warn!("could not tell {} that {id} did not switch runner: {}", pending.manager, cause);
     }
 }
 

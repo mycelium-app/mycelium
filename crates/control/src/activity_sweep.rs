@@ -122,7 +122,8 @@ async fn sweep(state: &AppState) -> ApiResult<()> {
         state.remove_session(node_id, conversation_id).await?;
 
         if let Err(error) = crate::link::stop_for_failure(state, node_id, conversation_id, Some(owner), None, "The agent's session ended before it finished this turn and did not start again. Your messages are back in the queue: send them to start it again.", None).await {
-            tracing::warn!("could not end the turn of {conversation_id}, whose session is gone: {}", error.message());
+            let cause = error.into_cause();
+            tracing::warn!("could not end the turn of {conversation_id}, whose session is gone: {}", cause);
         }
     }
 
@@ -130,7 +131,8 @@ async fn sweep(state: &AppState) -> ApiResult<()> {
 
     for row in idle {
         if let Err(error) = crate::conversations::put_away(state, &row).await {
-            tracing::warn!("closing the session of archived conversation {} failed: {}", row.id, error.message());
+            let cause = error.into_cause();
+            tracing::warn!("closing the session of archived conversation {} failed: {}", row.id, cause);
         }
 
         state.publish(Some(row.owner), StreamMessage::Conversation(row.to_proto()?));

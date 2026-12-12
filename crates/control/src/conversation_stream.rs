@@ -74,7 +74,10 @@ async fn next(mut watch: Watch) -> Option<(Result<SseEvent, Infallible>, Watch)>
 
                     match sse_of(&watch.state, event).await {
                         Ok(sent) => return Some((Ok(sent), watch)),
-                        Err(error) => tracing::warn!("could not stream an event of conversation {}: {}", watch.id, error.message()),
+                        Err(error) => {
+                            let cause = error.into_cause();
+                            tracing::warn!("could not stream an event of conversation {}: {}", watch.id, cause);
+                        }
                     }
                 }
                 Ok(_) => {}
