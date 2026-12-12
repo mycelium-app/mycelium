@@ -93,7 +93,12 @@ fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, rende
             controls.inGroups(BarGroup.Tools).forEach { render(it) }
         }
 
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             for (control in controls.inGroups(BarGroup.Pickers)) {
                 if (control == BarControl.Model) {
                     Box(Modifier.weight(1f, fill = false)) { render(control) }
@@ -102,7 +107,9 @@ fun ComposerBar(controls: List<BarControl>, modifier: Modifier = Modifier, rende
                 }
             }
 
-            controls.inGroups(BarGroup.Status, BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                controls.inGroups(BarGroup.Status, BarGroup.Usage, BarGroup.Turn).forEach { render(it) }
+            }
         }
     }
 }
