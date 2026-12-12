@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.139
+
+- Background jobs report the real error to GlitchTip, not "Something went wrong on the server". A job that fails once and succeeds on the next tick is logged as a warning, not reported as an error.
+- A repository the forge keeps refusing waits its full back-off, counted from the refusal.
+
 ## v0.34.138
 
 - A conversation uses about 90% less data. Measured on a seeded server, a session of start, open, switch, one streamed turn and five idle minutes drops from 322 KB to 13 KB on web and desktop, and from 148 KB to 13 KB on Android.
