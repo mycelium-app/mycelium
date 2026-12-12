@@ -19,7 +19,7 @@ import mycelium.ui.MyButton
 import mycelium.ui.ScreenCapture
 import mycelium.ui.Tokens
 
-const val DefaultEventPageSize = 500
+const val DefaultEventPageSize = 100
 
 data class Connection(val baseUrl: String, val token: String)
 

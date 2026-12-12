@@ -156,7 +156,7 @@ class StoreTest {
 
         store.open("c1")
 
-        assertEquals(listOf("https://mycelium.test/api/v1/conversations/c1/events?before=${Long.MAX_VALUE}&limit=500"), requested.value.filter { "/events" in it })
+        assertEquals(listOf("https://mycelium.test/api/v1/conversations/c1/events?before=${Long.MAX_VALUE}&limit=100"), requested.value.filter { "/events" in it })
         assertEquals(1, requested.value.count { it.contains("/events") })
         assertEquals(listOf(1L, 2L), store.state.value.events.getValue("c1").map { it.seq })
         assertFalse(store.state.value.hasOlderEvents("c1"))
@@ -190,7 +190,7 @@ class StoreTest {
         store.loadOlder("c1")
 
         assertEquals((3L..8L).toList(), store.state.value.events.getValue("c1").map { it.seq })
-        assertTrue(requested.value.any { it.contains("/events?before=6&limit=500") })
+        assertTrue(requested.value.any { it.contains("/events?before=6&limit=100") })
 
         store.loadOlder("c1")
 
@@ -262,7 +262,7 @@ class StoreTest {
             }
         }
 
-        assertTrue(requested.value.any { it.contains("/conversations/c1/events?after=2&limit=500") })
+        assertTrue(requested.value.any { it.contains("/conversations/c1/events?after=2&limit=100") })
         assertEquals(listOf(1L, 2L, 3L), store.state.value.events.getValue("c1").map { it.seq })
     }
 
