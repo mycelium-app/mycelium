@@ -21,6 +21,8 @@ private const val LargestBatch = 50
 private const val LargestBuffer = 200
 private const val LongestMessage = 2_000
 
+data class ClientNote(val kind: String, val message: String, val detail: Map<String, Any?>)
+
 class ClientReporter(
     private val client: String,
     private val sessionId: String,

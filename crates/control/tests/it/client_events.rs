@@ -154,3 +154,19 @@ async fn read_client_events_returns_the_persons_own_events_filtered_by_client_an
     assert_eq!(filtered["events"].as_array().unwrap().len(), 1, "{filtered}");
     assert_eq!(filtered["events"][0]["message"], "hidden");
 }
+
+#[tokio::test]
+async fn each_step_of_asking_the_desktop_for_the_report_shortcut_is_stored_and_read_back_by_kind() {
+    let server = Server::start().await;
+    let user = &server.user;
+    let step = json!({"at": "2026-11-15T09:00:00Z", "kind": "shortcut", "message": "BindShortcuts", "detail": {"response": 2, "answered_ms": 41}});
+
+    let (status, _) = user.json(user.post("/api/v1/client-events").json(&report(json!([step, a_disconnect("closed 1006")])))).await;
+    let (_, read) = user.json(user.get("/api/v1/client-events?kind=shortcut")).await;
+    let events = read["events"].as_array().unwrap();
+
+    assert_eq!(status, 204);
+    assert_eq!(events.len(), 1, "{read}");
+    assert_eq!(events[0]["message"], "BindShortcuts");
+    assert_eq!(events[0]["detail"]["response"], 2);
+}

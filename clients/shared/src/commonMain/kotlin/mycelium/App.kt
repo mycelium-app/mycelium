@@ -229,5 +229,12 @@ private fun AppContent(platform: Platform) {
 
 private val processSession = kotlin.random.Random.nextLong().toULong().toString(16)
 
-private fun reporterFor(api: MyceliumApi, scope: CoroutineScope, platform: Platform): ClientReporter =
-    ClientReporter(clientKind(platform.device().os), platform.clientSession ?: processSession, scope, api::reportClientEvents)
+private fun reporterFor(api: MyceliumApi, scope: CoroutineScope, platform: Platform): ClientReporter {
+    val reporter = ClientReporter(clientKind(platform.device().os), platform.clientSession ?: processSession, scope, api::reportClientEvents)
+
+    scope.launch {
+        platform.clientEvents.collect { note -> reporter.report(note.kind, note.message, note.detail) }
+    }
+
+    return reporter
+}

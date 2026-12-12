@@ -45,7 +45,7 @@ stdenvNoCC.mkDerivation {
     mkdir -p $app
     cp -r lib/app/. $app/
     install -Dm644 lib/mycelium.png $out/share/pixmaps/mycelium.png
-    install -Dm644 ${./mycelium.desktop} $out/share/applications/mycelium.desktop
+    install -Dm644 ${./app.mycelium.desktop.desktop} $out/share/applications/app.mycelium.desktop.desktop
 
     # Skia draws through OpenGL and reads fonts through fontconfig, and GTK's file dialog aborts
     # without the GSettings schemas. None of them are found on NixOS without being named here.

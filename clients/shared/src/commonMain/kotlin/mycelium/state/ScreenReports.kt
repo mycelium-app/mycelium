@@ -52,7 +52,7 @@ data class KeyCombo(val key: String, val ctrl: Boolean = false, val alt: Boolean
 
 fun reportShortcut(saved: String?): KeyCombo = KeyCombo.parse(saved) ?: KeyCombo.Default
 
-enum class ShortcutReach { Asking, Everywhere, Refused, FocusOnly }
+enum class ShortcutReach { Asking, Everywhere, Refused, Failed, FocusOnly }
 
 data class Spot(val x: Float, val y: Float)
 

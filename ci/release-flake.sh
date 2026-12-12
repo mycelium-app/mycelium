@@ -17,7 +17,7 @@ sed -e "s|@VERSION@|$version|" \
     -e "s|@DESKTOP_SHA256@|$desktop_sha256|" \
     nix/release/flake.nix > "$work/mycelium/flake.nix"
 cp nix/nixos.nix nix/home-manager.nix nix/options.nix nix/launcher.nix \
-   nix/release/desktop.nix nix/release/mycelium.desktop "$work/mycelium/nix/"
+   nix/release/desktop.nix nix/release/app.mycelium.desktop.desktop "$work/mycelium/nix/"
 
 (cd "$work/mycelium" && nix flake lock)
 tar -C "$work" -czf "$out" mycelium

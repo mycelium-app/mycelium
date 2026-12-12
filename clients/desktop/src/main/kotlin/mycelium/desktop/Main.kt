@@ -64,6 +64,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.window.WindowPosition
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.foundation.layout.padding
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.window.WindowPlacement
 import mycelium.state.KeyCombo
 import mycelium.state.ReportShortcutPreference
+import mycelium.state.ClientNote
 import mycelium.state.ShortcutReach
 import mycelium.state.reportShortcut
 import mycelium.ui.ScreenCapture
@@ -234,6 +236,8 @@ private object DesktopPlatform : Platform {
     override val reportsScreen = true
 
     override val reportShortcutReach: StateFlow<ShortcutReach> get() = reporter.reached
+
+    override val clientEvents: Flow<ClientNote> get() = reporter.steps
 
     override fun bindReportShortcut(shortcut: KeyCombo) = reporter.bind(shortcut)
 

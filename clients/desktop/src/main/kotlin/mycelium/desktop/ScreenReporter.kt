@@ -14,11 +14,16 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import mycelium.state.ClientNote
 import mycelium.state.KeyCombo
 import mycelium.state.ShortcutReach
 import mycelium.ui.ScreenCapture
+
+private const val PortalStepsKept = 32
 
 internal fun KeyCombo.awtKeyCode(): Int = if (key.startsWith("F") && key.length > 1) KeyEvent.VK_F1 + key.drop(1).toInt() - 1 else key[0].code
 
@@ -38,11 +43,15 @@ internal class ScreenReporter(
 
     private val capturing = AtomicBoolean(false)
 
-    private val portal: DesktopPortal? by lazy { if (isLinux) DesktopPortal(::pressed) else null }
+    private val portalSteps = MutableSharedFlow<ClientNote>(replay = PortalStepsKept)
+
+    private val portal: DesktopPortal? by lazy { if (isLinux) DesktopPortal(::pressed) { step, detail -> portalSteps.tryEmit(ClientNote("shortcut", step, detail)) } else null }
 
     val shot: StateFlow<ScreenShot?> = shownShot
 
     val reached: StateFlow<ShortcutReach> = reach
+
+    val steps: SharedFlow<ClientNote> = portalSteps
 
     fun bind(combo: KeyCombo) {
         shortcut = combo

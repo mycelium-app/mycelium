@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import mycelium.state.ClientNote
 import mycelium.state.KeyCombo
 import mycelium.state.PickedFile
 import mycelium.state.ShortcutReach
@@ -80,6 +81,8 @@ interface Platform {
     val reportsScreen: Boolean get() = false
 
     val reportShortcutReach: StateFlow<ShortcutReach> get() = FocusOnly
+
+    val clientEvents: Flow<ClientNote> get() = emptyFlow()
 
     fun bindReportShortcut(shortcut: KeyCombo) = Unit
 

@@ -150,6 +150,18 @@ class ReportShortcutTest {
     }
 
     @Test
+    fun aPortalThatFailedSaysSoAndAskingAgainRebindsTheShortcut() {
+        val platform = ShortcutPlatform(ShortcutReach.Failed)
+        rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
+
+        rule.onNodeWithText("the desktop's shortcut service did not grant it", substring = true).assertExists()
+        rule.onNodeWithText("dismissed or turned down", substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Ask the desktop again to let the shortcut work over any app").performClick()
+
+        assertEquals(listOf(KeyCombo.Default), platform.bound)
+    }
+
+    @Test
     fun embeddedChromiumIsToldNotToAskTheDesktopForShortcutsOfItsOwn() {
         assertEquals(listOf("--no-sandbox", "--disable-features=GlobalShortcutsPortal"), chromiumArgs(arrayOf("--no-sandbox")).toList())
         assertEquals(listOf("--disable-features=Vulkan,GlobalShortcutsPortal"), chromiumArgs(arrayOf("--disable-features=Vulkan")).toList())

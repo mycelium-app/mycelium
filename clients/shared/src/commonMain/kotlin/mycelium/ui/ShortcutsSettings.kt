@@ -95,13 +95,14 @@ fun ShortcutsSettings(platform: Platform) {
                         ShortcutReach.Everywhere -> ""
                         ShortcutReach.Asking -> " Waiting for the desktop to allow it."
                         ShortcutReach.Refused -> " Works only while Mycelium has focus: the desktop's prompt to let it work over any app was dismissed or turned down."
+                        ShortcutReach.Failed -> " Works only while Mycelium has focus: the desktop's shortcut service did not grant it because of an error on its side."
                         ShortcutReach.FocusOnly -> " Works only while Mycelium has focus: this desktop does not let apps set shortcuts that work everywhere."
                     },
                     style = Tokens.Type.Meta,
                     color = colors.textMuted,
                 )
 
-                if (reach == ShortcutReach.Refused) {
+                if (reach == ShortcutReach.Refused || reach == ShortcutReach.Failed) {
                     MyButton({ platform.bindReportShortcut(shortcut) }, text = "Ask again", description = "Ask the desktop again to let the shortcut work over any app", variant = ButtonVariant.Outline)
                 }
             }
