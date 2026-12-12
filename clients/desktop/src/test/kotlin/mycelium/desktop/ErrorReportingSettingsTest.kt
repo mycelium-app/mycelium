@@ -47,7 +47,7 @@ import kotlin.test.assertTrue
 
 private const val Settings = """{"address":"https://glitchtip.example.com","has_api_token":true,"users_a_day":5,"events_a_day":50,
 "parts":[{"part":"server","has_dsn":true,"project":"mycelium-server","last_report_at":"2026-12-11T18:42:00Z"},{"part":"web","has_dsn":true,"project":"mycelium-web","last_report_at":"2026-12-11T17:05:00Z"},{"part":"desktop","has_dsn":true,"project":"mycelium-desktop"},{"part":"android","has_dsn":true,"project":"mycelium-android","last_report_at":"2026-12-10T21:16:00Z"},{"part":"node","has_dsn":false}],
-"routes":[{"id":"r1","glitchtip_project":"mycelium-server","project_id":"p1","project_name":"Mycelium","owner_conversation_id":"c1","owner_conversation_title":"Mycelium owner","webhook_url":"https://mycelium.example.com/hooks/glitchtip/r1/0123456789abcdef"},{"id":"r2","glitchtip_project":"calendar","project_id":"p2","project_name":"Platform","webhook_url":"https://mycelium.example.com/hooks/glitchtip/r2/0123456789abcdef"}]}"""
+"routes":[{"id":"r1","glitchtip_project":"mycelium-server","project_id":"p1","project_name":"Mycelium","webhook_url":"https://mycelium.example.com/hooks/glitchtip/r1/0123456789abcdef"},{"id":"r2","glitchtip_project":"calendar","project_id":"p2","project_name":"Platform","webhook_url":"https://mycelium.example.com/hooks/glitchtip/r2/0123456789abcdef"}]}"""
 
 @OptIn(ExperimentalTestApi::class)
 class ErrorReportingSettingsTest {
@@ -119,6 +119,16 @@ class ErrorReportingSettingsTest {
         rule.onNodeWithText("Add").performClick()
 
         rule.onNodeWithText("Choose the GlitchTip project").assertExists()
+    }
+
+    @Test
+    fun anErrorGoesToTheProjectsGroupWithNoOwnerChatToChoose() {
+        show()
+
+        rule.onNodeWithText("Errors open an issue in the project's group", substring = true).assertExists()
+        rule.onNodeWithText("Add a GlitchTip project").performClick()
+
+        assertEquals(0, rule.onAllNodesWithText("Owner chat").fetchSemanticsNodes().size)
     }
 
     private fun render(width: Int) = runDesktopComposeUiTest(width = width, height = 900) {

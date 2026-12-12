@@ -27,8 +27,6 @@ data class ErrorReportRoute(
     @SerialName("glitchtip_project") val glitchtipProject: String,
     @SerialName("project_id") val projectId: String,
     @SerialName("project_name") val projectName: String,
-    @SerialName("owner_conversation_id") val ownerConversationId: String? = null,
-    @SerialName("owner_conversation_title") val ownerConversationTitle: String? = null,
     @SerialName("webhook_url") val webhookUrl: String,
 )
 
@@ -47,7 +45,6 @@ data class SetErrorReportingDsnRequest(val dsn: String)
 data class CreateErrorReportRouteRequest(
     @SerialName("glitchtip_project") val glitchtipProject: String,
     @SerialName("project_id") val projectId: String,
-    @SerialName("owner_conversation_id") val ownerConversationId: String? = null,
 )
 
 @Serializable

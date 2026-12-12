@@ -173,6 +173,14 @@ pub enum Actor {
 }
 
 impl Actor {
+    fn announced_as(&self) -> Option<String> {
+        match self {
+            Actor::Person => Some("The person".to_string()),
+            Actor::Service { name } => Some(name.clone()),
+            Actor::Agent { .. } => None,
+        }
+    }
+
     pub async fn agent(state: &AppState, conversation_id: Uuid) -> ApiResult<Actor> {
         let (assistant, agent, model) = sqlx::query_as::<_, (Option<String>, String, Option<String>)>("select a.name, c.agent, c.model from conversations c left join assistants a on a.id = c.assistant_id where c.id = $1")
             .bind(conversation_id)
@@ -358,8 +366,8 @@ pub async fn comment(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Ac
         end_reply(state, *conversation_id, Some(issue.id));
     }
 
-    if matches!(actor, Actor::Person) {
-        notify_assistants(state, owner, issue.group_id, format!("The person commented on issue #{} \"{}\". Read it with read_issue and reply with comment_on_issue if it is for you.", issue.number, issue.title));
+    if let Some(who) = actor.announced_as() {
+        notify_assistants(state, owner, issue.group_id, format!("{who} commented on issue #{} \"{}\". Read it with read_issue and reply with comment_on_issue if it is for you.", issue.number, issue.title));
     }
 
     Ok(entry)
@@ -658,13 +666,7 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
     transaction.commit().await?;
 
     let opened = find(state, owner, id).await?;
-    let opener = match actor {
-        Actor::Person => Some("The person".to_string()),
-        Actor::Service { name } => Some(name.clone()),
-        Actor::Agent { .. } => None,
-    };
-
-    if let Some(opener) = opener {
+    if let Some(opener) = actor.announced_as() {
         let group_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(group_id).fetch_one(&state.pool).await?;
 
         notify_assistants(state, owner, group_id, format!("{opener} opened issue #{} \"{}\" in {group_name}. Read it with read_issue, and pick it up if it is yours.", opened.number, opened.title));

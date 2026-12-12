@@ -203,12 +203,11 @@ async fn a_dsn_that_is_not_a_dsn_is_refused_with_how_to_fix_it() {
 }
 
 #[tokio::test]
-async fn a_new_error_opens_one_issue_for_the_owner_chat_and_a_repeat_comments_on_it() {
+async fn a_new_error_opens_one_issue_with_no_owner_and_a_repeat_comments_on_it() {
     let (server, _, _) = operator_with_glitchtip().await;
     let link = server.online_node("atlas").await;
     let (project_id, group_id) = project_in_a_group(&server, link.id).await;
-    let owner_chat = chat_in(&server, link.id, project_id).await;
-    let (status, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id, "owner_conversation_id": owner_chat.id}))).await;
+    let (status, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id}))).await;
     let webhook = route["webhook_url"].as_str().unwrap().to_string();
     let path = webhook.split_once("/hooks/").map(|(_, rest)| format!("/hooks/{rest}")).unwrap();
     let alert = json!({"text": "GlitchTip Alert", "attachments": [{"title": "TypeError", "title_link": "https://glitchtip.example.com/slop/issues/7", "text": "app.ts"}]});
@@ -226,44 +225,43 @@ async fn a_new_error_opens_one_issue_for_the_owner_chat_and_a_repeat_comments_on
 
     assert_eq!(issues.len(), 1);
     assert_eq!(issues[0].1, vec!["error report".to_string()]);
-    assert_eq!(issues[0].2, Some(owner_chat.id));
+    assert_eq!(issues[0].2, None);
     assert_eq!(issues[0].3.as_deref(), Some("GlitchTip"));
 
     let comments = sqlx::query_scalar::<_, String>("select body from group_issue_entries where issue_id = $1 and kind = 'comment'").bind(issues[0].0).fetch_all(&server.pool).await.unwrap();
 
     assert_eq!(comments.len(), 1);
     assert!(comments[0].contains("reported this error again"));
-
-    let (_, queued) = server.user.json(server.user.get(&format!("/api/v1/conversations/{}/queue", owner_chat.id))).await;
-    let events = server.events(owner_chat.id).await;
-    let told = format!("{queued}{events:?}");
-
-    assert!(told.contains("GlitchTip reported an error in app"));
 }
 
 #[tokio::test]
-async fn an_issue_glitchtip_opens_is_announced_to_the_group_s_assistant_and_its_owner_chat() {
+async fn glitchtip_issues_reach_the_group_s_assistants_like_any_issue_when_opened_and_when_reported_again() {
     let (server, _, _) = operator_with_glitchtip().await;
     let link = server.online_node("atlas").await;
     let (project_id, group_id) = project_in_a_group(&server, link.id).await;
-    let owner_chat = chat_in(&server, link.id, project_id).await;
     let (provider, _) = crate::assistants::chat_provider(&server).await;
     let assistant = crate::assistants::create(&server.user, json!({"name": "Project Manager", "group_id": group_id})).await;
     let assistant_chat = crate::assistants::prompt_on(&server.user, assistant["id"].as_str().unwrap(), "Hello", crate::assistants::llama(&provider)).await;
     let assistant_chat_id: Uuid = assistant_chat["id"].as_str().unwrap().parse().unwrap();
     crate::assistants::finished_turns(&server, assistant_chat["id"].as_str().unwrap(), 1).await;
-    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id, "owner_conversation_id": owner_chat.id}))).await;
+    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id}))).await;
     let path = route["webhook_url"].as_str().unwrap().split_once("/hooks/").map(|(_, rest)| format!("/hooks/{rest}")).unwrap();
+    let alert = json!({"attachments": [{"title": "TypeError", "title_link": "https://glitchtip.example.com/slop/issues/7"}]});
     let anonymous = server.anonymous();
+    let heard = |words: &'static str| {
+        let server = &server;
 
-    anonymous.send(anonymous.post(&path).json(&json!({"attachments": [{"title": "TypeError", "title_link": "https://glitchtip.example.com/slop/issues/7"}]}))).await;
+        async move { server.events(assistant_chat_id).await.iter().any(|event| event.to_string().contains(words)).then_some(()) }
+    };
 
-    eventually("the group's assistant to hear about the new issue", || async { server.events(assistant_chat_id).await.iter().any(|event| event.to_string().contains("GlitchTip opened issue #1")).then_some(()) }).await;
+    anonymous.send(anonymous.post(&path).json(&alert)).await;
+    eventually("the group's assistant to hear about the new issue", || heard("GlitchTip opened issue #1")).await;
+    anonymous.send(anonymous.post(&path).json(&alert)).await;
+    eventually("the group's assistant to hear the error came back", || heard("GlitchTip commented on issue #1")).await;
 
-    let (_, queued) = server.user.json(server.user.get(&format!("/api/v1/conversations/{}/queue", owner_chat.id))).await;
-    let told = format!("{queued}{:?}", server.events(owner_chat.id).await);
+    let body = sqlx::query_scalar::<_, String>("select body from group_issues where group_id = $1").bind(group_id).fetch_one(&server.pool).await.unwrap();
 
-    assert!(told.contains("GlitchTip opened issue #1") && told.contains("made you its owner"), "{told}");
+    assert!(body.starts_with("GlitchTip reported an error in app."), "{body}");
 }
 
 #[tokio::test]
@@ -344,12 +342,11 @@ async fn a_real_server_error_reaches_glitchtip_scrubbed_and_its_alert_opens_an_i
     let server = Server::start_with(|config| config.operators = vec!["dev@example.com".into()]).await;
     let link = server.online_node("atlas").await;
     let (project_id, group_id) = project_in_a_group(&server, link.id).await;
-    let owner_chat = chat_in(&server, link.id, project_id).await;
 
     server.user.json(server.user.put("/api/v1/error-reporting").json(&json!({"address": address, "api_token": token}))).await;
     server.user.json(server.user.put("/api/v1/error-reporting/parts/server").json(&json!({"dsn": server_dsn}))).await;
 
-    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id, "owner_conversation_id": owner_chat.id}))).await;
+    let (_, route) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id}))).await;
     let glitchtip = reqwest::Client::new();
     let alert = glitchtip
         .post(format!("{address}/api/0/projects/{organisation}/mycelium-server/alerts/"))
@@ -379,7 +376,7 @@ async fn a_real_server_error_reaches_glitchtip_scrubbed_and_its_alert_opens_an_i
     };
 
     assert_eq!(opened.1, vec!["error report".to_string()]);
-    assert_eq!(opened.2, Some(owner_chat.id));
+    assert_eq!(opened.2, None);
 
     let issues: Value = glitchtip.get(format!("{address}/api/0/projects/{organisation}/mycelium-server/issues/?limit=100")).bearer_auth(&token).send().await.unwrap().json().await.unwrap();
     let issue_id = issues.as_array().unwrap().iter().find(|issue| issue["title"].as_str().is_some_and(|title| title.contains(&marker))).and_then(|issue| issue["id"].as_str()).expect("GlitchTip has the report").to_string();
@@ -390,24 +387,3 @@ async fn a_real_server_error_reaches_glitchtip_scrubbed_and_its_alert_opens_an_i
     assert!(!stored.contains("myc_0123456789abcdef"));
 }
 
-async fn chat_in(server: &Server, node_id: Uuid, project_id: Uuid) -> mycelium_proto::conversation::Conversation {
-    let chat = server.create_conversation(node_id, None).await;
-
-    sqlx::query("update conversations set project_id = $1 where id = $2").bind(project_id).bind(chat.id).execute(&server.pool).await.unwrap();
-
-    chat
-}
-
-#[tokio::test]
-async fn an_owner_chat_from_another_group_is_refused_with_how_to_fix_it() {
-    let (server, _, _) = operator_with_glitchtip().await;
-    let link = server.online_node("atlas").await;
-    let (project_id, _) = project_in_a_group(&server, link.id).await;
-    let elsewhere = server.create_conversation(link.id, None).await;
-
-    sqlx::query("update conversations set cwd = '/work/elsewhere', project_id = null where id = $1").bind(elsewhere.id).execute(&server.pool).await.unwrap();
-
-    let (status, body) = server.user.json(server.user.post("/api/v1/error-reporting/routes").json(&json!({"glitchtip_project": "mycelium-server", "project_id": project_id, "owner_conversation_id": elsewhere.id}))).await;
-
-    assert_eq!((status, body["error"].as_str()), (400, Some("owner_chat_outside_group")));
-}

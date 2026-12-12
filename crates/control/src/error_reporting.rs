@@ -40,13 +40,11 @@ struct RouteRow {
     project_id: Uuid,
     project_name: String,
     group_id: Option<Uuid>,
-    owner_conversation_id: Option<Uuid>,
-    owner_conversation_title: Option<String>,
     secret: Sealed,
 }
 
-const ROUTE_SELECT: &str = "select r.id, r.owner, r.glitchtip_project, r.project_id, p.name as project_name, p.group_id, r.owner_conversation_id, c.title as owner_conversation_title, r.secret
-     from error_report_routes r join projects p on p.id = r.project_id left join conversations c on c.id = r.owner_conversation_id";
+const ROUTE_SELECT: &str = "select r.id, r.owner, r.glitchtip_project, r.project_id, p.name as project_name, p.group_id, r.secret
+     from error_report_routes r join projects p on p.id = r.project_id";
 
 struct Glitchtip {
     address: String,
@@ -216,8 +214,6 @@ pub async fn read(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
             glitchtip_project: route.glitchtip_project,
             project_id: route.project_id,
             project_name: route.project_name,
-            owner_conversation_id: route.owner_conversation_id,
-            owner_conversation_title: route.owner_conversation_title,
         })
         .collect();
 
@@ -362,19 +358,10 @@ pub async fn create_route(State(state): State<AppState>, user: AuthUser, Json(re
         return Err(ApiError::bad_request("project_without_group", "Put this project in a group first: issues belong to a group."));
     }
 
-    if let Some(conversation_id) = request.owner_conversation_id {
-        let conversation = crate::store::find_owned(&state.pool, conversation_id, user.id).await?;
-
-        if conversation.group_id != project.group_id {
-            return Err(ApiError::bad_request("owner_chat_outside_group", "Choose an owner chat from the project's group: the issues it owns are in that group."));
-        }
-    }
-
-    let id = sqlx::query_scalar::<_, Uuid>("insert into error_report_routes (owner, glitchtip_project, project_id, owner_conversation_id, secret) values ($1, $2, $3, $4, $5) on conflict (glitchtip_project) do nothing returning id")
+    let id = sqlx::query_scalar::<_, Uuid>("insert into error_report_routes (owner, glitchtip_project, project_id, secret) values ($1, $2, $3, $4) on conflict (glitchtip_project) do nothing returning id")
         .bind(user.id)
         .bind(request.glitchtip_project.trim())
         .bind(request.project_id)
-        .bind(request.owner_conversation_id)
         .bind(Sealed::from(crate::state::new_token()))
         .fetch_optional(&state.pool)
         .await?
@@ -389,8 +376,6 @@ pub async fn create_route(State(state): State<AppState>, user: AuthUser, Json(re
         glitchtip_project: route.glitchtip_project,
         project_id: route.project_id,
         project_name: route.project_name,
-        owner_conversation_id: route.owner_conversation_id,
-        owner_conversation_title: route.owner_conversation_title,
     }))
 }
 
@@ -409,20 +394,28 @@ async fn find_route(state: &AppState, id: Uuid) -> ApiResult<Option<RouteRow>> {
 
 pub async fn webhook(State(state): State<AppState>, Path((id, secret)): Path<(Uuid, String)>, Json(payload): Json<Value>) -> ApiResult<StatusCode> {
     let Some(route) = find_route(&state, id).await? else {
+        tracing::warn!(route = %id, "refused a GlitchTip hook for a route that does not exist");
+
         return Err(ApiError::unauthorised());
     };
 
     if !bool::from(secret.as_bytes().ct_eq(route.secret.as_bytes())) {
+        tracing::warn!(route = %id, glitchtip_project = %route.glitchtip_project, "refused a GlitchTip hook with the wrong secret");
+
         return Err(ApiError::unauthorised());
     }
 
     let issue_ids: Vec<String> = payload["attachments"].as_array().into_iter().flatten().filter_map(|attachment| attachment["title_link"].as_str()).filter_map(issue_id_in).collect();
+    let mut failed = 0;
 
-    for issue_id in issue_ids {
-        if let Err(error) = consider(&state, &route, &issue_id, true).await {
+    for issue_id in &issue_ids {
+        if let Err(error) = consider(&state, &route, issue_id, true).await {
+            failed += 1;
             tracing::warn!(route = %route.id, issue = %issue_id, "could not turn a GlitchTip alert into an issue: {}", error.message());
         }
     }
+
+    tracing::info!(route = %route.id, glitchtip_project = %route.glitchtip_project, issues = ?issue_ids, failed, "received a GlitchTip hook");
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -485,16 +478,13 @@ async fn report(state: &AppState, route: &RouteRow, issue_id: &str, issue: &Glit
             group_issues::set_open(state, route.owner, &found, &actor, true).await?;
             group_issues::comment(state, route.owner, &found, &actor, &format!("GlitchTip reported this error again, in {release}: [{}]({}).", issue.title, issue.permalink)).await?;
 
-            if let Some(conversation_id) = route.owner_conversation_id {
-                crate::watches::tell(state, route.owner, conversation_id, format!("GlitchTip reported an error in {}: issue {} \"{}\" is yours. Read it with read_issue, fix the cause with a test that fails first, and ship it in the project's next release.", route.project_name, found.reference(), found.title)).await?;
-            }
-
             found
         }
         None => {
             let first_seen = issue.first_seen.map_or_else(String::new, |at| format!("\n- First seen: {} UTC", at.format("%-d %b %Y, %H:%M")));
             let body = format!(
-                "GlitchTip reported a {} in {}.\n\n- GlitchTip issue: [{}]({})\n- Where: {}\n- Last seen in {release}{first_seen}\n\nRead the stack trace and events through the GlitchTip integration, fix the cause with a test that fails first, and ship it in the project's next release.",
+                "GlitchTip reported {} {} in {}.\n\n- GlitchTip issue: [{}]({})\n- Where: {}\n- Last seen in {release}{first_seen}\n\nRead the stack trace and events through the GlitchTip integration, fix the cause with a test that fails first, and ship it in the project's next release.",
+                if issue.level.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" },
                 issue.level,
                 route.project_name,
                 issue.title,
@@ -507,7 +497,7 @@ async fn report(state: &AppState, route: &RouteRow, issue_id: &str, issue: &Glit
                 route.owner,
                 group_id,
                 &actor,
-                NewIssue { title, body, labels: vec![REPORTED_LABEL.to_string()], project_id: Some(route.project_id), type_id: None, status: IssueStatus::Reported, owner_conversation_id: route.owner_conversation_id, release_estimate: None },
+                NewIssue { title, body, labels: vec![REPORTED_LABEL.to_string()], project_id: Some(route.project_id), type_id: None, status: IssueStatus::Reported, owner_conversation_id: None, release_estimate: None },
             )
             .await?;
 

@@ -21,7 +21,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import mycelium.api.Conversation
 import mycelium.api.CreateErrorReportRouteRequest
 import mycelium.api.ErrorReportRoute
 import mycelium.api.ErrorReportingPart
@@ -103,7 +102,7 @@ fun ErrorReportingSettings(store: Store) {
                         MyButton({ adding = true }, text = "Add a GlitchTip project", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
                     }
 
-                    Label("Errors open an issue for the row's owner chat as soon as GlitchTip reports them. Warnings wait until they reach the limits below.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    Label("Errors open an issue in the project's group as soon as GlitchTip reports them. Warnings wait until they reach the limits below.", style = Tokens.Type.Meta, color = colors.textMuted)
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                         LimitField(current.usersADay, "Users a day") { save(UpdateErrorReportingRequest(usersADay = it)) }
@@ -112,7 +111,7 @@ fun ErrorReportingSettings(store: Store) {
 
                     if (current.routes.isNotEmpty()) {
                         Table(
-                            listOf(Col("GlitchTip project", 110.dp, weight = 1f), Col("Mycelium project", 100.dp, weight = 1f), Col("Owner chat", 100.dp, weight = 1f, priority = 1), Col("Webhook address", 160.dp, weight = 1.6f, priority = 1), ActionColumn),
+                            listOf(Col("GlitchTip project", 110.dp, weight = 1f), Col("Mycelium project", 100.dp, weight = 1f), Col("Webhook address", 160.dp, weight = 1.6f, priority = 1), ActionColumn),
                             current.routes.size,
                             { row, column ->
                                 val route = current.routes[row]
@@ -120,8 +119,7 @@ fun ErrorReportingSettings(store: Store) {
                                 when (column) {
                                     0 -> TableCell.Text(route.glitchtipProject)
                                     1 -> TableCell.Text(route.projectName)
-                                    2 -> TableCell.Text(route.ownerConversationTitle ?: "None", color = if (route.ownerConversationTitle == null) colors.textMuted else null)
-                                    3 -> TableCell.Slot(route.webhookUrl, 64.dp) {
+                                    2 -> TableCell.Slot(route.webhookUrl, 64.dp) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                                             Label(route.webhookUrl, Modifier.weight(1f, fill = false), style = Tokens.Type.Code, color = colors.textMuted, maxLines = 1)
                                             MyButton({ platform?.copyToClipboard(route.webhookUrl) }, text = "Copy", description = "Copy the webhook address for ${route.glitchtipProject}", size = ButtonSize.Sm, muted = true)
@@ -169,7 +167,7 @@ fun ErrorReportingSettings(store: Store) {
         }
 
         if (adding) {
-            AddRouteDialog(store, state.projects, state.conversations.values.filter { it.archivedAt == null }, { adding = false }) { route, refreshed ->
+            AddRouteDialog(store, state.projects, { adding = false }) { route, refreshed ->
                 settings = refreshed
                 adding = false
                 added = route
@@ -269,15 +267,13 @@ private fun DsnDialog(store: Store, part: ErrorReportingPart, onDismiss: () -> U
 }
 
 @Composable
-private fun AddRouteDialog(store: Store, projects: Map<String, Project>, conversations: Collection<Conversation>, onDismiss: () -> Unit, onAdded: (ErrorReportRoute, ErrorReportingSettings) -> Unit) {
+private fun AddRouteDialog(store: Store, projects: Map<String, Project>, onDismiss: () -> Unit, onAdded: (ErrorReportRoute, ErrorReportingSettings) -> Unit) {
     var glitchtipProjects by remember { mutableStateOf<List<GlitchtipProject>?>(null) }
     var glitchtip by remember { mutableStateOf<GlitchtipProject?>(null) }
     var project by remember { mutableStateOf<Project?>(null) }
-    var owner by remember { mutableStateOf<Conversation?>(null) }
     var missing by remember { mutableStateOf<String?>(null) }
     val runner = rememberAction()
     val grouped = projects.values.filter { it.groupId != null }.sortedBy { it.name.lowercase() }
-    val chats = conversations.filter { it.groupId != null && it.groupId == project?.groupId }.sortedByDescending { it.updatedAt }
 
     LaunchedEffect(Unit) {
         runner { glitchtipProjects = store.api.glitchtipProjects() }
@@ -295,7 +291,7 @@ private fun AddRouteDialog(store: Store, projects: Map<String, Project>, convers
 
         if (chosenGlitchtip != null && chosenProject != null) {
             runner {
-                val route = store.api.createErrorReportRoute(CreateErrorReportRouteRequest(chosenGlitchtip.slug, chosenProject.id, owner?.id))
+                val route = store.api.createErrorReportRoute(CreateErrorReportRouteRequest(chosenGlitchtip.slug, chosenProject.id))
 
                 onAdded(route, store.api.errorReporting())
             }
@@ -305,14 +301,7 @@ private fun AddRouteDialog(store: Store, projects: Map<String, Project>, convers
     Dialog(onDismiss = onDismiss) {
         Label("Add a GlitchTip project", Modifier.semantics { heading() }, Tokens.Type.Title)
         Choose("GlitchTip project", glitchtip?.name, glitchtipProjects.orEmpty(), { it.name }) { glitchtip = it }
-        Choose("Mycelium project", project?.name, grouped, { it.name }) {
-            project = it
-            owner = null
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            Choose("Owner chat", owner?.title, chats, { it.title }) { owner = it }
-            Label("New errors become issues owned by this chat.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
-        }
+        Choose("Mycelium project", project?.name, grouped, { it.name }) { project = it }
 
         missing?.let { ErrorBanner(it, onDismiss = { missing = null }) }
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }

@@ -720,10 +720,6 @@ pub struct ErrorReportRoute {
     pub glitchtip_project: String,
     pub project_id: Uuid,
     pub project_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_conversation_id: Option<Uuid>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_conversation_title: Option<String>,
     pub webhook_url: String,
 }
 
@@ -760,8 +756,6 @@ impl std::fmt::Debug for SetErrorReportingDsnRequest {
 pub struct CreateErrorReportRouteRequest {
     pub glitchtip_project: String,
     pub project_id: Uuid,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_conversation_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
