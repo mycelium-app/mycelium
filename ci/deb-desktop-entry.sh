@@ -18,16 +18,22 @@ fail() {
 grep -q "share/applications/$entry" "$root/nix/release/desktop.nix" || fail "desktop.nix does not install $entry"
 
 dpkg-deb -R "$deb" "$work"
-lib="$work/opt/mycelium/lib"
-rm -f "$lib"/*.desktop
-sed -e 's|^Exec=.*|Exec=/opt/mycelium/bin/mycelium|' -e 's|^Icon=.*|Icon=/opt/mycelium/lib/mycelium.png|' "$root/nix/release/$entry" > "$lib/$entry"
-chmod 644 "$lib/$entry"
-sed -i "s|^xdg-desktop-menu install .*|xdg-desktop-menu install --novendor /opt/mycelium/lib/$entry|" "$work/DEBIAN/postinst"
-sed -i "s|^xdg-desktop-menu uninstall .*|xdg-desktop-menu uninstall --novendor /opt/mycelium/lib/$entry|" "$work/DEBIAN/prerm"
+applications="$work/usr/share/applications"
+rm -f "$work"/opt/mycelium/lib/*.desktop
+mkdir -p "$applications"
+sed -e 's|^Exec=.*|Exec=/opt/mycelium/bin/mycelium|' -e 's|^Icon=.*|Icon=/opt/mycelium/lib/mycelium.png|' "$root/nix/release/$entry" > "$applications/$entry"
+chmod 755 "$work/usr" "$work/usr/share" "$applications"
+chmod 644 "$applications/$entry"
+sed -i '/^xdg-desktop-menu /d' "$work/DEBIAN/postinst" "$work/DEBIAN/prerm"
 dpkg-deb --root-owner-group -b "$work" "$deb" > /dev/null
 
-installed=$(dpkg-deb -c "$deb" | grep -o '[^/]*\.desktop$' || true)
-[ "$installed" = "$entry" ] || fail "the package carries '$installed', expected $entry"
-dpkg-deb --ctrl-tarfile "$deb" | tar -xO ./postinst | grep -q "install --novendor /opt/mycelium/lib/$entry" || fail "postinst does not install $entry"
-dpkg-deb --ctrl-tarfile "$deb" | tar -xO ./prerm | grep -q "uninstall --novendor /opt/mycelium/lib/$entry" || fail "prerm does not uninstall $entry"
+installed=$(dpkg-deb -c "$deb" | grep -o '\./[^ ]*\.desktop$' || true)
+[ "$installed" = "./usr/share/applications/$entry" ] || fail "the package carries '$installed', expected ./usr/share/applications/$entry"
+
+for script in postinst prerm; do
+  if dpkg-deb --ctrl-tarfile "$deb" | tar -xO "./$script" | grep -q xdg-desktop-menu; then
+    fail "$script still runs xdg-desktop-menu"
+  fi
+done
+
 echo "desktop entry: $entry"
