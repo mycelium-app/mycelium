@@ -666,7 +666,7 @@ fun CommitArea(
                 textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                 cursorBrush = SolidColor(colors.text),
                 interactionSource = source,
-                modifier = Modifier
+                modifier = Modifier.keepsEscapeWhileFilled(message.isNotEmpty())
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .onPreviewKeyEvent { event ->

@@ -1,6 +1,7 @@
 package mycelium.desktop
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -146,7 +147,7 @@ class SidebarModeTest {
         rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
 
-        rule.onNode(sidebarMode("Workspaces")).assertIsSelected()
+        rule.onNode(sidebarMode("Workspaces")).assertIsNotSelected()
         rule.onNode(sidebarMode("Chats")).performClick()
         rule.onAllNodesWithText("All groups").assertCountEquals(0)
         rule.onNode(sidebarMode("Assistants")).performClick()

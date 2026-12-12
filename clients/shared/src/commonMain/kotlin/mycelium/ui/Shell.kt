@@ -345,13 +345,16 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
                 if (isSidebarToggle(event)) {
                     toggleSidebar()
                     true
+                } else if (closesOnEscape(event, route)) {
+                    route = Route.Empty
+                    true
                 } else {
                     false
                 }
             },
         ) {
             CompositionLocalProvider(LocalPlatform provides platform) {
-                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, ::chooseMode, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
+                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, tab.highlighted, ::chooseMode, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
             }
 
             if (docked) {
@@ -575,7 +578,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
                         .offset { IntOffset((-(1f - progress.value) * drawerWidthPx).roundToInt(), 0) }
                         .then(drag),
                 ) {
-                    NavRail(store, platform, state, route, { route = it; drawerOpen = false }, tab.value, tab.choose, shownScope, hours, sidebarShown = true, onToggleSidebar = null)
+                    NavRail(store, platform, state, route, { route = it; drawerOpen = false }, tab.value, tab.highlighted, tab.choose, shownScope, hours, sidebarShown = true, onToggleSidebar = null)
                     Sidebar(
                         store = store,
                         platform = platform,
@@ -594,6 +597,14 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
     }
 
     OpenOutOfHoursHost(store, platform, hours, openRequest, onDismiss = { openRequest = null }, onOpened = groupFilter.choose)
+}
+
+@Composable
+private fun NothingOpen(onNew: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Tokens.Space.S4), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Label("Choose a conversation or start a new one.", color = MyTheme.colors.textMuted)
+        MyButton(onNew, Modifier.padding(top = Tokens.Space.S3), text = "New conversation", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
+    }
 }
 
 @Composable
@@ -677,7 +688,8 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
                     is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
-                    Route.Empty, Route.New -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenNodes = { openNodes(null) })
+                    Route.Empty -> NothingOpen { onRoute(Route.New) }
+                    Route.New -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenNodes = { openNodes(null) })
                     is Route.Chat -> {
                         val chatWindows by platform.chatWindows.collectAsState()
 
@@ -778,30 +790,32 @@ internal const val AssistantsMode = "Assistants"
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 
-private class SidebarTabChoice(val value: String, val choose: (String) -> Unit)
+private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
 @Composable
 private fun rememberSidebarTab(route: Route, state: AppState, onRoute: (Route) -> Unit): SidebarTabChoice {
     var tab by remember { mutableStateOf(sidebarTabOf(route, state) ?: WorkspacesMode) }
-    var lastOpened by remember { mutableStateOf(mapOf(AssistantsMode to Route.Assistants, WorkspacesMode to Route.New, ChatsMode to Route.NewChat)) }
+    var lastOpened by remember { mutableStateOf(emptyMap<String, Route>()) }
     val opened = sidebarTabOf(route, state)
 
     LaunchedEffect(route, opened) {
         if (opened != null) {
             tab = opened
             lastOpened = lastOpened + (opened to route)
+        } else if (route == Route.Empty) {
+            lastOpened = lastOpened + (tab to route)
         }
     }
 
-    return SidebarTabChoice(tab) { chosen -> tab = chosen; lastOpened[chosen]?.let(onRoute) }
+    val highlighted = tab.takeIf { opened != null || route == Route.Empty }
+
+    return SidebarTabChoice(tab, highlighted) { chosen -> tab = chosen; onRoute(lastOpened[chosen] ?: Route.Empty) }
 }
 
 private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) {
-    Route.NewChat -> ChatsMode
     is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
-    Route.Settings, Route.Activity, Route.UsageHistory, Route.Empty -> null
     Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> AssistantsMode
-    else -> WorkspacesMode
+    else -> null
 }
 
 @Composable
@@ -1306,6 +1320,9 @@ private const val SidebarHiddenPreference = "sidebar-hidden"
 
 private fun isSidebarToggle(event: KeyEvent): Boolean =
     event.type == KeyEventType.KeyDown && event.key == Key.B && (event.isCtrlPressed || event.isMetaPressed) && !event.isShiftPressed && !event.isAltPressed
+
+private fun closesOnEscape(event: KeyEvent, route: Route): Boolean =
+    event.type == KeyEventType.KeyDown && event.key == Key.Escape && (route is Route.Chat || route is Route.Assistant)
 
 private const val GroupFilterPreference = "conversation-group-filter"
 

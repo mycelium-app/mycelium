@@ -86,7 +86,7 @@ internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel
                 onValueChange = { draft = it },
                 textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                 cursorBrush = SolidColor(colors.text),
-                modifier = Modifier
+                modifier = Modifier.keepsEscapeWhileFilled(draft.isNotEmpty())
                     .fillMaxWidth()
                     .heightIn(min = Tokens.Size.InstructionsEditor)
                     .padding(Tokens.Space.S3)

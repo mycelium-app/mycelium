@@ -62,6 +62,7 @@ internal fun NavRail(
     route: Route,
     onRoute: (Route) -> Unit,
     tab: String,
+    highlightedMode: String?,
     onMode: (String) -> Unit,
     scope: String,
     hours: HoursView,
@@ -104,7 +105,7 @@ internal fun NavRail(
 
                     Column(Modifier.semantics { contentDescription = "Sidebar mode"; selectableGroup() }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                         for ((mode, icon) in listOf(AssistantsMode to MyIcon.Agent, WorkspacesMode to MyIcon.Folder, ChatsMode to MyIcon.Chat)) {
-                            val on = tab == mode
+                            val on = highlightedMode == mode
 
                             MyButton({ chooseMode(mode) }, Modifier.semantics { selected = on }, icon = icon, description = mode, size = ButtonSize.Lg, muted = true, selected = on, role = Role.RadioButton)
                         }
@@ -163,7 +164,7 @@ internal fun NavRail(
 
 @Composable
 private fun RailButton(onClick: () -> Unit, icon: MyIcon, description: String, selected: Boolean = false, tooltip: String = description, tint: androidx.compose.ui.graphics.Color? = null, stateDescription: String? = null) {
-    MyButton(onClick, icon = icon, description = description, size = ButtonSize.Lg, muted = true, selected = selected, tooltip = tooltip, iconColour = tint, stateDescription = stateDescription)
+    MyButton(onClick, Modifier.semantics { this.selected = selected }, icon = icon, description = description, size = ButtonSize.Lg, muted = true, selected = selected, tooltip = tooltip, iconColour = tint, stateDescription = stateDescription)
 }
 
 @Composable

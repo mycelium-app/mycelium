@@ -192,7 +192,7 @@ fun MarkdownEditor(
                         textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                         cursorBrush = SolidColor(colors.text),
                         interactionSource = source,
-                        modifier = Modifier
+                        modifier = Modifier.keepsEscapeWhileFilled(value.text.isNotEmpty())
                             .fillMaxWidth()
                             .heightIn(min = minHeight - Tokens.Space.S3 * 2)
                             .focusRequester(focus)

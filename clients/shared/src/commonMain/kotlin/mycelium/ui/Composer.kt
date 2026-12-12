@@ -696,7 +696,7 @@ fun MessageField(text: TextFieldValue, onTextChange: (TextFieldValue) -> Unit, s
         interactionSource = source,
         visualTransformation = visualTransformation,
         onTextLayout = { layout = it },
-        modifier = modifier
+        modifier = modifier.keepsEscapeWhileFilled(text.text.isNotEmpty())
             .fillMaxWidth()
             .heightIn(min = Tokens.Size.ComposerInput)
             .semantics { contentDescription = "Message" }

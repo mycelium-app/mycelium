@@ -179,7 +179,7 @@ private fun SectionField(label: String, value: String, onCommit: (String) -> Uni
         interactionSource = source,
         textStyle = Tokens.Type.Ui.themed().copy(color = colors.text),
         cursorBrush = SolidColor(colors.text),
-        modifier = Modifier
+        modifier = Modifier.keepsEscapeWhileFilled(text.isNotEmpty())
             .fillMaxWidth()
             .heightIn(min = SectionHeight)
             .onFocusChanged { state ->

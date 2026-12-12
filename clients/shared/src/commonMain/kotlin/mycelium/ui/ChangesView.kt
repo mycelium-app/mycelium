@@ -223,7 +223,7 @@ fun ChangesTabView(store: Store, conversation: Conversation, tab: DiffTab, modif
                     onValueChange = { draft = it },
                     textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                     cursorBrush = SolidColor(colors.text),
-                    modifier = Modifier.fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).semantics { contentDescription = "Edit $path" },
+                    modifier = Modifier.keepsEscapeWhileFilled(draft.isNotEmpty()).fillMaxWidth().height(240.dp).verticalScroll(rememberScrollState()).semantics { contentDescription = "Edit $path" },
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     MyButton({

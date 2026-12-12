@@ -64,6 +64,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.runtime.rememberCoroutineScope
@@ -229,6 +230,8 @@ fun Modifier.focusRing(focused: State<Boolean>, shape: Shape = RectangleShape, i
         }
     }
 }
+
+internal fun Modifier.keepsEscapeWhileFilled(filled: Boolean): Modifier = onKeyEvent { filled && it.type == KeyEventType.KeyDown && it.key == Key.Escape }
 
 @Composable
 fun Modifier.pressable(
@@ -672,7 +675,7 @@ fun TextInput(
             interactionSource = source,
             keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }),
-            modifier = Modifier
+            modifier = Modifier.keepsEscapeWhileFilled(value.isNotEmpty())
                 .fillMaxWidth()
                 .height(height)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -788,7 +791,7 @@ fun TextArea(
             textStyle = base.themed().copy(color = colors.text),
             cursorBrush = SolidColor(colors.text),
             interactionSource = source,
-            modifier = Modifier
+            modifier = Modifier.keepsEscapeWhileFilled(value.isNotEmpty())
                 .fillMaxWidth()
                 .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
                 .focusRing(focused, ControlShape, always = true)
