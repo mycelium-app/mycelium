@@ -145,7 +145,7 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
     fun item(conversation: Conversation, key: String, waitingSince: String, context: String?, request: InboxRequest, thread: List<ThreadItem>): InboxItem {
         val project = conversation.projectId?.let { state.projects[it] }
 
-        return InboxItem("${conversation.id}/$key", conversation, project, project?.name ?: projectName(conversation.cwd).takeUnless { conversation.place == ConversationPlace.Scratch || conversation.assistantId != null }, conversation.assistantId?.let { state.assistants[it] }, waitingSince, context, request, thread)
+        return InboxItem("${conversation.id}/$key", conversation, project, project?.name ?: projectName(conversation.cwd).takeUnless { conversation.place == ConversationPlace.Scratch || it == conversation.assistantId }, conversation.assistantId?.let { state.assistants[it] }, waitingSince, context, request, thread)
     }
 
     val fromApprovals = waitingApprovals(state).mapNotNull { approval ->
@@ -181,7 +181,7 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
             val conversation = workflow.conversationId?.let { state.conversations[it] } ?: return@mapNotNull null
             val project = conversation.projectId?.let { state.projects[it] }
 
-            InboxItem("${conversation.id}/workflow-${workflow.id}", conversation, project, project?.name ?: projectName(conversation.cwd).takeUnless { conversation.place == ConversationPlace.Scratch || conversation.assistantId != null }, conversation.assistantId?.let { state.assistants[it] }, workflow.updatedAt, null, InboxRequest.Gate(workflow), emptyList())
+            InboxItem("${conversation.id}/workflow-${workflow.id}", conversation, project, project?.name ?: projectName(conversation.cwd).takeUnless { conversation.place == ConversationPlace.Scratch || it == conversation.assistantId }, conversation.assistantId?.let { state.assistants[it] }, workflow.updatedAt, null, InboxRequest.Gate(workflow), emptyList())
         }
 
     val now = Clock.System.now()

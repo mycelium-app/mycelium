@@ -367,10 +367,13 @@ fun ScreenReportOverlay(store: Store, state: AppState, capture: ScreenCapture, o
                 return@Canvas
             }
 
-            val corner = IntOffset(area.left.roundToInt(), area.top.roundToInt())
-            val within = IntSize(area.width.roundToInt(), area.height.roundToInt())
+            val corner = IntOffset(area.left.roundToInt().coerceIn(0, shown.clear.width), area.top.roundToInt().coerceIn(0, shown.clear.height))
+            val within = IntSize(area.right.roundToInt().coerceAtMost(shown.clear.width) - corner.x, area.bottom.roundToInt().coerceAtMost(shown.clear.height) - corner.y)
 
-            drawImage(shown.clear, corner, within, corner, within)
+            if (within.width > 0 && within.height > 0) {
+                drawImage(shown.clear, corner, within, corner, within)
+            }
+
             clipRect(area.left, area.top, area.right, area.bottom) {
                 val inProgress = stroking?.let { markFor(it.tool, colour, it.from, it.spots.last(), it.spots) }
 

@@ -814,6 +814,8 @@ private fun rememberSidebarTab(route: Route, state: AppState, onRoute: (Route) -
 
 private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) {
     is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
+    Route.NewChat -> ChatsMode
+    Route.New, is Route.NewIn -> WorkspacesMode
     Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> AssistantsMode
     else -> null
 }
