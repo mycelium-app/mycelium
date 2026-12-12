@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.34.136
+
+- Find in a conversation: Ctrl+F (Cmd+F on macOS) opens a find box at the top right that searches the whole conversation, including turns not loaded yet. It lists matching messages newest first with who wrote them, when (UTC) and a snippet. Up and Down move the selection, Enter or a click jumps to the message and loads older turns when needed, matches in the transcript are highlighted, and Escape closes it where you are. On a phone the list fills the width under the header.
+- The sidebar's modes move into the rail.
+- A camera button in the rail, above Wellness & Learning, starts Report from anywhere. Settings, Shortcuts says when the shortcut works only while Mycelium has focus, and why, and offers Ask again when the desktop's prompt was dismissed or turned down. The embedded browser no longer asks the desktop for global shortcuts of its own under the name Chromium.
+- Attach files sits at the start of the composer's controls again.
+- GitLab sync asks about each repository once a minute instead of every 15 seconds, and asks less and less often about one that keeps refusing.
+- A secret filled in for an assistant reaches its running session even when saving it takes a while.
+- A conversation whose previous keeper was still shutting down starts reliably, and a keeper that cannot start says why in the session's stderr.log.
+- Error reports are ordinary group issues: a GlitchTip project maps to a Mycelium project, its errors open issues that reach the group's assistants like any new issue, and a repeat comments on the issue and tells them too. The route's owner chat is gone. A closed issue stays closed when GlitchTip alerts again and reopens only when a new event arrives after it was closed, titles no longer start with "Error: Error: ", and every GlitchTip hook Mycelium receives is logged with its route and result.
+
+
 ## v0.34.135
 
 - Release builds again: the web app's lock file includes the GlitchTip reporting packages, so Mycelium v0.34.134's error reporting reaches every client. Mycelium v0.34.134 was not published.
