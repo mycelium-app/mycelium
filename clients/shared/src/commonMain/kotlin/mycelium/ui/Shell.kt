@@ -1151,7 +1151,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             val narrow = LocalNarrowSidebar.current && !inChatsSection && row.hasSession
-            val twoLine = narrow || (row.hasSession && place.isNotEmpty())
+            val twoLine = narrow || (row.hasSession && (project != null || place.isNotEmpty()))
             val end: @Composable () -> Unit = {
                 Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
                     Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
