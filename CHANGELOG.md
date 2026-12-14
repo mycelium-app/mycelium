@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.143
+
+- A workspace row keeps its height while its branch loads. Mycelium v0.34.142 made it start one line tall and grow when the branch arrived; chats outside a project stay one line.
+
 ## v0.34.142
 
 - A chat row with nothing on its second line is one line tall, with its title, age, status dot and icon on one centre line. Workspace rows with a branch line keep two lines.
