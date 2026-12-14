@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.142
+
+- A chat row with nothing on its second line is one line tall, with its title, age, status dot and icon on one centre line. Workspace rows with a branch line keep two lines.
+- The .deb installs on a system without a desktop menu directory: its desktop entry ships in /usr/share/applications instead of being installed by xdg-desktop-menu, which failed the install there.
+
 ## v0.34.141
 
 - The .deb installs its desktop entry as app.mycelium.desktop.desktop, the name the desktop's shortcut portal needs to register Mycelium, so the report shortcut can work over any app on Debian and Ubuntu too. An upgrade replaces the old mycelium-mycelium.desktop entry.
