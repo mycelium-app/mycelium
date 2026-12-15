@@ -867,7 +867,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                 Choice(NoGroup, "No group")
             val closedCount = hours.closedGroupIds.size
 
-            Box(Modifier.fillMaxWidth().padding(start = Tokens.Space.S1_5, end = Tokens.Space.S1_5, bottom = Tokens.Space.S1_5)) {
+            Box(Modifier.fillMaxWidth().padding(Tokens.Space.S1_5)) {
                 OptionMenu(
                     "Group",
                     choices,

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -116,6 +117,16 @@ class GroupSelectorTest {
     private fun open(label: String) = rule.onNodeWithContentDescription("Group: $label").performClick()
 
     private fun listed() = listOf("Office build", "Server upgrade", "Holiday plans", "Loose ends", "Office question", "Server question", "Holiday question").filter { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun theSelectorSharesACentreLineWithTheSidebarToggleAndHasEqualSpaceAboveAndBelow() {
+        show()
+        val selector = rule.onNodeWithContentDescription("Group: All groups").getUnclippedBoundsInRoot()
+        val toggle = rule.onNodeWithContentDescription("Hide the sidebar").getUnclippedBoundsInRoot()
+
+        assertEquals(Tokens.Space.S1_5, selector.top)
+        assertEquals(((toggle.top + toggle.bottom) / 2).value, ((selector.top + selector.bottom) / 2).value, 1f)
+    }
 
     @Test
     fun tickingSeveralGroupsKeepsTheMenuOpenAndListsTheirConversationsTogether() {
