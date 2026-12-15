@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -130,6 +132,24 @@ class SidebarToggleTest {
         rule.onNode(sidebarMode("Chats")).assertIsSelected()
         rule.onNode(sidebarMode("Workspaces")).assertIsNotSelected()
         assertEquals(0, rule.onAllNodesWithText("Workspaces").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theActiveModeInTheRailHidesTheSidebarAndShowsItAgain() {
+        show(1600.dp)
+        val workspaces = rule.onNode(sidebarMode("Workspaces"))
+        workspaces.assertIsSelected().assert(hasStateDescription("Sidebar shown"))
+
+        workspaces.performClick()
+        workspaces.assertIsSelected().assert(hasStateDescription("Sidebar hidden"))
+        assertEquals(1, count("Show the sidebar"))
+        assertEquals("true", platform.preferences["sidebar-hidden"])
+
+        workspaces.requestFocus()
+        workspaces.performKeyInput { pressKey(Key.Enter) }
+        workspaces.assert(hasStateDescription("Sidebar shown"))
+        assertEquals(1, count("Hide the sidebar"))
+        assertEquals("false", platform.preferences["sidebar-hidden"])
     }
 
     @Test

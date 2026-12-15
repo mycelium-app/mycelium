@@ -324,6 +324,12 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
         }
 
         fun chooseMode(mode: String) {
+            if (mode == tab.highlighted) {
+                toggleSidebar()
+
+                return
+            }
+
             showSidebar()
             tab.choose(mode)
         }
@@ -354,7 +360,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
             },
         ) {
             CompositionLocalProvider(LocalPlatform provides platform) {
-                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, tab.highlighted, ::chooseMode, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
+                NavRail(store, platform, state, route, { route = it; overlayOpen = false }, tab.value, tab.highlighted, { chooseMode(it) }, shownScope, hours, sidebarShown = docked || overlayOpen, onToggleSidebar = ::toggleSidebar)
             }
 
             if (docked) {
