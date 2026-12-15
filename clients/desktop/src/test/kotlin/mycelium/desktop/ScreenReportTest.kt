@@ -57,9 +57,9 @@ import mycelium.ui.ScreenCapture
 import mycelium.ui.ScreenReportOverlay
 import org.junit.Rule
 
-private const val ReportGroups = """[{"id":"g2","name":"Slop","folders":[],"created_at":"2026-10-01T10:00:00Z"}]"""
-private const val ReportProjects = """[{"id":"p1","node_id":"n1","name":"Ledger","path":"/work/ledger","created_at":"2026-10-01T10:00:00Z","group_id":"g2"},{"id":"p2","node_id":"n1","name":"Harbour","path":"/work/harbour","created_at":"2026-10-01T10:00:00Z","group_id":"g2"}]"""
-private const val ReportTypes = """[{"id":"t1","group_id":"g2","name":"Bug","colour":"rose","position":0},{"id":"t2","group_id":"g2","name":"Feature","colour":"violet","position":1}]"""
+private const val ReportGroups = """[{"id":"g2","name":"Slop","folders":[],"created_at":"2026-10-01T10:00:00Z"},{"id":"g3","name":"Workshop","folders":[],"created_at":"2026-10-01T10:00:00Z"},{"id":"g4","name":"Yard","folders":[],"created_at":"2026-10-01T10:00:00Z"}]"""
+private const val ReportProjects = """[{"id":"p1","node_id":"n1","name":"Ledger","path":"/work/ledger","created_at":"2026-10-01T10:00:00Z","group_id":"g2"},{"id":"p2","node_id":"n1","name":"Harbour","path":"/work/harbour","created_at":"2026-10-01T10:00:00Z","group_id":"g2"},{"id":"p3","node_id":"n1","name":"Kiln","path":"/work/kiln","created_at":"2026-10-01T10:00:00Z","group_id":"g3"},{"id":"p4","node_id":"n1","name":"Shed","path":"/work/shed","created_at":"2026-10-01T10:00:00Z","group_id":"g4"}]"""
+private const val ReportTypes = """[{"id":"t1","group_id":"g2","name":"Bug","colour":"rose","position":0},{"id":"t2","group_id":"g2","name":"Feature","colour":"violet","position":1},{"id":"t3","group_id":"g3","name":"Bug","colour":"rose","position":0},{"id":"t4","group_id":"g3","name":"Feature","colour":"violet","position":1},{"id":"t5","group_id":"g4","name":"Repair","colour":"rose","position":0}]"""
 private const val ReportAssistants = """[{"id":"a1","name":"Release captain","group_id":"g2","conversation_id":"c1","state":"working","created_at":"2026-10-01T10:00:00Z","secrets":[]},{"id":"a2","name":"Archivist","group_id":"g2","conversation_id":"c2","state":"idle","created_at":"2026-10-01T10:00:00Z","secrets":[]}]"""
 private const val ReportConversations = """[{"id":"c5","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/ledger","title":"Uploads survey","status":"done","project_id":"p1","created_at":"2026-12-10T08:00:00Z","updated_at":"2026-12-10T08:00:00Z"},{"id":"c6","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"Bump the ui-kit","status":"done","project_id":"p2","created_at":"2026-12-10T09:00:00Z","updated_at":"2026-12-10T09:00:00Z"}]"""
 private const val ReportProviders = """[{"id":"pv1","kind":"openrouter","name":"OpenRouter","models":["model-a"],"default_model":"model-a","created_at":"2026-10-01T10:00:00Z"}]"""
@@ -204,6 +204,45 @@ class ScreenReportTest {
         assertEquals((100 * scale).toInt(), shot.height)
         assertEquals(listOf(0xFF, 0x5C, 0x5C), listOf(edge.red, edge.green, edge.blue))
         assertEquals(listOf(0x20, 0x60, 0x20), listOf(inside.red, inside.green, inside.blue))
+    }
+
+    private fun choose(field: String, current: String, next: String) {
+        rule.onNodeWithContentDescription("$field: $current").performClick()
+        rule.onNodeWithText(next).performClick()
+    }
+
+    @Test
+    fun changingTheProjectKeepsTheTypeTitleDescriptionLabelsAndScreenshot() {
+        val sent = mutableListOf<ScreenReport>()
+        overlay(store(), onSend = { sent += it })
+
+        drag(Offset(100f, 100f), Offset(300f, 200f))
+        rule.onNode(hasSetTextAction() and hasContentDescription("Title")).performTextInput("Pay all label cut off")
+        rule.onNodeWithText("Description and labels").performClick()
+        rule.onNode(hasSetTextAction() and hasContentDescription("Description")).performTextInput("Seen on the invoices page.")
+        rule.onNodeWithText("Add labels").performClick()
+        rule.onNode(hasSetTextAction() and hasContentDescription("Add a label")).performTextInput("UX")
+        rule.onNodeWithText("Apply").performClick()
+        choose("Type", "Bug", "Feature")
+        choose("Project", "Ledger", "Kiln")
+        rule.onNodeWithContentDescription("Type: Feature").assertExists()
+        rule.onNodeWithText("Create issue").performClick()
+
+        val report = sent.single() as ScreenReport.AsIssue
+        assertEquals(listOf("g3", "p3", "t4", "Pay all label cut off", "Seen on the invoices page."), listOf(report.groupId, report.projectId, report.typeId, report.title, report.description))
+        assertEquals(listOf("UX"), report.labels)
+        assertEquals((200 * 1600f / with(rule.density) { 800.dp.toPx() }).toInt(), ImageIO.read(ByteArrayInputStream(report.screenshot.bytes)).width)
+    }
+
+    @Test
+    fun aProjectWithoutTheChosenTypeFallsBackToItsFirstType() {
+        overlay(store())
+
+        drag(Offset(100f, 100f), Offset(300f, 200f))
+        choose("Type", "Bug", "Feature")
+        choose("Project", "Ledger", "Shed")
+
+        rule.onNodeWithContentDescription("Type: Repair").assertExists()
     }
 
     @Test

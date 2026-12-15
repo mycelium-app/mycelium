@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 import mycelium.Platform
 import mycelium.api.ApiException
 import mycelium.api.ControlPlaneUnreachable
+import mycelium.api.IssueType
 import mycelium.state.AppState
 import mycelium.state.deliverScreenReport
 import mycelium.state.Area
@@ -576,7 +577,7 @@ private fun ReportForm(store: Store, state: AppState, onCancel: () -> Unit, onSe
     var details by remember { mutableStateOf(false) }
     var pickedGroup by remember { mutableStateOf(savedGroup) }
     var pickedProject by remember { mutableStateOf(savedProject) }
-    var pickedType by remember { mutableStateOf<String?>(null) }
+    var pickedType by remember { mutableStateOf<IssueType?>(null) }
     var target by remember { mutableStateOf<ReportTarget?>(null) }
     var message by remember { mutableStateOf("") }
     var titleError by remember { mutableStateOf<String?>(null) }
@@ -588,7 +589,8 @@ private fun ReportForm(store: Store, state: AppState, onCancel: () -> Unit, onSe
     val projects = state.projects.values.sortedWith(compareBy({ it.groupId?.let(state.groups::get)?.name?.lowercase() }, { it.name.lowercase() }))
     val projectId = pickedProject?.takeIf { picked -> state.projects[picked]?.let { it.groupId == null || it.groupId == groupId } == true }
     val types = groupId?.let { state.issueTypes[it] }.orEmpty().sortedBy { it.position }
-    val typeId = pickedType?.takeIf { picked -> types.any { it.id == picked } } ?: types.firstOrNull()?.id
+    val keptType = pickedType?.let { picked -> types.firstOrNull { it.id == picked.id } ?: types.firstOrNull { it.name.equals(picked.name, ignoreCase = true) } }
+    val typeId = (keptType ?: types.firstOrNull())?.id
     val knownLabels = state.groupIssues.values.filter { it.groupId == groupId }.flatMap { it.labels }.distinct().sortedBy { it.lowercase() }
 
     LaunchedEffect(Unit) {
@@ -647,7 +649,7 @@ private fun ReportForm(store: Store, state: AppState, onCancel: () -> Unit, onSe
 
                 Row(horizontalArrangement = Arrangement.spacedBy(FormGap)) {
                     FormField("Type", typeError, Modifier.weight(1f)) {
-                        OptionMenu("Type", types.map { Choice(it.id, it.name) }, typeId, { pickedType = it; typeError = null }, fill = true, variant = ButtonVariant.Outline, buttonText = types.firstOrNull { it.id == typeId }?.name ?: "Choose")
+                        OptionMenu("Type", types.map { Choice(it.id, it.name) }, typeId, { picked -> pickedType = types.firstOrNull { it.id == picked }; typeError = null }, fill = true, variant = ButtonVariant.Outline, buttonText = types.firstOrNull { it.id == typeId }?.name ?: "Choose")
                     }
 
                     FormField("Project", modifier = Modifier.weight(1f)) {
