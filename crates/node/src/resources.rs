@@ -17,6 +17,7 @@ use uuid::Uuid;
 const CLOCK_TICKS_PER_SECOND: f32 = 100.0;
 const BUSIEST_PROCESSES: usize = 8;
 const AGENT_PROGRAMS: &[&str] = &["claude-agent-acp", "codex-acp", "vibe-acp", "claude", "codex", "vibe", "opencode"];
+const SANDBOXES: &[&str] = &["codex-linux-sandbox", "bwrap"];
 const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish"];
 const LISTEN_STATE: &str = "0A";
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(3);
@@ -326,7 +327,7 @@ impl Sampler {
     pub fn conversations_running_commands(&self) -> HashSet<Uuid> {
         let seen = self.read_processes();
 
-        seen.iter().filter(|(_, process)| process.runs_command && seen.get(&process.stat.parent).is_some_and(|parent| parent.agent)).filter_map(|(pid, _)| conversation_of(&seen, *pid)).collect()
+        seen.iter().filter(|(_, process)| process.runs_command && started_by_agent(&seen, process)).filter_map(|(pid, _)| conversation_of(&seen, *pid)).collect()
     }
 
     pub fn stop(&self, pid: u32, name: &str) -> Result<()> {
@@ -441,6 +442,19 @@ impl Sampler {
 
         owners
     }
+}
+
+fn started_by_agent(seen: &HashMap<u32, Seen>, process: &Seen) -> bool {
+    let mut ancestor = seen.get(&process.stat.parent);
+
+    for _ in 0..64 {
+        match ancestor {
+            Some(sandbox) if SANDBOXES.contains(&sandbox.program.as_str()) => ancestor = seen.get(&sandbox.stat.parent),
+            other => return other.is_some_and(|parent| parent.agent),
+        }
+    }
+
+    false
 }
 
 fn conversation_of(seen: &HashMap<u32, Seen>, pid: u32) -> Option<Uuid> {

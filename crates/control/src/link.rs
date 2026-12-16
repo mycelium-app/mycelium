@@ -8,7 +8,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::imports;
 use crate::prompts::pump;
 use crate::ssh_access;
-use crate::state::{AppState, BrowserActedAnswer, BrowserControlsAnswer, EnvironmentInputAnswer, EnvironmentLaunchAnswer, EnvironmentScreenshotAnswer, FolderAnswer, GitAnswer, ProcessAnswer, ResetAnswer, SteerAnswer, TerminalBufferAnswer};
+use crate::state::{AppState, BrowserActedAnswer, BrowserControlsAnswer, EnvironmentInputAnswer, EnvironmentLaunchAnswer, EnvironmentScreenshotAnswer, FolderAnswer, GitAnswer, ProcessAnswer, RunningCommandAnswer, ResetAnswer, SteerAnswer, TerminalBufferAnswer};
 use crate::store::{CONVERSATION_COLUMNS, TURN_HAS_ENDED, ConversationRow, append_event, enum_text, has_live_workflow_agent, highest_node_seq, highest_node_seqs, lock_on_node, merge_queue, publish_node, set_status, without_nul};
 use crate::transcripts::{WriteError, write_chunk};
 use axum::extract::{ConnectInfo, State};
@@ -571,6 +571,11 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             Ok(())
         }
         NodeToControl::UpdateResult { ok, message } => crate::node_updates::record_result(state, node_id, ok, message).await,
+        NodeToControl::RunningCommand { request_id, running } => {
+            state.hub.answer(node_id, request_id, RunningCommandAnswer { running });
+
+            Ok(())
+        }
         NodeToControl::ProcessStopped { request_id, ok, error } => {
             state.hub.answer(node_id, request_id, ProcessAnswer { ok, error });
 

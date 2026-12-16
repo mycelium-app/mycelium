@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.153
+
+- A command an agent left running in the background keeps running when the instructions change or Mycelium gains a tool. The agent restarts with the first message after the command has ended, instead of with the next one.
+- A node at its session limit no longer closes a Codex chat whose background command runs inside Codex's sandbox.
+
 ## v0.34.152
 
 - A chat that could not start always shows the real reason, for example a missing folder. The node keeps the reason on disk until the control plane has saved it, so a restart or a lost connection no longer replaces it with a general message.

@@ -613,17 +613,41 @@ async fn at_the_session_limit_the_least_recently_used_idle_session_is_closed_to_
     assert!(!fixture.session_dir(first).join("exit.json").exists());
 }
 
-#[tokio::test]
-async fn at_the_session_limit_a_session_with_a_background_command_is_kept_and_the_next_one_closes() {
-    let mut control = ControlServer::start().await;
-    let mut fixture = Fixture::new(&control.url);
-    fixture.config.max_sessions = 2;
+fn leave_a_command_running_in_the_first_session(fixture: &mut Fixture) {
     let tools = fixture.root.path().join("tools");
     std::fs::create_dir_all(&tools).unwrap();
     let adapter = tools.join("claude-agent-acp");
     std::os::unix::fs::symlink(fake_acp(), &adapter).unwrap();
     let script = format!("test -e {0} || {{ touch {0}; sh -c 'sleep 60; true' & }}; exec {1}", tools.join("started").display(), adapter.display());
     fixture.options.agent_commands = Arc::new(move |_| vec!["sh".into(), "-c".into(), script.clone()]);
+}
+
+#[tokio::test]
+async fn a_node_says_which_session_has_a_command_running() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    leave_a_command_running_in_the_first_session(&mut fixture);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let (building, idle) = (Uuid::from_u128(38), Uuid::from_u128(39));
+    start_conversation(&mut connection, building).await;
+    start_conversation(&mut connection, idle).await;
+
+    for (conversation_id, running) in [(building, true), (idle, false)] {
+        let request_id = Uuid::new_v4();
+        connection.send(ControlToNode::FindRunningCommand { request_id, conversation_id });
+
+        let answer = connection.next_matching(|message| matches!(message, NodeToControl::RunningCommand { .. })).await;
+        assert_eq!(answer, NodeToControl::RunningCommand { request_id, running });
+    }
+}
+
+#[tokio::test]
+async fn at_the_session_limit_a_session_with_a_background_command_is_kept_and_the_next_one_closes() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    fixture.config.max_sessions = 2;
+    leave_a_command_running_in_the_first_session(&mut fixture);
     let _daemon = fixture.start_daemon();
     let mut connection = control.accept().await;
     let (building, idle, third) = (Uuid::from_u128(35), Uuid::from_u128(36), Uuid::from_u128(37));

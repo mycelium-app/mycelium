@@ -275,6 +275,7 @@ pub async fn next_matching<T>(link: &mut NodeLink, pick: impl Fn(&ControlToNode)
 pub struct NodeLink {
     pub id: Uuid,
     pub token: String,
+    pub runs_command: bool,
     socket: Socket,
 }
 
@@ -295,6 +296,9 @@ impl NodeLink {
                 ControlToNode::Ack { .. } | ControlToNode::ErrorReporting { .. } => {}
                 ControlToNode::Git { request_id, command: mycelium_proto::link::GitCommand::FindLogo, .. } => {
                     self.send(NodeToControl::GitResult { request_id, ok: true, output: Value::Null, error: None }).await;
+                }
+                ControlToNode::FindRunningCommand { request_id, .. } => {
+                    self.send(NodeToControl::RunningCommand { request_id, running: self.runs_command }).await;
                 }
                 other => return other,
             }
@@ -535,7 +539,7 @@ impl Server {
     pub async fn connect_node(&self, id: Uuid, token: &str) -> NodeLink {
         let socket = self.try_connect_node(token).await.unwrap();
 
-        NodeLink { id, token: token.to_string(), socket }
+        NodeLink { id, token: token.to_string(), runs_command: false, socket }
     }
 
     pub async fn try_connect_node(&self, token: &str) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {

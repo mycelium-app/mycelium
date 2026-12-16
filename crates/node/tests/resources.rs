@@ -290,7 +290,7 @@ fn stopping_a_process_that_another_user_owns_is_refused() {
 fn a_shell_the_agent_started_is_a_running_command_and_its_servers_are_not() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("proc");
-    let (building, quiet) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (building, quiet, sandboxed) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
     let process = |pid: u32, parent: u32, command: &[&str]| {
         let folder = root.join(pid.to_string());
         std::fs::create_dir_all(&folder).unwrap();
@@ -304,6 +304,13 @@ fn a_shell_the_agent_started_is_a_running_command_and_its_servers_are_not() {
     process(21, 20, &["node", "/opt/claude-agent-acp"]);
     process(22, 21, &["npm", "exec", "some-server"]);
     process(23, 22, &["sh", "-c", "some-server"]);
+    process(30, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{sandboxed}")]);
+    process(31, 30, &["node", "/opt/codex-acp"]);
+    process(32, 31, &["/opt/vendor/bin/codex", "app-server"]);
+    process(33, 32, &["/h/tmp/arg0-linux/codex-linux-sandbox", "--command-cwd", "/w", "--", "/bin/bash", "-c", "cargo build"]);
+    process(34, 33, &["bwrap", "--as-pid-1", "--", "codex-linux-sandbox"]);
+    process(35, 34, &["codex-linux-sandbox", "--", "/bin/bash", "-c", "cargo build"]);
+    process(36, 35, &["/bin/bash", "-c", "cargo build"]);
 
-    assert_eq!(Sampler::new(root, vec![]).conversations_running_commands(), std::collections::HashSet::from([building]));
+    assert_eq!(Sampler::new(root, vec![]).conversations_running_commands(), std::collections::HashSet::from([building, sandboxed]));
 }

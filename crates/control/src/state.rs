@@ -118,6 +118,10 @@ pub struct PendingFreeAgent {
     pub created: std::time::Instant,
 }
 
+pub struct RunningCommandAnswer {
+    pub running: bool,
+}
+
 pub struct ProcessAnswer {
     pub ok: bool,
     pub error: Option<String>,
@@ -229,6 +233,7 @@ node_answers! {
     Vec<String> => file_requests,
     GitAnswer => git_requests,
     SteerAnswer => steer_requests,
+    RunningCommandAnswer => running_command_requests,
     ProcessAnswer => stop_requests,
     FolderAnswer => folder_requests,
     ResetAnswer => reset_requests,
@@ -268,6 +273,7 @@ pub struct Hub {
     git_requests: PendingRequests<GitAnswer>,
     git_chunks: Mutex<HashMap<Uuid, (Uuid, Vec<(u32, String)>)>>,
     steer_requests: PendingRequests<SteerAnswer>,
+    running_command_requests: PendingRequests<RunningCommandAnswer>,
     stop_requests: PendingRequests<ProcessAnswer>,
     folder_requests: PendingRequests<FolderAnswer>,
     workspace_asks: Mutex<std::collections::HashSet<Uuid>>,

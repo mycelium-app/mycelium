@@ -286,6 +286,10 @@ pub enum NodeToControl {
     Resources {
         sample: ResourceSample,
     },
+    RunningCommand {
+        request_id: Uuid,
+        running: bool,
+    },
     ProcessStopped {
         request_id: Uuid,
         ok: bool,
@@ -757,6 +761,10 @@ pub enum ControlToNode {
     },
     Watch {
         seconds: u32,
+    },
+    FindRunningCommand {
+        request_id: Uuid,
+        conversation_id: Uuid,
     },
     StopProcess {
         request_id: Uuid,

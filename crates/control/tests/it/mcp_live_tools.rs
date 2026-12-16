@@ -267,6 +267,51 @@ async fn a_vibe_chat_restarts_its_agent_once_before_the_next_prompt_when_myceliu
     restarts_once_for_a_new_tool("vibe").await;
 }
 
+async fn waits_for_a_running_command(agent: &str) {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = idle_chat_that_listed(&server, &mut link, agent, "a tool").await;
+    link.runs_command = true;
+
+    send_prompt(&server, id, "first").await;
+    let first = link.expect_prompt().await.1;
+    send_prompt(&server, id, "second, queued during the turn").await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    let second = link.expect_prompt().await.1;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 2, stop_reason: "end_turn".into(), usage: None }).await;
+    link.barrier(id, 3).await;
+    link.runs_command = false;
+    send_prompt(&server, id, "third").await;
+
+    assert_eq!((first.as_str(), second.as_str()), ("first", "second, queued during the turn"));
+    assert!(matches!(link.next().await, ControlToNode::StartSession { reload: true, .. }));
+    assert_eq!(link.expect_prompt().await.1, "third");
+}
+
+#[tokio::test]
+async fn a_codex_chat_with_a_command_still_running_restarts_for_a_new_tool_only_once_the_command_has_ended() {
+    waits_for_a_running_command("codex").await;
+}
+
+#[tokio::test]
+async fn a_vibe_chat_with_a_command_still_running_restarts_for_a_new_tool_only_once_the_command_has_ended() {
+    waits_for_a_running_command("vibe").await;
+}
+
+#[tokio::test]
+async fn a_node_that_does_not_say_whether_a_command_runs_still_gets_the_restart_and_the_message() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = idle_chat_that_listed(&server, &mut link, "codex", "a tool").await;
+
+    send_prompt(&server, id, "first").await;
+
+    while !matches!(link.raw().await, ControlToNode::FindRunningCommand { .. }) {}
+
+    assert!(matches!(link.next().await, ControlToNode::StartSession { reload: true, .. }));
+    assert_eq!(link.expect_prompt().await.1, "first");
+}
+
 async fn fingerprints_at_start(server: &Server, link: &mut NodeLink, agent: &str) -> (Option<ToolFingerprints>, String) {
     let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": agent, "cwd": "/work/app"}))).await;
     assert_eq!(status, 201, "{created}");

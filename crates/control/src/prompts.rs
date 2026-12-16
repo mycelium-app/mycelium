@@ -9,7 +9,7 @@ use crate::conversations::derived_title;
 use crate::idempotency;
 use crate::instructions;
 use crate::nodes::{STEERING_SINCE, node_has, node_offline};
-use crate::state::{AppState, SteerAnswer, UnacknowledgedPrompt};
+use crate::state::{AppState, RunningCommandAnswer, SteerAnswer, UnacknowledgedPrompt};
 use crate::store::{CONVERSATION_COLUMNS, ConversationRow, TURN_HAS_ENDED, append_event, enqueue, merge_queue, parse_enum, find_owned, lock_owned, publish_queue, queue_of, set_status};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 const NODE_NOT_CONNECTED: &str = "The node is not connected. Your message is queued and goes as soon as it reconnects.";
 const LATE_STEER_WINDOW: Duration = Duration::from_secs(120);
+const RUNNING_COMMAND_WAIT: Duration = Duration::from_secs(3);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(10);
 const LOADS_TOOLS_AT_START: [AgentId; 2] = [AgentId::Codex, AgentId::Vibe];
 const RETRY_TEXT: &str = "Continue from where you stopped.";
@@ -44,9 +45,32 @@ struct LockedTurn {
     continuation: Option<i64>,
 }
 
+enum Pumped {
+    Done,
+    RestartDue { node_id: Uuid },
+}
+
 pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) -> ApiResult<()> {
-    if state.hub.is_moving(conversation_id) {
+    let Pumped::RestartDue { node_id } = deliver_next(state, conversation_id, first_start, None).await? else {
         return Ok(());
+    };
+    let state = state.clone();
+
+    tokio::spawn(async move {
+        let answer = state.ask_node::<RunningCommandAnswer>(node_id, RUNNING_COMMAND_WAIT, |request_id| ControlToNode::FindRunningCommand { request_id, conversation_id }).await;
+        let runs_command = answer.is_some_and(|answer| answer.running);
+
+        if let Err(error) = deliver_next(&state, conversation_id, first_start, Some(runs_command)).await {
+            tracing::warn!("could not send the next message of {conversation_id}: {}", error.into_cause());
+        }
+    });
+
+    Ok(())
+}
+
+async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool, runs_command: Option<bool>) -> ApiResult<Pumped> {
+    if state.hub.is_moving(conversation_id) {
+        return Ok(Pumped::Done);
     }
 
     if !first_start {
@@ -66,13 +90,13 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     .await?;
 
     let Some(locked) = locked else {
-        return Ok(());
+        return Ok(Pumped::Done);
     };
     let LockedTurn { owner, node_id, archived, idle, agent, .. } = &locked;
     let (owner, node_id) = (*owner, *node_id);
 
     if *archived || !(*idle || first_start) || agent == chats::CHAT_AGENT {
-        return Ok(());
+        return Ok(Pumped::Done);
     }
 
     if !state.hub.is_online(node_id) {
@@ -82,7 +106,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
             tracing::warn!("node {node_id} is not connected, so the queued messages of {conversation_id} wait for it to greet the control plane");
         }
 
-        return Ok(());
+        return Ok(Pumped::Done);
     }
 
     let next = sqlx::query_as::<_, (Uuid, String, sqlx::types::Json<Vec<Attachment>>, Option<String>, Option<i64>)>("select id, text, attachments, origin, returned_event from queued_prompts where conversation_id = $1 and not editing order by position limit 1 for update")
@@ -92,14 +116,16 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     tx.rollback().await?;
 
     let Some((prompt_id, text, sqlx::types::Json(attachments), origin, returned_event)) = next else {
-        return Ok(());
+        return Ok(Pumped::Done);
     };
 
     if !first_start {
         let row = find_owned(&state.pool, conversation_id, owner).await?;
 
         if let Some(until) = crate::usage_limits::held_until(state, &row, origin.as_deref()).await? {
-            return crate::usage_limits::resume_once_free(state, &row, until).await;
+            crate::usage_limits::resume_once_free(state, &row, until).await?;
+
+            return Ok(Pumped::Done);
         }
     }
 
@@ -116,9 +142,16 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     };
     let loaded = attachments::for_node(state, &attachments).await?;
     let loads_tools_at_start = LOADS_TOOLS_AT_START.iter().any(|loads| loads.as_str() == agent);
-    let reloads = state.hub.has_session(node_id, conversation_id)
-        && (state.hub.provider_stale(conversation_id) || instructions::on_older_revision(state, conversation_id).await? || (loads_tools_at_start && crate::mcp::tool_changes::gained_a_tool(state, conversation_id).await?));
-    let starts_session = !state.hub.has_session(node_id, conversation_id) || state.hub.secrets_stale(conversation_id) || reloads;
+    let has_session = state.hub.has_session(node_id, conversation_id);
+    let runs_outdated = has_session && (instructions::on_older_revision(state, conversation_id).await? || (loads_tools_at_start && crate::mcp::tool_changes::gained_a_tool(state, conversation_id).await?));
+    let restarts_at_once = !has_session || state.hub.secrets_stale(conversation_id) || state.hub.provider_stale(conversation_id);
+
+    if runs_outdated && !restarts_at_once && runs_command.is_none() {
+        return Ok(Pumped::RestartDue { node_id });
+    }
+
+    let starts_session = restarts_at_once || (runs_outdated && runs_command != Some(true));
+    let reloads = starts_session && has_session && (runs_outdated || state.hub.provider_stale(conversation_id));
     let session = match starts_session {
         true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),
         false => None,
@@ -128,13 +161,13 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
     let current = sqlx::query_as::<_, LockedTurn>(sqlx::AssertSqlSafe(lock_turn.as_str())).bind(conversation_id).fetch_optional(&mut *tx).await?;
 
     if current.as_ref() != Some(&locked) || state.hub.is_moving(conversation_id) {
-        return Ok(());
+        return Ok(Pumped::Done);
     }
 
     let taken = sqlx::query("delete from queued_prompts where id = $1").bind(prompt_id).execute(&mut *tx).await?;
 
     if taken.rows_affected() == 0 {
-        return Ok(());
+        return Ok(Pumped::Done);
     }
 
     let from_goal = origin.as_deref() == Some(crate::goals::GOAL_ORIGIN);
@@ -205,7 +238,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         crate::goals::delivered(state, conversation_id).await?;
     }
 
-    Ok(())
+    Ok(Pumped::Done)
 }
 
 pub enum Sent {

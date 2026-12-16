@@ -793,6 +793,16 @@ impl Daemon {
                 self.watcher.extend(Duration::from_secs(seconds.into()));
             }
             #[cfg(unix)]
+            ControlToNode::FindRunningCommand { request_id, conversation_id } => {
+                let out = self.out.clone();
+                let proc_root = self.watcher.proc_root().to_path_buf();
+
+                tokio::task::spawn_blocking(move || {
+                    let running = crate::resources::Sampler::new(proc_root, Vec::new()).conversations_running_commands().contains(&conversation_id);
+                    let _ = out.send(NodeToControl::RunningCommand { request_id, running });
+                });
+            }
+            #[cfg(unix)]
             ControlToNode::StopProcess { request_id, pid, name } => {
                 let out = self.out.clone();
                 let proc_root = self.watcher.proc_root().to_path_buf();
@@ -804,6 +814,10 @@ impl Daemon {
             }
             #[cfg(windows)]
             ControlToNode::Watch { .. } => {}
+            #[cfg(windows)]
+            ControlToNode::FindRunningCommand { request_id, .. } => {
+                let _ = self.out.send(NodeToControl::RunningCommand { request_id, running: false });
+            }
             #[cfg(windows)]
             ControlToNode::StopProcess { request_id, .. } => {
                 let _ = self.out.send(NodeToControl::ProcessStopped { request_id, ok: false, error: Some("Process monitoring is unavailable on this node.".to_string()) });
