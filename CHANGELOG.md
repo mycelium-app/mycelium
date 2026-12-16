@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.34.146
+## v0.34.147
 
 - OpenCode is a fourth agent beside Claude Code, Codex and Mistral Vibe. It runs on the providers in Chat models, so a provider such as SubQ can power an agent that works in a folder.
 - Choose providers, in the OpenCode group of Settings, Accounts and nodes, sets once which providers OpenCode may use on every node. No node needs a sign-in or a key of its own.
