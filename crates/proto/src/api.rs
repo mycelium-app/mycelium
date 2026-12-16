@@ -872,6 +872,13 @@ pub struct ModelProvider {
     pub speech_model: Option<String>,
     #[serde(default)]
     pub speech_to_text_models: Vec<String>,
+    #[serde(default)]
+    pub used_by_opencode: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChooseOpencodeProvidersRequest {
+    pub provider_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

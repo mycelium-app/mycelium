@@ -227,6 +227,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/decision-providers", "takes the person's endpoint key"),
     ("POST", "/api/v1/decision-providers/test", "setup form test"),
     ("POST", "/api/v1/model-providers", "takes the person's API key"),
+    ("PUT", "/api/v1/opencode/providers", "the person decides which keys OpenCode may use"),
     ("POST", "/api/v1/chat-tool-servers", "takes the person's credentials"),
     ("POST", "/api/v1/chat-tool-servers/oauth", "OAuth start"),
     ("POST", "/api/v1/chat-tool-servers/probe", "setup form probe"),

@@ -905,7 +905,7 @@ async fn move_to_workspace(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult
         return Ok(());
     };
     let node_id = crate::node_pick::pick(state, owner, None).await?.node_id;
-    let start = crate::routing::start_pick(state, owner, node_id, Routing::AnyModel).await?;
+    let start = crate::routing::start_pick(state, owner, node_id, Routing::AnyModel, None).await?;
 
     copy_down(state, node_id, assistant_id).await?;
 

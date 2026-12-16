@@ -2,11 +2,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, EnvironmentWindow};
+use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, EnvironmentWindow, ModelProviderKind};
 use crate::conversation::{AgentId, AgentInfo, LoginInfo, SessionPosition};
 
 pub const REPLACED_CLOSE_CODE: u16 = 4000;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+pub const INSTALLING_NOTICE: &str = "installing";
 pub const NODE_AT_SESSION_LIMIT: &str = "This node is already running";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,23 @@ pub struct NodeTerminal {
     pub total: u64,
     pub cols: u16,
     pub rows: u16,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentProvider {
+    pub id: String,
+    pub name: String,
+    pub kind: ModelProviderKind,
+    pub address: String,
+    pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for AgentProvider {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("AgentProvider").field("id", &self.id).field("name", &self.name).field("address", &self.address).field("key", &"<hidden>").finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -529,6 +547,8 @@ pub enum ControlToNode {
         env: Vec<(String, String)>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         mcp_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<AgentProvider>,
     },
     SecretsChanged {
         conversation_id: Uuid,

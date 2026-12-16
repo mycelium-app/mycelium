@@ -92,7 +92,7 @@ pub async fn run_link(daemon: Arc<Daemon>, mut outgoing: mpsc::UnboundedReceiver
     }
 }
 
-async fn connect_once(daemon: &Daemon, outgoing: &mut mpsc::UnboundedReceiver<NodeToControl>, established: &mut bool) -> Result<Ended> {
+async fn connect_once(daemon: &Arc<Daemon>, outgoing: &mut mpsc::UnboundedReceiver<NodeToControl>, established: &mut bool) -> Result<Ended> {
     let url = daemon.config().connect_url()?;
     let mut request = url.as_str().into_client_request()?;
     request.headers_mut().insert("Authorization", format!("Bearer {}", daemon.config().bearer_token()).parse()?);

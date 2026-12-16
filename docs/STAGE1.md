@@ -688,6 +688,15 @@ code: a single-use token valid for an hour, minted in the UI for one node name a
 | `claude` | `claude-agent-acp` (`MYCELIUM_CLAUDE_ACP`) | method `oauth_token`: `claude auth login`, verify against `claude --help` |
 | `codex` | `codex-acp` (`MYCELIUM_CODEX_ACP`) | method `device_auth`: `codex login --device-auth` |
 | `vibe` | `vibe-acp` (`MYCELIUM_VIBE_ACP`) | method `browser`: `mycelium node vibe-sign-in`, Vibe's delegated browser sign-in over ACP with a Mistral account; signed in when `MISTRAL_API_KEY` is set or `$VIBE_HOME/.env` holds the key sign-in saved there |
+| `opencode` | `opencode acp` (`MYCELIUM_OPENCODE_ACP`) | none: it uses the providers chosen under Accounts and nodes, whose keys stay in Chat models |
+
+OpenCode is installed on a node by the first chat that uses it, from its GitHub release. The chat says
+so while it waits, and says why if the install fails. `PUT /api/v1/opencode/providers` chooses the Chat
+model providers OpenCode may use. Each one becomes an `opencode` account on every node that knows
+OpenCode. `start_session` carries that one provider, with its key, for an OpenCode chat only. The node
+hands it to the chat's keeper on standard input, and the keeper runs a relay on 127.0.0.1 that adds the
+key to each request. OpenCode is given the relay's address and never the key, so the key is not on the
+node's disk, in an argument or environment variable, or in an event.
 
 An agent is available when its ACP command resolves on `PATH`. The daemon reports versions from
 `<cmd> --version` where it answers.

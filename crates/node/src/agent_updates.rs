@@ -91,12 +91,12 @@ pub struct AgentUpdate {
 }
 
 impl AgentUpdate {
-    pub async fn run(&self, steps: Vec<Result<UpdateStep, String>>) -> bool {
+    pub async fn run(&self, steps: Vec<Result<UpdateStep, String>>) -> Result<(), String> {
         if let Err(error) = clear_leftovers(&self.tools) {
             tracing::warn!("could not clear what an interrupted agent update left in {}: {error}", self.tools.display());
         }
 
-        let mut all_done = true;
+        let mut failures = Vec::new();
 
         for step in steps {
             let outcome = match step {
@@ -105,13 +105,13 @@ impl AgentUpdate {
             };
 
             if let Err(error) = outcome {
-                all_done = false;
                 tracing::warn!(agent = self.agent.as_str(), update = %self.update_id, "an agent update step failed: {error:#}");
                 self.say(&format!("{error:#}"));
+                failures.push(error.root_cause().to_string());
             }
         }
 
-        all_done
+        if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
     }
 
     async fn step_or_otherwise(&self, step: UpdateStep) -> Result<()> {
@@ -197,7 +197,8 @@ impl AgentUpdate {
             }
 
             match program.as_str() {
-                "claude" | "codex" => report_version(&installed).await.map(drop).ok_or_else(|| anyhow!("the new {program} did not report a version"))?,
+                "opencode" if report_version(&installed).await.is_none() && Path::new("/etc/NIXOS").exists() => bail!("the OpenCode download does not run on NixOS. Add opencode to the node's packages in its Nix configuration"),
+                "claude" | "codex" | "opencode" => report_version(&installed).await.map(drop).ok_or_else(|| anyhow!("the new {program} did not report a version"))?,
                 _ => self.check_adapter(step, &installed).await.with_context(|| format!("the new {program} did not answer"))?,
             }
 

@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 const CLOCK_TICKS_PER_SECOND: f32 = 100.0;
 const BUSIEST_PROCESSES: usize = 8;
-const AGENT_PROGRAMS: &[&str] = &["claude-agent-acp", "codex-acp", "vibe-acp", "claude", "codex", "vibe"];
+const AGENT_PROGRAMS: &[&str] = &["claude-agent-acp", "codex-acp", "vibe-acp", "claude", "codex", "vibe", "opencode"];
 const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish"];
 const LISTEN_STATE: &str = "0A";
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(3);

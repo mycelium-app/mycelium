@@ -24,7 +24,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mycelium_proto::api::KubernetesNode;
 use mycelium_proto::conversation::{AgentId, AgentInfo, LoginInfo, LoginState, SessionPosition};
-use mycelium_proto::link::{ControlToNode, NodeToControl};
+use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,6 +68,7 @@ pub struct DaemonOptions {
     pub codex_usage_endpoint: String,
     pub vibe_billing_endpoint: String,
     pub node_releases: String,
+    pub opencode_releases: String,
     pub codex_command: String,
 }
 
@@ -87,6 +88,7 @@ impl DaemonOptions {
             codex_usage_endpoint: CODEX_USAGE_ENDPOINT.to_string(),
             vibe_billing_endpoint: VIBE_BILLING_ENDPOINT.to_string(),
             node_releases: NODE_RELEASES.to_string(),
+            opencode_releases: crate::opencode::RELEASES.to_string(),
             codex_command: codex_command(),
             home,
         })
@@ -111,6 +113,7 @@ pub struct Daemon {
     sessions: Mutex<HashMap<Uuid, SessionHandle>>,
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
+    waiting_for_install: Mutex<HashMap<Uuid, Vec<ControlToNode>>>,
     logins: LoginManager,
     agent_updates: crate::login::Running,
     update_queue: UpdateQueue,
@@ -137,9 +140,16 @@ async fn update_steps(options: &DaemonOptions, state_dir: &Path, tools: &Path, a
         return vec![first_install(options, state_dir, tools, agent, version, adapter).await];
     };
     let mut steps = Vec::new();
-    let current = report_version(&installed).await.is_some_and(|reported| reported.split_whitespace().next_back() == Some(version));
+    let current = report_version(&installed).await.is_some_and(|reported| reported.split_whitespace().next_back() == Some(version) || reported.ends_with(&format!("v{version}")));
 
-    if !current {
+    if !current && agent == AgentId::Opencode {
+        let from_nix = std::fs::canonicalize(&installed).is_ok_and(|real| real.starts_with("/nix/store"));
+
+        steps.push(match from_nix || Path::new(&program).components().count() > 1 {
+            true => Err(format!("OpenCode on this node is set to run {}, so Mycelium cannot switch it to another version. Update it there.", installed.display())),
+            false => first_install(options, state_dir, tools, agent, version, adapter).await,
+        });
+    } else if !current {
         let folder = new_install_folder(tools);
 
         steps.push(update_command(agent, version, &installed, &folder).and_then(|command| {
@@ -176,11 +186,11 @@ async fn first_install(options: &DaemonOptions, state_dir: &Path, tools: &Path, 
         _ => None,
     };
     let folder = new_install_folder(tools);
-    let command = install_command(agent, version, &Tools { npm: npm.as_deref(), uv: uv.as_deref(), node_download: download.as_deref(), node_folder: &node_tools(state_dir), prefix: &folder })?;
+    let command = install_command(agent, version, &Tools { npm: npm.as_deref(), uv: uv.as_deref(), node_download: download.as_deref(), node_folder: &node_tools(state_dir), opencode_releases: &options.opencode_releases, prefix: &folder })?;
     let missing_cli = match agent {
         AgentId::Claude => Some("claude"),
         AgentId::Codex => Some("codex"),
-        AgentId::Vibe => None,
+        AgentId::Vibe | AgentId::Opencode => None,
     };
     let programs = match agent {
         AgentId::Vibe => Vec::new(),
@@ -296,6 +306,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         sessions: Mutex::new(HashMap::new()),
         launched_secrets: Mutex::new(HashMap::new()),
         refused_starts: Mutex::new(std::collections::HashSet::new()),
+        waiting_for_install: Mutex::default(),
         connected: AtomicBool::new(false),
         #[cfg(unix)]
         pods,
@@ -587,10 +598,15 @@ impl Daemon {
         }
     }
 
-    pub fn handle(&self, message: ControlToNode) {
+    pub fn handle(self: &Arc<Self>, message: ControlToNode) {
+        let Some(message) = self.hold_while_installing(message) else {
+            return;
+        };
+
         match message {
+            ControlToNode::StartSession { conversation_id, agent: AgentId::Opencode, provider: Some(_), .. } if self.installs_before_starting(AgentId::Opencode) => self.install_then_start(conversation_id, AgentId::Opencode, message),
             ControlToNode::Ack { conversation_id, seq } => self.with_session(conversation_id, |session| session.ack(seq)),
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
@@ -1001,7 +1017,92 @@ impl Daemon {
         }
     }
 
-    fn update_agent(&self, update_id: Uuid, agent: AgentId, version: &str) {
+    fn hold_while_installing(&self, message: ControlToNode) -> Option<ControlToNode> {
+        let conversation_id = match &message {
+            ControlToNode::StartSession { conversation_id, .. }
+            | ControlToNode::Prompt { conversation_id, .. }
+            | ControlToNode::Steer { conversation_id, .. }
+            | ControlToNode::SetConfig { conversation_id, .. }
+            | ControlToNode::Cancel { conversation_id }
+            | ControlToNode::CloseSession { conversation_id } => *conversation_id,
+            _ => return Some(message),
+        };
+        let Ok(mut waiting) = self.waiting_for_install.lock() else {
+            return Some(message);
+        };
+
+        if !waiting.contains_key(&conversation_id) {
+            return Some(message);
+        }
+
+        match message {
+            ControlToNode::StartSession { .. } | ControlToNode::CloseSession { .. } => {
+                waiting.remove(&conversation_id);
+
+                Some(message)
+            }
+            ControlToNode::Cancel { .. } => {
+                waiting.remove(&conversation_id);
+                drop(waiting);
+                self.fail_session(conversation_id, "You stopped this chat while its agent was being installed. The install carries on.".to_string());
+
+                None
+            }
+            message => {
+                waiting.entry(conversation_id).or_default().push(message);
+
+                None
+            }
+        }
+    }
+
+    fn installs_before_starting(&self, agent: AgentId) -> bool {
+        #[cfg(unix)]
+        if self.pods.is_some() {
+            return false;
+        }
+
+        (self.options.agent_commands)(agent).first().and_then(|program| resolve_program(program)).is_none()
+    }
+
+    fn install_then_start(self: &Arc<Self>, conversation_id: Uuid, agent: AgentId, start: ControlToNode) {
+        let Ok(mut waiting) = self.waiting_for_install.lock() else {
+            return;
+        };
+        let installing = !waiting.is_empty();
+        waiting.insert(conversation_id, vec![start]);
+        drop(waiting);
+
+        let name = agent.display_name();
+        let seq = next_failure_seq(&self.session_dir(conversation_id));
+        let message = format!("Installing {name} on this node. Your message goes to it as soon as it is ready.");
+        let _ = self.out.send(NodeToControl::SessionNotice { conversation_id, seq, setting: mycelium_proto::link::INSTALLING_NOTICE.to_string(), requested: agent.as_str().to_string(), current: None, message });
+
+        if installing {
+            return;
+        }
+
+        let daemon = self.clone();
+
+        self.update_queue.add(async move {
+            let installed = match daemon.installs_before_starting(agent) {
+                true => daemon.run_agent_update(Uuid::new_v4(), agent, "latest").await,
+                false => Ok(()),
+            };
+            let waiting = daemon.waiting_for_install.lock().map(|mut waiting| std::mem::take(&mut *waiting)).unwrap_or_default();
+
+            for (conversation_id, messages) in waiting {
+                match &installed {
+                    Ok(()) => messages.into_iter().for_each(|message| daemon.handle(message)),
+                    Err(reason) => daemon.fail_session(conversation_id, format!("{name} could not be installed on this node: {reason}")),
+                }
+            }
+
+            daemon.report_agents().await;
+        });
+    }
+
+    fn update_agent(self: &Arc<Self>, update_id: Uuid, agent: AgentId, version: &str) {
         let out = self.out.clone();
         let refuse = move |message: String| {
             tracing::warn!(agent = agent.as_str(), update = %update_id, "an agent update was refused: {message}");
@@ -1015,28 +1116,34 @@ impl Daemon {
         }
 
         let version = version.to_string();
-        let queue = self.update_queue.clone();
-        let options = self.options.clone();
-        let state_dir = self.config.state_dir.clone();
-        let out = self.out.clone();
-        let running = self.agent_updates.clone();
+        let daemon = self.clone();
         tracing::info!(agent = agent.as_str(), version, update = %update_id, "an agent update was asked for");
 
         self.update_queue.add(async move {
-            if queue.node_update_waits() {
+            if daemon.update_queue.node_update_waits() {
                 return refuse(format!("This node is about to update itself, so {} was not updated. The control plane offers it again afterwards.", agent.display_name()));
             }
 
-            let tools = agent_tools(&state_dir);
-            let steps = update_steps(&options, &state_dir, &tools, agent, &version).await;
-            let update = AgentUpdate { update_id, agent, tools, work_dir: state_dir, running, out: out.clone() };
-            let ok = update.run(steps).await;
-
-            tracing::info!(agent = agent.as_str(), version, update = %update_id, ok, "the agent update ended");
-            let _ = out.send(NodeToControl::AgentUpdateFinished { update_id, ok });
-            let agents = detect_agents(|agent| (options.agent_commands)(agent), |agent| sign_in_cli(&*options.login_commands, agent)).await;
-            let _ = out.send(NodeToControl::Agents { agents });
+            let ok = daemon.run_agent_update(update_id, agent, &version).await.is_ok();
+            let _ = daemon.out.send(NodeToControl::AgentUpdateFinished { update_id, ok });
+            daemon.report_agents().await;
         });
+    }
+
+    async fn run_agent_update(&self, update_id: Uuid, agent: AgentId, version: &str) -> Result<(), String> {
+        let tools = agent_tools(&self.config.state_dir);
+        let steps = update_steps(&self.options, &self.config.state_dir, &tools, agent, version).await;
+        let update = AgentUpdate { update_id, agent, tools, work_dir: self.config.state_dir.clone(), running: self.agent_updates.clone(), out: self.out.clone() };
+        let done = update.run(steps).await;
+
+        tracing::info!(agent = agent.as_str(), version, update = %update_id, ok = done.is_ok(), "the agent update ended");
+
+        done
+    }
+
+    async fn report_agents(&self) {
+        let agents = detect_agents(|agent| (self.options.agent_commands)(agent), |agent| sign_in_cli(&*self.options.login_commands, agent)).await;
+        let _ = self.out.send(NodeToControl::Agents { agents });
     }
 
     fn sign_out_login(&self, agent: AgentId, label: &str) {
@@ -1070,7 +1177,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, provider: Option<AgentProvider>) {
         if let Ok(mut refused) = self.refused_starts.lock() {
             refused.remove(&conversation_id);
         }
@@ -1105,6 +1212,13 @@ impl Daemon {
         }
 
         let mut agent_command = (self.options.agent_commands)(agent);
+
+        if agent == AgentId::Opencode && provider.is_none() {
+            let named = account.as_deref().unwrap_or("A provider");
+            self.refuse(conversation_id, format!("{named} is not one of the providers OpenCode can use. Choose it in Settings, Accounts and nodes, then try again."));
+
+            return;
+        }
 
         #[cfg(unix)]
         let pod_folder = self.pods.as_ref().map(|_| Path::new(crate::pod::WORKSPACE_PATH).join(cwd.trim_start_matches('/')));
@@ -1150,11 +1264,25 @@ impl Daemon {
                 env = with_developer_instructions(env, text);
             }
 
+            if let (AgentId::Opencode, Some(provider)) = (agent, &provider) {
+                let file = match &instructions {
+                    Some(text) => crate::opencode::write_instructions(&self.session_dir(conversation_id), text).map(Some),
+                    None => Ok(None),
+                };
+                let file = file.unwrap_or_else(|error| {
+                    tracing::warn!(conversation = %conversation_id, "could not write the conversation's instructions for OpenCode: {error}");
+
+                    None
+                });
+
+                env.extend(crate::opencode::env(provider, model.as_deref(), file.as_deref()));
+            }
+
             let requested_account = account.clone();
             let accounts = accounts_dir(&self.config.state_dir);
             let mut chosen = None;
 
-            if let Some(label) = account {
+            if let Some(label) = account.filter(|_| agent != AgentId::Opencode) {
                 let Some(found) = find_account(&self.options.home, &accounts, agent, &label) else {
                     self.refuse(conversation_id, format!("{label} is not signed in on this node. Sign in to it there, or start the conversation with another account."));
 
@@ -1237,6 +1365,7 @@ impl Daemon {
             keeper_binary: self.options.keeper_binary.clone(),
             agent_command,
             agent_env: env,
+            relay: provider.map(crate::opencode::relay),
             mcp_servers,
             mcp_in_claude_options,
             mcp_headers_file,

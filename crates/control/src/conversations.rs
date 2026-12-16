@@ -321,20 +321,26 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
     }
 
     if let Some(routing) = request.routing {
-        let picked = crate::routing::start_pick(state, owner, request.node_id, routing).await?;
+        let picked = crate::routing::start_pick(state, owner, request.node_id, routing, request.model.as_deref()).await?;
 
         request.agent = picked.agent;
         request.account = Some(picked.account);
         request.model = request.model.take().or(picked.model);
     }
 
-    let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(request.node_id).bind(enum_text(&request.agent)).fetch_optional(&state.pool).await?;
+    let available = crate::opencode::startable(state, request.node_id, &enum_text(&request.agent)).await?;
 
     if available == Some(false) {
         return Err(ApiError::conflict("agent_unavailable", format!("{} is not installed on this node. Install it or choose another agent.", enum_text(&request.agent))));
     }
 
     let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty());
+
+    let first_provider = match (request.agent, account) {
+        (AgentId::Opencode, None) => Some(crate::opencode::first_account(state, request.node_id, request.model.as_deref()).await?),
+        _ => None,
+    };
+    let account = account.or(first_provider.as_deref());
 
     if let Some(account) = account {
         require_signed_in_account(state, request.node_id, request.agent, account).await?;
@@ -454,7 +460,8 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
     let instructions = instructions::session_layer(state, row.id).await?;
     let env = assistants::secret_env(state, row.id).await?;
     let mcp_token = crate::mcp_tokens::mint(state, request.node_id, row.id).await?;
-    let started = state.hub.start_session(request.node_id, ControlToNode::StartSession { conversation_id: row.id, agent: request.agent, cwd, resume: fork_of.clone(), fork: fork_of.is_some(), account: account.map(str::to_string), instructions, reload: false, env, model: row.model.clone(), mcp_token });
+    let provider = crate::opencode::provider_for(state, row.id, request.agent, account).await?;
+    let started = state.hub.start_session(request.node_id, ControlToNode::StartSession { conversation_id: row.id, agent: request.agent, cwd, resume: fork_of.clone(), fork: fork_of.is_some(), account: account.map(str::to_string), instructions, reload: false, env, model: row.model.clone(), mcp_token, provider });
 
     if !started {
         sqlx::query("delete from conversations where id = $1").bind(row.id).execute(&state.pool).await?;

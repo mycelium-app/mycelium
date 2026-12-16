@@ -3,6 +3,7 @@ use crate::attachments;
 use crate::pod::{PodLaunch, PodRuntime};
 use crate::acp::{Action, Command, Direction, SessionSnapshot, SessionState, StartPlan};
 use anyhow::{Context, Result, bail};
+use mycelium_keeper::relay::Relay;
 use mycelium_keeper::{Client, connect as connect_keeper, lock_path, socket_path};
 use mycelium_proto::conversation::AgentId;
 use mycelium_proto::link::NodeToControl;
@@ -35,6 +36,7 @@ pub struct Launch {
     pub keeper_binary: PathBuf,
     pub agent_command: Vec<String>,
     pub agent_env: Vec<(String, String)>,
+    pub relay: Option<Relay>,
     pub mcp_servers: Vec<Value>,
     pub mcp_in_claude_options: bool,
     pub mcp_headers_file: Option<PathBuf>,
@@ -724,14 +726,17 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
     let stderr = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("stderr.log"))?;
 
     let mut command = tokio::process::Command::new(&launch.keeper_binary);
+    command.arg("keeper").arg("--dir").arg(dir);
+
+    if launch.relay.is_some() {
+        command.arg("--relay");
+    }
+
     command
-        .arg("keeper")
-        .arg("--dir")
-        .arg(dir)
         .arg("--")
         .args(&launch.agent_command)
         .envs(launch.agent_env.iter().map(|(name, value)| (name, value)))
-        .stdin(Stdio::null())
+        .stdin(if launch.relay.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::null())
         .stderr(stderr);
     #[cfg(unix)]
@@ -743,6 +748,11 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
     }
 
     let mut child = command.spawn().with_context(|| format!("start the keeper {}", launch.keeper_binary.display()))?;
+
+    if let (Some(relay), Some(mut stdin)) = (&launch.relay, child.stdin.take()) {
+        stdin.write_all(&serde_json::to_vec(relay)?).await.context("give the keeper its model provider")?;
+    }
+
     tokio::spawn(async move {
         let _ = child.wait().await;
     });
@@ -762,7 +772,7 @@ mod tests {
         std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None }
+        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None }
     }
 
     #[cfg(unix)]
@@ -806,7 +816,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_directory_too_deep_for_a_unix_socket_is_refused_with_the_fix() {
         let dir = PathBuf::from("/tmp").join("d".repeat(120));
-        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None };
+        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None };
 
         let error = launch_keeper(&dir, &launch).await.unwrap_err().to_string();
 

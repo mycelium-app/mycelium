@@ -9,7 +9,7 @@ pub const DISPLAY_NAME: &str = "Mycelium node";
 pub const DESCRIPTION: &str = "Runs this machine's Mycelium node, whether or not anyone is signed in.";
 pub const LOCAL_SERVICE: &str = r"NT AUTHORITY\LocalService";
 pub const RESTART_DELAY: Duration = Duration::from_secs(3);
-const PASSED_THROUGH: [&str; 3] = ["MYCELIUM_CLAUDE_ACP", "MYCELIUM_CODEX_ACP", "MYCELIUM_VIBE_ACP"];
+const PASSED_THROUGH: [&str; 4] = ["MYCELIUM_CLAUDE_ACP", "MYCELIUM_CODEX_ACP", "MYCELIUM_VIBE_ACP", "MYCELIUM_OPENCODE_ACP"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Account {

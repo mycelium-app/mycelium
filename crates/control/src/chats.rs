@@ -165,7 +165,7 @@ async fn settings_of(state: &AppState, owner: Uuid, request: &mut ChatsRequest) 
 async fn create_unclaimed(state: &AppState, user: &AuthUser, mut chats: ChatsRequest) -> ApiResult<Conversation> {
     let settings = settings_of(state, user.id, &mut chats).await?;
     let mut routing = match chats.routing.as_deref().map(str::trim) {
-        Some(text) => Some(Routing::parse(text).ok_or_else(|| ApiError::bad_request("routing_invalid", "The routing is any_model, claude_any, codex_any or vibe_any."))?),
+        Some(text) => Some(Routing::parse(text).ok_or_else(|| ApiError::bad_request("routing_invalid", "The routing is any_model, claude_any, codex_any, vibe_any or opencode_any."))?),
         None => chats.any_model.then_some(Routing::AnyModel),
     };
     let mut request = chats.request;

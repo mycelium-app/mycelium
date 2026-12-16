@@ -65,6 +65,19 @@ async fn fetch_agent_version(state: &AppState, package: &str) -> Result<String> 
     document["version"].as_str().map(str::to_string).context("the answer has no version")
 }
 
+async fn fetch_opencode_version(state: &AppState) -> Result<String> {
+    let request = state.http.get(&state.config.opencode_release_url).header("user-agent", "mycelium");
+    let response = crate::traces::send(request).await.context("the request failed")?;
+
+    if !response.status().is_success() {
+        bail!("it answered {}", response.status());
+    }
+
+    let document: serde_json::Value = response.json().await.context("the answer was not JSON")?;
+
+    document["tag_name"].as_str().map(|tag| tag.trim_start_matches('v').to_string()).context("the answer has no version")
+}
+
 async fn refresh(state: &AppState) -> bool {
     let mut changed = false;
     let release = fetch(state, &state.config.release_url).await.map(|text| text.trim().to_string());
@@ -74,6 +87,7 @@ async fn refresh(state: &AppState) -> bool {
         found.push((enum_text(&agent), package.to_string(), fetch_agent_version(state, package).await));
     }
 
+    found.push((enum_text(&AgentId::Opencode), "the OpenCode release".to_string(), fetch_opencode_version(state).await));
     found.push((CLAUDE_CLI.to_string(), CLAUDE_CLI_PACKAGE.to_string(), fetch_agent_version(state, CLAUDE_CLI_PACKAGE).await));
 
     for (source, name, result) in found {

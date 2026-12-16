@@ -84,6 +84,7 @@ mod group_connections;
 mod decision_chat;
 mod decision_providers;
 mod model_providers;
+mod opencode;
 mod models;
 mod provider_usage;
 mod puzzles;
@@ -582,6 +583,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/usage/manual-resets", post(manual_resets::add))
         .route("/api/v1/usage/manual-resets/{id}", delete(manual_resets::remove))
         .route("/api/v1/usage/history", get(usage_history::get))
+        .route("/api/v1/opencode/providers", put(opencode::choose_providers))
         .route("/api/v1/model-providers/{id}", patch(model_providers::update).delete(model_providers::delete))
         .route("/api/v1/model-providers/{id}/refresh", post(model_providers::refresh))
         .route("/api/v1/chat-tool-servers", get(chat_tool_servers::list).post(chat_tool_servers::create))

@@ -253,6 +253,7 @@ impl ProviderRow {
             model_class: parse_enum(&self.model_class)?,
             speech_model: self.recognised_models(SpeechUse::SpeechToText).into_iter().next(),
             speech_to_text_models: self.recognised_models(SpeechUse::SpeechToText),
+            used_by_opencode: false,
         })
     }
 
@@ -632,10 +633,11 @@ pub async fn choose_speech_model(State(state): State<AppState>, user: AuthUser, 
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<ModelProvider>>> {
+    let used_by_opencode = crate::opencode::chosen(&state, user.id).await?;
     let mut providers = Vec::new();
 
     for row in list_owned(&state, user.id).await? {
-        providers.push(row.to_proto()?);
+        providers.push(ModelProvider { used_by_opencode: used_by_opencode.contains(&row.id), ..row.to_proto()? });
     }
 
     Ok(Json(providers))
@@ -712,8 +714,9 @@ pub async fn refresh(State(state): State<AppState>, user: AuthUser, Path(id): Pa
         .bind(&chosen)
         .fetch_one(&state.pool)
         .await?;
+    crate::opencode::offer(&state, user.id).await?;
 
-    Ok(Json(updated.to_proto()?))
+    Ok(Json(ModelProvider { used_by_opencode: crate::opencode::chosen(&state, user.id).await?.contains(&id), ..updated.to_proto()? }))
 }
 
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<UpdateModelProviderRequest>) -> ApiResult<Json<ModelProvider>> {
@@ -730,6 +733,11 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     }
 
     let mut current = find_owned(&state, id, user.id).await?;
+
+    if let Some(name) = name {
+        crate::opencode::require_free_name(&state, user.id, id, name).await?;
+    }
+
     let keyed = match api_key {
         Some(key) => {
             let kind = current.parsed_kind()?;
@@ -774,7 +782,19 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         sqlx::query("delete from model_provider_usage where provider_id = $1").bind(id).execute(&state.pool).await?;
     }
 
-    Ok(Json(row.to_proto()?))
+    let used_by_opencode = crate::opencode::chosen(&state, user.id).await?.contains(&id);
+
+    if used_by_opencode && row.name != current.name {
+        crate::opencode::renamed(&state, user.id, &current.name, &row.name).await?;
+    }
+
+    if used_by_opencode && api_key.is_some() {
+        crate::opencode::key_changed(&state, user.id, &row.name).await?;
+    }
+
+    crate::opencode::offer(&state, user.id).await?;
+
+    Ok(Json(ModelProvider { used_by_opencode, ..row.to_proto()? }))
 }
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
@@ -783,6 +803,8 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found("That model provider"));
     }
+
+    crate::opencode::offer(&state, user.id).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

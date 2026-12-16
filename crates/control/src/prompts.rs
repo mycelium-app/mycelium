@@ -16,7 +16,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use mycelium_proto::api::{ConfigRequest, ModelChoice, MoveQueuedRequest, PatchQueueRequest, PermissionAnswer, PromptRequest, RevokePermissionRequest};
-use mycelium_proto::conversation::{Attachment, Conversation, ConversationStatus, EventKind, QueuedPrompt};
+use mycelium_proto::conversation::{AgentId, Attachment, Conversation, ConversationStatus, EventKind, QueuedPrompt};
 use mycelium_proto::link::ControlToNode;
 use mycelium_proto::routing::Routing;
 use mycelium_proto::stream::StreamMessage;
@@ -114,7 +114,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         (None, None) => text.clone(),
     };
     let loaded = attachments::for_node(state, &attachments).await?;
-    let reloads = state.hub.has_session(node_id, conversation_id) && instructions::on_older_revision(state, conversation_id).await?;
+    let reloads = state.hub.has_session(node_id, conversation_id) && (state.hub.provider_stale(conversation_id) || instructions::on_older_revision(state, conversation_id).await?);
     let starts_session = !state.hub.has_session(node_id, conversation_id) || state.hub.secrets_stale(conversation_id) || reloads;
     let session = match starts_session {
         true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),
@@ -177,7 +177,9 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
 
         state.hub.secrets_fresh(conversation_id);
         let mcp_token = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
-        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token });
+        let provider = crate::opencode::provider_for(state, conversation_id, agent, account.as_deref()).await?;
+        state.hub.provider_fresh(conversation_id);
+        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, provider });
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
@@ -524,7 +526,9 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     let instructions = instructions::session_layer(state, id).await?;
     let env = crate::assistants::secret_env(state, id).await?;
     let mcp_token = crate::mcp_tokens::mint(state, row.node_id, id).await?;
-    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent: parse_enum(&row.agent)?, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token });
+    let agent: AgentId = parse_enum(&row.agent)?;
+    let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
+    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, provider });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 
@@ -999,6 +1003,24 @@ pub async fn set_config(state: &AppState, owner: Uuid, id: Uuid, request: Config
 
 async fn configure(state: &AppState, owner: Uuid, id: Uuid, request: ConfigRequest) -> ApiResult<()> {
     let mut row = find_owned(&state.pool, id, owner).await?;
+    let provider = match &request.model {
+        Some(model) if row.agent == AgentId::Opencode.as_str() => crate::opencode::account_serving(state, row.node_id, model).await?,
+        _ => None,
+    };
+
+    if provider.is_some() && provider != row.account {
+        let updated = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set account = $2, model = $3, mode = coalesce($4, mode) where id = $1 returning {CONVERSATION_COLUMNS}")))
+            .bind(id)
+            .bind(&provider)
+            .bind(&request.model)
+            .bind(&request.mode)
+            .fetch_one(&state.pool)
+            .await?;
+        state.hub.mark_provider_stale(id);
+        state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
+
+        return Ok(());
+    }
 
     if row.acp_session_id.is_none() && request.model.is_none() && request.config.is_none() && let Some(mode) = &request.mode {
         let chosen = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set mode = $2 where id = $1 and acp_session_id is null returning {CONVERSATION_COLUMNS}")))
@@ -1090,6 +1112,10 @@ fn offered_list(available: &[Value]) -> String {
 }
 
 pub async fn offered_models(state: &AppState, owner: Uuid, node_id: Uuid, agent: &str) -> ApiResult<Vec<Value>> {
+    if agent == AgentId::Opencode.as_str() {
+        return crate::opencode::offered_models(state, node_id).await;
+    }
+
     let models: Option<Value> = sqlx::query_scalar(
         "select options->'models'->'availableModels' from conversations
          where owner = $1 and node_id = $2 and agent = $3 and jsonb_typeof(options->'models'->'availableModels') = 'array' and jsonb_array_length(options->'models'->'availableModels') > 0

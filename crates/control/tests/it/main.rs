@@ -75,6 +75,7 @@ mod moves;
 mod node_link;
 mod node_updates;
 mod nodes;
+mod opencode;
 mod paperless;
 mod project_icons;
 mod projects;

@@ -238,6 +238,10 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         return Err(ApiError::bad_request("already_a_chat", "This is already a chat. Change its model in the message box."));
     }
 
+    if target.agent == AgentId::Opencode.as_str() && target.model.is_none() && target.account != before.account && let Some(account) = &target.account {
+        target.model = crate::opencode::first_model(state, target.node_id.unwrap_or(before.node_id), account).await?;
+    }
+
     let by_account = !from_chat && before.agent == target.agent && target.node_id.is_none_or(|node_id| node_id == before.node_id);
 
     let changing_account = before.account != target.account;
@@ -257,7 +261,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
     let handoff = if by_account || to_chat {
         None
     } else {
-        let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex, Mistral Vibe or a chat model to continue on."))?;
+        let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex, Mistral Vibe, OpenCode or a chat model to continue on."))?;
         let earlier = if from_chat { earlier_workspace(&state.pool, id).await? } else { None };
         let node_id = target.node_id.or_else(|| earlier.as_ref().and_then(|earlier| earlier["node_id"].as_str()?.parse().ok())).unwrap_or(before.node_id);
         let own_folder = assistants::folder_of(id);
@@ -274,7 +278,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         let Some(node_name) = node_name else {
             return Err(ApiError::not_found("That node"));
         };
-        let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(node_id).bind(&target.agent).fetch_optional(&state.pool).await?;
+        let available = crate::opencode::startable(state, node_id, &target.agent).await?;
 
         if available == Some(false) {
             return Err(ApiError::conflict("agent_unavailable", format!("{} is not installed on that node. Install it there or choose another node.", target.agent)));
@@ -441,7 +445,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
 
 async fn earlier_workspace(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Option<Value>> {
     let found = sqlx::query_scalar::<_, sqlx::types::Json<Value>>(
-        "select payload->'from' from events where conversation_id = $1 and kind = 'continued' and payload->'from'->>'agent' in ('claude', 'codex', 'vibe') order by seq desc limit 1",
+        "select payload->'from' from events where conversation_id = $1 and kind = 'continued' and payload->'from'->>'agent' in ('claude', 'codex', 'vibe', 'opencode') order by seq desc limit 1",
     )
     .bind(id)
     .fetch_optional(pool)

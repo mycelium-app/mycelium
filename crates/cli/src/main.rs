@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -34,6 +34,9 @@ enum Command {
     Keeper {
         #[arg(long)]
         dir: PathBuf,
+        /// Read the model provider to relay to, with its key, from standard input
+        #[arg(long)]
+        relay: bool,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -163,7 +166,14 @@ async fn main() -> Result<()> {
             ServiceCommand::Run => mycelium_node::service::run(),
         },
         Command::Node { command: NodeCommand::VibeSignIn } => mycelium_node::vibe_sign_in::run().await,
-        Command::Keeper { dir, command } => mycelium_keeper::run(dir, command).await,
+        Command::Keeper { dir, relay, command } => {
+            let relay = match relay {
+                true => Some(serde_json::from_reader(std::io::stdin()).context("read the model provider")?),
+                false => None,
+            };
+
+            mycelium_keeper::run(dir, command, relay).await
+        }
         #[cfg(windows)]
         Command::KeeperChild { command } => std::process::exit(mycelium_keeper::windows::run_child(command)?),
         Command::SshProxy { node, token_file, control_plane } => mycelium_node::ssh_proxy::run(node, token_file, control_plane).await,

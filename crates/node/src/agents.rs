@@ -92,6 +92,7 @@ pub fn account_homes(home: &Path, accounts_dir: &Path, agent: AgentId) -> Vec<Ac
         AgentId::Claude => home.join(".claude"),
         AgentId::Codex => home.join(".codex"),
         AgentId::Vibe => home.join(".vibe"),
+        AgentId::Opencode => home.join(".config").join("opencode"),
     };
     let mut homes = vec![AccountHome { profile: None, dir: default_dir }];
     let Ok(entries) = std::fs::read_dir(accounts_dir.join(agent.as_str())) else {
@@ -114,6 +115,7 @@ pub fn transcript_root(agent: AgentId, account: &AccountHome) -> PathBuf {
         AgentId::Claude => account.dir.join("projects"),
         AgentId::Codex => account.dir.join("sessions"),
         AgentId::Vibe => account.dir.join("logs").join("session"),
+        AgentId::Opencode => account.dir.join("sessions"),
     }
 }
 
@@ -150,6 +152,7 @@ pub fn account_label(home: &Path, agent: AgentId, account: &AccountHome) -> Opti
                 claims["email"].as_str().map(str::to_string)
             }
             AgentId::Vibe => account.profile.is_none().then(|| "default".to_string()),
+            AgentId::Opencode => None,
         }
     })();
 
@@ -185,6 +188,7 @@ pub fn sign_out(home: &Path, agent: AgentId, account: &AccountHome) -> std::io::
 
             std::fs::write(&env, kept.iter().map(|line| format!("{line}\n")).collect::<String>())
         }
+        (AgentId::Opencode, _) => Ok(()),
     };
 
     match removed {
@@ -211,6 +215,7 @@ pub fn account_env(agent: AgentId, account: &AccountHome) -> Vec<(String, String
         AgentId::Claude => "CLAUDE_CONFIG_DIR",
         AgentId::Codex => "CODEX_HOME",
         AgentId::Vibe => "VIBE_HOME",
+        AgentId::Opencode => "OPENCODE_CONFIG_DIR",
     };
 
     vec![(variable.to_string(), account.dir.display().to_string())]
@@ -254,7 +259,7 @@ fn account_logins(home: &Path, accounts_dir: &Path, agent: AgentId) -> Vec<Accou
 pub fn login_state(home: &Path, accounts_dir: &Path, available: &[AgentInfo], usage: &UsageCache) -> Vec<LoginInfo> {
     let mut logins = Vec::new();
 
-    for info in available.iter().filter(|info| info.available) {
+    for info in available.iter().filter(|info| info.available && info.agent != AgentId::Opencode) {
         for AccountLogin { home: account, label, method, state } in account_logins(home, accounts_dir, info.agent) {
             let reading = usage.reading(&account.dir).filter(|_| state != LoginState::SignedOut);
             let usage_left = reading.as_ref().and_then(|reading| usage_left(&reading.windows));
@@ -273,6 +278,7 @@ fn credential(home: &Path, agent: AgentId, account: &AccountHome) -> (&'static s
         (AgentId::Claude, Some(_)) => ("oauth_token", std::fs::read(account.dir.join(".credentials.json")).ok().filter(|stored| holds_token(stored, &[&["claudeAiOauth", "accessToken"], &["claudeAiOauth", "refreshToken"]]))),
         (AgentId::Codex, _) => ("device_auth", std::fs::read(account.dir.join("auth.json")).ok().filter(|stored| holds_token(stored, &[&["tokens", "access_token"], &["tokens", "refresh_token"], &["tokens", "id_token"], &["OPENAI_API_KEY"]]))),
         (AgentId::Vibe, profile) => ("browser", vibe_key(&account.dir, profile.is_none()).map(String::into_bytes)),
+        (AgentId::Opencode, _) => ("provider", None),
     }
 }
 
@@ -393,6 +399,7 @@ pub struct Tools<'a> {
     pub uv: Option<&'a Path>,
     pub node_download: Option<&'a str>,
     pub node_folder: &'a Path,
+    pub opencode_releases: &'a str,
     pub prefix: &'a Path,
 }
 
@@ -422,6 +429,7 @@ pub fn install_command(agent: AgentId, version: &str, tools: &Tools) -> Result<V
             Some(uv) if from_nix(uv) => return Err(format!("uv on this node comes from Nix, so Mycelium cannot install {name} with it. Add {name} to the node's Nix configuration.")),
             uv => uv_install(uv),
         },
+        AgentId::Opencode => opencode_install(&crate::opencode::download(tools.opencode_releases, version)?, tools.prefix),
     };
 
     Ok(shell(script))
@@ -483,6 +491,33 @@ fn uv_install(uv: Option<&Path>) -> String {
     };
 
     format!("$ErrorActionPreference = 'Stop'\n{install_uv}& {uv} tool install mistral-vibe\nexit $LASTEXITCODE")
+}
+
+#[cfg(unix)]
+fn opencode_install(url: &str, prefix: &Path) -> String {
+    let programs = quoted(&prefix.join("bin").display().to_string());
+    let unpack = if url.ends_with(".zip") { "tar -xf" } else { "tar -xzf" };
+
+    format!("set -e\necho 'Downloading OpenCode'\nmkdir -p {programs}\ncd {programs}\ncurl -fsSL -o download {}\n{unpack} download\nrm download\nchmod 755 opencode", quoted(url))
+}
+
+#[cfg(windows)]
+fn opencode_install(url: &str, prefix: &Path) -> String {
+    let folder = quoted(&prefix.display().to_string());
+
+    format!(
+        "$ErrorActionPreference = 'Stop'\n\
+         Write-Output 'Downloading OpenCode'\n\
+         New-Item -ItemType Directory -Force -Path {folder} | Out-Null\n\
+         Set-Location {folder}\n\
+         curl.exe -fsSL -o download.zip {}\n\
+         if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n\
+         tar.exe -xf download.zip\n\
+         if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n\
+         Remove-Item download.zip\n\
+         Set-Content -Path opencode.cmd -Value '@\"%~dp0opencode.exe\" %*'",
+        quoted(url)
+    )
 }
 
 #[cfg(unix)]
@@ -614,7 +649,7 @@ mod tests {
         let agents = detect_agents(
             |agent| match agent {
                 AgentId::Claude => vec![claude.display().to_string()],
-                AgentId::Codex | AgentId::Vibe => vec![missing.clone()],
+                AgentId::Codex | AgentId::Vibe | AgentId::Opencode => vec![missing.clone()],
             },
             |agent| (agent == AgentId::Claude).then(|| cli.clone()),
         )
@@ -821,7 +856,7 @@ mod tests {
     #[test]
     fn installing_claude_code_uses_the_nodes_npm_for_the_adapter_and_the_cli() {
         let npm = std::path::PathBuf::from("/usr/local/bin/npm");
-        let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: Path::new("/var/lib/mycelium/tools/node"), prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
+        let tools = Tools { npm: Some(&npm), uv: None, node_download: None, node_folder: Path::new("/var/lib/mycelium/tools/node"), opencode_releases: crate::opencode::RELEASES, prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
 
         let command = install_command(AgentId::Claude, "0.13.0", &tools).unwrap();
 
@@ -831,7 +866,7 @@ mod tests {
 
     #[test]
     fn without_npm_codex_installs_node_js_into_mycelium_first() {
-        let tools = Tools { npm: None, uv: None, node_download: Some("https://nodejs.example.org/v24.1.0/node-v24.1.0-linux-x64.tar.gz"), node_folder: Path::new("/var/lib/mycelium/tools/node"), prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
+        let tools = Tools { npm: None, uv: None, node_download: Some("https://nodejs.example.org/v24.1.0/node-v24.1.0-linux-x64.tar.gz"), node_folder: Path::new("/var/lib/mycelium/tools/node"), opencode_releases: crate::opencode::RELEASES, prefix: Path::new("/var/lib/mycelium/tools/agents/new") };
 
         let script = install_command(AgentId::Codex, "2.7.0", &tools).unwrap().remove(2);
 
@@ -844,8 +879,8 @@ mod tests {
         let folder = Path::new("/var/lib/mycelium/tools/node");
         let uv = std::path::PathBuf::from("/opt/uv/bin/uv");
 
-        let without = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
-        let with = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: Some(&uv), node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
+        let without = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, opencode_releases: "https://example.com/releases", prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
+        let with = install_command(AgentId::Vibe, "latest", &Tools { npm: None, uv: Some(&uv), node_download: None, node_folder: folder, opencode_releases: "https://example.com/releases", prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap().remove(2);
 
         assert!(without.contains("https://astral.sh/uv/install.sh") && without.ends_with("uv\" tool install mistral-vibe"), "{without}");
         assert!(with.ends_with("'/opt/uv/bin/uv' tool install mistral-vibe"), "{with}");
@@ -856,8 +891,8 @@ mod tests {
         let folder = Path::new("/var/lib/mycelium/tools/node");
         let nix = std::path::PathBuf::from("/nix/store/abc-nodejs/bin/npm");
 
-        let from_nix = install_command(AgentId::Claude, "0.13.0", &Tools { npm: Some(&nix), uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
-        let nothing = install_command(AgentId::Claude, "0.13.0", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
+        let from_nix = install_command(AgentId::Claude, "0.13.0", &Tools { npm: Some(&nix), uv: None, node_download: None, node_folder: folder, opencode_releases: "https://example.com/releases", prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
+        let nothing = install_command(AgentId::Claude, "0.13.0", &Tools { npm: None, uv: None, node_download: None, node_folder: folder, opencode_releases: "https://example.com/releases", prefix: Path::new("/var/lib/mycelium/tools/agents/new") }).unwrap_err();
 
         assert!(from_nix.contains("comes from Nix"), "{from_nix}");
         assert!(nothing.starts_with("Node.js is not installed on this node"), "{nothing}");

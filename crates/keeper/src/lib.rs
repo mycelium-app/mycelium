@@ -1,4 +1,7 @@
+pub mod relay;
+
 use anyhow::{Context, Result, bail};
+use relay::{RELAY_URL_ENV, Relay};
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -78,7 +81,7 @@ impl Shared {
     }
 }
 
-pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
+pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Result<()> {
     let Some((program, args)) = command.split_first() else {
         bail!("Give the agent command after --.");
     };
@@ -126,6 +129,11 @@ pub async fn run(dir: PathBuf, command: Vec<String>) -> Result<()> {
         command
     };
     agent.env(SESSION_MARK, &dir);
+
+    if let Some(relay) = relay {
+        agent.env(RELAY_URL_ENV, relay::serve(relay).await?);
+    }
+
     stop_with_keeper(&mut agent);
     let mut child = agent
         .args(args)

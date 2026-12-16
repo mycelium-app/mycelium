@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Fake OpenCode: `--version` prints a version and `acp` speaks ACP over stdio.
+
+Every prompt is sent to the model provider at the address OpenCode was given, with the key from its configuration. The answer streamed back holds
+what the provider said, then everything this process can see about its own start: its arguments, its environment and those of its parent.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+if sys.argv[1:] == ["--version"]:
+    print("opencode v2.5.1")
+    sys.exit(0)
+
+config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+provider = next(iter(config["provider"].values()))
+address = provider["options"]["baseURL"].replace("{env:MYCELIUM_RELAY_URL}", os.environ["MYCELIUM_RELAY_URL"])
+
+
+def send(frame):
+    print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
+
+
+def ask(text):
+    body = json.dumps({"model": config["model"], "messages": [{"role": "user", "content": text}]}).encode()
+    headers = {"content-type": "application/json", "authorization": "Bearer " + provider["options"]["apiKey"]}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(address + "/chat/completions", body, headers)) as answer:
+            return answer.read().decode()
+    except urllib.error.HTTPError as error:
+        return error.read().decode()
+
+
+def seen():
+    texts = ["\n".join(sys.argv), json.dumps(dict(os.environ))]
+    for name in ("cmdline", "environ"):
+        with open(f"/proc/{os.getppid()}/{name}", "rb") as file:
+            texts.append(file.read().decode(errors="replace"))
+    return "\n".join(texts)
+
+
+for line in sys.stdin:
+    frame = json.loads(line)
+    method, ident = frame.get("method"), frame.get("id")
+    if method == "initialize":
+        send({"id": ident, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}})
+    elif method in ("session/new", "session/load"):
+        send({"id": ident, "result": {"sessionId": "opencode-session-1", "modes": {"currentModeId": "build", "availableModes": [{"id": "build", "name": "Build"}, {"id": "plan", "name": "Plan"}]}}})
+    elif method == "session/prompt":
+        text = "".join(block.get("text", "") for block in frame["params"]["prompt"])
+        for said in (ask(text), seen()):
+            send({"method": "session/update", "params": {"sessionId": frame["params"]["sessionId"], "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}}}})
+        send({"id": ident, "result": {"stopReason": "end_turn"}})
+    elif ident is not None:
+        send({"id": ident, "result": {}})

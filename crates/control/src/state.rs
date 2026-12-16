@@ -262,6 +262,7 @@ pub struct Hub {
     send_now: Mutex<HashMap<Uuid, Uuid>>,
     steering: Mutex<HashSet<Uuid>>,
     stale_secrets: Mutex<HashSet<Uuid>>,
+    stale_providers: Mutex<HashSet<Uuid>>,
     unacknowledged: Mutex<Vec<UnacknowledgedPrompt>>,
     file_requests: PendingRequests<Vec<String>>,
     git_requests: PendingRequests<GitAnswer>,
@@ -899,6 +900,22 @@ impl Hub {
 
     pub fn secrets_fresh(&self, conversation_id: Uuid) {
         if let Ok(mut stale) = self.stale_secrets.lock() {
+            stale.remove(&conversation_id);
+        }
+    }
+
+    pub fn mark_provider_stale(&self, conversation_id: Uuid) {
+        if let Ok(mut stale) = self.stale_providers.lock() {
+            stale.insert(conversation_id);
+        }
+    }
+
+    pub fn provider_stale(&self, conversation_id: Uuid) -> bool {
+        self.stale_providers.lock().is_ok_and(|stale| stale.contains(&conversation_id))
+    }
+
+    pub fn provider_fresh(&self, conversation_id: Uuid) {
+        if let Ok(mut stale) = self.stale_providers.lock() {
             stale.remove(&conversation_id);
         }
     }

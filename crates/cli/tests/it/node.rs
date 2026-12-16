@@ -4,8 +4,9 @@ use mycelium_node::agents::login_command;
 use mycelium_node::config::NodeConfig;
 use mycelium_node::daemon::{DaemonOptions, run_daemon};
 use mycelium_node::link::{Backoff, Liveness};
+use mycelium_proto::api::ModelProviderKind;
 use mycelium_proto::conversation::AgentId;
-use mycelium_proto::link::{ControlToNode, NodeToControl};
+use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -170,6 +171,7 @@ impl Fixture {
             codex_usage_endpoint: "http://127.0.0.1:9/backend-api/wham/usage".to_string(),
             vibe_billing_endpoint: "http://127.0.0.1:9/v1/billing".to_string(),
             node_releases: "http://127.0.0.1:9/dist".to_string(),
+            opencode_releases: "http://127.0.0.1:9/releases".to_string(),
             codex_command: "codex-not-installed".to_string(),
         };
 
@@ -254,7 +256,7 @@ fn seq_of(message: &NodeToControl) -> Option<i64> {
 }
 
 async fn start_conversation(connection: &mut Connection, conversation: Uuid) {
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
 }
 
@@ -307,7 +309,7 @@ async fn a_prompt_streams_updates_then_turn_end_and_keeps_reading_the_late_updat
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(1);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     let started = connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     let NodeToControl::SessionStarted { acp_session_id, modes, .. } = started else {
         unreachable!();
@@ -602,7 +604,7 @@ async fn at_the_session_limit_the_least_recently_used_idle_session_is_closed_to_
     prompt(&connection, first, "hello");
     connection.next_matching(|message| update_text(message).as_deref() == Some("late")).await;
 
-    connection.send(ControlToNode::StartSession { conversation_id: third, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: third, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let closed = connection.next_matching(|message| matches!(message, NodeToControl::SessionClosed { .. })).await;
     assert!(matches!(closed, NodeToControl::SessionClosed { conversation_id } if conversation_id == second));
@@ -628,7 +630,7 @@ async fn at_the_session_limit_a_session_with_a_background_command_is_kept_and_th
     start_conversation(&mut connection, building).await;
     start_conversation(&mut connection, idle).await;
 
-    connection.send(ControlToNode::StartSession { conversation_id: third, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: third, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let evicted = connection.next_matching(|message| matches!(message, NodeToControl::SessionEvicted { .. })).await;
     assert_eq!(evicted, NodeToControl::SessionEvicted { conversation_id: idle });
@@ -648,7 +650,7 @@ async fn at_the_session_limit_with_every_session_busy_the_new_one_is_refused_wit
     prompt(&connection, busy, "do something slow");
     connection.next_matching(|message| update_text(message).as_deref() == Some("working")).await;
 
-    connection.send(ControlToNode::StartSession { conversation_id: refused, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: refused, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
     let NodeToControl::SessionFailed { message, .. } = failed else {
@@ -665,7 +667,7 @@ async fn a_missing_folder_fails_the_session_with_a_reason() {
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(6);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
     let NodeToControl::SessionFailed { message, .. } = failed else {
@@ -682,7 +684,7 @@ async fn an_account_the_node_does_not_hold_fails_the_session_with_a_reason() {
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(8);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: Some("nobody@example.com".into()), instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: Some("nobody@example.com".into()), instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
     let NodeToControl::SessionFailed { message, .. } = failed else {
@@ -723,7 +725,7 @@ exec "$@"
     let _daemon = fixture.start_daemon();
     let mut connection = control.accept().await;
     let conversation_id = Uuid::new_v4();
-    connection.send(ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: Some("sam@example.com".into()), instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: Some("sam@example.com".into()), instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let outcome = connection.next_matching(|message| matches!(message,
         NodeToControl::SessionStarted { conversation_id: id, .. } | NodeToControl::SessionFailed { conversation_id: id, .. } if *id == conversation_id
@@ -744,7 +746,7 @@ async fn a_folder_outside_the_projects_root_is_refused() {
 
     for (index, cwd) in escapes.into_iter().enumerate() {
         let conversation = Uuid::from_u128(100 + index as u128);
-        connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: cwd.clone(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+        connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: cwd.clone(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
         let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { conversation_id, .. } if *conversation_id == conversation)).await;
         let NodeToControl::SessionFailed { message, .. } = failed else {
@@ -761,7 +763,7 @@ async fn an_agent_that_is_not_installed_fails_the_session() {
     let _daemon = fixture.start_daemon();
     let mut connection = control.accept().await;
 
-    connection.send(ControlToNode::StartSession { conversation_id: Uuid::from_u128(7), agent: AgentId::Codex, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: Uuid::from_u128(7), agent: AgentId::Codex, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
 
     let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
     let NodeToControl::SessionFailed { message, .. } = failed else {
@@ -796,7 +798,7 @@ async fn a_session_started_while_the_previous_one_is_closing_replaces_it_and_tak
     start_conversation(&mut connection, conversation).await;
 
     connection.send(ControlToNode::CloseSession { conversation_id: conversation });
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     prompt(&connection, conversation, "hello");
 
@@ -814,7 +816,7 @@ async fn secrets_live_in_a_private_file_that_follows_changes_and_a_changed_start
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(19);
     let file = fixture.session_dir(conversation).join("secrets.env");
-    let start = |token: &str| ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![("TOKEN".into(), token.into())], model: None, mcp_token: String::new() };
+    let start = |token: &str| ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![("TOKEN".into(), token.into())], model: None, mcp_token: String::new(), provider: None };
 
     connection.send(start("it's one"));
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
@@ -840,11 +842,11 @@ async fn a_reload_start_closes_the_idle_session_and_resumes_it_with_the_same_ses
     let _daemon = fixture.start_daemon();
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(19);
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: Some("old".into()), reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: Some("old".into()), reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     let started = connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     let NodeToControl::SessionStarted { acp_session_id, .. } = started else { panic!("expected a started session") };
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: Some(acp_session_id.clone()), fork: false, account: None, instructions: Some("new".into()), reload: true, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: Some(acp_session_id.clone()), fork: false, account: None, instructions: Some("new".into()), reload: true, env: vec![], model: None, mcp_token: String::new(), provider: None });
     let resumed = connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     let NodeToControl::SessionStarted { acp_session_id: resumed_id, .. } = resumed else { panic!("expected a resumed session") };
     prompt(&connection, conversation, "hello");
@@ -871,7 +873,7 @@ async fn resuming_a_chat_whose_session_copies_have_diverged_says_so_once() {
     let _daemon = fixture.start_daemon();
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(19);
-    let resume = |reload: bool| ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: Some("session-1".into()), fork: false, account: None, instructions: None, reload, env: vec![], model: None, mcp_token: String::new() };
+    let resume = |reload: bool| ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "demo".into(), resume: Some("session-1".into()), fork: false, account: None, instructions: None, reload, env: vec![], model: None, mcp_token: String::new(), provider: None };
     let noticed_or_started = |message: &NodeToControl| matches!(message, NodeToControl::TranscriptsDiverged { .. } | NodeToControl::SessionStarted { .. });
 
     connection.send(resume(false));
@@ -893,7 +895,7 @@ async fn a_session_started_for_another_agent_replaces_the_running_one() {
     let conversation = Uuid::from_u128(19);
     start_conversation(&mut connection, conversation).await;
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Codex, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Codex, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     prompt(&connection, conversation, "hello");
 
@@ -916,7 +918,7 @@ async fn a_node_with_vibe_acp_reports_mistral_vibe_and_runs_a_conversation_with_
     assert!(agents.iter().any(|agent| agent.agent == AgentId::Claude && !agent.available));
     let conversation = Uuid::from_u128(77);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Vibe, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Vibe, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     prompt(&connection, conversation, "hello");
 
@@ -1328,7 +1330,7 @@ async fn repeated_refusals_for_one_conversation_use_increasing_seqs() {
 
     let mut seqs = Vec::new();
     for _ in 0..3 {
-        connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+        connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
         let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
         seqs.push(seq_of(&failed).unwrap());
     }
@@ -1344,7 +1346,7 @@ async fn a_refused_start_is_reported_once_and_not_again_for_the_prompt_sent_with
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(15);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     prompt(&connection, conversation, "Build it");
 
     connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
@@ -1360,7 +1362,7 @@ async fn a_session_started_after_a_refusal_continues_above_the_refusal_seq() {
     let mut connection = control.accept().await;
     let conversation = Uuid::from_u128(15);
 
-    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new() });
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Claude, cwd: "nowhere".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None });
     let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
     let refused_at = seq_of(&failed).unwrap();
 
@@ -1938,4 +1940,180 @@ async fn a_new_adapter_the_path_node_cannot_run_starts_with_the_node_its_wrapper
 #[tokio::test]
 async fn a_new_adapter_neither_node_can_run_leaves_the_wrapped_one_in_use() {
     assert_eq!(update_behind_a_wrapper(&["mute"]).await, ((38, false), Some("0.94.0".to_string())));
+}
+
+const PROVIDER_KEY: &str = "placeholder-provider-key-7431";
+
+struct FakeProvider {
+    address: String,
+    keys: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl FakeProvider {
+    async fn start() -> FakeProvider {
+        let keys: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = keys.clone();
+        let router = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move |headers: axum::http::HeaderMap, body: String| {
+                let key = headers["authorization"].to_str().unwrap().to_string();
+                seen.lock().unwrap().push(key.clone());
+
+                async move {
+                    match body.contains("refuse this") {
+                        true => (axum::http::StatusCode::UNAUTHORIZED, format!("{key} is not a valid key")),
+                        false => (axum::http::StatusCode::OK, "the provider answered".to_string()),
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        FakeProvider { address, keys }
+    }
+
+    fn with_key(&self, key: &str) -> AgentProvider {
+        AgentProvider { id: "mycelium-1".into(), name: "Example models".into(), kind: ModelProviderKind::OpenaiCompatible, address: self.address.clone(), models: vec!["small".into()], key: Some(key.into()) }
+    }
+}
+
+fn fake_opencode() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../node/tests/fake-opencode").canonicalize().unwrap()
+}
+
+fn start_opencode(connection: &Connection, conversation: Uuid, provider: Option<AgentProvider>, reload: bool) {
+    let resume = reload.then(|| "opencode-session-1".to_string());
+
+    connection.send(ControlToNode::StartSession { conversation_id: conversation, agent: AgentId::Opencode, cwd: "demo".into(), resume, fork: false, account: Some("Example models".into()), instructions: Some("Answer briefly.".into()), reload, env: vec![], model: None, mcp_token: String::new(), provider });
+}
+
+async fn opencode_turn(connection: &mut Connection, conversation: Uuid, text: &str) -> Vec<NodeToControl> {
+    prompt(connection, conversation, text);
+    let mut messages = Vec::new();
+
+    loop {
+        let message = connection.next().await;
+        assert!(!matches!(message, NodeToControl::SessionFailed { .. }), "{message:?}");
+        let ended = matches!(message, NodeToControl::TurnEnd { .. });
+        messages.push(message);
+
+        if ended {
+            return messages;
+        }
+    }
+}
+
+fn files_holding(folder: &Path, text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let kind = entry.file_type().unwrap();
+
+        if kind.is_dir() {
+            found.extend(files_holding(&entry.path(), text));
+        } else if kind.is_file() && std::fs::read(entry.path()).unwrap().windows(text.len()).any(|bytes| bytes == text.as_bytes()) {
+            found.push(entry.path());
+        }
+    }
+
+    found
+}
+
+fn use_fake_opencode(fixture: &mut Fixture) {
+    let agent = fake_opencode().display().to_string();
+    fixture.options.agent_commands = Arc::new(move |id| if id == AgentId::Opencode { vec![agent.clone(), "acp".into()] } else { vec!["/nonexistent/agent-acp".into()] });
+}
+
+#[tokio::test]
+async fn an_opencode_chat_reaches_its_provider_and_the_key_is_found_nowhere_on_the_node() {
+    let mut control = ControlServer::start().await;
+    let provider = FakeProvider::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    use_fake_opencode(&mut fixture);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(145);
+
+    start_opencode(&connection, conversation, Some(provider.with_key(PROVIDER_KEY)), false);
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+    let answered = opencode_turn(&mut connection, conversation, "hello").await;
+    let refused = opencode_turn(&mut connection, conversation, "refuse this").await;
+
+    let said = |messages: &[NodeToControl]| messages.iter().filter_map(update_text).collect::<Vec<_>>().join("\n");
+    assert!(said(&answered).starts_with("the provider answered"), "{}", said(&answered));
+    assert!(said(&answered).contains("MYCELIUM_RELAY_URL"), "the agent did not report its environment");
+    assert!(said(&refused).starts_with("Bearer [key] is not a valid key"), "{}", said(&refused));
+    assert_eq!(*provider.keys.lock().unwrap(), vec![format!("Bearer {PROVIDER_KEY}"); 2]);
+    assert!(!serde_json::to_string(&[answered, refused].concat()).unwrap().contains(PROVIDER_KEY), "an event holds the key");
+    assert_eq!(files_holding(fixture.root.path(), PROVIDER_KEY), Vec::<PathBuf>::new());
+}
+
+#[tokio::test]
+async fn a_changed_provider_key_is_used_from_the_next_start() {
+    let mut control = ControlServer::start().await;
+    let provider = FakeProvider::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    use_fake_opencode(&mut fixture);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(146);
+
+    start_opencode(&connection, conversation, Some(provider.with_key("first-placeholder")), false);
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+    opencode_turn(&mut connection, conversation, "hello").await;
+    start_opencode(&connection, conversation, Some(provider.with_key("second-placeholder")), true);
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+    opencode_turn(&mut connection, conversation, "hello").await;
+
+    assert_eq!(*provider.keys.lock().unwrap(), ["Bearer first-placeholder", "Bearer second-placeholder"]);
+}
+
+#[tokio::test]
+async fn an_opencode_chat_whose_provider_is_not_chosen_is_refused_with_where_to_choose_it() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    use_fake_opencode(&mut fixture);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    start_opencode(&connection, Uuid::from_u128(147), None, false);
+    let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. } | NodeToControl::SessionStarted { .. })).await;
+
+    let NodeToControl::SessionFailed { message, .. } = failed else { panic!("the chat started") };
+    assert_eq!(message, "Example models is not one of the providers OpenCode can use. Choose it in Settings, Accounts and nodes, then try again.");
+}
+
+#[tokio::test]
+async fn the_first_opencode_chat_installs_it_and_a_failed_install_can_be_tried_again() {
+    let mut control = ControlServer::start().await;
+    let provider = FakeProvider::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let releases = fixture.root.path().join("releases");
+    unsafe { std::env::set_var("PATH", "/usr/bin:/bin") };
+    fixture.options.agent_commands = Arc::new(|agent| if agent == AgentId::Opencode { vec!["opencode".into(), "acp".into()] } else { vec!["/nonexistent/agent-acp".into()] });
+    fixture.options.opencode_releases = format!("file://{}", releases.display());
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(148);
+
+    start_opencode(&connection, conversation, Some(provider.with_key(PROVIDER_KEY)), false);
+    prompt(&connection, conversation, "hello");
+    let notice = connection.next_matching(|message| matches!(message, NodeToControl::SessionNotice { .. })).await;
+    let failed = connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await;
+
+    let archive = mycelium_node::opencode::download(&releases.display().to_string(), "latest").unwrap();
+    std::fs::create_dir_all(Path::new(&archive).parent().unwrap()).unwrap();
+    std::fs::copy(fake_opencode(), fixture.root.path().join("opencode")).unwrap();
+    assert!(std::process::Command::new("tar").args(["-czf", &archive, "-C"]).arg(fixture.root.path()).arg("opencode").status().unwrap().success());
+    start_opencode(&connection, conversation, Some(provider.with_key(PROVIDER_KEY)), false);
+    let messages = opencode_turn(&mut connection, conversation, "hello again").await;
+
+    let NodeToControl::SessionNotice { setting, message, .. } = notice else { unreachable!() };
+    assert_eq!((setting.as_str(), message.as_str()), ("installing", "Installing OpenCode on this node. Your message goes to it as soon as it is ready."));
+    let NodeToControl::SessionFailed { message, .. } = failed else { unreachable!() };
+    assert!(message.starts_with("OpenCode could not be installed on this node: "), "{message}");
+    assert!(messages.iter().filter_map(update_text).any(|text| text.starts_with("the provider answered")));
+    assert_eq!(files_holding(fixture.root.path(), PROVIDER_KEY), Vec::<PathBuf>::new());
 }

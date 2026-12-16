@@ -190,14 +190,15 @@ pub async fn same_node_target(state: &AppState, row: &ConversationRow, mut targe
         target.agent.clone_from(&row.agent);
     }
 
-    let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex or Mistral Vibe."))?;
-    let available = sqlx::query_scalar::<_, bool>("select available from agents where node_id = $1 and agent = $2").bind(row.node_id).bind(agent.as_str()).fetch_optional(&state.pool).await?;
+    let agent: AgentId = parse_enum(&target.agent).map_err(|_| ApiError::bad_request("agent_unknown", "Choose Claude Code, Codex, Mistral Vibe or OpenCode."))?;
+    let available = crate::opencode::startable(state, row.node_id, agent.as_str()).await?;
 
     if available != Some(true) {
         return Err(ApiError::conflict("agent_unavailable", format!("{} is unavailable on this conversation's node.", agent.display_name())));
     }
 
     let mut found = candidates(state, row.owner, agent, Some(row.node_id)).await?;
+    crate::opencode::keep_serving(state, agent, target.model.as_deref(), &mut found).await?;
 
     if let Some(account) = &target.account {
         found.retain(|candidate| &candidate.account == account);
@@ -245,7 +246,7 @@ pub struct Start {
     pub model: Option<String>,
 }
 
-pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: Routing) -> ApiResult<Start> {
+pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: Routing, model: Option<&str>) -> ApiResult<Start> {
     let entries = entries_of(state, owner, routing).await?;
     let mut exhausted: Option<Start> = None;
 
@@ -254,6 +255,7 @@ pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: R
             continue;
         };
         let mut found = candidates(state, owner, agent, Some(node_id)).await?;
+        crate::opencode::keep_serving(state, agent, model.or(entry.model.as_deref()), &mut found).await?;
 
         if let Some(account) = &entry.account {
             found.retain(|candidate| &candidate.account == account);
@@ -284,7 +286,7 @@ pub async fn for_agent_start(state: &AppState, owner: Uuid, node_id: Uuid, asked
     }
 
     let routing = kept_agent.map_or(Routing::AnyModel, Routing::for_agent);
-    let pickable = start_pick(state, owner, node_id, routing).await.is_ok();
+    let pickable = start_pick(state, owner, node_id, routing, None).await.is_ok();
 
     Ok(pickable.then_some(routing))
 }
@@ -325,6 +327,7 @@ async fn target_for(state: &AppState, owner: Uuid, entry: &ModelChoice, row: &Co
         }
 
         let model = if agent.as_str() == row.agent { entry.model.clone().or_else(|| row.model.clone()) } else { entry.model.clone() };
+        crate::opencode::keep_serving(state, agent, model.as_deref(), &mut found).await?;
 
         return Ok(best(&found).map(|chosen| Target { agent: agent.as_str().to_string(), account: Some(chosen.account.clone()), provider_id: None, model, node_id: Some(chosen.node_id), cwd: None }));
     }

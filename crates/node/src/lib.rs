@@ -23,6 +23,7 @@ pub mod logo;
 pub mod manifests;
 pub mod model_probe;
 #[cfg(unix)]
+pub mod opencode;
 pub mod pod;
 #[cfg(unix)]
 pub mod resources;

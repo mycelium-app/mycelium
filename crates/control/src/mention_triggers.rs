@@ -128,7 +128,7 @@ async fn checked(state: &AppState, owner: Uuid, request: CreateMentionTriggerReq
             assistants::find_owned(state, assistant_id, owner).await?;
         }
         (None, Some(project_id), Some(agent)) => {
-            crate::store::parse_enum::<mycelium_proto::conversation::AgentId>(agent).map_err(|_| ApiError::bad_request("agent_unknown", "The agent is claude, codex or vibe."))?;
+            crate::store::parse_enum::<mycelium_proto::conversation::AgentId>(agent).map_err(|_| ApiError::bad_request("agent_unknown", "The agent is claude, codex, vibe or opencode."))?;
             let owned = sqlx::query_scalar::<_, bool>("select exists (select 1 from projects where id = $1 and owner = $2)").bind(project_id).bind(owner).fetch_one(&state.pool).await?;
 
             if !owned {

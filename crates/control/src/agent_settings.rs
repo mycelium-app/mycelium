@@ -15,6 +15,7 @@ use uuid::Uuid;
 const CLAUDE_MODES: [(&str, &str); 5] = [("default", "Manual"), ("acceptEdits", "Accept edits"), ("plan", "Plan"), ("auto", "Auto"), ("bypassPermissions", "Bypass permissions")];
 const CODEX_MODES: [(&str, &str); 4] = [("read-only", "Read-only"), ("workspace-write", "Workspace access"), ("agent", "Auto review"), ("agent-full-access", "Full access")];
 const VIBE_MODES: [(&str, &str); 3] = [("ask", "Ask"), ("accept-edits", "Accept Edits"), ("auto-approve", "Auto Approve")];
+const OPENCODE_MODES: [(&str, &str); 2] = [("build", "Build"), ("plan", "Plan")];
 const ANY_MODEL_LIMIT: usize = 20;
 
 async fn offered_modes(state: &AppState, agent: AgentId) -> ApiResult<Vec<HarnessModel>> {
@@ -32,6 +33,7 @@ async fn offered_modes(state: &AppState, agent: AgentId) -> ApiResult<Vec<Harnes
             AgentId::Claude => CLAUDE_MODES.as_slice(),
             AgentId::Codex => CODEX_MODES.as_slice(),
             AgentId::Vibe => VIBE_MODES.as_slice(),
+            AgentId::Opencode => OPENCODE_MODES.as_slice(),
         };
         offered = known.iter().map(|(id, name)| HarnessModel { id: id.to_string(), name: name.to_string() }).collect();
     }
@@ -58,7 +60,7 @@ pub fn valid_entry(entry: &ModelChoice) -> ApiResult<()> {
     let kinds = [entry.agent.is_some(), entry.provider_id.is_some()].into_iter().filter(|kind| *kind).count();
 
     if kinds != 1 {
-        return Err(ApiError::bad_request("any_model_entry_invalid", "Each entry in the Any model list is either Claude Code, Codex, Mistral Vibe or a chat model. Remove the entry and add it again."));
+        return Err(ApiError::bad_request("any_model_entry_invalid", "Each entry in the Any model list is either Claude Code, Codex, Mistral Vibe, OpenCode or a chat model. Remove the entry and add it again."));
     }
 
     Ok(())
@@ -91,8 +93,8 @@ pub async fn get(State(state): State<AppState>, user: AuthUser) -> ApiResult<Jso
 }
 
 pub async fn read(state: &AppState, owner: Uuid) -> ApiResult<AgentSettings> {
-    let stored = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Sql<Vec<ModelChoice>>, Sql<HashMap<Uuid, NodePreference>>, Option<Sql<ModelChoice>>)>("select default_mode_claude, default_mode_codex, default_mode_vibe, any_model, node_preferences, default_model from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
-    let (claude, codex, vibe, any_model, node_preferences, default_model) = stored.map_or((None, None, None, Vec::new(), HashMap::new(), None), |(claude, codex, vibe, any_model, node_preferences, default_model)| (claude, codex, vibe, without_duplicates(any_model.0), node_preferences.0, default_model.map(|chosen| chosen.0)));
+    let stored = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<String>, Sql<Vec<ModelChoice>>, Sql<HashMap<Uuid, NodePreference>>, Option<Sql<ModelChoice>>)>("select default_mode_claude, default_mode_codex, default_mode_vibe, default_mode_opencode, any_model, node_preferences, default_model from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
+    let (claude, codex, vibe, opencode, any_model, node_preferences, default_model) = stored.map_or((None, None, None, None, Vec::new(), HashMap::new(), None), |(claude, codex, vibe, opencode, any_model, node_preferences, default_model)| (claude, codex, vibe, opencode, without_duplicates(any_model.0), node_preferences.0, default_model.map(|chosen| chosen.0)));
     let overrides = sqlx::query_as::<_, (String, String, String)>("select agent, account, default_mode from account_settings where owner = $1 and default_mode is not null order by agent, account").bind(owner).fetch_all(&state.pool).await?;
     let mut account_modes = Vec::new();
 
@@ -100,7 +102,7 @@ pub async fn read(state: &AppState, owner: Uuid) -> ApiResult<AgentSettings> {
         account_modes.push(AccountMode { agent: parse_enum(&agent)?, account, mode });
     }
 
-    Ok(AgentSettings { default_modes: DefaultModes { claude, codex, vibe }, account_modes, any_model, node_preferences, default_model: Some(default_model.unwrap_or_else(automatic)) })
+    Ok(AgentSettings { default_modes: DefaultModes { claude, codex, vibe, opencode }, account_modes, any_model, node_preferences, default_model: Some(default_model.unwrap_or_else(automatic)) })
 }
 
 pub async fn save(State(state): State<AppState>, user: AuthUser, Json(request): Json<SaveAgentSettingsRequest>) -> ApiResult<Json<AgentSettings>> {
@@ -116,6 +118,10 @@ pub async fn save(State(state): State<AppState>, user: AuthUser, Json(request): 
         valid_mode(AgentId::Vibe, &offered_modes(&state, AgentId::Vibe).await?, mode)?;
     }
 
+    if let Some(mode) = &request.default_modes.opencode {
+        valid_mode(AgentId::Opencode, &offered_modes(&state, AgentId::Opencode).await?, mode)?;
+    }
+
     let any_model = without_duplicates(request.any_model);
 
     if any_model.len() > ANY_MODEL_LIMIT {
@@ -129,12 +135,12 @@ pub async fn save(State(state): State<AppState>, user: AuthUser, Json(request): 
     if let Some(chosen) = &request.default_model
         && !is_automatic(chosen)
     {
-        valid_entry(chosen).map_err(|_| ApiError::bad_request("default_model_invalid", "The default model is Automatic, Claude Code, Codex, Mistral Vibe or a chat model. Choose it again in Settings, Chat models."))?;
+        valid_entry(chosen).map_err(|_| ApiError::bad_request("default_model_invalid", "The default model is Automatic, Claude Code, Codex, Mistral Vibe, OpenCode or a chat model. Choose it again in Settings, Chat models."))?;
     }
 
     sqlx::query(
-        "insert into user_settings (owner, default_mode_claude, default_mode_codex, default_mode_vibe, any_model, node_preferences, default_model) values ($1, $2, $3, $4, $5, coalesce($6, '{}'::jsonb), $7)
-         on conflict (owner) do update set default_mode_claude = excluded.default_mode_claude, default_mode_codex = excluded.default_mode_codex, default_mode_vibe = excluded.default_mode_vibe, any_model = excluded.any_model, node_preferences = coalesce($6, user_settings.node_preferences), default_model = coalesce($7, user_settings.default_model)",
+        "insert into user_settings (owner, default_mode_claude, default_mode_codex, default_mode_vibe, any_model, node_preferences, default_model, default_mode_opencode) values ($1, $2, $3, $4, $5, coalesce($6, '{}'::jsonb), $7, $8)
+         on conflict (owner) do update set default_mode_claude = excluded.default_mode_claude, default_mode_codex = excluded.default_mode_codex, default_mode_vibe = excluded.default_mode_vibe, default_mode_opencode = excluded.default_mode_opencode, any_model = excluded.any_model, node_preferences = coalesce($6, user_settings.node_preferences), default_model = coalesce($7, user_settings.default_model)",
     )
     .bind(user.id)
     .bind(&request.default_modes.claude)
@@ -143,6 +149,7 @@ pub async fn save(State(state): State<AppState>, user: AuthUser, Json(request): 
     .bind(Sql(&any_model))
     .bind(request.node_preferences.as_ref().map(Sql))
     .bind(request.default_model.as_ref().map(Sql))
+    .bind(&request.default_modes.opencode)
     .execute(&state.pool)
     .await?;
 
@@ -188,6 +195,7 @@ pub async fn default_mode(state: &AppState, owner: Uuid, agent: AgentId, account
         AgentId::Claude => "default_mode_claude",
         AgentId::Codex => "default_mode_codex",
         AgentId::Vibe => "default_mode_vibe",
+        AgentId::Opencode => "default_mode_opencode",
     };
     let chosen = sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(format!("select {column} from user_settings where owner = $1"))).bind(owner).fetch_optional(&state.pool).await?.flatten();
 

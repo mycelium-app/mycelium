@@ -9,6 +9,7 @@ pub enum Routing {
     ClaudeAny,
     CodexAny,
     VibeAny,
+    OpencodeAny,
     AnyModel,
 }
 
@@ -18,12 +19,13 @@ impl Routing {
             Routing::ClaudeAny => "claude_any",
             Routing::CodexAny => "codex_any",
             Routing::VibeAny => "vibe_any",
+            Routing::OpencodeAny => "opencode_any",
             Routing::AnyModel => "any_model",
         }
     }
 
     pub fn parse(text: &str) -> Option<Routing> {
-        [Routing::ClaudeAny, Routing::CodexAny, Routing::VibeAny, Routing::AnyModel].into_iter().find(|routing| routing.as_str() == text)
+        [Routing::ClaudeAny, Routing::CodexAny, Routing::VibeAny, Routing::OpencodeAny, Routing::AnyModel].into_iter().find(|routing| routing.as_str() == text)
     }
 
     pub fn for_agent(agent: AgentId) -> Routing {
@@ -31,6 +33,7 @@ impl Routing {
             AgentId::Claude => Routing::ClaudeAny,
             AgentId::Codex => Routing::CodexAny,
             AgentId::Vibe => Routing::VibeAny,
+            AgentId::Opencode => Routing::OpencodeAny,
         }
     }
 
@@ -39,6 +42,7 @@ impl Routing {
             Routing::ClaudeAny => Some(AgentId::Claude),
             Routing::CodexAny => Some(AgentId::Codex),
             Routing::VibeAny => Some(AgentId::Vibe),
+            Routing::OpencodeAny => Some(AgentId::Opencode),
             Routing::AnyModel => None,
         }
     }
@@ -81,6 +85,8 @@ pub struct DefaultModes {
     pub codex: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vibe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

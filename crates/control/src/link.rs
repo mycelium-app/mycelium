@@ -302,6 +302,10 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
                 return Ok(());
             }
 
+            if setting == mycelium_proto::link::INSTALLING_NOTICE {
+                state.hub.forget_session_start(conversation_id);
+            }
+
             let Some(current) = current else {
                 return Ok(());
             };
@@ -735,6 +739,7 @@ async fn replace_agents(state: &AppState, node_id: Uuid, agents: &[AgentInfo]) -
     store_agents(&mut tx, node_id, agents).await?;
     tx.commit().await?;
     crate::agent_updates::offer(state, node_id).await?;
+    crate::opencode::offer_on(state, node_id).await?;
 
     publish_node(state, node_id).await
 }
@@ -789,6 +794,7 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
 
     crate::node_updates::offer_to_an_older_node(state, node_id);
     crate::agent_updates::offer(state, node_id).await?;
+    crate::opencode::offer_on(state, node_id).await?;
     publish_node(state, node_id).await?;
 
     let waiting = sqlx::query_scalar::<_, Uuid>("select distinct q.conversation_id from queued_prompts q join conversations c on c.id = q.conversation_id where c.node_id = $1")
@@ -857,7 +863,14 @@ fn reported_modes(modes: Option<&Value>) -> Vec<HarnessModel> {
 }
 
 async fn record_harness(tx: &mut sqlx::PgConnection, node_id: Uuid, agent: &str, account: &str, modes: Option<&Value>, models: Option<&Value>, config_options: Option<&Value>) -> ApiResult<bool> {
-    let reported = reported_models(models, config_options);
+    let mut reported = reported_models(models, config_options);
+
+    if agent == AgentId::Opencode.as_str() {
+        for model in &mut reported {
+            model.name = crate::opencode::shown_name(&model.id);
+        }
+    }
+
     let offered_modes = reported_modes(modes);
     let models_reported = !reported.is_empty() || config_options.is_some();
     let reports = models_reported || !offered_modes.is_empty();
@@ -1465,7 +1478,7 @@ async fn store_logins(state: &AppState, node_id: Uuid, logins: Vec<LoginInfo>) -
     }
 
     let mut tx = state.pool.begin().await?;
-    sqlx::query("delete from logins where node_id = $1").bind(node_id).execute(&mut *tx).await?;
+    sqlx::query("delete from logins where node_id = $1 and agent <> 'opencode'").bind(node_id).execute(&mut *tx).await?;
 
     for mut login in selected {
         crate::account_usage::cache(&mut tx, node_id, &mut login).await?;

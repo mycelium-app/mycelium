@@ -7,7 +7,7 @@ pub const MARKER: &str = "<!-- Managed by Mycelium. Changes made here are overwr
 fn file_name(agent: AgentId) -> &'static str {
     match agent {
         AgentId::Claude => "CLAUDE.md",
-        AgentId::Codex | AgentId::Vibe => "AGENTS.md",
+        AgentId::Codex | AgentId::Vibe | AgentId::Opencode => "AGENTS.md",
     }
 }
 

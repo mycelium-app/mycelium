@@ -8,16 +8,18 @@ pub enum AgentId {
     Claude,
     Codex,
     Vibe,
+    Opencode,
 }
 
 impl AgentId {
-    pub const ALL: [AgentId; 3] = [AgentId::Claude, AgentId::Codex, AgentId::Vibe];
+    pub const ALL: [AgentId; 4] = [AgentId::Claude, AgentId::Codex, AgentId::Vibe, AgentId::Opencode];
 
     pub fn as_str(self) -> &'static str {
         match self {
             AgentId::Claude => "claude",
             AgentId::Codex => "codex",
             AgentId::Vibe => "vibe",
+            AgentId::Opencode => "opencode",
         }
     }
 
@@ -26,6 +28,7 @@ impl AgentId {
             AgentId::Claude => "Claude Code",
             AgentId::Codex => "Codex",
             AgentId::Vibe => "Mistral Vibe",
+            AgentId::Opencode => "OpenCode",
         }
     }
 }
@@ -36,6 +39,7 @@ pub enum ConversationAgent {
     Claude,
     Codex,
     Vibe,
+    Opencode,
     Chat,
 }
 
