@@ -60,6 +60,7 @@ enum Message {
     Command(Command),
     Ack(i64),
     Replay,
+    Failure(i64, NodeToControl),
     CancelGrace(String),
 }
 
@@ -129,6 +130,10 @@ impl SessionHandle {
     pub fn replay(&self) {
         let _ = self.messages.send(Message::Replay);
     }
+
+    pub fn fail(&self, seq: i64, message: NodeToControl) {
+        let _ = self.messages.send(Message::Failure(seq, message));
+    }
 }
 
 fn acked_path(dir: &Path) -> PathBuf {
@@ -195,6 +200,47 @@ pub fn next_failure_seq(dir: &Path) -> i64 {
     }
 
     seq
+}
+
+fn unsent_failures_path(dir: &Path) -> PathBuf {
+    dir.join("unsent_failures.jsonl")
+}
+
+pub fn keep_failure(dir: &Path, message: &NodeToControl) {
+    let line = serde_json::to_string(message).map_err(std::io::Error::other);
+    let kept = line.and_then(|line| std::fs::OpenOptions::new().create(true).append(true).open(unsent_failures_path(dir)).and_then(|mut file| writeln!(file, "{line}")));
+
+    if let Err(error) = kept {
+        tracing::warn!("could not keep why the session failed: {error}");
+    }
+}
+
+pub fn unsent_failures(dir: &Path) -> Vec<(i64, NodeToControl)> {
+    let lines = std::fs::read_to_string(unsent_failures_path(dir)).unwrap_or_default();
+
+    lines
+        .lines()
+        .filter_map(|line| match serde_json::from_str::<NodeToControl>(line).ok()? {
+            NodeToControl::SessionFailed { conversation_id, seq, message } => Some((seq, NodeToControl::SessionFailed { conversation_id, seq, message })),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn forget_failures(dir: &Path, acknowledged: i64) {
+    let kept = unsent_failures(dir);
+
+    if kept.is_empty() {
+        return;
+    }
+
+    let left: Vec<String> = kept.iter().filter(|(seq, _)| *seq > acknowledged).filter_map(|(_, message)| serde_json::to_string(message).ok()).collect();
+    let path = unsent_failures_path(dir);
+    let written = if left.is_empty() { std::fs::remove_file(path) } else { std::fs::write(path, left.join("\n") + "\n") };
+
+    if let Err(error) = written {
+        tracing::warn!("could not forget an acknowledged failure: {error}");
+    }
 }
 
 pub fn continue_sequence(dir: &Path, after: i64) {
@@ -321,6 +367,7 @@ struct Actor {
 
 impl Actor {
     async fn run(mut self, spec: SessionSpec, mut state: SessionState, mut inbox: mpsc::UnboundedReceiver<Message>) {
+        self.emit_unsent_failures(self.base);
         let connection = connect(&spec, self.attach_after).await;
         let mut connection = match connection {
             Ok(connection) => connection,
@@ -330,7 +377,8 @@ impl Actor {
                 self.forget_mcp_headers();
                 let seq = next_failure_seq(&self.dir);
                 let message = NodeToControl::SessionFailed { conversation_id: self.conversation_id, seq, message: format!("{error:#}") };
-                self.emit(seq, message);
+                keep_failure(&self.dir, &message);
+                self.emit_unsent_failures(i64::MAX);
                 self.serve_commands_only(inbox).await;
 
                 return;
@@ -349,6 +397,8 @@ impl Actor {
                             let actions = state.on_keeper_lost();
                             self.perform(actions, &mut connection).await;
                         }
+
+                        self.emit_unsent_failures(i64::MAX);
 
                         if state.is_closing() {
                             let _ = self.out.send(NodeToControl::SessionClosed { conversation_id: self.conversation_id });
@@ -389,6 +439,8 @@ impl Actor {
                         }
                         Message::Ack(seq) => self.acknowledge(seq, &mut state),
                         Message::Replay => self.replay(),
+                        Message::Failure(seq, message) if !stream_open => self.emit(seq, message),
+                        Message::Failure(..) => {}
                         Message::CancelGrace(turn) => {
                             if state.open_turn().as_deref() != Some(turn.as_str()) {
                                 continue;
@@ -411,6 +463,7 @@ impl Actor {
                     self.outbox.retain(|(entry_seq, _)| *entry_seq > seq);
                 }
                 Message::Replay => self.replay(),
+                Message::Failure(seq, message) => self.emit(seq, message),
                 Message::Command(_) | Message::CancelGrace(_) => {}
             }
         }
@@ -509,7 +562,19 @@ impl Actor {
         let _ = self.out.send(NodeToControl::PromptReceived { conversation_id: self.conversation_id, prompt_id });
     }
 
+    fn emit_unsent_failures(&mut self, up_to: i64) {
+        for (seq, message) in unsent_failures(&self.dir) {
+            if seq <= up_to && !self.outbox.iter().any(|(sent, _)| *sent == seq) {
+                self.emit(seq, message);
+            }
+        }
+    }
+
     fn emit(&mut self, seq: i64, message: NodeToControl) {
+        if matches!(message, NodeToControl::SessionFailed { .. }) {
+            continue_sequence(&self.dir, seq);
+        }
+
         self.outbox.push_back((seq, message.clone()));
         let _ = self.out.send(message);
     }

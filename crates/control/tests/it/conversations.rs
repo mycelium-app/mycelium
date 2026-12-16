@@ -1702,7 +1702,7 @@ async fn a_prompt_to_a_session_the_node_reports_as_ended_resumes_it_first() {
             os: "linux".into(),
             arch: "x86_64".into(),
             agents: vec![],
-            sessions: vec![mycelium_proto::conversation::SessionPosition { conversation_id: id, last_seq: 1, live: false }],
+            sessions: vec![mycelium_proto::conversation::SessionPosition { conversation_id: id, last_seq: 1, live: false, failure_follows: false }],
             kubernetes: None,
             queues_agent_updates: true,
         })
@@ -1736,6 +1736,36 @@ async fn a_running_conversation_the_node_no_longer_holds_is_failed_when_the_node
     common::eventually("the conversation to fail", || async { (status_of(&server, id).await == "failed").then_some(()) }).await;
     let events = server.events(id).await;
     assert_eq!(events.last().unwrap()["kind"], "error");
+}
+
+#[tokio::test]
+async fn a_conversation_whose_node_still_has_to_say_why_it_failed_shows_that_reason_alone() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("go")).await;
+    link.expect_prompt().await;
+    let (node_id, token) = (link.id, link.token.clone());
+    drop(link);
+
+    let mut returned = server.connect_node(node_id, &token).await;
+    returned
+        .send(NodeToControl::Hello {
+            version: "0.1.0".into(),
+            hostname: "laptop".into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            agents: vec![],
+            sessions: vec![mycelium_proto::conversation::SessionPosition { conversation_id: id, last_seq: 0, live: false, failure_follows: true }],
+            kubernetes: None,
+            queues_agent_updates: true,
+        })
+        .await;
+    returned.send(NodeToControl::SessionFailed { conversation_id: id, seq: 1, message: "The folder /work/app does not exist on this node.".into() }).await;
+
+    common::eventually("the conversation to fail", || async { (status_of(&server, id).await == "failed").then_some(()) }).await;
+    let events = server.events(id).await;
+    let reasons: Vec<&serde_json::Value> = events.iter().filter(|event| event["kind"] == "error").map(|event| &event["payload"]["message"]).collect();
+    assert_eq!(reasons, [&json!("The folder /work/app does not exist on this node.")]);
 }
 
 #[tokio::test]

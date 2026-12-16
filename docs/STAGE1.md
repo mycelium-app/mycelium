@@ -598,7 +598,7 @@ Node to control plane:
 
 | type | fields |
 |---|---|
-| `hello` | `version, hostname, os, arch, agents: [{agent, version, available}], sessions: [{conversation_id, last_seq, live}]` (`live` is false for a session whose agent has exited) |
+| `hello` | `version, hostname, os, arch, agents: [{agent, version, available}], sessions: [{conversation_id, last_seq, live, failure_follows}]` (`live` is false for a session whose agent has exited; `failure_follows` is true when the node sends an unacknowledged `session_failed` for it next) |
 | `prompt_received` | `conversation_id, prompt_id` (sent once the prompt is written to the keeper) |
 | `session_started` | `conversation_id, acp_session_id, modes?, models?, config_options?` |
 | `acp_update` | `conversation_id, seq, update` |
@@ -659,7 +659,7 @@ Control plane to node:
 | `ping` | |
 | `revoked` | the node deletes its credential and exits 0 |
 
-The control plane keeps every sent `prompt` as unacknowledged until `prompt_received` arrives with its `prompt_id` (or the turn ends or the session fails). After a `hello`, it sends again the unacknowledged prompts of sessions the node reports live, and forgets those of sessions it does not. A `session_started` for the `acp_session_id` the conversation already holds sets mode and model only where they are empty. The node ignores a `prompt_id` it has already received (the ids it has written are persisted in the session directory) and answers a repeat with `prompt_received` again. Failures the node emits itself (a refused start, an unreachable keeper) take the next free `seq` for the conversation, tracked in the session directory, never a fixed value.
+The control plane keeps every sent `prompt` as unacknowledged until `prompt_received` arrives with its `prompt_id` (or the turn ends or the session fails). After a `hello`, it sends again the unacknowledged prompts of sessions the node reports live, and forgets those of sessions it does not. A `session_started` for the `acp_session_id` the conversation already holds sets mode and model only where they are empty. The node ignores a `prompt_id` it has already received (the ids it has written are persisted in the session directory) and answers a repeat with `prompt_received` again. Failures the node emits itself (a refused start, an unreachable keeper) take the next free `seq` for the conversation, tracked in the session directory, never a fixed value. The node keeps them in `unsent_failures.jsonl` there until they are acknowledged, and sends them again in order after a reconnect or a restart.
 
 An answer to a permission request is refused with 409 when the conversation has failed (`session_failed`, retry it first) or is no longer waiting for input (`already_resolved`). A pending send-now is forgotten when its node disconnects.
 
@@ -667,7 +667,7 @@ A node reports one `logins` entry per account: the agent's default home plus one
 
 `start_login` carries the method the node reported in `logins`: `claude` supports `oauth_token`, `codex` supports `device_auth`. Any other method is answered with `login_output` explaining it and `login_finished` with `ok` false.
 
-On `hello` the control plane marks every `working` or `input` conversation on that node that has no live session as `failed`, with an `error` event. A prompt for a conversation whose session is not live is preceded by `start_session` with `resume` set to its `acp_session_id`. Journal `seq` values keep increasing across a resume: the node continues from the end of the previous journal.
+On `hello` the control plane marks every `working` or `input` conversation on that node that has no live session as `failed`, with an `error` event, unless the node reports `failure_follows` for it: its `session_failed` then gives the reason. A prompt for a conversation whose session is not live is preceded by `start_session` with `resume` set to its `acp_session_id`. Journal `seq` values keep increasing across a resume: the node continues from the end of the previous journal.
 
 The node reconnects with exponential backoff (1s to 60s, jitter) and sends `hello` with the last
 acknowledged `seq` per live conversation; the control plane replies with `ack`s and the node

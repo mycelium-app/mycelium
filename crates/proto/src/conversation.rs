@@ -355,6 +355,8 @@ pub struct SessionPosition {
     pub last_seq: i64,
     #[serde(default = "session_is_live")]
     pub live: bool,
+    #[serde(default)]
+    pub failure_follows: bool,
 }
 
 fn session_is_live() -> bool {

@@ -1393,6 +1393,81 @@ async fn repeated_refusals_for_one_conversation_use_increasing_seqs() {
     assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "refusal seqs must increase, got {seqs:?}");
 }
 
+fn start_in(conversation_id: Uuid, cwd: &str) -> ControlToNode {
+    ControlToNode::StartSession { conversation_id, agent: AgentId::Claude, cwd: cwd.into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![], model: None, mcp_token: String::new(), provider: None }
+}
+
+async fn next_failure(connection: &mut Connection) -> NodeToControl {
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionFailed { .. })).await
+}
+
+#[tokio::test]
+async fn a_refused_start_is_sent_again_after_a_restart_until_it_is_acknowledged() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let daemon = fixture.start_daemon();
+    let mut first = control.accept().await;
+    let conversation = Uuid::from_u128(150);
+    first.send(start_in(conversation, "nowhere"));
+    let failed = next_failure(&mut first).await;
+
+    daemon.crash();
+    let restarted = fixture.start_daemon();
+    let mut second = control.accept().await;
+    let greeting = second.next_matching(is_hello).await;
+    let again = next_failure(&mut second).await;
+    second.send(ControlToNode::Ack { conversation_id: conversation, seq: seq_of(&failed).unwrap() });
+    let unsent = fixture.config.sessions_dir().join(conversation.to_string()).join("unsent_failures.jsonl");
+
+    for _ in 0..500 {
+        if !unsent.exists() {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    restarted.crash();
+    let _third = fixture.start_daemon();
+    let mut third = control.accept().await;
+    let later = third.next_matching(is_hello).await;
+
+    let NodeToControl::Hello { sessions, .. } = greeting else { unreachable!() };
+    let NodeToControl::Hello { sessions: later, .. } = later else { unreachable!() };
+    assert_eq!(again, failed);
+    assert!(sessions.iter().any(|session| session.conversation_id == conversation && !session.live && session.failure_follows), "{sessions:?}");
+    assert!(!unsent.exists() && later.iter().all(|session| !session.failure_follows), "{later:?}");
+}
+
+#[tokio::test]
+async fn a_refused_start_in_a_chat_that_ran_before_is_sent_again_after_everything_older() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let daemon = fixture.start_daemon();
+    let mut first = control.accept().await;
+    let conversation = Uuid::from_u128(151);
+    start_conversation(&mut first, conversation).await;
+    prompt(&first, conversation, "hello");
+    first.next_matching(|message| update_text(message).as_deref() == Some("late")).await;
+    common::kill_keepers(&fixture.config.sessions_dir());
+    let stopped = next_failure(&mut first).await;
+    first.send(start_in(conversation, "nowhere"));
+    let refused = next_failure(&mut first).await;
+
+    daemon.crash();
+    let _restarted = fixture.start_daemon();
+    let mut second = control.accept().await;
+    let mut replayed = Vec::new();
+
+    while replayed.last() != seq_of(&refused).as_ref() {
+        let message = second.next_matching(|message| seq_of(message).is_some()).await;
+        replayed.push(seq_of(&message).unwrap());
+    }
+
+    assert!(seq_of(&refused) > seq_of(&stopped), "{refused:?} reuses the number of {stopped:?}");
+    assert!(replayed.len() > 2 && replayed.windows(2).all(|pair| pair[0] < pair[1]), "{replayed:?}");
+}
+
 #[tokio::test]
 async fn a_refused_start_is_reported_once_and_not_again_for_the_prompt_sent_with_it() {
     let mut control = ControlServer::start().await;

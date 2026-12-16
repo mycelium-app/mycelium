@@ -17,7 +17,7 @@ use crate::terminal::{TerminalManager, user_shell};
 use crate::pod::PodRuntime;
 #[cfg(unix)]
 use crate::agents::pod_agents;
-use crate::session::{Launch, SessionHandle, SessionSpec, next_failure_seq, spawn_session};
+use crate::session::{Launch, SessionHandle, SessionSpec, forget_failures, keep_failure, next_failure_seq, spawn_session, unsent_failures};
 use crate::transcripts::TranscriptFollower;
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -26,7 +26,7 @@ use mycelium_proto::api::KubernetesNode;
 use mycelium_proto::conversation::{AgentId, AgentInfo, LoginInfo, LoginState, SessionPosition};
 use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -449,7 +449,9 @@ impl Daemon {
 
     pub async fn hello(&self) -> NodeToControl {
         let agents = self.agents().await;
-        let sessions = self.session_handles().into_iter().map(|(conversation_id, handle)| SessionPosition { conversation_id, last_seq: handle.acked(), live: !handle.ended() }).collect();
+        let mut waiting = self.conversations_with_unsent_failures();
+        let mut sessions: Vec<SessionPosition> = self.session_handles().into_iter().map(|(conversation_id, handle)| SessionPosition { conversation_id, last_seq: handle.acked(), live: !handle.ended(), failure_follows: waiting.remove(&conversation_id) }).collect();
+        sessions.extend(waiting.into_iter().map(|conversation_id| SessionPosition { conversation_id, last_seq: 0, live: false, failure_follows: true }));
         let kubernetes = self.kubernetes_report().await;
 
         NodeToControl::Hello { version: VERSION.to_string(), hostname: hostname(), os: std::env::consts::OS.to_string(), arch: std::env::consts::ARCH.to_string(), agents, sessions, kubernetes, queues_agent_updates: true }
@@ -521,7 +523,15 @@ impl Daemon {
             transcripts.on_connect();
         }
 
-        for (_, handle) in self.session_handles() {
+        let handles: HashMap<Uuid, SessionHandle> = self.session_handles().into_iter().collect();
+
+        for conversation_id in self.conversations_with_unsent_failures().into_iter().filter(|id| !handles.contains_key(id)) {
+            for (_, failure) in unsent_failures(&self.session_dir(conversation_id)) {
+                let _ = self.out.send(failure);
+            }
+        }
+
+        for handle in handles.values() {
             handle.replay();
         }
     }
@@ -605,7 +615,13 @@ impl Daemon {
 
         match message {
             ControlToNode::StartSession { conversation_id, agent: AgentId::Opencode, provider: Some(_), .. } if self.installs_before_starting(AgentId::Opencode) => self.install_then_start(conversation_id, AgentId::Opencode, message),
-            ControlToNode::Ack { conversation_id, seq } => self.with_session(conversation_id, |session| session.ack(seq)),
+            ControlToNode::Ack { conversation_id, seq } => {
+                forget_failures(&self.session_dir(conversation_id), seq);
+
+                if let Some((_, session)) = self.session_handles().into_iter().find(|(id, _)| *id == conversation_id) {
+                    session.ack(seq);
+                }
+            }
             ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
@@ -946,6 +962,14 @@ impl Daemon {
 
     fn session_dir(&self, conversation_id: Uuid) -> PathBuf {
         self.config.sessions_dir().join(conversation_id.to_string())
+    }
+
+    fn conversations_with_unsent_failures(&self) -> HashSet<Uuid> {
+        let Ok(entries) = std::fs::read_dir(self.config.sessions_dir()) else {
+            return HashSet::new();
+        };
+
+        entries.flatten().filter(|entry| !unsent_failures(&entry.path()).is_empty()).filter_map(|entry| Uuid::parse_str(entry.file_name().to_str()?).ok()).collect()
     }
 
     fn reattach_sessions(&self) {
@@ -1402,8 +1426,17 @@ impl Daemon {
     }
 
     fn fail_session(&self, conversation_id: Uuid, message: String) {
-        let seq = next_failure_seq(&self.session_dir(conversation_id));
-        let _ = self.out.send(NodeToControl::SessionFailed { conversation_id, seq, message });
+        let dir = self.session_dir(conversation_id);
+        let seq = next_failure_seq(&dir);
+        let failure = NodeToControl::SessionFailed { conversation_id, seq, message };
+        keep_failure(&dir, &failure);
+
+        match self.session_handles().into_iter().find(|(id, _)| *id == conversation_id) {
+            Some((_, session)) => session.fail(seq, failure),
+            None => {
+                let _ = self.out.send(failure);
+            }
+        }
     }
 
     fn write_status(&self) {

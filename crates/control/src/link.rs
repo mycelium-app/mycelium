@@ -255,6 +255,8 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
         }
         NodeToControl::SessionFailed { conversation_id, seq, mut message } => {
             if !runs_on_node(state, node_id, conversation_id).await? {
+                state.hub.send(node_id, ControlToNode::Ack { conversation_id, seq });
+
                 return Ok(());
             }
 
@@ -772,7 +774,8 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     tx.commit().await?;
 
     let live: HashSet<Uuid> = sessions.iter().filter(|session| session.live).map(|session| session.conversation_id).collect();
-    fail_conversations_without_a_session(state, node_id, &live).await?;
+    let accounted_for: HashSet<Uuid> = sessions.iter().filter(|session| session.live || session.failure_follows).map(|session| session.conversation_id).collect();
+    fail_conversations_without_a_session(state, node_id, &accounted_for).await?;
     state.hub.set_sessions(node_id, live.clone());
 
     let put_away = sqlx::query_as::<_, crate::store::ConversationRow>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_COLUMNS} from conversations where id = any($1) and archived_at is not null")))
@@ -818,10 +821,10 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     Ok(())
 }
 
-async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, live: &HashSet<Uuid>) -> ApiResult<()> {
+async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, accounted_for: &HashSet<Uuid>) -> ApiResult<()> {
     let running = sqlx::query_scalar::<_, Uuid>("select id from conversations where node_id = $1 and status in ('working', 'input')").bind(node_id).fetch_all(&state.pool).await?;
 
-    for conversation_id in running.into_iter().filter(|id| !live.contains(id)) {
+    for conversation_id in running.into_iter().filter(|id| !accounted_for.contains(id)) {
         let mut tx = state.pool.begin().await?;
         let Some(row) = lock_on_node(&mut tx, conversation_id, node_id).await? else {
             continue;
