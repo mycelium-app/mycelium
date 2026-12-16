@@ -132,7 +132,7 @@ fun NodesSettings(store: Store, platform: Platform, onOpenNode: (String) -> Unit
                 val nodeColumn = if (narrow) Col("Node", 104.dp, weight = 1f, overflow = Overflow.Wrap) else Col("Node", 120.dp, weight = 1f, rigid = true)
 
                 Table(
-                    listOf(nodeColumn, Col("Agents", 88.dp, priority = 1, rigid = true), Col("Versions", 88.dp, weight = 1f, overflow = Overflow.Wrap), Col("", 32.dp, align = ColumnAlign.End, rigid = true)),
+                    listOf(nodeColumn, Col("Agents", 88.dp, priority = 1, rigid = true), Col("Versions", 88.dp, preferred = 176.dp, weight = 1f, overflow = Overflow.Wrap), Col("", 32.dp, align = ColumnAlign.End, rigid = true)),
                     nodes.size,
                     { row, column ->
                         val node = nodes[row]

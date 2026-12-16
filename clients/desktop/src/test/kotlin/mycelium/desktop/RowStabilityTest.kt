@@ -299,13 +299,13 @@ class RowStabilityTest {
         rule.setContent { MyceliumTheme(true) { NodesSettings(store, StablePlatform, {}) } }
         rule.waitForIdle()
 
-        val header = rule.onNodeWithText("Mycelium", useUnmergedTree = true).box()
+        val header = rule.onNodeWithText("Versions", useUnmergedTree = true).box()
 
         nodes = willow(""","update_available":"v0.34.60"""")
         runBlocking { store.refresh() }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Update willow").fetchSemanticsNodes().isNotEmpty() }
 
-        assertEquals(header, rule.onNodeWithText("Mycelium", useUnmergedTree = true).box())
+        assertEquals(header, rule.onNodeWithText("Versions", useUnmergedTree = true).box())
     }
 
     @Test
