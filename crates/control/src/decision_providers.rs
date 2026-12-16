@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const PROVIDER_COLUMNS: &str = "id, name, base_url, api_key, model, uses, model_provider_id, created_at";
-const QUESTION_TYPES: [&str; 4] = ["noul", "choice", "score", "box"];
+pub const QUESTION_TYPES: [&str; 4] = ["noul", "choice", "score", "box"];
 const BROWSER_USE: &str = "browser";
 pub const SCREEN_ASSET: &str = "screen";
 const NO_BOX_CHAT_PROVIDER: &str = "Browser tasks need a Jev server that answers box questions. A chat provider answers yes or no, choice and score questions only";

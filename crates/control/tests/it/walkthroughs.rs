@@ -1,4 +1,4 @@
-use crate::common::{Client, NodeLink, Server};
+use crate::common::{Client, NodeLink, Server, call_tool};
 use mycelium_proto::link::{ControlToNode, GitCommand, NodeToControl};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -165,18 +165,20 @@ async fn a_step_without_a_title_is_refused_and_nothing_is_stored() {
 }
 
 #[tokio::test]
-async fn sections_and_their_icons_are_stored_on_each_step_and_unknown_icons_are_dropped() {
+async fn sections_and_their_icons_are_stored_on_each_step_and_an_unknown_icon_is_refused() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
     let conversation = server.create_conversation(link.id, None).await;
     let arguments = json!({"steps": [
         {"title": "Retry once", "section": "Retry logic", "icon": "logic", "files": [{"path": "a.rs", "diff": "+a"}]},
-        {"title": "Cover it", "section": " Tests ", "icon": "sparkles", "files": [{"path": "b.rs", "diff": "+b"}]},
+        {"title": "Cover it", "section": " Tests ", "icon": "", "files": [{"path": "b.rs", "diff": "+b"}]},
         {"title": "Loose end", "files": [{"path": "c.rs", "diff": "+c"}]},
     ]});
 
     call(&server, &mut link, Some(conversation.id), arguments).await;
+    let refused = call_tool(&server, &link.token, conversation.id, "walkthrough", json!({"steps": [{"title": "Shine", "icon": "sparkles", "files": [{"path": "a.rs"}]}]})).await;
 
+    assert_eq!(refused["content"][0]["text"], "walkthrough did nothing. steps[0].icon must be one of logic, tests, docs, config, ui, data, other.");
     let stored = latest(&server, conversation.id).await;
     assert_eq!((stored["steps"][0]["section"].clone(), stored["steps"][0]["icon"].clone()), (json!("Retry logic"), json!("logic")));
     assert_eq!((stored["steps"][1]["section"].clone(), stored["steps"][1]["icon"].clone()), (json!("Tests"), Value::Null));

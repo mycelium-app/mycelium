@@ -507,7 +507,7 @@ async fn a_proposal_that_cannot_work_is_refused_with_how_to_fix_it_and_stores_no
         (json!({"prompt": "Go", "preset": "daily at 09:00", "time_zone": "Mars/Olympus"}), "is not a time zone"),
         (json!({"prompt": "Go", "cron": "0 6 31 2 *"}), "never runs"),
         (json!({"prompt": " ", "preset": "daily at 09:00"}), "Give the prompt"),
-        (json!({"prompt": "Go", "preset": "daily at 09:00", "each_run": "sometimes"}), "each_run is same or new"),
+        (json!({"prompt": "Go", "preset": "daily at 09:00", "each_run": "sometimes"}), "each_run must be one of same, new"),
     ] {
         let result = propose(&server, &link, conversation, arguments.clone()).await;
         assert_eq!(result["isError"], true, "{arguments}");

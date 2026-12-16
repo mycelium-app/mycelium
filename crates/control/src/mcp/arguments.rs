@@ -30,8 +30,8 @@ fn typed(value: Value, schema: &Value, path: &str) -> Result<Value, Mismatch> {
     }
 
     if let Some(options) = schema["oneOf"].as_array() {
-        let text_first = options.iter().filter(|option| takes(option, "string")).chain(options.iter().filter(|option| !takes(option, "string")));
-        let found = text_first.filter(|option| !is_outside_choices(&value, option)).find_map(|option| typed(value.clone(), option, path).ok());
+        let mut text_first = options.iter().filter(|option| takes(option, "string")).chain(options.iter().filter(|option| !takes(option, "string")));
+        let found = text_first.find_map(|option| typed(value.clone(), option, path).ok());
 
         return found.ok_or_else(|| (path.to_string(), options.iter().map(needed).collect::<Vec<_>>().join(", or ")));
     }
@@ -48,7 +48,11 @@ fn typed(value: Value, schema: &Value, path: &str) -> Result<Value, Mismatch> {
     };
 
     match value {
-        Value::String(_) => Ok(value),
+        Value::String(text) => match schema["enum"].as_array() {
+            None => Ok(Value::String(text)),
+            Some(_) if text.trim().is_empty() => Ok(Value::Null),
+            Some(choices) => choices.iter().find(|choice| choice.as_str() == Some(text.trim())).cloned().ok_or_else(mismatch),
+        },
         Value::Bool(_) if takes(schema, "boolean") => Ok(value),
         Value::Number(_) if takes(schema, "number") => Ok(value),
         Value::Number(number) if takes(schema, "integer") => whole(&number).map(Value::Number).ok_or_else(mismatch),
@@ -73,10 +77,6 @@ fn types(schema: &Value) -> Vec<&str> {
         Value::String(name) => vec![name.as_str()],
         names => names.as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
     }
-}
-
-fn is_outside_choices(value: &Value, schema: &Value) -> bool {
-    value.is_string() && schema["enum"].as_array().is_some_and(|choices| !choices.contains(value))
 }
 
 fn takes(schema: &Value, name: &str) -> bool {

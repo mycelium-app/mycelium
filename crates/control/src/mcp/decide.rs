@@ -17,7 +17,7 @@ pub fn definitions() -> Value {
                         "additionalProperties": {
                             "type": "object",
                             "properties": {
-                                "type": {"type": "string", "enum": ["noul", "choice", "score"], "description": "noul is a yes or no question."},
+                                "type": {"type": "string", "enum": crate::decision_providers::QUESTION_TYPES, "description": "noul is a yes or no question. box finds where something is in an image, and needs a Jev server."},
                                 "instructions": {"type": "string", "description": "The question to answer."},
                                 "criteria": {"description": "For choice an object mapping each option to what it means; for score a list of level descriptions; for noul optionally {true, false}."},
                             },

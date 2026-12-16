@@ -6,7 +6,7 @@ use crate::group_connections;
 use crate::message_proposals;
 use crate::start_proposals;
 use crate::store::{CONVERSATION_COLUMNS, CONVERSATION_GROUP_SQL, ConversationRow, append_event, enum_text, find_owned, resolve_action_item};
-use mycelium_proto::conversation::{ConversationStatus, EventKind};
+use mycelium_proto::conversation::{AgentId, ConversationStatus, EventKind};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -43,7 +43,7 @@ pub fn definitions() -> Value {
                     "node": {"type": "string", "description": "The name of the node the folder is on, or the project and its worktree are on."},
                     "prompt": {"type": "string", "description": "The first message. Write it so it makes sense without this conversation."},
                     "title": {"type": "string", "description": "A title for the new conversation."},
-                    "agent": {"type": "string", "description": "claude, codex, vibe or opencode. Defaults to this conversation's agent."},
+                    "agent": {"type": "string", "enum": AgentId::ALL.map(AgentId::as_str), "description": "Defaults to this conversation's agent."},
                     "routing": {"type": "string", "enum": ["any_model", "claude_any", "codex_any", "vibe_any", "opencode_any"], "description": "Which accounts it may move between when one reaches its usage limit. Defaults to any_model, or to the named agent's accounts when agent is given."},
                     "reason": {"type": "string", "description": "A short reason, shown in this conversation's transcript."},
                 },
@@ -68,7 +68,7 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "conversation": {"type": "string", "description": "The conversation id or exact title."},
-                    "agent": {"type": "string", "enum": ["claude", "codex", "vibe", "opencode"], "description": "The agent to use. Omit to use the current agent."},
+                    "agent": {"type": "string", "enum": AgentId::ALL.map(AgentId::as_str), "description": "The agent to use. Omit to use the current agent."},
                     "account": {"type": "string", "description": "A signed-in account on the conversation's node. Omit to let Mycelium pick an eligible account for the agent."},
                     "provider_id": {"type": "string", "format": "uuid", "description": "The provider id from list_places, for an existing model chat."},
                     "model": {"type": "string", "description": "The model to use. A provider's default model is used when omitted."},

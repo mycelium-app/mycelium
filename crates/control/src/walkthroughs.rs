@@ -14,7 +14,7 @@ use mycelium_proto::stream::StreamMessage;
 use serde_json::Value;
 use uuid::Uuid;
 
-const SCOPES: [&str; 5] = ["uncommitted", "staged", "commit", "branch", "last_commit"];
+pub const SCOPES: [&str; 5] = ["uncommitted", "staged", "commit", "branch", "last_commit"];
 const ICONS: [&str; 7] = ["logic", "tests", "docs", "config", "ui", "data", "other"];
 
 #[derive(sqlx::FromRow)]

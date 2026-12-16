@@ -15,7 +15,7 @@ pub fn definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "scope": {"type": "string", "enum": ["uncommitted", "staged", "commit", "branch"], "description": "The changes the walkthrough is about: uncommitted is everything in the working tree that is not committed, staged files included (default); staged is only the changes staged for the next commit; commit is one commit, given as revision (the last commit when revision is left out); branch is this branch against its base branch, or against the branch or commit given as revision, or the commit range given as revision, such as main..topic."},
+                    "scope": {"type": "string", "enum": crate::walkthroughs::SCOPES, "description": "The changes the walkthrough is about: uncommitted is everything in the working tree that is not committed, staged files included (default); staged is only the changes staged for the next commit; commit is one commit, given as revision (the last commit when revision is left out); last_commit is the last commit, and takes no revision; branch is this branch against its base branch, or against the branch or commit given as revision, or the commit range given as revision, such as main..topic."},
                     "revision": {"type": "string", "description": "Optional. For the commit scope, the commit. For the branch scope, the base branch or commit to compare against, or a commit range such as main..topic."},
                     "steps": {
                         "type": "array",

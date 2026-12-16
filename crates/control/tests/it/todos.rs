@@ -63,7 +63,7 @@ async fn set_todos_refuses_an_unknown_status_and_a_missing_list() {
     let conversation = server.create_conversation(link.id, Some("Fix the login")).await;
 
     let unknown = call(&server, &link.token, Some(conversation.id), json!({"todos": [{"content": "Fix it", "status": "half done"}]})).await;
-    assert_eq!(unknown["error"]["code"], -32602);
+    assert_eq!((unknown["result"]["isError"].clone(), unknown["result"]["content"][0]["text"].clone()), (json!(true), json!("set_todos did nothing. todos[0].status must be one of pending, in_progress, completed.")));
 
     let missing = call(&server, &link.token, Some(conversation.id), json!({})).await;
     assert_eq!(missing["error"]["code"], -32602);

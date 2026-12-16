@@ -253,6 +253,28 @@ async fn a_value_that_cannot_be_used_is_refused_by_name_and_nothing_changes() {
 }
 
 #[tokio::test]
+async fn issues_are_listed_by_state_and_an_unknown_state_is_refused() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    open_issue(&server.user, &slop, "Chips clip", "").await;
+    call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 2, "open": false})).await;
+
+    let mut shown = Vec::new();
+
+    for state in [json!({}), json!({"state": "open"}), json!({"state": " "}), json!({"state": "closed"}), json!({"state": "all"})] {
+        let listed = text(&call_tool(&server, &link.token, conversation, "list_issues", state).await);
+        shown.push((listed.contains("Composer has no edge"), listed.contains("Chips clip")));
+    }
+
+    let refused = call_tool(&server, &link.token, conversation, "list_issues", json!({"state": "finished"})).await;
+
+    assert_eq!(shown, [(true, false), (true, false), (true, false), (false, true), (true, true)]);
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "list_issues did nothing. state must be one of open, closed, all.".to_string()));
+}
+
+#[tokio::test]
 async fn a_text_field_that_says_false_stays_text() {
     let server = Server::start().await;
     let slop = group(&server.user, "slop").await;

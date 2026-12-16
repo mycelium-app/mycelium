@@ -1,9 +1,12 @@
 use super::call::{ToolCall, ToolReply};
 use crate::api_access;
 use crate::error::ApiResult;
+use crate::integration_proxy;
 use serde_json::{Value, json};
 
 pub fn definitions() -> Value {
+    let scopes = [api_access::SCOPES.as_slice(), integration_proxy::SCOPES.as_slice()].concat();
+
     json!([
         {
             "name": "request_api_access",
@@ -11,7 +14,7 @@ pub fn definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "scopes": {"type": "array", "items": {"type": "string", "enum": ["conversations:read", "conversations:write", "nodes:read", "settings:read", "assistants", "full"]}, "description": "The access you need. full covers every route the narrower scopes do not, writes included such as deciding message proposals and creating conversations, within this conversation's reach and the expiry. Ask for full when the job needs it rather than the narrowest scope that almost works: the person decides on the approval card and can untick scopes."},
+                    "scopes": {"type": "array", "items": {"type": "string", "enum": scopes}, "description": "The access you need. full covers every route the narrower scopes do not, writes included such as deciding message proposals and creating conversations, within this conversation's reach and the expiry. Ask for full when the job needs it rather than the narrowest scope that almost works: the person decides on the approval card and can untick scopes."},
                     "hours": {"type": "integer", "description": "How long the access lasts, 1 to 24. Defaults to 4."},
                     "integration": {"type": "string", "description": "Ask for API access to one integration account instead of Mycelium's own API: its name or id. Scopes are then read and write. On approval you are told a file holding a token and an address under /api/v1/integrations/{id}/proxy/ that forwards to the integration's API with its credentials added, so you never handle its key."},
                     "reason": {"type": "string", "description": "A short reason the person should approve it."},

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.150
+
+- A to-do list, an approval request or another event is no longer lost when two things write to the same chat at the same moment.
+- Changing the model of a chat while it replies stops the reply and switches straight away, instead of hanging. A message waiting behind that reply goes to the new model.
+- A Mycelium tool refuses a choice it does not know and lists the valid ones, instead of quietly doing something else. Tool definitions list every choice the tool accepts.
+
 ## v0.34.149
 
 - A chat that stays open across an update gets Mycelium's new tools without a new session, in Claude Code and OpenCode. Codex and Mistral Vibe do not load new tools into a running chat.

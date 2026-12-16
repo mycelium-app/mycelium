@@ -351,8 +351,11 @@ async fn a_request_with_unknown_scopes_no_scopes_a_bad_duration_or_no_reason_is_
     let mut link = server.online_node("laptop").await;
     let conversation = working_conversation(&server, &mut link).await;
 
+    let unknown = tool(&server, &link, conversation, "request_api_access", json!({"scopes": ["nodes:write"], "reason": "r"})).await;
+    assert!(text(&unknown).starts_with("request_api_access did nothing. scopes[0] must be one of conversations:read,"), "{unknown}");
+
     for arguments in [
-        json!({"scopes": ["nodes:write"], "reason": "r"}),
+        json!({"scopes": ["write"], "reason": "r"}),
         json!({"scopes": [], "reason": "r"}),
         json!({"scopes": ["nodes:read"], "hours": 0, "reason": "r"}),
         json!({"scopes": ["nodes:read"], "hours": 25, "reason": "r"}),
