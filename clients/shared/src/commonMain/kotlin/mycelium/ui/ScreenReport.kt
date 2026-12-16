@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -40,6 +41,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as BitmapCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -358,22 +360,17 @@ fun ScreenReportOverlay(store: Store, state: AppState, capture: ScreenCapture, o
                 }
             },
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val shown = backdrop ?: return@Canvas
-            val area = selection
+        Canvas(Modifier.fillMaxSize().drawWithCache {
+            val shown = backdrop ?: return@drawWithCache onDrawBehind {}
+            val shaded = obtainGraphicsLayer().apply { record { drawImage(shown.shaded) } }
+            val clear = obtainGraphicsLayer().apply { record { drawImage(shown.clear) } }
 
-            drawImage(shown.shaded)
-
-            if (area == null) {
-                return@Canvas
+            onDrawBehind {
+                drawLayer(shaded)
+                selection?.let { area -> clipRect(area.left, area.top, area.right, area.bottom) { drawLayer(clear) } }
             }
-
-            val corner = IntOffset(area.left.roundToInt().coerceIn(0, shown.clear.width), area.top.roundToInt().coerceIn(0, shown.clear.height))
-            val within = IntSize(area.right.roundToInt().coerceAtMost(shown.clear.width) - corner.x, area.bottom.roundToInt().coerceAtMost(shown.clear.height) - corner.y)
-
-            if (within.width > 0 && within.height > 0) {
-                drawImage(shown.clear, corner, within, corner, within)
-            }
+        }) {
+            val area = selection ?: return@Canvas
 
             clipRect(area.left, area.top, area.right, area.bottom) {
                 val inProgress = stroking?.let { markFor(it.tool, colour, it.from, it.spots.last(), it.spots) }
