@@ -314,9 +314,7 @@ jobs:
         id: tags
         run: |
           image=ghcr.io/${{ github.repository }}
-          newest=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
           tags="$image:${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_NAME" = "$newest" ] && tags="$tags,$image:latest"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -358,9 +356,7 @@ jobs:
         id: tags
         run: |
           image=ghcr.io/${{ github.repository_owner }}/mycelium-agent
-          newest=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
           tags="$image:${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_NAME" = "$newest" ] && tags="$tags,$image:latest"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -399,9 +395,7 @@ jobs:
         id: tags
         run: |
           image=ghcr.io/${{ github.repository_owner }}/mycelium-local-speech
-          newest=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
           tags="$image:${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_NAME" = "$newest" ] && tags="$tags,$image:latest"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -485,7 +479,6 @@ jobs:
           printf '%s' "$GITHUB_REF_NAME" > dist/latest
           awk -v tag="## $GITHUB_REF_NAME" '$0 == tag {on=1; next} /^## / {on=0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           [ -s "$RUNNER_TEMP/notes.md" ] || echo "mycelium $GITHUB_REF_NAME." > "$RUNNER_TEMP/notes.md"
-          newest=$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             ci/annotate-failure.sh Publish gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
               --title "mycelium $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
@@ -501,8 +494,7 @@ jobs:
           done
 
           if [ "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ]; then
-            ci/annotate-failure.sh Publish gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false \
-              --latest="$([ "$GITHUB_REF_NAME" = "$newest" ] && echo true || echo false)"
+            ci/annotate-failure.sh Publish gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
           fi
 
       - name: Remove Docker build records from published releases
@@ -526,3 +518,33 @@ jobs:
           jq -nc --arg version "${GITHUB_REF_NAME#v}" --argjson projects "$projects" '{version: $version, projects: $projects}' > "$RUNNER_TEMP/glitchtip-release.json"
           ci/annotate-failure.sh "GlitchTip release" curl -fsS -o /dev/null -X POST "$GLITCHTIP_URL/api/0/organizations/$GLITCHTIP_ORGANISATION/releases/" \
             -H "Authorization: Bearer $GLITCHTIP_TOKEN" -H 'Content-Type: application/json' --data-binary "@$RUNNER_TEMP/glitchtip-release.json"
+
+  latest:
+    name: Mark the newest published release as latest
+    if: always() && needs.release.result != 'skipped'
+    needs: release
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Mark latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          ci/annotate-failure.sh "Mark latest" ci/mark-latest.sh "$GITHUB_REPOSITORY"
+          "ghcr.io/$GITHUB_REPOSITORY" "ghcr.io/$GITHUB_REPOSITORY_OWNER/mycelium-agent" "ghcr.io/$GITHUB_REPOSITORY_OWNER/mycelium-local-speech"
