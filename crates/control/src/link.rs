@@ -23,7 +23,7 @@ use mycelium_proto::conversation::{AgentId, AgentInfo, ConversationStatus, Event
 use mycelium_proto::link::{ControlToNode, MAX_MESSAGE_BYTES, NodeToControl, REPLACED_CLOSE_CODE};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, interval_at, sleep_until};
@@ -35,6 +35,10 @@ const SESSION_STATE_UPDATES: [&str; 3] = ["available_commands_update", "config_o
 const UPDATE_BATCH_WINDOW: Duration = Duration::from_millis(200);
 const UPDATE_BATCH_LIMIT: usize = 256;
 const TOOL_UPDATE_CACHE_LIMIT: usize = 2048;
+const FIRST_SAVE_RETRY: Duration = Duration::from_millis(100);
+const LONGEST_SAVE_RETRY: Duration = Duration::from_secs(10);
+const REFUSALS_BEFORE_SKIPPING: u32 = 5;
+const UNSAVED_EVENTS_HELD: usize = 10_000;
 const MERGEABLE_CHUNKS: [&str; 2] = ["agent_message_chunk", "agent_thought_chunk"];
 
 const AGENT_ACTIVITY: [&str; 5] = ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
@@ -64,23 +68,29 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
 
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let mut last_frame = Instant::now();
-    let mut batch = UpdateBatch::default();
+    let mut events = EventQueue::default();
     let mut icons_checked = false;
     let mut window_started = Instant::now();
     let mut frames_in_window = 0u32;
 
     let connected = Instant::now();
     let ended: String = loop {
-        let flush_at = batch.deadline;
-        let flush_due = async move {
-            match flush_at {
+        let save_at = events.save_at;
+        let save_due = async move {
+            match save_at {
                 Some(at) => sleep_until(at).await,
                 None => std::future::pending().await,
             }
         };
 
         tokio::select! {
-            _ = flush_due => batch.flush(&state, node_id).await,
+            _ = save_due => {
+                events.save(&state, node_id).await;
+
+                if events.left_some_with_the_node && events.waiting.is_empty() {
+                    break "more events waited for the database than the server holds, so the node connects again and sends the rest".to_string();
+                }
+            }
             message = outgoing.recv() => {
                 let Some(message) = message else {
                     if state.hub.is_replaced(node_id, connection_id) {
@@ -116,15 +126,18 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                     }
 
                     match serde_json::from_str::<NodeToControl>(&text) {
-                        Ok(NodeToControl::AcpUpdate { conversation_id, seq, update }) => {
-                            batch.push(conversation_id, seq, update);
+                        Ok(message) if Event::of(&message).is_some() => {
+                            let batched = matches!(message, NodeToControl::AcpUpdate { .. });
+                            events.push(message);
 
-                            if batch.len >= UPDATE_BATCH_LIMIT {
-                                batch.flush(&state, node_id).await;
+                            if !events.retrying() && (!batched || events.waiting.len() >= UPDATE_BATCH_LIMIT) {
+                                events.save(&state, node_id).await;
                             }
                         }
                         Ok(message) => {
-                            batch.flush(&state, node_id).await;
+                            if !events.retrying() {
+                                events.save(&state, node_id).await;
+                            }
 
                             let first_hello = matches!(&message, NodeToControl::Hello { .. }) && !icons_checked;
 
@@ -179,7 +192,9 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
 
     tracing::warn!("the link to node {node_id} ended after {} seconds: {ended}. Its last frame came {} ms before.", connected.elapsed().as_secs(), last_frame.elapsed().as_millis());
 
-    batch.flush(&state, node_id).await;
+    if !events.retrying() {
+        events.save(&state, node_id).await;
+    }
 
     if state.hub.unregister(node_id, connection_id) {
         state.finish_logins_of_node(node_id);
@@ -202,13 +217,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
 
             Ok(())
         }
-        NodeToControl::AcpUpdate { conversation_id, seq, update } => {
-            let mut batch = UpdateBatch::default();
-            batch.push(conversation_id, seq, update);
-            batch.flush(state, node_id).await;
-
-            Ok(())
-        }
+        NodeToControl::AcpUpdate { conversation_id, seq, update } => EventQueue::default().write(state, node_id, conversation_id, vec![(seq, update)]).await,
         NodeToControl::PermissionRequest { conversation_id, seq, request_id, request } => {
             let mut payload = request.clone();
 
@@ -1059,30 +1068,136 @@ async fn record_requeuing(state: &AppState, node_id: Uuid, conversation_id: Uuid
     Ok(inserted)
 }
 
-#[derive(Default)]
-struct UpdateBatch {
-    pending: HashMap<Uuid, Vec<(i64, Value)>>,
-    last_tool_updates: HashMap<(Uuid, String), Value>,
-    deadline: Option<Instant>,
-    len: usize,
+struct Event<'a> {
+    conversation_id: Uuid,
+    seq: Option<i64>,
+    kind: &'a str,
 }
 
-impl UpdateBatch {
-    fn push(&mut self, conversation_id: Uuid, seq: i64, update: Value) {
-        self.pending.entry(conversation_id).or_default().push((seq, update));
-        self.len += 1;
-        self.deadline.get_or_insert_with(|| Instant::now() + UPDATE_BATCH_WINDOW);
+impl Event<'_> {
+    fn of(message: &NodeToControl) -> Option<Event<'_>> {
+        let (conversation_id, seq, kind) = match message {
+            NodeToControl::AcpUpdate { conversation_id, seq, update } => (conversation_id, Some(*seq), update["update"]["sessionUpdate"].as_str().unwrap_or("update")),
+            NodeToControl::PermissionRequest { conversation_id, seq, .. } => (conversation_id, Some(*seq), "permission_request"),
+            NodeToControl::TurnEnd { conversation_id, seq, .. } => (conversation_id, Some(*seq), "turn_end"),
+            NodeToControl::SessionFailed { conversation_id, seq, .. } => (conversation_id, Some(*seq), "session_failed"),
+            NodeToControl::SessionNotice { conversation_id, seq, .. } => (conversation_id, Some(*seq), "session_notice"),
+            NodeToControl::SessionStarted { conversation_id, .. } => (conversation_id, None, "session_started"),
+            NodeToControl::SessionClosed { conversation_id } => (conversation_id, None, "session_closed"),
+            NodeToControl::SessionEvicted { conversation_id } => (conversation_id, None, "session_evicted"),
+            _ => return None,
+        };
+
+        Some(Event { conversation_id: *conversation_id, seq, kind })
+    }
+}
+
+#[derive(Default)]
+struct EventQueue {
+    waiting: VecDeque<NodeToControl>,
+    last_tool_updates: HashMap<(Uuid, String), Value>,
+    save_at: Option<Instant>,
+    failures: u32,
+    refusals: u32,
+    left_some_with_the_node: bool,
+}
+
+impl EventQueue {
+    fn push(&mut self, message: NodeToControl) {
+        if self.left_some_with_the_node || self.waiting.len() >= UNSAVED_EVENTS_HELD {
+            self.left_some_with_the_node = true;
+
+            return;
+        }
+
+        self.waiting.push_back(message);
+        self.save_at.get_or_insert_with(|| Instant::now() + UPDATE_BATCH_WINDOW);
     }
 
-    async fn flush(&mut self, state: &AppState, node_id: Uuid) {
-        self.deadline = None;
-        self.len = 0;
+    fn retrying(&self) -> bool {
+        self.failures > 0 || self.refusals > 0
+    }
 
-        for (conversation_id, items) in std::mem::take(&mut self.pending) {
-            if let Err(cause) = self.write(state, node_id, conversation_id, items).await {
-                tracing::warn!("node {node_id} update batch failed: {cause:?}");
+    fn updates_to_save_together(&self, conversation_id: Uuid) -> Vec<(i64, Value)> {
+        let of_this_chat = self.waiting.iter().filter(|message| Event::of(message).is_some_and(|event| event.conversation_id == conversation_id));
+        let updates = of_this_chat.map_while(|message| match message {
+            NodeToControl::AcpUpdate { seq, update, .. } => Some((*seq, update.clone())),
+            _ => None,
+        });
+
+        updates.take(if self.refusals > 0 { 1 } else { UPDATE_BATCH_LIMIT }).collect()
+    }
+
+    async fn save(&mut self, state: &AppState, node_id: Uuid) {
+        self.save_at = None;
+
+        while let Some(first) = self.waiting.front().cloned() {
+            let Some(event) = Event::of(&first) else {
+                self.waiting.pop_front();
+
+                continue;
+            };
+            let updates = self.updates_to_save_together(event.conversation_id);
+            let together = updates.len().max(1);
+            let saved = match &first {
+                NodeToControl::AcpUpdate { .. } => self.write(state, node_id, event.conversation_id, updates).await,
+                message => handle(state, node_id, message.clone()).await,
+            };
+            let Err(error) = saved else {
+                self.forget_first(event.conversation_id, together);
+
+                continue;
+            };
+
+            if error.code() != "internal" {
+                tracing::warn!("node {node_id} message failed: {error:?}");
+                self.forget_first(event.conversation_id, together);
+
+                continue;
+            }
+
+            let code = error.database_code().unwrap_or("none").to_string();
+
+            if error.database_unavailable() || highest_node_seq(&state.pool, event.conversation_id).await.is_err() {
+                let cause = error.into_cause();
+                let delay = (FIRST_SAVE_RETRY * 2u32.saturating_pow(self.failures)).min(LONGEST_SAVE_RETRY);
+                tracing::warn!("{} events from node {node_id} wait for the database and are tried again in {} ms: {cause}", self.waiting.len(), delay.as_millis());
+                self.failures = (self.failures + 1).min(16);
+                self.save_at = Some(Instant::now() + delay);
+
+                return;
+            }
+
+            drop(error.into_cause());
+            self.refusals += 1;
+
+            if self.refusals < REFUSALS_BEFORE_SKIPPING {
+                tracing::warn!("the database refused a {} event of {} from node {node_id} with code {code}, and it is tried again", event.kind, event.conversation_id);
+                self.save_at = Some(Instant::now() + FIRST_SAVE_RETRY * self.refusals);
+
+                return;
+            }
+
+            tracing::error!("the database refuses a {} event of {} with code {code}, so the event is skipped", event.kind, event.conversation_id);
+            self.forget_first(event.conversation_id, 1);
+
+            if let Some(seq) = event.seq {
+                state.hub.send(node_id, ControlToNode::Ack { conversation_id: event.conversation_id, seq });
             }
         }
+    }
+
+    fn forget_first(&mut self, conversation_id: Uuid, count: usize) {
+        let mut left = count;
+
+        self.waiting.retain(|message| {
+            let saved = left > 0 && Event::of(message).is_some_and(|event| event.conversation_id == conversation_id);
+            left -= usize::from(saved);
+
+            !saved
+        });
+        self.failures = 0;
+        self.refusals = 0;
     }
 
     async fn write(&mut self, state: &AppState, node_id: Uuid, conversation_id: Uuid, items: Vec<(i64, Value)>) -> ApiResult<()> {

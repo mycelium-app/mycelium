@@ -4,6 +4,11 @@ use mycelium_proto::conversation::{AgentId, LoginInfo, LoginState};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::json;
+use std::sync::{Arc, Mutex};
+use tracing_subscriber::Layer as _;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -99,6 +104,145 @@ async fn acp_updates_are_stored_acknowledged_and_deduplicated_by_seq_across_reco
     let seqs: Vec<i64> = events.iter().map(|event| event["seq"].as_i64().unwrap()).collect();
     assert_eq!(seqs, vec![1, 2, 3, 4], "{events:?}");
     assert_eq!(events[2]["payload"]["sessionUpdate"], "replayed");
+}
+
+async fn fail_to_save(server: &Server, containing: &str, code: &str, times: i64) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "create sequence failed_saves;
+         create function fail_a_save() returns trigger language plpgsql as $$ begin
+             if new.payload::text like '%{containing}%' and nextval('failed_saves') <= {times} then
+                 raise exception 'cannot store %', new.payload using errcode = '{code}';
+             end if;
+             return new;
+         end $$;
+         create trigger fail_a_save before insert on events for each row execute function fail_a_save();"
+    )))
+    .execute(&server.pool)
+    .await
+    .unwrap();
+}
+
+async fn running_session(server: &Server) -> (NodeLink, Uuid) {
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("Fix the login")).await.id;
+    link.expect_start_session().await;
+    link.start_session(conversation, "acp-1").await;
+    let (prompt_id, _) = link.expect_prompt().await;
+    link.send(NodeToControl::PromptReceived { conversation_id: conversation, prompt_id }).await;
+
+    (link, conversation)
+}
+
+fn step(conversation_id: Uuid, seq: i64) -> NodeToControl {
+    NodeToControl::AcpUpdate { conversation_id, seq, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "tool_call", "toolCallId": format!("step-{seq}"), "title": "Read"}}) }
+}
+
+async fn steps_stored(server: &Server, conversation: Uuid) -> Vec<String> {
+    let stored = server.events(conversation).await;
+    let of_the_session = stored.iter().filter(|event| event["kind"] == "acp_update" || event["kind"] == "turn_end");
+
+    of_the_session.map(|event| event["payload"]["update"]["toolCallId"].as_str().or(event["kind"].as_str()).unwrap().to_string()).collect()
+}
+
+async fn until_acknowledged(link: &mut NodeLink, conversation: Uuid, seq: i64) {
+    while link.expect_ack().await != (conversation, seq) {}
+}
+
+#[tokio::test]
+async fn events_wait_for_a_database_that_is_away_longer_than_five_tries_and_are_kept_once_in_order() {
+    let server = Server::start().await;
+    let (mut link, conversation) = running_session(&server).await;
+    fail_to_save(&server, "step-2", "57P03", 6).await;
+
+    for seq in 1..=4 {
+        link.send(step(conversation, seq)).await;
+    }
+
+    link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq: 5, stop_reason: "end_turn".into(), usage: None }).await;
+    link.send(step(conversation, 6)).await;
+    until_acknowledged(&mut link, conversation, 6).await;
+
+    assert_eq!(steps_stored(&server, conversation).await, ["step-1", "step-2", "step-3", "step-4", "turn_end", "step-6"]);
+}
+
+#[tokio::test]
+async fn a_turn_end_lost_to_a_deadlock_is_saved_on_the_next_try() {
+    let server = Server::start().await;
+    let (mut link, conversation) = running_session(&server).await;
+    fail_to_save(&server, "end_turn", "40P01", 1).await;
+
+    link.send(step(conversation, 1)).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq: 2, stop_reason: "end_turn".into(), usage: None }).await;
+    link.send(step(conversation, 3)).await;
+    until_acknowledged(&mut link, conversation, 3).await;
+
+    assert_eq!(steps_stored(&server, conversation).await, ["step-1", "turn_end", "step-3"]);
+}
+
+#[tokio::test]
+async fn an_event_the_database_refuses_is_skipped_alone_and_reported_once_without_its_content() {
+    let reported = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let writer = reported.clone();
+    let errors = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(move || Captured(writer.clone())).with_filter(LevelFilter::ERROR);
+    tracing_subscriber::registry().with(errors).init();
+    let server = Server::start().await;
+    let (mut link, conversation) = running_session(&server).await;
+    fail_to_save(&server, "step-2", "23514", i64::MAX).await;
+
+    for seq in 1..=4 {
+        link.send(step(conversation, seq)).await;
+    }
+
+    until_acknowledged(&mut link, conversation, 4).await;
+    let reported = String::from_utf8(reported.lock().unwrap().clone()).unwrap();
+
+    assert_eq!(steps_stored(&server, conversation).await, ["step-1", "step-3", "step-4"]);
+    assert_eq!(reported.lines().count(), 1, "{reported}");
+    assert!(reported.contains(&conversation.to_string()) && reported.contains("tool_call") && reported.contains("23514"), "{reported}");
+    assert!(!reported.contains("step-2"), "{reported}");
+}
+
+#[tokio::test]
+async fn events_beyond_what_the_server_holds_stay_with_the_node_and_are_sent_again_once_the_database_is_back() {
+    const EVENTS: i64 = 10_050;
+
+    let server = Server::start().await;
+    let (mut link, conversation) = running_session(&server).await;
+    fail_to_save(&server, "step-", "57P03", i64::MAX).await;
+
+    for seq in 1..=EVENTS {
+        link.send(step(conversation, seq)).await;
+    }
+
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    sqlx::query("drop trigger fail_a_save on events").execute(&server.pool).await.unwrap();
+    assert!(link.closed().await);
+
+    let mut again = server.connect_node(link.id, &link.token).await;
+    again.hello(vec![(conversation, EVENTS)]).await;
+    let (_, acknowledged) = again.expect_ack().await;
+
+    for seq in acknowledged + 1..=EVENTS {
+        again.send(step(conversation, seq)).await;
+    }
+
+    until_acknowledged(&mut again, conversation, EVENTS).await;
+
+    assert_eq!(steps_stored(&server, conversation).await, (1..=EVENTS).map(|seq| format!("step-{seq}")).collect::<Vec<_>>());
+}
+
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn chunk(kind: &str, text: &str) -> serde_json::Value {

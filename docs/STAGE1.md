@@ -673,6 +673,8 @@ The node reconnects with exponential backoff (1s to 60s, jitter) and sends `hell
 acknowledged `seq` per live conversation; the control plane replies with `ack`s and the node
 replays everything after them from the keepers.
 
+The control plane acknowledges an event only once it is saved. While the database is unavailable (no connection, a timeout, a deadlock or a serialisation failure) it holds the events in order and retries with a growing delay of up to ten seconds, without closing the link. It holds up to 10,000 events; the rest stay with the node, and the link closes once after the held ones are saved, so the node sends them again. An event the database refuses is skipped after five tries and reported with its conversation, kind and database error code.
+
 ## Node daemon
 
 ### Config

@@ -3,19 +3,24 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use mycelium_proto::api::ErrorBody;
 
+const UNAVAILABLE_CLASSES: [&str; 6] = ["08", "40", "53", "55", "57", "58"];
+const READ_ONLY_TRANSACTION: &str = "25006";
+
 #[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
     error: &'static str,
     message: String,
     cause: Option<String>,
+    database_code: Option<String>,
+    database_unavailable: bool,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, error: &'static str, message: impl Into<String>) -> ApiError {
-        ApiError { status, error, message: message.into(), cause: None }
+        ApiError { status, error, message: message.into(), cause: None, database_code: None, database_unavailable: false }
     }
 
     pub fn code(&self) -> &'static str {
@@ -24,6 +29,14 @@ impl ApiError {
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    pub fn database_code(&self) -> Option<&str> {
+        self.database_code.as_deref()
+    }
+
+    pub fn database_unavailable(&self) -> bool {
+        self.database_unavailable
     }
 
     pub fn unauthorised() -> ApiError {
@@ -64,7 +77,17 @@ impl Drop for ApiError {
 
 impl From<sqlx::Error> for ApiError {
     fn from(cause: sqlx::Error) -> ApiError {
-        ApiError::internal(cause)
+        let database_code = cause.as_database_error().and_then(|error| error.code()).map(|code| code.to_string());
+        let database_unavailable = match (&cause, database_code.as_deref()) {
+            (_, Some(code)) => code == READ_ONLY_TRANSACTION || UNAVAILABLE_CLASSES.iter().any(|class| code.starts_with(class)),
+            (sqlx::Error::Io(_) | sqlx::Error::Tls(_) | sqlx::Error::Protocol(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::WorkerCrashed, None) => true,
+            _ => false,
+        };
+        let mut error = ApiError::internal(cause);
+        error.database_code = database_code;
+        error.database_unavailable = database_unavailable;
+
+        error
     }
 }
 
