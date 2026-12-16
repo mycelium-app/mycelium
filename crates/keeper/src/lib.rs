@@ -130,8 +130,13 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
     };
     agent.env(SESSION_MARK, &dir);
 
-    if let Some(relay) = relay {
-        agent.env(RELAY_URL_ENV, relay::serve(relay).await?);
+    let serving = match relay {
+        Some(relay) => Some(Arc::new(relay::serve(relay).await?)),
+        None => None,
+    };
+
+    if let Some(serving) = &serving {
+        agent.env(RELAY_URL_ENV, &serving.url);
     }
 
     stop_with_keeper(&mut agent);
@@ -139,7 +144,7 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::from(stderr_file))
+        .stderr(if serving.is_some() { Stdio::piped() } else { Stdio::from(stderr_file.try_clone()?) })
         .spawn()
         .with_context(|| format!("start {program}"))?;
     let mut child_stdin = child.stdin.take().context("agent stdin")?;
@@ -151,6 +156,17 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
         job
     };
     let child_stdout = child.stdout.take().context("agent stdout")?;
+
+    let complaints = serving.clone().zip(child.stderr.take()).map(|(serving, child_stderr)| {
+        let mut stderr_file = stderr_file;
+
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(child_stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = writeln!(stderr_file, "{}", serving.without_token(&line));
+            }
+        })
+    });
 
     let (frames_to_agent, mut frames_from_clients) = mpsc::unbounded_channel::<Value>();
 
@@ -170,9 +186,14 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
     });
 
     let reader_shared = shared.clone();
+    let reader_serving = serving.clone();
     let reader = tokio::spawn(async move {
         let mut lines = BufReader::new(child_stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
+            let line = match &reader_serving {
+                Some(serving) => serving.without_token(&line),
+                None => line,
+            };
             let Ok(frame) = serde_json::from_str::<Value>(&line) else {
                 tracing::warn!("agent wrote a line that is not JSON");
                 continue;
@@ -226,8 +247,18 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
     };
     #[cfg(windows)]
     drop(job);
+
+    if let Some(serving) = &serving {
+        serving.stop();
+    }
+
     stop_strays(&dir).await;
     let _ = tokio::time::timeout(EXIT_DRAIN_TIMEOUT, reader).await;
+
+    if let Some(complaints) = complaints {
+        let _ = tokio::time::timeout(EXIT_DRAIN_TIMEOUT, complaints).await;
+    }
+
     let code = status.code().unwrap_or(-1);
     let mut exit = json!({"exit": code});
     if let Some(reason) = shared.failure.lock().ok().and_then(|failure| failure.clone()) {

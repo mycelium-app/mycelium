@@ -1947,31 +1947,58 @@ const PROVIDER_KEY: &str = "placeholder-provider-key-7431";
 struct FakeProvider {
     address: String,
     keys: Arc<std::sync::Mutex<Vec<String>>>,
+    routes: Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+fn responses_stream() -> String {
+    let event = |sequence: u32, kind: &str, rest: serde_json::Value| {
+        let mut data = serde_json::json!({"type": kind, "sequence_number": sequence});
+        data.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+
+        format!("event: {kind}\ndata: {data}\n\n")
+    };
+    let message = serde_json::json!({"id": "msg_1", "type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "the provider answered", "annotations": []}]});
+
+    [
+        event(0, "response.created", serde_json::json!({"response": {"id": "resp_1", "object": "response", "status": "in_progress", "model": "subq-savant-1.4", "output": []}})),
+        ": keepalive\n\n".to_string(),
+        event(1, "response.output_item.added", serde_json::json!({"output_index": 0, "item": {"id": "msg_1", "type": "message", "role": "assistant", "status": "in_progress", "content": []}})),
+        event(2, "response.output_text.delta", serde_json::json!({"item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": "the provider "})),
+        event(3, "response.output_text.delta", serde_json::json!({"item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": "answered"})),
+        event(4, "response.output_item.done", serde_json::json!({"output_index": 0, "item": message})),
+        event(5, "response.completed", serde_json::json!({"response": {"id": "resp_1", "object": "response", "status": "completed", "model": "subq-savant-1.4", "output": [message], "usage": {"input_tokens": 4, "output_tokens": 3, "total_tokens": 7}}})),
+    ]
+    .concat()
 }
 
 impl FakeProvider {
     async fn start() -> FakeProvider {
         let keys: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        let seen = keys.clone();
-        let router = axum::Router::new().route(
-            "/v1/chat/completions",
-            axum::routing::post(move |headers: axum::http::HeaderMap, body: String| {
+        let routes: Arc<std::sync::Mutex<Vec<&'static str>>> = Arc::default();
+        let answer = |route: &'static str, body: fn() -> axum::response::Response| {
+            let (keys, routes) = (keys.clone(), routes.clone());
+
+            axum::routing::post(move |headers: axum::http::HeaderMap, asked: String| {
                 let key = headers["authorization"].to_str().unwrap().to_string();
-                seen.lock().unwrap().push(key.clone());
+                keys.lock().unwrap().push(key.clone());
+                routes.lock().unwrap().push(route);
 
                 async move {
-                    match body.contains("refuse this") {
-                        true => (axum::http::StatusCode::UNAUTHORIZED, format!("{key} is not a valid key")),
-                        false => (axum::http::StatusCode::OK, "the provider answered".to_string()),
+                    match asked.contains("refuse this") {
+                        true => axum::response::IntoResponse::into_response((axum::http::StatusCode::UNAUTHORIZED, format!("{key} is not a valid key"))),
+                        false => body(),
                     }
                 }
-            }),
-        );
+            })
+        };
+        let router = axum::Router::new()
+            .route("/v1/chat/completions", answer("chat/completions", || axum::response::IntoResponse::into_response("the provider answered")))
+            .route("/v1/responses", answer("responses", || axum::response::IntoResponse::into_response(([(axum::http::header::CONTENT_TYPE, "text/event-stream")], responses_stream()))));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}/v1", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-        FakeProvider { address, keys }
+        FakeProvider { address, keys, routes }
     }
 
     fn with_key(&self, key: &str) -> AgentProvider {
@@ -2044,10 +2071,31 @@ async fn an_opencode_chat_reaches_its_provider_and_the_key_is_found_nowhere_on_t
     let said = |messages: &[NodeToControl]| messages.iter().filter_map(update_text).collect::<Vec<_>>().join("\n");
     assert!(said(&answered).starts_with("the provider answered"), "{}", said(&answered));
     assert!(said(&answered).contains("MYCELIUM_RELAY_URL"), "the agent did not report its environment");
+    assert!(said(&answered).contains("/[relay]"), "an event holds the chat's relay token");
     assert!(said(&refused).starts_with("Bearer [key] is not a valid key"), "{}", said(&refused));
     assert_eq!(*provider.keys.lock().unwrap(), vec![format!("Bearer {PROVIDER_KEY}"); 2]);
     assert!(!serde_json::to_string(&[answered, refused].concat()).unwrap().contains(PROVIDER_KEY), "an event holds the key");
     assert_eq!(files_holding(fixture.root.path(), PROVIDER_KEY), Vec::<PathBuf>::new());
+}
+
+#[tokio::test]
+async fn a_subq_chat_streams_from_the_responses_route_with_its_key() {
+    let mut control = ControlServer::start().await;
+    let provider = FakeProvider::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    use_fake_opencode(&mut fixture);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(149);
+    let subq = AgentProvider { id: "subq".into(), name: "SubQ".into(), models: vec!["subq-savant-1.4".into()], ..provider.with_key(PROVIDER_KEY) };
+
+    start_opencode(&connection, conversation, Some(subq), false);
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+    let answered = opencode_turn(&mut connection, conversation, "hello").await;
+
+    let said = answered.iter().filter_map(update_text).collect::<Vec<_>>().join("\n");
+    assert!(said.starts_with("the provider answered"), "{said}");
+    assert_eq!((provider.routes.lock().unwrap().clone(), provider.keys.lock().unwrap().clone()), (vec!["responses"], vec![format!("Bearer {PROVIDER_KEY}")]));
 }
 
 #[tokio::test]

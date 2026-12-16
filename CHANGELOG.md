@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.34.146
+
+- OpenCode is a fourth agent beside Claude Code, Codex and Mistral Vibe. It runs on the providers in Chat models, so a provider such as SubQ can power an agent that works in a folder.
+- Choose providers, in the OpenCode group of Settings, Accounts and nodes, sets once which providers OpenCode may use on every node. No node needs a sign-in or a key of its own.
+- A chat's provider key leaves the control plane only when that chat starts or resumes. Mycelium holds it in the memory of that chat's own process and adds it to each request, so OpenCode never sees it and it is not written to the node's disk, logs, command lines or events. A changed or removed key applies from the next start.
+- OpenCode installs itself on a node when the first chat there needs it, and the chat says it is installing. A failed install says why and can be retried from the chat.
+- The Nodes table has one row per node: its agents as icons, and Versions says "Up to date" or names only what is behind, with Update on that row. Exact versions and Install are on the node's own page.
+- On a phone, Join a node shows its instructions again instead of an empty sheet.
+
 ## v0.34.145
 
 - Agents can take labels and blockers off an issue, and close or reopen it, with update_issue: remove_labels, remove_blocked_by, remove_blocks and open. Each change shows in the issue's timeline under the conversation that made it. Deleting issues and editing or deleting comments stay with you.

@@ -6,6 +6,7 @@ what the provider said, then everything this process can see about its own start
 """
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -15,7 +16,7 @@ if sys.argv[1:] == ["--version"]:
     sys.exit(0)
 
 config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
-provider = next(iter(config["provider"].values()))
+provider_id, provider = next(iter(config["provider"].items()))
 address = provider["options"]["baseURL"].replace("{env:MYCELIUM_RELAY_URL}", os.environ["MYCELIUM_RELAY_URL"])
 
 
@@ -24,17 +25,31 @@ def send(frame):
 
 
 def ask(text):
-    body = json.dumps({"model": config["model"], "messages": [{"role": "user", "content": text}]}).encode()
+    streamed = provider_id == "subq"
+    asked = {"input": text, "stream": True} if streamed else {"messages": [{"role": "user", "content": text}]}
+    body = json.dumps({"model": config["model"], **asked}).encode()
     headers = {"content-type": "application/json", "authorization": "Bearer " + provider["options"]["apiKey"]}
+    route = "/responses" if streamed else "/chat/completions"
     try:
-        with urllib.request.urlopen(urllib.request.Request(address + "/chat/completions", body, headers)) as answer:
-            return answer.read().decode()
+        with urllib.request.urlopen(urllib.request.Request(address + route, body, headers)) as answer:
+            return read_stream(answer) if streamed else answer.read().decode()
     except urllib.error.HTTPError as error:
         return error.read().decode()
 
 
+def read_stream(answer):
+    said, completed = "", False
+    for line in answer:
+        if line.startswith(b"data: "):
+            event = json.loads(line[6:])
+            said += event.get("delta", "") if event["type"] == "response.output_text.delta" else ""
+            completed = completed or event["type"] == "response.completed"
+    return said if completed else "the stream ended early"
+
+
 def seen():
-    texts = ["\n".join(sys.argv), json.dumps(dict(os.environ))]
+    command = subprocess.run(["sh", "-c", "env"], capture_output=True, text=True, check=True)
+    texts = ["\n".join(sys.argv), json.dumps(dict(os.environ)), command.stdout]
     for name in ("cmdline", "environ"):
         with open(f"/proc/{os.getppid()}/{name}", "rb") as file:
             texts.append(file.read().decode(errors="replace"))
