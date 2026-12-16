@@ -54,7 +54,7 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
 
     let lock_turn = format!(
         "select owner, node_id, archived_at is not null as archived,
-                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued')) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle,
+                (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued' and payload->>'kind' not in ('any_node', 'scratch'))) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle,
                 agent, cwd, acp_session_id, account, model, (select max(seq) from events where conversation_id = $1 and kind = 'continued') as continuation
          from conversations where id = $1 for update",
     );

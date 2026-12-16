@@ -1,4 +1,5 @@
 use crate::common::Server;
+use crate::mcp_live_tools::session_token_from_start;
 use mycelium_proto::link::{ControlToNode, NodeToControl, ResourceSample};
 use serde_json::json;
 use uuid::Uuid;
@@ -46,6 +47,21 @@ async fn any_node_starts_on_the_node_with_the_most_free_cpu_and_memory_and_says_
     orion.expect_start_session().await;
     let (_, events) = server.user.json(server.user.get(&format!("/api/v1/conversations/{}/events", conversation["id"].as_str().unwrap()))).await;
     assert!(events.as_array().unwrap().iter().any(|event| event["payload"]["kind"] == "any_node" && event["payload"]["node_name"] == "orion"));
+}
+
+#[tokio::test]
+async fn a_message_sent_before_the_agent_has_started_waits_for_it_and_does_not_start_it_twice() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let (_, conversation) = start_on_any_node(&server).await;
+    session_token_from_start(&mut link).await;
+    let id: Uuid = serde_json::from_value(conversation["id"].clone()).unwrap();
+
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Water the beds"}))).await;
+    link.start_session(id, "acp-garden").await;
+
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(link.expect_prompt().await.1, "Water the beds");
 }
 
 #[tokio::test]
