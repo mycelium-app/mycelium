@@ -146,7 +146,7 @@ async fn an_agent_reads_comments_and_moves_an_issue_in_its_own_group() {
 }
 
 #[tokio::test]
-async fn agents_have_no_tools_to_edit_close_or_delete_issues() {
+async fn agents_have_no_tools_to_retitle_or_delete_issues() {
     let server = Server::start().await;
     let slop = group(&server.user, "slop").await;
     let (link, conversation) = agent_in(&server, &slop).await;
@@ -156,7 +156,7 @@ async fn agents_have_no_tools_to_edit_close_or_delete_issues() {
     assert_eq!(names, ["list_issues", "read_issue", "read_issue_image", "comment_on_issue", "create_issue", "update_issue"]);
 
     let schema = listed["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "update_issue").unwrap()["inputSchema"]["properties"].clone();
-    assert!(schema.get("open").is_none() && schema.get("title").is_none() && schema.get("remove_labels").is_none(), "{schema}");
+    assert!(schema.get("title").is_none() && schema.get("description").is_none() && schema.get("delete").is_none(), "{schema}");
 }
 
 #[tokio::test]
@@ -170,6 +170,73 @@ async fn an_agent_adds_labels_without_removing_the_persons() {
 
     let (_, listed) = server.user.json(server.user.get("/api/v1/group-issues")).await;
     assert_eq!(listed[0]["labels"], json!(["UX", "Jackdaw"]));
+}
+
+#[tokio::test]
+async fn an_agent_removes_one_label_and_keeps_the_others() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    let id = issue["id"].as_str().unwrap();
+    call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "add_labels": ["needs you", "Jackdaw"]})).await;
+
+    let removed = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "remove_labels": ["Needs You", "never there"]})).await;
+    let absent = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "remove_labels": ["never there"]})).await;
+
+    let shown = detail(&server.user, id).await;
+    let entries = shown["entries"].as_array().unwrap();
+    assert_eq!((removed["isError"].clone(), absent["isError"].clone(), shown["issue"]["labels"].clone()), (json!(false), json!(false), json!(["UX", "Jackdaw"])), "{removed}");
+    assert_eq!((entries.len(), entries[1]["kind"].clone(), entries[1]["added"].clone(), entries[1]["removed"].clone()), (2, json!("labels"), json!([]), json!(["needs you"])));
+    assert_eq!(entries[1]["author_conversation_id"], json!(conversation));
+}
+
+#[tokio::test]
+async fn a_label_both_added_and_removed_is_refused_and_nothing_changes() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+
+    let refused = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "status": "building", "add_labels": ["Jackdaw"], "remove_labels": ["jackdaw", "UX"]})).await;
+
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "Nothing was changed. Jackdaw is in both add_labels and remove_labels. Put it in one of them.".to_string()));
+    assert_eq!((shown["issue"]["status"].clone(), shown["issue"]["labels"].clone(), shown["entries"].clone()), (json!("reported"), json!(["UX"]), json!([])));
+}
+
+#[tokio::test]
+async fn an_agent_closes_and_reopens_an_issue() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    let id = issue["id"].as_str().unwrap();
+
+    let closed = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "open": false})).await;
+    let while_closed = detail(&server.user, id).await["issue"]["open"].clone();
+    let reopened = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "open": true})).await;
+
+    let shown = detail(&server.user, id).await;
+    let timeline: Vec<(Value, Value)> = shown["entries"].as_array().unwrap().iter().map(|entry| (entry["kind"].clone(), entry["author_conversation_id"].clone())).collect();
+    assert_eq!((text(&closed), while_closed), ("Changed closed on #1.".to_string(), json!(false)));
+    assert_eq!((text(&reopened), shown["issue"]["open"].clone()), ("Changed open on #1.".to_string(), json!(true)));
+    assert_eq!(timeline, [(json!("closed"), json!(conversation)), (json!("reopened"), json!(conversation))]);
+}
+
+#[tokio::test]
+async fn an_agent_cannot_change_an_issue_in_a_group_it_cannot_reach() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let home = group(&server.user, "home").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &home, "Fix the boiler", "").await;
+
+    let refused = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "remove_labels": ["UX"], "open": false})).await;
+
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "This group has no issue #1. List them with list_issues.".to_string()));
+    assert_eq!((shown["issue"]["labels"].clone(), shown["issue"]["open"].clone(), shown["entries"].clone()), (json!(["UX"]), json!(true), json!([])));
 }
 
 #[tokio::test]
@@ -538,6 +605,33 @@ async fn an_agent_sets_the_type_parent_and_blockers_of_an_issue() {
     assert_eq!((moved["isError"].clone(), text(&moved)), (json!(false), "Changed type Bug, parent, blocked by #2 on #3.".to_string()));
     assert_eq!((unknown["isError"].clone(), text(&unknown)), (json!(true), "Nothing was changed. slop has no type called Epic. Its types are Bug, Feature, Task.".to_string()));
     assert_eq!((shown["issue"]["type_id"].as_str(), shown["issue"]["parent"]["number"].clone(), shown["issue"]["blocked_by"][0]["number"].clone()), (Some(type_named(&types, "Bug")), json!(1), json!(2)));
+}
+
+#[tokio::test]
+async fn an_agent_removes_blockers_in_both_directions() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let before = open_issue(&server.user, &slop, "Sign in", "").await;
+    let middle = open_issue(&server.user, &slop, "Accounts", "").await;
+    let after = open_issue(&server.user, &slop, "Usage", "").await;
+    call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 2, "blocked_by": [1], "blocks": [3]})).await;
+
+    let removed = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 2, "remove_blocked_by": [1], "remove_blocks": [3]})).await;
+
+    let shown = detail(&server.user, middle["id"].as_str().unwrap()).await;
+    let blocker = detail(&server.user, before["id"].as_str().unwrap()).await;
+    let blocked = detail(&server.user, after["id"].as_str().unwrap()).await;
+    let last = |shown: &Value| {
+        let entry = shown["entries"].as_array().unwrap().last().unwrap().clone();
+
+        (entry["kind"].clone(), entry["removed"].clone(), entry["author_conversation_id"].clone())
+    };
+    assert_eq!((removed["isError"].clone(), text(&removed)), (json!(false), "Changed no longer blocked by #1, no longer blocks #3 on #2.".to_string()));
+    assert_eq!((shown["issue"]["blocked_by"].clone(), shown["issue"]["blocks"].clone()), (json!([]), json!([])));
+    assert_eq!(last(&shown), (json!("blocks"), json!(["#3 Usage"]), json!(conversation)));
+    assert_eq!(last(&blocker), (json!("blocks"), json!(["#2 Accounts"]), json!(conversation)));
+    assert_eq!(last(&blocked), (json!("blocked_by"), json!(["#2 Accounts"]), json!(conversation)));
 }
 
 async fn replying(server: &Server, id: &str) -> Vec<String> {

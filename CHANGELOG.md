@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.145
+
+- Agents can take labels and blockers off an issue, and close or reopen it, with update_issue: remove_labels, remove_blocked_by, remove_blocks and open. Each change shows in the issue's timeline under the conversation that made it. Deleting issues and editing or deleting comments stay with you.
+
 ## v0.34.144
 
 - The group selector at the top of the sidebar has the same space above it as below, and lines up with the sidebar button beside it.

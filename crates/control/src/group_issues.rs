@@ -602,7 +602,7 @@ pub async fn link(state: &AppState, owner: Uuid, issue: &IssueRow, other: &Issue
     }
 }
 
-async fn unlink(state: &AppState, owner: Uuid, issue: &IssueRow, other: &IssueRow, relation: IssueRelation, actor: &Actor) -> ApiResult<()> {
+pub async fn unlink(state: &AppState, owner: Uuid, issue: &IssueRow, other: &IssueRow, relation: IssueRelation, actor: &Actor) -> ApiResult<()> {
     match relation {
         IssueRelation::Parent if issue.parent().map(|found| found.id) == Some(other.id) => set_parent(state, owner, issue, actor, None).await,
         IssueRelation::SubIssue if other.parent().map(|found| found.id) == Some(issue.id) => set_parent(state, owner, other, actor, None).await,

@@ -48,7 +48,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "comment_on_issue",
-            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a chat message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. You cannot edit or delete comments, and you cannot close or delete issues: those are the person's.",
+            "description": "Add a Markdown comment to an issue of this conversation's group, to answer the person or report progress. It renders like a chat message: ![description](artifact:<id>) or ![description](artifact:<id>#<artboard id>) shows an artefact or one artboard, images on consecutive lines form a gallery, callouts, task lists and footnotes render, and a mycelium-ui block shows its components, where a send_message button posts its text as the person's next comment on the issue. Close an issue with update_issue. You cannot edit or delete comments, and you cannot delete issues: those are the person's.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -61,7 +61,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "create_issue",
-            "description": "Open a new issue, authored by this conversation. It goes in this conversation's group, or in a group the person has connected this one to in Settings, Agent connections. The description is Markdown and renders like a comment. Returns the new issue's number. You cannot close or delete issues: those are the person's.",
+            "description": "Open a new issue, authored by this conversation. It goes in this conversation's group, or in a group the person has connected this one to in Settings, Agent connections. The description is Markdown and renders like a comment. Returns the new issue's number. Close it with update_issue. You cannot delete issues: that is the person's.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -81,7 +81,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "update_issue",
-            "description": "Move an issue of this conversation's group along: set its status or type, add labels, set its release estimate, link a branch, make a conversation its owner, make it a sub-issue of another issue, or mark which issues block it or it blocks. Each change shows in the issue's timeline. Labels and blockers can only be added.",
+            "description": "Move an issue of this conversation's group along: set its status or type, add or remove labels, set its release estimate, link a branch, make a conversation its owner, make it a sub-issue of another issue, add or remove the issues that block it or that it blocks, and close or reopen it. Each change shows in the issue's timeline. Issues can be deleted only by the person.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -89,12 +89,16 @@ pub fn definitions() -> Value {
                     "status": {"type": "string", "enum": ["reported", "building", "releasing", "live"]},
                     "type": {"type": "string", "description": "The type, by name, such as Bug, Feature or Task."},
                     "add_labels": {"type": "array", "items": {"type": "string"}, "description": "Labels to add."},
+                    "remove_labels": {"type": "array", "items": {"type": "string"}, "description": "Labels to take off. One the issue does not have changes nothing."},
                     "release_estimate": {"type": "string", "description": "When it is expected to ship, such as 14:30 UTC, with the release it ships in. An empty string clears it."},
                     "branch": {"type": "string", "description": "A branch that carries the work."},
                     "owner": {"type": "string", "description": "The id of the conversation that owns the work, or \"this\" for this conversation."},
                     "parent": {"type": ["integer", "null"], "description": "The number of the issue this is a sub-issue of, or null to take it out of its parent."},
                     "blocked_by": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues that block this one."},
                     "blocks": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues this one blocks."},
+                    "remove_blocked_by": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues that no longer block this one."},
+                    "remove_blocks": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of issues this one no longer blocks."},
+                    "open": {"type": "boolean", "description": "false closes the issue, true reopens it."},
                 },
                 "required": ["number"],
             },
@@ -458,16 +462,23 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         "update_issue" => {
             let actor = Actor::agent(state, conversation_id).await?;
             let mut done = Vec::new();
+            let labels_in = |key: &str| arguments.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|label| label.trim().to_string()).filter(|label| !label.is_empty()).collect::<Vec<_>>();
+            let added = labels_in("add_labels");
+            let removed = labels_in("remove_labels");
             let outcome: ApiResult<()> = async {
+                if let Some(label) = added.iter().find(|label| removed.iter().any(|other| other.eq_ignore_ascii_case(label))) {
+                    return Err(ApiError::bad_request("label_conflict", format!("{label} is in both add_labels and remove_labels. Put it in one of them.")));
+                }
+
                 if let Some(status) = arguments.get("status").and_then(Value::as_str) {
                     let status = parse_enum::<IssueStatus>(status).map_err(|_| ApiError::bad_request("status_invalid", "status is one of reported, building, releasing or live."))?;
                     group_issues::set_status(state, owner, &issue, &actor, status).await?;
                     done.push(format!("status {}", enum_text(&status)));
                 }
 
-                if let Some(added) = arguments.get("add_labels").and_then(Value::as_array) {
-                    let added: Vec<String> = added.iter().filter_map(Value::as_str).map(String::from).collect();
-                    let labels = group_issues::clean_labels(&issue.labels.iter().cloned().chain(added).collect::<Vec<_>>())?;
+                if !added.is_empty() || !removed.is_empty() {
+                    let kept = issue.labels.iter().filter(|label| !removed.iter().any(|other| other.eq_ignore_ascii_case(label)));
+                    let labels = group_issues::clean_labels(&kept.chain(&added).cloned().collect::<Vec<_>>())?;
                     group_issues::set_labels(state, owner, &issue, &actor, labels).await?;
                     done.push("labels".to_string());
                 }
@@ -503,13 +514,30 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                     done.push("parent".to_string());
                 }
 
-                for (key, relation, said) in [("blocked_by", IssueRelation::BlockedBy, "blocked by"), ("blocks", IssueRelation::Blocks, "blocks")] {
+                for (key, relation, linked, said) in [
+                    ("blocked_by", IssueRelation::BlockedBy, true, "blocked by"),
+                    ("blocks", IssueRelation::Blocks, true, "blocks"),
+                    ("remove_blocked_by", IssueRelation::BlockedBy, false, "no longer blocked by"),
+                    ("remove_blocks", IssueRelation::Blocks, false, "no longer blocks"),
+                ] {
                     for number in arguments.get(key).and_then(Value::as_array).into_iter().flatten() {
                         let number = number.as_i64().ok_or_else(|| ApiError::bad_request("link_invalid", format!("{key} is a list of issue numbers.")))?;
                         let other = numbered(state, owner, group_id, number).await?;
-                        group_issues::link(state, owner, &issue, &other, relation, &actor).await?;
+
+                        if linked {
+                            group_issues::link(state, owner, &issue, &other, relation, &actor).await?;
+                        } else {
+                            group_issues::unlink(state, owner, &issue, &other, relation, &actor).await?;
+                        }
+
+                        group_issues::publish(state, owner, other.id).await?;
                         done.push(format!("{said} #{number}"));
                     }
+                }
+
+                if let Some(open) = arguments.get("open").and_then(Value::as_bool) {
+                    group_issues::set_open(state, owner, &issue, &actor, open).await?;
+                    done.push(if open { "open" } else { "closed" }.to_string());
                 }
 
                 Ok(())
@@ -527,7 +555,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             match (outcome, done.is_empty()) {
                 (Err(error), true) => Ok(ToolReply::text(&format!("Nothing was changed. {}", error.message()), true)),
                 (Err(error), false) => Ok(ToolReply::text(&format!("Changed {} on #{number}, then stopped: {}", done.join(", "), error.message()), true)),
-                (Ok(()), true) => Ok(ToolReply::invalid("update_issue needs at least one of status, type, add_labels, release_estimate, branch, owner, parent, blocked_by or blocks.")),
+                (Ok(()), true) => Ok(ToolReply::invalid("update_issue needs at least one of status, type, add_labels, remove_labels, release_estimate, branch, owner, parent, blocked_by, blocks, remove_blocked_by, remove_blocks or open.")),
                 (Ok(()), false) => Ok(ToolReply::text(&format!("Changed {} on #{number}.", done.join(", ")), false)),
             }
         }
