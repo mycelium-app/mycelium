@@ -104,13 +104,13 @@ async fn connect_once(daemon: &Arc<Daemon>, outgoing: &mut mpsc::UnboundedReceiv
         Err(error) => return Err(anyhow::Error::new(error).context(format!("connect to {url}"))),
     };
 
-    while outgoing.try_recv().is_ok() {}
-
     let terminals = daemon.terminals_report();
 
     send(&mut socket, &daemon.hello().await).await?;
     send(&mut socket, &daemon.logins_report().await).await?;
     send(&mut socket, &terminals).await?;
+
+    while outgoing.try_recv().is_ok() {}
 
     daemon.on_connected();
     *established = true;

@@ -3,7 +3,7 @@
 
 A prompt containing "permission" asks for permission before answering, "readfile" asks the client to read a file and reports whether it was refused, "slow" waits until
 session/cancel arrives, "stuck" streams one update and never answers the prompt, not even a cancel, "chatty" streams an
-update every half second for twenty seconds and never answers the prompt, anything else streams three updates. Every turn is followed by one
+update every half second for twenty seconds and never answers the prompt, "streaming" streams a hundred updates over two seconds, anything else streams three updates. Every turn is followed by one
 extra update after the prompt response. Unless started with --no-steering it advertises the steering extension: `_session/steering` answers "injected" and streams a
 "steered: <text>" update while a turn is running, and "promptRequired" when none is.
 """
@@ -72,6 +72,10 @@ def run_turn(request_id, session_id, text):
             update(session_id, "chatty")
             time.sleep(0.5)
         return
+    elif "streaming" in text:
+        for step in range(100):
+            update(session_id, f"part {step}")
+            time.sleep(0.02)
     elif "readfile" in text:
         send({"jsonrpc": "2.0", "id": 9002, "method": "fs/read_text_file", "params": {"sessionId": session_id, "path": "/etc/hostname"}})
         answer = permission_answers.get()

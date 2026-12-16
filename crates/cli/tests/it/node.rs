@@ -984,6 +984,36 @@ async fn after_a_reconnect_only_unacknowledged_messages_are_replayed_once() {
 }
 
 #[tokio::test]
+async fn updates_streamed_during_a_reconnect_arrive_after_the_ones_sent_again() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let _daemon = fixture.start_daemon();
+    let mut first = control.accept().await;
+    let conversation = Uuid::from_u128(11);
+    start_conversation(&mut first, conversation).await;
+    prompt(&first, conversation, "streaming");
+    let opening = first.next_matching(|message| update_text(message).as_deref() == Some("part 0")).await;
+    first.next_matching(|message| update_text(message).as_deref() == Some("part 5")).await;
+    first.drop_connection();
+
+    let mut second = control.accept().await;
+    let mut received = Vec::new();
+
+    loop {
+        let message = second.next_matching(|message| seq_of(message).is_some()).await;
+        received.push(seq_of(&message).unwrap());
+
+        if matches!(message, NodeToControl::TurnEnd { .. }) {
+            break;
+        }
+    }
+
+    let from_the_opening: Vec<i64> = received.into_iter().filter(|seq| *seq >= seq_of(&opening).unwrap()).collect();
+
+    assert_eq!(from_the_opening, (0..=100).map(|step| seq_of(&opening).unwrap() + step).collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn a_restarted_daemon_reattaches_to_the_live_keeper_and_can_cancel_the_turn() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);
@@ -1047,6 +1077,31 @@ async fn a_restarted_daemon_replays_what_it_never_got_acknowledged() {
         texts
     };
     assert_eq!(texts, ["one", "two", "three"]);
+}
+
+#[tokio::test]
+async fn a_restarted_daemon_replays_what_it_never_got_acknowledged_from_a_session_that_has_ended() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let daemon = fixture.start_daemon();
+    let mut first = control.accept().await;
+    let conversation = Uuid::from_u128(33);
+    start_conversation(&mut first, conversation).await;
+    prompt(&first, conversation, "hello");
+    first.next_matching(|message| update_text(message).as_deref() == Some("late")).await;
+
+    daemon.crash();
+    common::kill_keepers(&fixture.config.sessions_dir());
+    let _restarted = fixture.start_daemon();
+    let mut second = control.accept().await;
+    let mut replayed = Vec::new();
+
+    while replayed.last().map(String::as_str) != Some("late") {
+        let message = second.next_matching(|message| update_text(message).is_some() || matches!(message, NodeToControl::TurnEnd { .. })).await;
+        replayed.push(update_text(&message).unwrap_or_else(|| "turn end".to_string()));
+    }
+
+    assert_eq!(replayed, ["one", "two", "three", "turn end", "late"]);
 }
 
 #[tokio::test]
