@@ -1,3 +1,4 @@
+use crate::commands::{is_agent, keeper_conversation};
 use anyhow::{Result, anyhow, bail};
 use mycelium_proto::link::{DiskUsage, DockerContainer, DockerUsage, ListeningPort, NodeToControl, ProcessUsage, ResourceSample};
 use std::collections::{HashMap, HashSet};
@@ -16,9 +17,6 @@ use uuid::Uuid;
 
 const CLOCK_TICKS_PER_SECOND: f32 = 100.0;
 const BUSIEST_PROCESSES: usize = 8;
-const AGENT_PROGRAMS: &[&str] = &["claude-agent-acp", "codex-acp", "vibe-acp", "claude", "codex", "vibe", "opencode"];
-const SANDBOXES: &[&str] = &["codex-linux-sandbox", "bwrap"];
-const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "fish"];
 const LISTEN_STATE: &str = "0A";
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -163,30 +161,10 @@ pub fn parse_docker_reclaimable(text: &str) -> Option<u64> {
     seen.then_some(total as u64)
 }
 
-pub fn keeper_conversation(arguments: &[&str]) -> Option<Uuid> {
-    let keeper = arguments.iter().position(|argument| *argument == "keeper")?;
-    let directory = arguments.get(keeper..)?.windows(2).find(|pair| pair[0] == "--dir")?[1];
-
-    Uuid::parse_str(Path::new(directory).file_name()?.to_str()?).ok()
-}
-
-fn is_agent(arguments: &[&str]) -> bool {
-    let program = arguments.first().and_then(|first| Path::new(first).file_name()).and_then(|name| name.to_str()).unwrap_or_default();
-
-    AGENT_PROGRAMS.contains(&program) || arguments.iter().any(|argument| argument.contains("claude-agent-acp") || argument.contains("codex-acp") || argument.contains("vibe-acp"))
-}
-
-fn runs_command(arguments: &[&str]) -> bool {
-    let program = arguments.first().and_then(|first| Path::new(first).file_name()).and_then(|name| name.to_str()).unwrap_or_default();
-
-    SHELLS.contains(&program) && arguments.get(1).is_some_and(|flag| flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c'))
-}
-
 struct Seen {
     stat: ProcessStat,
     program: String,
     agent: bool,
-    runs_command: bool,
     keeper_of: Option<Uuid>,
     cwd: Option<String>,
     uid: Option<u32>,
@@ -324,12 +302,6 @@ impl Sampler {
         }
     }
 
-    pub fn conversations_running_commands(&self) -> HashSet<Uuid> {
-        let seen = self.read_processes();
-
-        seen.iter().filter(|(_, process)| process.runs_command && started_by_agent(&seen, process)).filter_map(|(pid, _)| conversation_of(&seen, *pid)).collect()
-    }
-
     pub fn stop(&self, pid: u32, name: &str) -> Result<()> {
         let seen = self.read_processes();
         let Some(process) = seen.get(&pid) else {
@@ -396,7 +368,7 @@ impl Sampler {
 
             let uid = parse_status_uid(&self.read(&format!("{pid}/status")));
 
-            seen.insert(pid, Seen { agent: is_agent(&arguments), runs_command: runs_command(&arguments), keeper_of: keeper_conversation(&arguments), program, cwd, uid, stat });
+            seen.insert(pid, Seen { agent: is_agent(&arguments), keeper_of: keeper_conversation(&arguments), program, cwd, uid, stat });
         }
 
         seen
@@ -442,19 +414,6 @@ impl Sampler {
 
         owners
     }
-}
-
-fn started_by_agent(seen: &HashMap<u32, Seen>, process: &Seen) -> bool {
-    let mut ancestor = seen.get(&process.stat.parent);
-
-    for _ in 0..64 {
-        match ancestor {
-            Some(sandbox) if SANDBOXES.contains(&sandbox.program.as_str()) => ancestor = seen.get(&sandbox.stat.parent),
-            other => return other.is_some_and(|parent| parent.agent),
-        }
-    }
-
-    false
 }
 
 fn conversation_of(seen: &HashMap<u32, Seen>, pid: u32) -> Option<Uuid> {

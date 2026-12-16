@@ -1,5 +1,6 @@
 use crate::acp::Command;
 use crate::agent_updates::{AgentUpdate, UpdateQueue, UpdateStep, agent_programs, agent_tools, new_install_folder, pinned};
+use crate::commands::{conversations_running_commands, running_processes};
 use crate::agents::{CLAUDE_CODE_LATEST, cli_update_command, npm_install_into, sign_in_cli, wrapper_node, install_command, Tools, account_env, account_homes, accounts_dir, detect_agents, find_account, mark_rejected, login_command, login_minimum, login_state, new_account, report_version, resolve_program, sign_out, too_old_to_sign_in, update_command};
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
@@ -792,13 +793,11 @@ impl Daemon {
             ControlToNode::Watch { seconds } => {
                 self.watcher.extend(Duration::from_secs(seconds.into()));
             }
-            #[cfg(unix)]
             ControlToNode::FindRunningCommand { request_id, conversation_id } => {
                 let out = self.out.clone();
-                let proc_root = self.watcher.proc_root().to_path_buf();
 
                 tokio::task::spawn_blocking(move || {
-                    let running = crate::resources::Sampler::new(proc_root, Vec::new()).conversations_running_commands().contains(&conversation_id);
+                    let running = conversations_running_commands(&running_processes()).contains(&conversation_id);
                     let _ = out.send(NodeToControl::RunningCommand { request_id, running });
                 });
             }
@@ -814,10 +813,6 @@ impl Daemon {
             }
             #[cfg(windows)]
             ControlToNode::Watch { .. } => {}
-            #[cfg(windows)]
-            ControlToNode::FindRunningCommand { request_id, .. } => {
-                let _ = self.out.send(NodeToControl::RunningCommand { request_id, running: false });
-            }
             #[cfg(windows)]
             ControlToNode::StopProcess { request_id, .. } => {
                 let _ = self.out.send(NodeToControl::ProcessStopped { request_id, ok: false, error: Some("Process monitoring is unavailable on this node.".to_string()) });
@@ -1232,10 +1227,7 @@ impl Daemon {
 
         let running = existing.iter().filter(|(_, handle)| handle.running()).count();
         if running >= self.config.max_sessions {
-            #[cfg(unix)]
-            let working = crate::resources::Sampler::new(self.watcher.proc_root().to_path_buf(), Vec::new()).conversations_running_commands();
-            #[cfg(windows)]
-            let working = std::collections::HashSet::<Uuid>::new();
+            let working = conversations_running_commands(&running_processes());
             let least_recently_used = existing.iter().filter(|(id, handle)| handle.idle() && !working.contains(id)).min_by_key(|(_, handle)| handle.last_active());
 
             let Some((closed, idle)) = least_recently_used else {

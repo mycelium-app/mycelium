@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.154
+
+- A Claude Code workflow keeps working when the instructions change. The agent restarts with the first message after the workflow's agents have finished.
+- Nodes on Windows and macOS also keep a command running that an agent left in the background, when the instructions change, when Mycelium gains a tool and when the node is at its session limit.
+
 ## v0.34.153
 
 - A command an agent left running in the background keeps running when the instructions change or Mycelium gains a tool. The agent restarts with the first message after the command has ended, instead of with the next one.

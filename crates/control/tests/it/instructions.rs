@@ -441,6 +441,34 @@ async fn a_session_on_an_older_revision_is_not_reloaded_while_a_command_it_start
 }
 
 #[tokio::test]
+async fn a_session_on_an_older_revision_is_not_reloaded_while_agents_of_its_workflow_still_work() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let project = project_in(&server, &mut link, "app", None).await;
+    save(&server, "global", "# One").await;
+    expect_instructions(&mut link).await;
+    let (conversation, _) = start_in(&server, &mut link, project).await;
+    link.start_session(conversation, "acp-1").await;
+    save(&server, "global", "# Two").await;
+    expect_instructions(&mut link).await;
+    let prompt_url = format!("/api/v1/conversations/{conversation}/prompt");
+    let workflow = |kind: &str| NodeToControl::Workflow { conversation_id: conversation, run_id: "run-1".into(), line: json!({"type": kind, "key": "k1", "agentId": "aaa"}) };
+
+    link.send(workflow("started")).await;
+    link.barrier(conversation, 1).await;
+    server.user.json(server.user.post(&prompt_url).json(&json!({"text": "first"}))).await;
+    let (_, first) = link.expect_prompt().await;
+    link.send(workflow("result")).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq: 2, stop_reason: "end_turn".into(), usage: None }).await;
+    link.barrier(conversation, 3).await;
+    server.user.json(server.user.post(&prompt_url).json(&json!({"text": "second"}))).await;
+
+    assert_eq!(first, "first");
+    assert!(matches!(link.next().await, ControlToNode::StartSession { reload: true, .. }));
+    assert_eq!(link.expect_prompt().await.1, "second");
+}
+
+#[tokio::test]
 async fn memories_remembered_into_the_group_are_marked_with_it_when_recalled_elsewhere() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

@@ -146,11 +146,13 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     let runs_outdated = has_session && (instructions::on_older_revision(state, conversation_id).await? || (loads_tools_at_start && crate::mcp::tool_changes::gained_a_tool(state, conversation_id).await?));
     let restarts_at_once = !has_session || state.hub.secrets_stale(conversation_id) || state.hub.provider_stale(conversation_id);
 
-    if runs_outdated && !restarts_at_once && runs_command.is_none() {
+    let agents_work = runs_outdated && !restarts_at_once && crate::link::has_agents_out(state, conversation_id).await?;
+
+    if runs_outdated && !restarts_at_once && !agents_work && runs_command.is_none() {
         return Ok(Pumped::RestartDue { node_id });
     }
 
-    let starts_session = restarts_at_once || (runs_outdated && runs_command != Some(true));
+    let starts_session = restarts_at_once || (runs_outdated && !agents_work && runs_command != Some(true));
     let reloads = starts_session && has_session && (runs_outdated || state.hub.provider_stale(conversation_id));
     let session = match starts_session {
         true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),

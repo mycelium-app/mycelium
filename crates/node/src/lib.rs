@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod browser_control;
 pub mod changes;
 pub mod codex_app_server;
+pub mod commands;
 pub mod config;
 pub mod direnv;
 pub mod daemon;

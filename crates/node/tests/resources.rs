@@ -1,4 +1,5 @@
-use mycelium_node::resources::{Sampler, Watcher, keeper_conversation, parse_cores, parse_cpu_times, parse_listening_sockets, parse_docker_containers, parse_docker_reclaimable, parse_loadavg, parse_meminfo, parse_process_stat, parse_status_uid};
+use mycelium_node::commands::keeper_conversation;
+use mycelium_node::resources::{Sampler, Watcher, parse_cores, parse_cpu_times, parse_listening_sockets, parse_docker_containers, parse_docker_reclaimable, parse_loadavg, parse_meminfo, parse_process_stat, parse_status_uid};
 use nix::unistd::geteuid;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -284,33 +285,4 @@ fn stopping_a_process_that_another_user_owns_is_refused() {
     let stopped = Sampler::new(root, vec![]).stop(300, "postgres");
 
     assert_eq!(stopped.unwrap_err().to_string(), "postgres belongs to another user, so Mycelium cannot stop it.");
-}
-
-#[test]
-fn a_shell_the_agent_started_is_a_running_command_and_its_servers_are_not() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("proc");
-    let (building, quiet, sandboxed) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
-    let process = |pid: u32, parent: u32, command: &[&str]| {
-        let folder = root.join(pid.to_string());
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("stat"), format!("{pid} (x) S {parent} {pid} {pid} 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 1 1 1 0")).unwrap();
-        std::fs::write(folder.join("cmdline"), command.join("\0")).unwrap();
-    };
-    process(10, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{building}")]);
-    process(11, 10, &["node", "/opt/claude-agent-acp"]);
-    process(12, 11, &["/bin/bash", "-c", "cargo build"]);
-    process(20, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{quiet}")]);
-    process(21, 20, &["node", "/opt/claude-agent-acp"]);
-    process(22, 21, &["npm", "exec", "some-server"]);
-    process(23, 22, &["sh", "-c", "some-server"]);
-    process(30, 1, &["mycelium", "keeper", "--dir", &format!("/s/sessions/{sandboxed}")]);
-    process(31, 30, &["node", "/opt/codex-acp"]);
-    process(32, 31, &["/opt/vendor/bin/codex", "app-server"]);
-    process(33, 32, &["/h/tmp/arg0-linux/codex-linux-sandbox", "--command-cwd", "/w", "--", "/bin/bash", "-c", "cargo build"]);
-    process(34, 33, &["bwrap", "--as-pid-1", "--", "codex-linux-sandbox"]);
-    process(35, 34, &["codex-linux-sandbox", "--", "/bin/bash", "-c", "cargo build"]);
-    process(36, 35, &["/bin/bash", "-c", "cargo build"]);
-
-    assert_eq!(Sampler::new(root, vec![]).conversations_running_commands(), std::collections::HashSet::from([building, sandboxed]));
 }
