@@ -138,10 +138,11 @@ fn step(conversation_id: Uuid, seq: i64) -> NodeToControl {
 }
 
 async fn steps_stored(server: &Server, conversation: Uuid) -> Vec<String> {
-    let stored = server.events(conversation).await;
-    let of_the_session = stored.iter().filter(|event| event["kind"] == "acp_update" || event["kind"] == "turn_end");
-
-    of_the_session.map(|event| event["payload"]["update"]["toolCallId"].as_str().or(event["kind"].as_str()).unwrap().to_string()).collect()
+    sqlx::query_scalar::<_, String>("select coalesce(payload #>> '{update,toolCallId}', kind) from events where conversation_id = $1 and kind in ('acp_update', 'turn_end') order by seq")
+        .bind(conversation)
+        .fetch_all(&server.pool)
+        .await
+        .unwrap()
 }
 
 async fn until_acknowledged(link: &mut NodeLink, conversation: Uuid, seq: i64) {
