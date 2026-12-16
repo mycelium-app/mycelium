@@ -182,4 +182,18 @@ class ModelOptionsTest {
 
         assertEquals(listOf("p2"), listOf(keylessWithModels, keylessWithoutModels, keyedWithoutModels).filter { it.needsKey() }.map { it.id })
     }
+
+    @Test
+    fun openCodeIsOfferedBeforeItIsInstalledOnceItHasAProvider() {
+        val agents = Laptop.agents + AgentInfo("opencode", available = false)
+        val models = HarnessModels("opencode", "SubQ", listOf(HarnessModel("subq/subq-savant-1.4", "SubQ Savant 1.4")), null, "2026-12-16T10:00:00Z")
+        val unset = Laptop.copy(agents = agents)
+        val ready = unset.copy(logins = listOf(LoginInfo("opencode", "SubQ", "provider", LoginState.SignedIn)), harnessModels = Laptop.harnessModels + models)
+
+        val savant = modelOptions(listOf(ready), ready, emptyList()).single { it.agent == "opencode" }
+
+        assertEquals(listOf("OpenCode", "SubQ Savant 1.4"), listOf(savant.harness, savant.name))
+        assertEquals(ModelStatus.Ready, savant.status)
+        assertTrue(modelOptions(listOf(unset), unset, emptyList()).none { it.agent == "opencode" })
+    }
 }

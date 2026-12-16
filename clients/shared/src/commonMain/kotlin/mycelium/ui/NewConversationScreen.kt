@@ -1,5 +1,6 @@
 package mycelium.ui
 
+import mycelium.state.startableAgents
 import mycelium.state.accountShortName
 import mycelium.state.favouriteOptions
 import mycelium.state.reportedEffort
@@ -188,7 +189,7 @@ fun NewConversationScreen(store: Store, state: AppState, onCreated: (Conversatio
         else -> nodes.firstOrNull { it.id == nodeId } ?: nodes.firstOrNull()
     }
     val lastNode = if (project != null) state.nodes[project.nodeId] else state.nodes.values.minByOrNull { it.name }
-    val agents = node?.agents?.filter { it.available }.orEmpty()
+    val agents = node?.startableAgents.orEmpty()
     val favourites = rememberFavouriteModels(store)
     val options = remember(state.nodes, node) { modelOptions(state.nodes.values, node, emptyList()) }
     val favouriteOptions = favourites.list.favouriteOptions(options, emptyList()).filter { it.available }

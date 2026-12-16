@@ -1,5 +1,6 @@
 package mycelium.state
 
+import mycelium.api.AgentInfo
 import mycelium.api.Conversation
 import mycelium.api.Event
 import mycelium.api.EventKinds
@@ -32,6 +33,13 @@ data class AgentAccount(val agent: String, val label: String, val method: String
 val AgentAccount.displayName: String get() = if (label == UnnamedAccount || label == DefaultVibeLogin && agent == "vibe" && nodes.none { it.managed }) agentName(agent) else label
 
 private const val DefaultVibeLogin = "default"
+
+fun NodeSummary.canStart(agent: String): Boolean = when (agent) {
+    "opencode" -> logins.any { it.agent == agent && it.state == LoginState.SignedIn }
+    else -> agents.any { it.agent == agent && it.available }
+}
+
+val NodeSummary.startableAgents: List<AgentInfo> get() = agents.filter { canStart(it.agent) }
 
 fun agentAccounts(nodes: Collection<NodeSummary>): List<AgentAccount> {
     val grouped = linkedMapOf<Triple<String, String?, String?>, MutableList<Pair<NodeSummary, LoginInfo>>>()
@@ -128,7 +136,7 @@ const val SignInPrefix = "sign in:"
 fun accountChoiceId(login: LoginInfo): String = login.account ?: DefaultAccountId
 
 fun accountsElsewhere(nodes: Collection<NodeSummary>, node: NodeSummary, agent: String): List<String> {
-    if (node.agents.none { it.agent == agent && it.available }) {
+    if (agent == "opencode" || !node.canStart(agent)) {
         return emptyList()
     }
 
@@ -173,7 +181,7 @@ fun currentContinueLabel(conversation: Conversation, providers: List<ModelProvid
 
 fun reachableLogins(nodes: Collection<NodeSummary>, firstNodeId: String? = null, shown: (LoginInfo) -> Boolean = { it.state == LoginState.SignedIn }): List<Pair<NodeSummary, LoginInfo>> =
     nodes.filter { it.online }.sortedWith(compareBy({ if (it.id == firstNodeId) 0 else 1 }, { it.name })).flatMap { node ->
-        node.logins.filter { login -> shown(login) && node.agents.any { it.agent == login.agent && it.available } }.map { node to it }
+        node.logins.filter { login -> shown(login) && node.canStart(login.agent) }.map { node to it }
     }.distinctBy { (node, login) -> Triple(node.id, login.agent, login.account) }
 
 fun continueAccountId(conversation: Conversation, node: NodeSummary, login: LoginInfo): String = when {

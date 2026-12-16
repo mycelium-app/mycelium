@@ -1112,6 +1112,9 @@ fun Dialog(onDismiss: () -> Unit, width: Dp = Tokens.Size.Dialog, content: @Comp
 }
 
 @Composable
+fun ColumnScope.dialogBody(): Modifier = if (LocalTouch.current) Modifier else Modifier.weight(1f, fill = false).verticalScrollWithBar()
+
+@Composable
 fun RenameDialog(title: String, label: String, value: String, onValueChange: (String) -> Unit, onSave: () -> Unit, onDismiss: () -> Unit, failure: String? = null, onDismissFailure: () -> Unit = {}) {
     Dialog(onDismiss) {
         Label(title, Modifier.semantics { heading() }, Tokens.Type.Title)

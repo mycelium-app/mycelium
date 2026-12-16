@@ -4,12 +4,13 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 
-val HarnessAgents = listOf("claude", "codex", "vibe")
+val HarnessAgents = listOf("claude", "codex", "vibe", "opencode")
 
 fun agentName(agent: String): String = when (agent) {
     "claude" -> "Claude Code"
     "codex" -> "Codex"
     "vibe" -> "Mistral Vibe"
+    "opencode" -> "OpenCode"
     "chat" -> "Chat"
     else -> agent
 }
@@ -18,6 +19,7 @@ fun loginMethodName(method: String): String = when (method.replace('_', '-')) {
     "subscription", "device-auth" -> "Subscription sign-in"
     "token", "setup-token", "oauth-token" -> "Subscription token"
     "api-key" -> "API key"
+    "provider" -> "Key from Chat models"
     else -> method.replace('_', ' ').replace('-', ' ').replaceFirstChar { it.uppercase() }
 }
 

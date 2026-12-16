@@ -6,6 +6,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.text.style.TextOverflow
 import mycelium.api.ModelChoice
+import mycelium.state.startableAgents
 import mycelium.state.sessionOpenOn
 import mycelium.state.awaitingPickUp
 import mycelium.state.withoutReturned
@@ -1504,7 +1505,7 @@ private fun NodeSheet(node: NodeSummary?, onDismiss: () -> Unit, onOpenNodes: ()
             listOf(
                 "State" to if (node?.online == true) "Online" else "Offline",
                 "System" to listOfNotNull(node?.os, node?.arch).joinToString(" "),
-                "Agents" to node?.agents?.filter { it.available }?.joinToString(", ") { agentName(it.agent) }.orEmpty().ifEmpty { "None available" },
+                "Agents" to node?.startableAgents?.joinToString(", ") { agentName(it.agent) }.orEmpty().ifEmpty { "None available" },
             ),
         )
 

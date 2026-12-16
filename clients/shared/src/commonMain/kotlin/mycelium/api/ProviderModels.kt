@@ -18,7 +18,11 @@ data class ModelProvider(
     @SerialName("model_class") val modelClass: String = "cloud",
     @SerialName("speech_model") val speechModel: String? = null,
     @SerialName("speech_to_text_models") val speechToTextModels: List<String> = emptyList(),
+    @SerialName("used_by_opencode") val usedByOpencode: Boolean = false,
 )
+
+@Serializable
+data class ChooseOpencodeProvidersRequest(@SerialName("provider_ids") val providerIds: List<String>)
 
 @Serializable
 data class Transcription(val text: String)

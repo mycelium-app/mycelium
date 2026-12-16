@@ -49,6 +49,7 @@ private const val SameAsAgent = ""
 fun defaultModeOf(settings: AgentSettings, agent: String): String? = when (agent) {
     "codex" -> settings.defaultModes.codex
     "vibe" -> settings.defaultModes.vibe
+    "opencode" -> settings.defaultModes.opencode
     else -> settings.defaultModes.claude
 }
 
@@ -101,6 +102,7 @@ fun AgentsSettings(store: Store) {
                                 val defaults = when (agent) {
                                     "codex" -> current.defaultModes.copy(codex = picked)
                                     "vibe" -> current.defaultModes.copy(vibe = picked)
+                                    "opencode" -> current.defaultModes.copy(opencode = picked)
                                     else -> current.defaultModes.copy(claude = picked)
                                 }
 

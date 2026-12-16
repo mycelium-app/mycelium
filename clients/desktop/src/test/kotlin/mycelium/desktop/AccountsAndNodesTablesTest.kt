@@ -7,10 +7,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.ktor.client.engine.mock.respond
@@ -26,18 +27,17 @@ import mycelium.ui.NodesSettings
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private const val ThreeNodes = """[
 {"id":"n3","name":"willow","hostname":"willow","os":"linux","arch":"x86_64","version":"v0.34.55","update_available":"v0.34.66","online":true,"draining":false,
- "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.94.0","available":true,"update_available":"0.108.1"},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.2.2","available":true,"update_available":"2.7.0"},{"agent":"vibe","available":false}],
- "logins":[{"agent":"claude","account":"sam@example.com","method":"oauth_token","state":"signed_in","windows":[{"name":"five_hour","used_percent":2.0},{"name":"seven_day","used_percent":2.0}]},{"agent":"codex","account":"alex@example.org","method":"device_auth","state":"signed_out"}]},
+ "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.94.0","available":true,"update_available":"0.108.1"},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.2.2","available":true,"update_available":"2.7.0"},{"agent":"vibe","available":false},{"agent":"opencode","available":false}],
+ "logins":[{"agent":"claude","account":"sam@example.com","method":"oauth_token","state":"signed_in","windows":[{"name":"five_hour","used_percent":2.0},{"name":"seven_day","used_percent":2.0}]},{"agent":"codex","account":"alex@example.org","method":"device_auth","state":"signed_out"},{"agent":"opencode","account":"SubQ","method":"provider","state":"signed_in"}]},
 {"id":"n1","name":"atlas","hostname":"atlas","os":"linux","arch":"x86_64","version":"v0.34.66","online":true,"draining":false,
- "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.108.1","available":true},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.7.0","available":true},{"agent":"vibe","version":"3.1.3","available":true}],
- "logins":[{"agent":"claude","account":"sam@example.com","method":"oauth_token","state":"signed_in"},{"agent":"claude","account":"alex@example.org","method":"oauth_token","state":"signed_in","windows":[{"name":"five_hour","used_percent":100.0},{"name":"seven_day","used_percent":45.0}]},{"agent":"codex","account":"alex@example.org","method":"device_auth","state":"signed_in"}]},
+ "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.108.1","available":true},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.7.0","available":true},{"agent":"vibe","version":"3.1.3","available":true},{"agent":"opencode","version":"opencode v2.5.1","available":true}],
+ "logins":[{"agent":"claude","account":"sam@example.com","method":"oauth_token","state":"signed_in"},{"agent":"claude","account":"alex@example.org","method":"oauth_token","state":"signed_in","windows":[{"name":"five_hour","used_percent":100.0},{"name":"seven_day","used_percent":45.0}]},{"agent":"codex","account":"alex@example.org","method":"device_auth","state":"signed_in"},{"agent":"opencode","account":"SubQ","method":"provider","state":"signed_in"}]},
 {"id":"n2","name":"orion","hostname":"orion","os":"linux","arch":"x86_64","version":"v0.34.66","online":false,"last_seen_at":"2026-11-20T10:00:00Z","draining":false,
- "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.108.1","available":true},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.7.0","available":true},{"agent":"vibe","available":false}],
- "logins":[{"agent":"claude","account":"alex@example.org","method":"oauth_token","state":"signed_in"}]}]"""
+ "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.108.1","available":true},{"agent":"codex","version":"@agentclientprotocol/codex-acp 2.7.0","available":true},{"agent":"vibe","available":false},{"agent":"opencode","available":false}],
+ "logins":[{"agent":"claude","account":"alex@example.org","method":"oauth_token","state":"signed_in"},{"agent":"opencode","account":"SubQ","method":"provider","state":"signed_in"}]}]"""
 
 class AccountsAndNodesTablesTest {
     @get:Rule
@@ -67,7 +67,7 @@ class AccountsAndNodesTablesTest {
         return texts.filter { node ->
             val layouts = mutableListOf<TextLayoutResult>()
             node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-            layouts.any { it.multiParagraph.intrinsics.maxIntrinsicWidth > it.size.width + 0.5f || it.didOverflowHeight }
+            layouts.any { it.multiParagraph.intrinsics.minIntrinsicWidth > it.size.width + 0.5f || it.didOverflowHeight || (0 until it.lineCount).any { line -> it.isLineEllipsized(line) || it.getLineRight(line) > it.size.width + 0.5f } }
         }.map { it.config[SemanticsProperties.Text].joinToString() }
     }
 
@@ -78,19 +78,23 @@ class AccountsAndNodesTablesTest {
         rule.waitForIdle()
     }
 
-    @Test
-    fun theNodesTableTruncatesNoTextOnADesktopWidth() {
-        showAt(980) { NodesSettings(it, QuietPlatform) {} }
+    private fun scrollsSideways(): Boolean =
+        rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).fetchSemanticsNodes().any { it.config[SemanticsProperties.HorizontalScrollAxisRange].maxValue() > 0f }
+
+    private fun theNodesTableFits(width: Int) {
+        showAt(width) { NodesSettings(it, QuietPlatform) {} }
 
         assertEquals(emptyList(), clippedText())
+        assertEquals(false, scrollsSideways())
+        rule.onNodeWithText("Mycelium, Claude Code and Codex are behind").assertExists()
+        assertEquals(3, rule.onAllNodesWithContentDescription("Claude Code").fetchSemanticsNodes().size)
     }
 
     @Test
-    fun theNodesTableTruncatesNoTextInANarrowWindowAndScrollsInstead() {
-        showAt(420) { NodesSettings(it, QuietPlatform) {} }
+    fun theNodesTableFitsADesktopWindow() = theNodesTableFits(1280)
 
-        assertEquals(emptyList(), clippedText())
-    }
+    @Test
+    fun theNodesTableFitsAPhone() = theNodesTableFits(360)
 
     @Test
     fun theAccountsTableTruncatesNoTextOnADesktopWidth() {
@@ -107,14 +111,25 @@ class AccountsAndNodesTablesTest {
     }
 
     @Test
-    fun aNodeWithUpdatesHasOneUpdateAndAnOnlineNodeOffersInstallForAMissingAgent() {
+    fun eachNodeShowsItsAgentsAndOnlyWhatIsBehind() {
         showAt(980) { NodesSettings(it, QuietPlatform) {} }
 
         rule.onNodeWithContentDescription("Update willow").assertExists()
-        rule.onNodeWithContentDescription("0.34.55, update to 0.34.66").assertExists()
-        rule.onNodeWithContentDescription("Install Mistral Vibe on willow").assertExists()
-        assertEquals(0, rule.onAllNodesWithContentDescription("Install Mistral Vibe on orion").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Up to date").assertExists()
+        rule.onNodeWithText("Up to date when last seen").assertExists()
+        assertEquals(1, rule.onAllNodesWithContentDescription("OpenCode").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithContentDescription("Update atlas").fetchSemanticsNodes().size)
-        assertTrue(rule.onAllNodes(isRoot()).fetchSemanticsNodes().isNotEmpty())
+        assertEquals(0, rule.onAllNodesWithText("Install").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("0.108.1", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun anOpencodeProviderIsReadyOnEveryNodeWithNothingToSignInTo() {
+        showAt(980) { AccountsSettings(it) }
+
+        rule.onNodeWithText("SubQ").assertExists()
+        rule.onNodeWithText("Ready on every node").assertExists()
+        rule.onNodeWithText("Choose providers").assertExists()
+        assertEquals(0, rule.onAllNodesWithContentDescription("Add SubQ", substring = true).fetchSemanticsNodes().size)
     }
 }

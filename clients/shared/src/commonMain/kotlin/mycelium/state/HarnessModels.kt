@@ -55,6 +55,10 @@ fun fallbackModes(agent: String): List<Choice> = when (agent) {
         Choice("accept-edits", "Accept Edits"),
         Choice("auto-approve", "Auto Approve"),
     )
+    "opencode" -> listOf(
+        Choice("build", "Build"),
+        Choice("plan", "Plan"),
+    )
     else -> emptyList()
 }
 

@@ -1,5 +1,7 @@
 package mycelium.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +21,7 @@ import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
+import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.NodesSettings
 import mycelium.ui.Route
@@ -34,7 +37,8 @@ private const val NodesJson = """[
 {"id":"n1","name":"atlas","hostname":"atlas","os":"linux","arch":"x86_64","version":"v0.34.50","update_available":"v0.34.56","address":"192.0.2.10","online":true,"draining":false,
 "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.94.0","available":true,"update_available":"0.108.1"},
 {"agent":"codex","version":"@agentclientprotocol/codex-acp 2.2.2","available":true},
-{"agent":"vibe","available":false}],
+{"agent":"vibe","available":false},
+{"agent":"opencode","available":false}],
 "logins":[{"agent":"claude","account":"sam@example.com","method":"oauth_token","state":"signed_in"}]},
 {"id":"n2","name":"orion","hostname":"orion","os":"linux","arch":"aarch64","version":"v0.34.56","address":"192.0.2.11","online":false,"draining":false,
 "agents":[{"agent":"claude","version":"@agentclientprotocol/claude-agent-acp 0.108.1","available":true}],"logins":[]}]"""
@@ -109,29 +113,41 @@ class NodesSettingsTest {
     }
 
     @Test
-    fun eachNodeShowsItsStateItsMyceliumVersionAndEachAgentsVersion() {
+    fun eachNodeShowsItsStateAndNamesOnlyWhatIsBehind() {
         showPage()
 
         rule.onNodeWithText("Online").assertExists()
         rule.onNodeWithText("Offline").assertExists()
-        rule.onNodeWithText("0.34.56").assertExists()
+        rule.onNodeWithText("Mycelium and Claude Code are behind").assertExists()
+        rule.onNodeWithText("Up to date when last seen").assertExists()
+    }
+
+    private fun showAtlas() {
+        val store = store()
+        rule.setContent { MyceliumTheme(true) { Shell(store, NodesSettingsPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Settings) } }
+        rule.onNodeWithText("Accounts and nodes").performClick()
+        rule.onNodeWithContentDescription("Open atlas").performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun aNodesPageShowsEachAgentsVersionAndHowAMissingOneIsInstalled() {
+        showAtlas()
+
+        rule.onNodeWithText("0.94.0 · 0.108.1 available").assertExists()
         rule.onNodeWithText("2.2.2").assertExists()
-        rule.onNodeWithText("0.108.1").assertExists()
+        rule.onNodeWithText("Installs with its first chat").assertExists()
+        rule.onNodeWithText("Keys from Chat models").assertExists()
     }
 
     @Test
-    fun anAgentMissingFromANodeIsNotInstalled() {
-        showPage()
+    fun aMissingAgentIsInstalledFromTheNodesPage() {
+        showAtlas()
 
-        assertEquals(3, rule.onAllNodesWithText("Not installed", useUnmergedTree = true).fetchSemanticsNodes().size)
-    }
+        rule.onNodeWithContentDescription("Install Mistral Vibe on atlas").performClick()
 
-    @Test
-    fun anAvailableUpdateReadsAsTheOldVersionThenTheNewOne() {
-        showPage()
-
-        rule.onNodeWithContentDescription("0.94.0, update to 0.108.1").assertExists()
-        rule.onNodeWithContentDescription("0.34.50, update to 0.34.56").assertExists()
+        rule.waitUntil(5_000) { updates.isNotEmpty() }
+        assertEquals(listOf("/api/v1/nodes/n1/agents/vibe/update"), updates.toList())
     }
 
     @Test
@@ -152,6 +168,16 @@ class NodesSettingsTest {
         rule.onNodeWithText("Join a node").performClick()
 
         rule.onNodeWithText("Waiting for the next node").assertExists()
+    }
+
+    @Test
+    fun onATouchScreenJoinANodeShowsItsInstructions() {
+        val store = store()
+        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalTouch provides true) { NodesSettings(store, NodesSettingsPlatform) {} } } }
+
+        rule.onNodeWithText("Join a node").performClick()
+
+        rule.onNodeWithContentDescription("How the machine runs Mycelium").assertIsDisplayed()
     }
 
     @Test

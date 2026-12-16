@@ -104,6 +104,14 @@ class RoutingTest {
     }
 
     @Test
+    fun openCodeRoutesBetweenItsOwnProvidersUnderItsOwnName() {
+        assertEquals("routing:opencode_any", anyAccountId("opencode"))
+        assertEquals("opencode", routingAgent("routing:opencode_any"))
+        assertEquals("OpenCode, any account", routingName("opencode_any"))
+        assertEquals("Any account", routingButtonText("routing:opencode_any"))
+    }
+
+    @Test
     fun aPriceReadsWithItsSymbolAndPeriod() {
         assertEquals("£1,800 a year", priceLabel(AccountPrice("claude", "a", 1800.0, "GBP", "yearly")))
         assertEquals("£150.50 a month", priceLabel(AccountPrice("claude", "a", 150.5, "GBP", "monthly")))

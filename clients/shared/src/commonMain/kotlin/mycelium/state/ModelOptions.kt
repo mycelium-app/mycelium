@@ -37,17 +37,17 @@ data class ModelOption(
 }
 
 fun modelOptions(nodes: Collection<NodeSummary>, node: NodeSummary?, providers: List<ModelProvider>): List<ModelOption> {
-    val agents = nodes.flatMap { held -> held.agents.filter { it.available }.map { it.agent } }.distinct()
+    val agents = nodes.flatMap { held -> held.startableAgents.map { it.agent } }.distinct()
     val harness = agents.flatMap { agent ->
         val reported = nodes.flatMap { held -> held.harnessModels.filter { it.agent == agent }.flatMap { report -> report.models.map { held to it } } }
         val holders = reported.groupBy({ it.second.id }, { it.first })
         val names = reported.associate { it.second.id to it.second.name }
 
         if (holders.isEmpty()) {
-            val installed = nodes.filter { held -> held.agents.any { it.agent == agent && it.available } }
+            val installed = nodes.filter { held -> held.canStart(agent) }
             val (status, signInNode) = agentStatus(agent, node?.let(::listOf) ?: installed)
 
-            listOf(ModelOption(agent, null, DefaultModelId, agentName(agent), node == null || node.agents.any { it.agent == agent && it.available }, status = status, signInNode = signInNode))
+            listOf(ModelOption(agent, null, DefaultModelId, agentName(agent), node == null || node.canStart(agent), status = status, signInNode = signInNode))
         } else {
             holders.map { (id, held) ->
                 val here = node == null || held.any { it.id == node.id }

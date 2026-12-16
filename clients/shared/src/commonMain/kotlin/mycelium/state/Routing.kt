@@ -61,6 +61,7 @@ fun routingName(routing: String): String = when (routing) {
     Routing.ClaudeAny -> "Claude Code, any account"
     Routing.CodexAny -> "Codex, any account"
     Routing.VibeAny -> "Mistral Vibe, any account"
+    Routing.OpencodeAny -> "OpenCode, any account"
     else -> "Automatic"
 }
 
@@ -85,11 +86,12 @@ fun modelChoiceName(choice: ModelChoice, providers: List<ModelProvider>): String
 fun anyAccountId(agent: String): String = RoutingPrefix + when (agent) {
     "codex" -> Routing.CodexAny
     "vibe" -> Routing.VibeAny
+    "opencode" -> Routing.OpencodeAny
     else -> Routing.ClaudeAny
 }
 
 fun routingButtonText(id: String?): String? = when (id?.removePrefix(RoutingPrefix)?.takeIf { id.startsWith(RoutingPrefix) }) {
-    Routing.ClaudeAny, Routing.CodexAny, Routing.VibeAny -> "Any account"
+    Routing.ClaudeAny, Routing.CodexAny, Routing.VibeAny, Routing.OpencodeAny -> "Any account"
     Routing.AnyModel -> "Automatic"
     else -> null
 }
@@ -98,6 +100,7 @@ fun routingAgent(id: String): String? = when (id.removePrefix(RoutingPrefix).tak
     Routing.ClaudeAny -> "claude"
     Routing.CodexAny -> "codex"
     Routing.VibeAny -> "vibe"
+    Routing.OpencodeAny -> "opencode"
     else -> null
 }
 

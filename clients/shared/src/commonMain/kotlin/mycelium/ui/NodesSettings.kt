@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +33,6 @@ import mycelium.state.agentName
 import mycelium.state.agentVersion
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import mycelium.state.HarnessAgents
 
 data class LoginSession(val loginId: String, val agent: String, val account: String? = null, val node: String? = null, val expiredDefault: Boolean = false, val lastSignedInAs: String? = null) {
@@ -127,51 +127,40 @@ fun NodesSettings(store: Store, platform: Platform, onOpenNode: (String) -> Unit
         } else if (nodes.isEmpty()) {
             Label("No nodes. Choose Join a node to connect the first one.", color = colors.textMuted)
         } else {
-            Table(
-                listOf(Col("Node", 120.dp, weight = 1f, rigid = true), Col("Mycelium", 72.dp, rigid = true)) + HarnessAgents.map { Col(agentName(it), 88.dp, rigid = true) } + Col("", 32.dp, align = ColumnAlign.End, rigid = true),
-                nodes.size,
-                { row, column ->
-                    val node = nodes[row]
-                    val updates = updatesOn(node)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val narrow = maxWidth < NarrowTable
+                val nodeColumn = if (narrow) Col("Node", 104.dp, weight = 1f, overflow = Overflow.Wrap) else Col("Node", 120.dp, weight = 1f, rigid = true)
 
-                    when (column) {
-                        0 -> nodeCell(node)
-                        1 -> versionCell(bare(node.version), node.updateAvailable?.let(::bare))
+                Table(
+                    listOf(nodeColumn, Col("Agents", 88.dp, priority = 1, rigid = true), Col("Versions", 88.dp, weight = 1f, overflow = Overflow.Wrap), Col("", 32.dp, align = ColumnAlign.End, rigid = true)),
+                    nodes.size,
+                    { row, column ->
+                        val node = nodes[row]
+                        val updates = updatesOn(node)
 
-                        2 + HarnessAgents.size -> when {
-                            node.online && updates.any() -> TableCell.Slot("Update", extra = Tokens.Space.S3 * 2) {
-                                MyButton({ changing = updates }, text = "Update", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Update ${node.name}")
-                            }
-
-                            else -> TableCell.Slot("Update", extra = Tokens.Space.S3 * 2) {
-                                RowMenu(node.name) { close ->
-                                    MenuItem("Open", onClick = { close(); onOpenNode(node.id) }, leading = MyIcon.ChevronRight)
+                        when (column) {
+                            0 -> nodeCell(node, narrow)
+                            1 -> TableCell.Slot("", extra = AgentIconsWidth) { AgentIcons(node) }
+                            2 -> TableCell.Text(versionsText(node), Tokens.Type.Meta, if (updates.any()) colors.statusWorking else colors.textMuted)
+                            else -> when {
+                                node.online && updates.any() -> TableCell.Slot("Update", extra = Tokens.Space.S3 * 2) {
+                                    MyButton({ changing = updates }, text = "Update", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Update ${node.name}")
                                 }
-                            }
-                        }
 
-                        else -> {
-                            val name = HarnessAgents[column - 2]
-                            val agent = node.agents.firstOrNull { it.agent == name && it.available }
-
-                            when {
-                                agent != null -> versionCell(agentVersion(agent.version), agent.updateAvailable)
-                                node.online -> TableCell.Slot("Not installed Install", extra = Tokens.Space.S2 + Tokens.Space.S3 * 2) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                                        Label("Not installed", style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
-                                        MyButton({ changing = NodeChanges(node, mycelium = false, agents = listOf(name), installing = true) }, text = "Install", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Install ${agentName(name)} on ${node.name}")
+                                else -> TableCell.Slot("Update", extra = Tokens.Space.S3 * 2) {
+                                    RowMenu(node.name) { close ->
+                                        MenuItem("Open", onClick = { close(); onOpenNode(node.id) }, leading = MyIcon.ChevronRight)
                                     }
                                 }
-
-                                else -> TableCell.Text("Not installed", Tokens.Type.Meta, colors.textMuted)
                             }
                         }
-                    }
-                },
-                onRow = { onOpenNode(nodes[it].id) },
-                rowDescription = { "Open ${nodes[it].name}" },
-                stickyFirst = true,
-            )
+                    },
+                    onRow = { onOpenNode(nodes[it].id) },
+                    rowDescription = { "Open ${nodes[it].name}" },
+                    narrowBreakpoint = NarrowTable,
+                    centred = true,
+                )
+            }
         }
 
         Label("Select a node for its agents, resources and ports.", style = Tokens.Type.Meta, color = colors.textMuted)
@@ -188,28 +177,83 @@ fun updatesOn(node: NodeSummary): NodeChanges = NodeChanges(node, mycelium = nod
 
 private fun bare(version: String): String = version.removePrefix("v")
 
-private fun nodeCell(node: NodeSummary): TableCell {
+private fun nodeCell(node: NodeSummary, narrow: Boolean): TableCell {
     val state = when {
         node.draining -> "Draining"
         node.online -> "Online"
         else -> "Offline"
     }
 
-    return TableCell.Slot("${node.name} $state" + if (node.kubernetes != null) " Kubernetes" else "", extra = Tokens.Size.IconSm + Tokens.Space.S2 * 3) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
-            Label(node.name, maxLines = 1)
-            Label(state, style = Tokens.Type.Meta, color = if (node.online && !node.draining) MyTheme.colors.textMuted else MyTheme.colors.statusAttention, maxLines = 1)
+    val words = "${node.name} $state" + if (node.kubernetes != null) " Kubernetes" else ""
 
-            if (node.kubernetes != null) {
-                Tag("Kubernetes")
+    return TableCell.Slot(if (narrow) node.name else words, extra = (Tokens.Size.IconSm + Tokens.Space.S2) * 2 + Tokens.Space.S2) {
+        if (narrow) {
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                NodeName(node)
+                NodeStanding(node, state)
+                AgentIcons(node)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                NodeName(node)
+                NodeStanding(node, state)
             }
         }
     }
 }
 
 @Composable
-private fun NodeChangesDialog(store: Store, changes: NodeChanges, onClose: () -> Unit) {
+private fun NodeName(node: NodeSummary) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        Icon(nodeIcon(node), nodeColour(node), Tokens.Size.IconSm)
+        Label(node.name)
+    }
+}
+
+@Composable
+private fun NodeStanding(node: NodeSummary, state: String) {
+    val colors = MyTheme.colors
+
+    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        when {
+            node.draining -> Label(state, style = Tokens.Type.Meta, color = colors.statusAttention, maxLines = 1)
+            node.online -> Label(state, style = Tokens.Type.Meta, color = colors.statusDone, maxLines = 1)
+            else -> StatusMark(state, Tone.Failed, MyIcon.Failed)
+        }
+
+        if (node.kubernetes != null) {
+            Tag("Kubernetes")
+        }
+    }
+}
+
+@Composable
+private fun AgentIcons(node: NodeSummary) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+        for (agent in node.agents.filter { it.available }.map { it.agent }.sortedBy(HarnessAgents::indexOf)) {
+            Icon(agentIcon(agent), MyTheme.colors.textMuted, Tokens.Size.IconSm, Modifier.semantics { contentDescription = agentName(agent) })
+        }
+    }
+}
+
+fun versionsText(node: NodeSummary): String {
+    val updates = updatesOn(node)
+    val behind = listOfNotNull("Mycelium".takeIf { updates.mycelium }) + updates.agents.sortedBy(HarnessAgents::indexOf).map(::agentName)
+    val seen = if (node.online) "" else " when last seen"
+
+    return when (behind.size) {
+        0 -> "Up to date$seen"
+        1 -> "${behind.single()} is behind$seen"
+        else -> "${behind.dropLast(1).joinToString(", ")} and ${behind.last()} are behind$seen"
+    }
+}
+
+private val NarrowTable = 480.dp
+
+private val AgentIconsWidth = Tokens.Size.IconSm * HarnessAgents.size + Tokens.Space.S3 * (HarnessAgents.size - 1)
+
+@Composable
+fun NodeChangesDialog(store: Store, changes: NodeChanges, onClose: () -> Unit) {
     val colors = MyTheme.colors
     val state by store.state.collectAsState()
     val node = changes.node
@@ -287,22 +331,6 @@ private fun ChangeLine(title: String, done: Boolean, failed: Boolean, detail: St
     }
 }
 
-private fun versionCell(version: String, update: String?): TableCell {
-    if (update == null) {
-        return TableCell.Slot("$version $version", extra = Tokens.Size.IconSm + Tokens.Space.S1 * 2) {
-            Label(version, maxLines = 1)
-        }
-    }
-
-    return TableCell.Slot("$version $update", extra = Tokens.Size.IconSm + Tokens.Space.S1 * 2) {
-        Row(Modifier.clearAndSetSemantics { contentDescription = "$version, update to $update" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-            Label(version, maxLines = 1)
-            Icon(MyIcon.ArrowRight, MyTheme.colors.textMuted, Tokens.Size.IconSm)
-            Label(update, maxLines = 1)
-        }
-    }
-}
-
 @Composable
 private fun JoinPopup(store: Store, controlPlane: String, platform: Platform, kubernetes: Boolean, onDismiss: () -> Unit) {
     var method by remember { mutableStateOf(JoinMethods.first()) }
@@ -313,7 +341,7 @@ private fun JoinPopup(store: Store, controlPlane: String, platform: Platform, ku
     val methods = if (kubernetes) JoinMethods + KubernetesMethod else JoinMethods
 
     Dialog(onDismiss = onDismiss, width = Tokens.Size.Page) {
-        Column(Modifier.weight(1f, fill = false).verticalScrollWithBar(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+        Column(dialogBody(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             Label(if (method == KubernetesMethod) "Add an outpost" else "Join a node", Modifier.semantics { heading() }, Tokens.Type.Title)
             Segmented(methods, method, { method = it }, groupLabel = "How the machine runs Mycelium")
 

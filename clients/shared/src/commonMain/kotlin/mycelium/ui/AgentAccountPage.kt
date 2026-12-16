@@ -42,7 +42,7 @@ fun AgentAccountPage(store: Store, account: AgentAccount, nodes: List<NodeSummar
     val platform = LocalPlatform.current
     val localDateTime: (Long) -> String? = { millis -> platform?.localDateTime(millis) }
     val named = account.label.takeIf { it != UnnamedAccount }
-    val elsewhere = nodes.filter { node -> node.online && node.agents.any { it.agent == account.agent && it.available } && account.nodes.none { it.nodeId == node.id } }
+    val elsewhere = nodes.filter { node -> node.online && account.agent != "opencode" && node.agents.any { it.agent == account.agent && it.available } && account.nodes.none { it.nodeId == node.id } }
     val managed = account.nodes.filter { it.managed }
     var pricing by remember { mutableStateOf(false) }
     var addingReset by remember { mutableStateOf(false) }
@@ -59,7 +59,7 @@ fun AgentAccountPage(store: Store, account: AgentAccount, nodes: List<NodeSummar
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Signed in on", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
+                Label(if (account.agent == "opencode") "Ready on" else "Signed in on", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
 
                 if (named != null && elsewhere.isNotEmpty()) {
                     Box {
@@ -84,7 +84,7 @@ fun AgentAccountPage(store: Store, account: AgentAccount, nodes: List<NodeSummar
                     when (column) {
                         0 -> TableCell.Text(on.nodeName)
                         1 -> when (on.state) {
-                            LoginState.SignedIn -> TableCell.Slot("Signed in", extra = 24.dp) { StatusMark("Signed in", Tone.Done, MyIcon.Check) }
+                            LoginState.SignedIn -> TableCell.Slot("Signed in", extra = 24.dp) { StatusMark(if (account.agent == "opencode") "Ready" else "Signed in", Tone.Done, MyIcon.Check) }
                             LoginState.Unknown -> TableCell.Text("Unknown", color = colors.textMuted)
                             LoginState.SignedOut, LoginState.Expired -> {
                                 val text = if (on.state == LoginState.Expired) "Expired" else "Signed out"
@@ -103,7 +103,7 @@ fun AgentAccountPage(store: Store, account: AgentAccount, nodes: List<NodeSummar
 
                         2 -> TableCell.Text(loginMethodName(on.method), color = colors.textMuted)
                         else -> TableCell.Slot {
-                            if (named != null && (on.managed || on.state == LoginState.SignedIn)) {
+                            if (named != null && account.agent != "opencode" && (on.managed || on.state == LoginState.SignedIn)) {
                                 RowMenu(on.nodeName) { close ->
                                     if (on.state == LoginState.SignedIn) {
                                         MenuItem("Sign out on ${on.nodeName}", onClick = { close(); signingOut = on }, leading = MyIcon.Close)

@@ -24,6 +24,8 @@ import mycelium.api.ModelChoice
 import mycelium.api.SaveAgentSettingsRequest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import mycelium.state.canStart
+import mycelium.state.startableAgents
 import mycelium.state.Automatic
 import mycelium.state.defaultChoice
 import mycelium.state.displayName
@@ -50,10 +52,10 @@ fun setupNeeds(nodes: Collection<NodeSummary>, providers: List<ModelProvider>): 
     val sorted = nodes.sortedBy { it.name }
     val online = sorted.filter { it.online }
     val accountSignIns = signInsNeeded(nodes)
-    val agents = online.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }.distinct()
+    val agents = online.flatMap { node -> node.startableAgents.map { it.agent } }.distinct()
     val firstSignIns = agents.filter { agent -> accountSignIns.none { it.agent == agent } && agentStatus(agent, online).first == ModelStatus.SignIn }
-        .mapNotNull { agent -> online.firstOrNull { node -> node.agents.any { it.agent == agent && it.available } }?.let { PendingSignIn(it, agent, null) } }
-    val offline = sorted.filter { node -> !node.online && node.agents.any { it.available } }
+        .mapNotNull { agent -> online.firstOrNull { node -> node.canStart(agent) }?.let { PendingSignIn(it, agent, null) } }
+    val offline = sorted.filter { node -> !node.online && node.startableAgents.isNotEmpty() }
     val atLimit = agentAccounts(online).filter { account ->
         val logins = online.flatMap { node -> node.logins.filter { it.agent == account.agent && it.account?.trim().equals(account.label, ignoreCase = true) && it.state == LoginState.SignedIn } }
 
@@ -174,7 +176,7 @@ fun ConnectedAgents(store: Store) {
     val needs = signInsNeeded(state.nodes.values)
 
     Section("Agents") {
-        val agents = online.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }.distinct()
+        val agents = online.flatMap { node -> node.startableAgents.map { it.agent } }.distinct()
 
         if (agents.isEmpty()) {
             Label("No agent is installed on an online node.", color = MyTheme.colors.textMuted)
@@ -183,7 +185,11 @@ fun ConnectedAgents(store: Store) {
         for (agent in agents) {
             val status = agentStatus(agent, online)
             val pending = needs.firstOrNull { it.agent == agent } ?: status.second?.let { PendingSignIn(it, agent, null) }
-            val detail = if (agent in connectedAgents(online)) "Signed in on ${signedInNodes(online, agent)}" else "Not signed in"
+            val detail = when {
+                agent == "opencode" -> "Uses ${agentAccounts(online).filter { it.agent == agent }.joinToString(", ") { it.label }}"
+                agent in connectedAgents(online) -> "Signed in on ${signedInNodes(online, agent)}"
+                else -> "Not signed in"
+            }
 
             OverviewRow(agentIcon(agent), agentName(agent), detail) {
                 when {
@@ -199,7 +205,7 @@ fun ConnectedAgents(store: Store) {
 }
 
 private fun connectedAgents(online: List<NodeSummary>): List<String> =
-    online.flatMap { node -> node.logins.filter { login -> login.state == LoginState.SignedIn && node.agents.any { it.agent == login.agent && it.available } }.map { it.agent } }.distinct()
+    online.flatMap { node -> node.logins.filter { login -> login.state == LoginState.SignedIn && node.canStart(login.agent) }.map { it.agent } }.distinct()
 
 private fun signedInNodes(online: List<NodeSummary>, agent: String): String =
     online.filter { node -> node.logins.any { it.agent == agent && it.state == LoginState.SignedIn } }.map { it.name }.sorted().joinToString(", ")

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import mycelium.api.Forge
 import mycelium.api.NodeSummary
 import mycelium.api.Project
+import mycelium.state.startableAgents
 import mycelium.state.AppState
 import mycelium.state.Store
 import mycelium.state.agentName
@@ -46,7 +47,7 @@ fun Place.target(state: AppState): PlaceTarget? {
     val project = resolveProject(state, projectId, checkedOut)
     val nodes = startableNodes(state)
     val node = if (project != null) runOnNode(project, nodes, state.conversations.values.sortedByDescending { it.updatedAt }, nodeId) else nodes.firstOrNull { it.id == nodeId } ?: nodes.firstOrNull()
-    val agents = node?.agents?.filter { it.available }.orEmpty()
+    val agents = node?.startableAgents.orEmpty()
     val chosen = agents.firstOrNull { it.agent == agent }?.agent ?: agents.firstOrNull()?.agent
 
     return if (node != null && chosen != null) PlaceTarget(node, chosen, project) else null
@@ -59,7 +60,7 @@ fun NoNodeNotice(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun NoAgentNotice(node: NodeSummary) {
-    Label("No agent is installed on ${node.name}. Install Claude Code, Codex or Mistral Vibe there, then try again.", color = MyTheme.colors.statusFailed)
+    Label("No agent is installed on ${node.name}. Install Claude Code, Codex, Mistral Vibe or OpenCode there, then try again.", color = MyTheme.colors.statusFailed)
 }
 
 @Composable
@@ -104,7 +105,7 @@ fun PlacePicker(store: Store, state: AppState, place: Place, withBranch: Boolean
     val choosingNode = project != null && nodes.isNotEmpty() && projectNode == null
     val target = place.target(state)
     val node = projectNode ?: nodes.firstOrNull { it.id == place.nodeId }?.takeIf { project == null } ?: nodes.firstOrNull()
-    val agents = node?.agents?.filter { it.available }.orEmpty()
+    val agents = node?.startableAgents.orEmpty()
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
         val choosable = projects.isNotEmpty()

@@ -437,6 +437,9 @@ class MyceliumApi(
     suspend fun refreshModelProvider(id: String): ModelProvider =
         call("/model-providers/$id/refresh") { client.post(it) { authorise() } }.body()
 
+    suspend fun chooseOpencodeProviders(ids: List<String>): List<ModelProvider> =
+        call("/opencode/providers") { client.put(it) { authorise(); json(ChooseOpencodeProvidersRequest(ids)) } }.body()
+
     suspend fun deleteModelProvider(id: String) {
         call("/model-providers/$id") { client.delete(it) { authorise() } }
     }

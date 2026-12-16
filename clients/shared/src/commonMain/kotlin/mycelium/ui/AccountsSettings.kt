@@ -55,7 +55,7 @@ fun AccountsSettings(store: Store) {
     val state by store.state.collectAsState()
     val accounts = agentAccounts(state.nodes.values)
     val nodes = state.nodes.values.sortedBy { it.name }
-    val agents = (accounts.map { it.agent } + nodes.flatMap { node -> node.agents.filter { it.available }.map { it.agent } }).distinct()
+    val agents = (accounts.map { it.agent } + nodes.flatMap { node -> node.agents.filter { it.available || it.agent == "opencode" }.map { it.agent } }).distinct()
     val listed = agents.flatMap { agent -> splitSignedOut(accounts.filter { it.agent == agent }).accounts }
     var signIn by remember { mutableStateOf<LoginSession?>(null) }
     var queue by remember { mutableStateOf(emptyList<PendingSignIn>()) }
@@ -71,6 +71,7 @@ fun AccountsSettings(store: Store) {
         queue = pending.drop(1)
         pending.firstOrNull()?.let(startSignIn)
     }
+    var choosingProviders by remember { mutableStateOf(false) }
     val needYou = signInsNeeded(state.nodes.values)
 
     LaunchedEffect(Unit) {
@@ -124,6 +125,7 @@ fun AccountsSettings(store: Store) {
                         when {
                             account == null -> TableCell.Text("")
                             column == 0 -> TableCell.Text(account.label)
+                            column == 1 && account.agent == "opencode" -> TableCell.Slot(readyOn(account, nodes), extra = 24.dp, span = nodes.size) { StatusMark(readyOn(account, nodes), Tone.Done, MyIcon.Check) }
                             column <= nodes.size -> accountCell(account, nodes[column - 1], colors.textMuted, startSignIn)
                             column == nodes.size + 1 && account.outOfCredits -> TableCell.Slot(measureAs = OutOfCredits, extra = Tokens.Space.S3) { OutOfCreditsLabel() }
                             column == nodes.size + 1 -> TableCell.Text(if (account.windows.isEmpty()) "Unknown" else account.windows.take(2).joinToString(" · ") { "${it.usedPercent.roundToInt().coerceIn(0, 100)}%" }, color = colors.textMuted)
@@ -153,7 +155,9 @@ fun AccountsSettings(store: Store) {
                                     Icon(agentIcon(agent), colors.textMuted, Tokens.Size.IconSm)
                                     Label(agentName(agent), Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
 
-                                    if (installedOn.isNotEmpty()) {
+                                    if (agent == "opencode") {
+                                        MyButton({ choosingProviders = true }, text = "Choose providers", size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+                                    } else if (installedOn.isNotEmpty()) {
                                         RowMenu(agentName(agent)) { close ->
                                             for (node in installedOn) {
                                                 MenuItem("Sign in a new account on ${node.name}", onClick = { close(); startSignIn(PendingSignIn(node, agent, newAccountName())) }, leading = nodeIcon(node))
@@ -173,6 +177,10 @@ fun AccountsSettings(store: Store) {
         }
     }
 
+    if (choosingProviders) {
+        OpencodeProvidersDialog(store, onClose = { choosingProviders = false })
+    }
+
     signIn?.let { session ->
         AccountSignInDialog(store, session, onClose = {
             signIn = null
@@ -180,6 +188,9 @@ fun AccountsSettings(store: Store) {
         })
     }
 }
+
+private fun readyOn(account: AgentAccount, nodes: List<NodeSummary>): String =
+    if (account.nodes.size == nodes.size) "Ready on every node" else "Ready on ${account.nodes.size} of ${nodes.size} nodes"
 
 private fun accountCell(account: AgentAccount, node: NodeSummary, muted: Color, onSignIn: (PendingSignIn) -> Unit): TableCell {
     val on = account.nodes.firstOrNull { it.nodeId == node.id }

@@ -63,7 +63,7 @@ sealed interface TableCell {
 
     class Rich(val text: AnnotatedString, val style: TextStyle) : TableCell
 
-    class Slot(val measureAs: String? = null, val extra: Dp = 0.dp, val content: @Composable () -> Unit) : TableCell
+    class Slot(val measureAs: String? = null, val extra: Dp = 0.dp, val span: Int = 1, val content: @Composable () -> Unit) : TableCell
 }
 
 val ActionColumn = Col("", 32.dp, preferred = 32.dp, align = ColumnAlign.End)
@@ -179,6 +179,7 @@ fun Table(
             when (source) {
                 is TableCell.Text -> measurer.measure(source.text, tnumStyle(source.style, columns[column].numeric).themedWith(fonts, codeScale), softWrap = false, maxLines = 1).size.width
                 is TableCell.Rich -> measurer.measure(source.text, tnumStyle(source.style, columns[column].numeric).themedWith(fonts, codeScale), softWrap = false, maxLines = 1).size.width
+                is TableCell.Slot if source.span > 1 -> 0
                 is TableCell.Slot -> {
                     val text = requireNotNull(source.measureAs) { "A slot in column ${columns[column].title} needs measureAs, or the column needs preferred" }
 
@@ -259,13 +260,22 @@ fun Table(
                         spanned()
                     }
                 } else {
-                    TableRow(resolved.widths, minHeight, wraps, centred, press) {
-                        visible.forEachIndexed { position, column ->
-                            val spec = columns[column]
-                            val source = if (head) headerCell(column) else cell(index, column)
+                    val sources = visible.map { column -> if (head) headerCell(column) else cell(index, column) }
+                    val spans = sources.map { (it as? TableCell.Slot)?.span ?: 1 }
+                    val starts = mutableListOf(0)
+
+                    while (starts.last() + spans[starts.last()] <= visible.lastIndex) {
+                        starts += starts.last() + spans[starts.last()]
+                    }
+
+                    val widths = starts.map { start -> resolved.widths.drop(start).take(spans[start]).sum() }
+
+                    TableRow(widths, minHeight, wraps, centred, press) {
+                        for (position in starts) {
+                            val spec = columns[visible[position]]
 
                             Box(if (position == 0) fixedInPlace else Modifier) {
-                                CellBox(spec, source, wrapped = spec.overflow == Overflow.Wrap && !head, last = position == visible.lastIndex, muted = head)
+                                CellBox(spec, sources[position], wrapped = spec.overflow == Overflow.Wrap && !head, last = position + spans[position] > visible.lastIndex, muted = head)
                             }
                         }
                     }

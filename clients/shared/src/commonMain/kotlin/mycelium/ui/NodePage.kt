@@ -25,10 +25,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import mycelium.Platform
+import mycelium.api.AgentInfo
 import mycelium.api.ConversationStatus
 import mycelium.api.KubernetesNode
 import mycelium.api.LoginState
@@ -37,6 +39,7 @@ import mycelium.api.PodState
 import mycelium.api.ProcessUsage
 import mycelium.api.UpdateNodeRequest
 import mycelium.api.ResourceSample
+import mycelium.state.HarnessAgents
 import mycelium.state.AppState
 import mycelium.state.Store
 import mycelium.state.agentName
@@ -179,7 +182,7 @@ fun NodePage(store: Store, state: AppState, nodeId: String, platform: Platform, 
 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             when (tab) {
-                "Agents" -> AgentsTab(node, state, onOpenConversation)
+                "Agents" -> AgentsTab(store, node, state, onOpenConversation)
                 "Resources" -> ResourcesTab(store, node, state, onOpenConversation)
                 else -> PortsTab(node, state, platform)
             }
@@ -195,7 +198,7 @@ private fun isOlderThan(version: String, other: String): Boolean {
 }
 
 @Composable
-private fun AgentsTab(node: NodeSummary, state: AppState, onOpenConversation: (String) -> Unit) {
+private fun AgentsTab(store: Store, node: NodeSummary, state: AppState, onOpenConversation: (String) -> Unit) {
     val cluster = node.kubernetes
 
     if (cluster != null) {
@@ -205,16 +208,33 @@ private fun AgentsTab(node: NodeSummary, state: AppState, onOpenConversation: (S
         return
     }
 
-    val installed = node.agents.filter { it.available }
+    val agents = HarnessAgents.mapNotNull { name -> node.agents.firstOrNull { it.agent == name } }
+    var installing by remember(node.id) { mutableStateOf<String?>(null) }
     val sessions = node.sessions.mapNotNull { state.conversations[it] }.sortedByDescending { it.updatedAt }
     val sample = state.resources[node.id]?.latest
+    val signIns = agents.map { agent ->
+        val signedIn = node.logins.count { it.agent == agent.agent && it.state == LoginState.SignedIn }
+
+        if (agent.agent == "opencode") "Keys from Chat models" else if (agent.available) signedIn.toString() else ""
+    }
 
     DataTable(
         "Agents",
         listOf(TableColumn("Agent", 1.4f), TableColumn("Version", 1.4f), TableColumn("Signed in", numeric = true)),
-        installed.map { agent -> listOf(agentName(agent.agent), versionWithUpdate(agentVersion(agent.version), agent.updateAvailable), node.logins.count { it.agent == agent.agent && it.state == LoginState.SignedIn }.toString()) },
+        agents.mapIndexed { row, agent -> listOf(agentName(agent.agent), installedVersion(agent), signIns[row]) },
         "No agents installed",
+        cells = mapOf(1 to { row ->
+            val agent = agents[row]
+
+            if (!agent.available && agent.agent != "opencode" && node.online) {
+                MyButton({ installing = agent.agent }, text = "Install", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Install ${agentName(agent.agent)} on ${node.name}")
+            } else {
+                Label(installedVersion(agent), Modifier.padding(vertical = Tokens.Space.S1), color = MyTheme.colors.textMuted)
+            }
+        }, 2 to { row -> Label(signIns[row], Modifier.padding(vertical = Tokens.Space.S1), style = Tokens.Type.Ui.copy(textAlign = TextAlign.End), color = MyTheme.colors.textMuted) }),
     )
+
+    installing?.let { agent -> NodeChangesDialog(store, NodeChanges(node, mycelium = false, agents = listOf(agent), installing = true), onClose = { installing = null }) }
 
     DataTable(
         "Conversations running here",
@@ -231,6 +251,12 @@ private fun AgentsTab(node: NodeSummary, state: AppState, onOpenConversation: (S
         sample?.processes.orEmpty().filter { it.agent }.map { listOf(it.command.ifEmpty { it.name }, state.conversationTitle(it.conversationId).orEmpty(), "${it.cpuPercent.roundToInt()}%", formatBytes(it.memoryBytes)) },
         "Agent processes appear when this node reports its resources.",
     )
+}
+
+private fun installedVersion(agent: AgentInfo): String = when {
+    agent.available -> versionWithUpdate(agentVersion(agent.version), agent.updateAvailable)
+    agent.agent == "opencode" -> "Installs with its first chat"
+    else -> "Not installed"
 }
 
 @Composable
