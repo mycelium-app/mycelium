@@ -1769,6 +1769,26 @@ async fn a_conversation_whose_node_still_has_to_say_why_it_failed_shows_that_rea
 }
 
 #[tokio::test]
+async fn a_failure_sent_again_after_the_conversation_started_anew_leaves_its_session_alone() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = started_conversation(&server, &mut link, Some("go")).await;
+    link.expect_prompt().await;
+    let failure = NodeToControl::SessionFailed { conversation_id: id, seq: 1, message: "The folder /work/app does not exist on this node.".into() };
+    link.send(failure.clone()).await;
+    common::eventually("the conversation to fail", || async { (status_of(&server, id).await == "failed").then_some(()) }).await;
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/retry")).json(&json!({}))).await;
+    assert!((200..300).contains(&status), "{body}");
+    link.expect_start_session().await;
+
+    link.send(failure).await;
+    link.barrier(id, 2).await;
+
+    let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+    assert_eq!(nodes[0]["sessions"], json!([id]));
+}
+
+#[tokio::test]
 async fn a_running_conversation_the_node_still_holds_is_left_running_when_it_reconnects() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

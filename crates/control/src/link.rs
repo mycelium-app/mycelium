@@ -254,7 +254,9 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             state.remove_session(node_id, conversation_id).await
         }
         NodeToControl::SessionFailed { conversation_id, seq, mut message } => {
-            if !runs_on_node(state, node_id, conversation_id).await? {
+            let recorded = sqlx::query_scalar::<_, bool>("select exists (select 1 from events where conversation_id = $1 and node_seq = $2)").bind(conversation_id).bind(seq).fetch_one(&state.pool).await?;
+
+            if recorded || !runs_on_node(state, node_id, conversation_id).await? {
                 state.hub.send(node_id, ControlToNode::Ack { conversation_id, seq });
 
                 return Ok(());

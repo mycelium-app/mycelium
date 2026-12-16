@@ -367,7 +367,9 @@ struct Actor {
 
 impl Actor {
     async fn run(mut self, spec: SessionSpec, mut state: SessionState, mut inbox: mpsc::UnboundedReceiver<Message>) {
-        self.emit_unsent_failures(self.base);
+        let before_this_session = unsent_failures(&self.dir).into_iter().filter(|(seq, _)| *seq <= self.base);
+        self.outbox.extend(before_this_session);
+
         let connection = connect(&spec, self.attach_after).await;
         let mut connection = match connection {
             Ok(connection) => connection,
@@ -378,7 +380,7 @@ impl Actor {
                 let seq = next_failure_seq(&self.dir);
                 let message = NodeToControl::SessionFailed { conversation_id: self.conversation_id, seq, message: format!("{error:#}") };
                 keep_failure(&self.dir, &message);
-                self.emit_unsent_failures(i64::MAX);
+                self.emit_unsent_failures();
                 self.serve_commands_only(inbox).await;
 
                 return;
@@ -398,7 +400,7 @@ impl Actor {
                             self.perform(actions, &mut connection).await;
                         }
 
-                        self.emit_unsent_failures(i64::MAX);
+                        self.emit_unsent_failures();
 
                         if state.is_closing() {
                             let _ = self.out.send(NodeToControl::SessionClosed { conversation_id: self.conversation_id });
@@ -562,9 +564,9 @@ impl Actor {
         let _ = self.out.send(NodeToControl::PromptReceived { conversation_id: self.conversation_id, prompt_id });
     }
 
-    fn emit_unsent_failures(&mut self, up_to: i64) {
+    fn emit_unsent_failures(&mut self) {
         for (seq, message) in unsent_failures(&self.dir) {
-            if seq <= up_to && !self.outbox.iter().any(|(sent, _)| *sent == seq) {
+            if !self.outbox.iter().any(|(sent, _)| *sent == seq) {
                 self.emit(seq, message);
             }
         }
