@@ -27,6 +27,7 @@ use uuid::Uuid;
 const NODE_NOT_CONNECTED: &str = "The node is not connected. Your message is queued and goes as soon as it reconnects.";
 const LATE_STEER_WINDOW: Duration = Duration::from_secs(120);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(10);
+const LOADS_TOOLS_AT_START: [AgentId; 2] = [AgentId::Codex, AgentId::Vibe];
 const RETRY_TEXT: &str = "Continue from where you stopped.";
 
 #[derive(PartialEq, sqlx::FromRow)]
@@ -114,7 +115,9 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         (None, None) => text.clone(),
     };
     let loaded = attachments::for_node(state, &attachments).await?;
-    let reloads = state.hub.has_session(node_id, conversation_id) && (state.hub.provider_stale(conversation_id) || instructions::on_older_revision(state, conversation_id).await?);
+    let loads_tools_at_start = LOADS_TOOLS_AT_START.iter().any(|loads| loads.as_str() == agent);
+    let reloads = state.hub.has_session(node_id, conversation_id)
+        && (state.hub.provider_stale(conversation_id) || instructions::on_older_revision(state, conversation_id).await? || (loads_tools_at_start && crate::mcp::tool_changes::gained_a_tool(state, conversation_id).await?));
     let starts_session = !state.hub.has_session(node_id, conversation_id) || state.hub.secrets_stale(conversation_id) || reloads;
     let session = match starts_session {
         true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),
@@ -176,10 +179,10 @@ pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) ->
         }
 
         state.hub.secrets_fresh(conversation_id);
-        let mcp_token = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
+        let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
         let provider = crate::opencode::provider_for(state, conversation_id, agent, account.as_deref()).await?;
         state.hub.provider_fresh(conversation_id);
-        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, provider });
+        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider });
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
@@ -525,10 +528,10 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     state.add_session(row.node_id, id).await?;
     let instructions = instructions::session_layer(state, id).await?;
     let env = crate::assistants::secret_env(state, id).await?;
-    let mcp_token = crate::mcp_tokens::mint(state, row.node_id, id).await?;
+    let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, row.node_id, id).await?;
     let agent: AgentId = parse_enum(&row.agent)?;
     let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
-    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, provider });
+    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 

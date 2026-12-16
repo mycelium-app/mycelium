@@ -24,7 +24,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mycelium_proto::api::KubernetesNode;
 use mycelium_proto::conversation::{AgentId, AgentInfo, LoginInfo, LoginState, SessionPosition};
-use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl};
+use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl, ToolFingerprints};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -622,7 +622,7 @@ impl Daemon {
                     session.ack(seq);
                 }
             }
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, provider),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider),
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
@@ -1201,7 +1201,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, provider: Option<AgentProvider>) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>) {
         if let Ok(mut refused) = self.refused_starts.lock() {
             refused.remove(&conversation_id);
         }
@@ -1380,7 +1380,7 @@ impl Daemon {
                 }
             }
         } else {
-            self.config.mcp_servers(&mcp_token)
+            self.config.mcp_servers(&mcp_token, tool_fingerprints.as_ref())
         };
 
         let launch = Launch {

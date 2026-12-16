@@ -3,13 +3,20 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, hash_token, new_token};
 use axum::Json;
 use axum::extract::State;
-use mycelium_proto::conversation::EventKind;
+use crate::mcp::call::Caller;
+use crate::mcp::{Surface, tools_given};
+use mycelium_proto::conversation::{AgentId, EventKind};
+use mycelium_proto::link::ToolFingerprints;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub const SESSION_TOKEN_PREFIX: &str = "myc_session_";
 const IDLE_DAYS: i32 = 30;
+const VIBE_KEEPS_TOOLS_HOURS: i32 = 24;
+const FINGERPRINT_BYTES: usize = 8;
+const FINGERPRINT_PATIENCE: Duration = Duration::from_secs(5);
 const NO_TOOLS_NOTICE: &str = "This session started without Mycelium's tools. Start a new session to get them back.";
 
 #[derive(Debug, Deserialize)]
@@ -20,8 +27,10 @@ pub struct RevokeRequest {
     pub conversation_id: Option<Uuid>,
 }
 
-pub async fn mint(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<String> {
+pub async fn mint(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<(String, Option<ToolFingerprints>)> {
     let secret = new_token();
+    let agent = sqlx::query_scalar::<_, String>("select agent from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+    let by_address = agent == AgentId::Vibe.as_str();
 
     crate::mcp::tool_changes::forget_without_session(state, conversation_id).await?;
     let token_id = sqlx::query_scalar::<_, Uuid>("insert into mcp_session_tokens (token_hash, conversation_id, node_id) values ($1, $2, $3) returning id").bind(hash_token(&secret)).bind(conversation_id).bind(node_id).fetch_one(&state.pool).await?;
@@ -29,19 +38,55 @@ pub async fn mint(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> Api
 
     tokio::spawn(warn_if_tools_never_listed(state.clone(), node_id, conversation_id, token_id));
 
-    Ok(format!("{SESSION_TOKEN_PREFIX}{secret}"))
+    let fingerprints = match by_address {
+        true => {
+            crate::mcp::tool_changes::loaded(state, &hash_token(&secret)).await?;
+
+            Some(fingerprints(state, node_id, conversation_id).await?)
+        }
+        false => None,
+    };
+
+    Ok((format!("{SESSION_TOKEN_PREFIX}{secret}"), fingerprints))
+}
+
+async fn fingerprints(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<ToolFingerprints> {
+    let headers = axum::http::HeaderMap::new();
+    let caller = Caller { state, node_id, conversation_id: Some(conversation_id), user: None, group: None, headers: &headers };
+    let of = |tools: Vec<Value>| hash_token(&Value::Array(tools).to_string()).iter().take(FINGERPRINT_BYTES).map(|byte| format!("{byte:02x}")).collect::<String>();
+    let integrations = tokio::time::timeout(FINGERPRINT_PATIENCE, tools_given(&caller, Surface::Integrations)).await;
+
+    Ok(ToolFingerprints {
+        mycelium: of(tools_given(&caller, Surface::Own).await?),
+        integrations: match integrations {
+            Ok(tools) => of(tools?),
+            Err(_) => Uuid::new_v4().simple().to_string(),
+        },
+    })
 }
 
 pub async fn mark_tools_listed(state: &AppState, token_hash: &[u8]) -> ApiResult<()> {
     sqlx::query("update mcp_session_tokens set listed_tools_at = coalesce(listed_tools_at, now()) where token_hash = $1").bind(token_hash).execute(&state.pool).await?;
 
-    Ok(())
+    crate::mcp::tool_changes::loaded(state, token_hash).await
 }
 
 async fn warn_if_tools_never_listed(state: AppState, node_id: Uuid, conversation_id: Uuid, token_id: Uuid) {
     tokio::time::sleep(state.config.tools_listing_grace).await;
 
-    let waiting = sqlx::query_scalar::<_, bool>("select exists (select 1 from mcp_session_tokens where id = $1 and listed_tools_at is null)").bind(token_id).fetch_one(&state.pool).await;
+    let waiting = sqlx::query_scalar::<_, bool>(
+        "select exists (
+             select 1 from mcp_session_tokens t join conversations c on c.id = t.conversation_id
+             where t.id = $1 and t.listed_tools_at is null and not (c.agent = $2 and exists (
+                 select 1 from mcp_session_tokens other join conversations oc on oc.id = other.conversation_id
+                 where other.node_id = t.node_id and oc.agent = c.agent and oc.account is not distinct from c.account
+                   and other.tool_list = t.tool_list and other.listed_tools_at > t.created_at - make_interval(hours => $3))))",
+    )
+    .bind(token_id)
+    .bind(AgentId::Vibe.as_str())
+    .bind(VIBE_KEEPS_TOOLS_HOURS)
+    .fetch_one(&state.pool)
+    .await;
 
     if !matches!(waiting, Ok(true)) {
         return;

@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use crate::common::{NodeLink, Server, hash, serve};
-use mycelium_proto::link::ControlToNode;
+use mycelium_proto::link::{ControlToNode, NodeToControl, ToolFingerprints};
 use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
@@ -209,6 +209,144 @@ async fn a_stream_opened_after_a_restart_is_told_at_once_to_fetch_the_tools_agai
     let chunk = tokio::time::timeout(Duration::from_secs(10), stream.chunk()).await.expect("no notification arrived").unwrap().expect("the stream closed");
 
     assert!(String::from_utf8_lossy(&chunk).contains("notifications/tools/list_changed"));
+}
+
+async fn idle_chat_that_listed(server: &Server, link: &mut NodeLink, agent: &str, lacking: &str) -> Uuid {
+    let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": agent, "cwd": "/work/app"}))).await;
+    assert_eq!(status, 201, "{created}");
+    let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+    let token = session_token_from_start(link).await;
+    link.start_session(id, "acp-1").await;
+    mcp(server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+
+    let mut older = mycelium_control::test_support::mcp::tool_definitions();
+
+    match lacking {
+        "a tool" => older.as_array_mut().unwrap().retain(|tool| tool["name"] != "update_issue"),
+        _ => older.as_array_mut().unwrap()[0]["description"] = json!("An earlier description."),
+    }
+
+    sqlx::query("insert into tool_lists (hash, definitions) values ('older', $1)").bind(older).execute(&server.pool).await.unwrap();
+    sqlx::query("update mcp_session_tokens set tool_list = 'older' where conversation_id = $1").bind(id).execute(&server.pool).await.unwrap();
+
+    id
+}
+
+async fn send_prompt(server: &Server, id: Uuid, text: &str) {
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": text}))).await;
+    assert_eq!(status, 204, "{body}");
+}
+
+async fn restarts_once_for_a_new_tool(agent: &str) {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = idle_chat_that_listed(&server, &mut link, agent, "a tool").await;
+
+    send_prompt(&server, id, "first").await;
+    let (reload, resume, token) = match link.next().await {
+        ControlToNode::StartSession { reload, resume, mcp_token, .. } => (reload, resume, mcp_token),
+        other => panic!("expected a restart before the prompt, got {other:?}"),
+    };
+    let first = link.expect_prompt().await.1;
+    mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    link.barrier(id, 2).await;
+    send_prompt(&server, id, "second").await;
+
+    assert_eq!((reload, resume.as_deref()), (true, Some("acp-1")));
+    assert_eq!((first.as_str(), link.expect_prompt().await.1.as_str()), ("first", "second"));
+}
+
+#[tokio::test]
+async fn a_codex_chat_restarts_its_agent_once_before_the_next_prompt_when_mycelium_has_a_new_tool() {
+    restarts_once_for_a_new_tool("codex").await;
+}
+
+#[tokio::test]
+async fn a_vibe_chat_restarts_its_agent_once_before_the_next_prompt_when_mycelium_has_a_new_tool() {
+    restarts_once_for_a_new_tool("vibe").await;
+}
+
+async fn fingerprints_at_start(server: &Server, link: &mut NodeLink, agent: &str) -> (Option<ToolFingerprints>, String) {
+    let (status, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": agent, "cwd": "/work/app"}))).await;
+    assert_eq!(status, 201, "{created}");
+
+    loop {
+        if let ControlToNode::StartSession { tool_fingerprints, mcp_token, .. } = link.next().await {
+            return (tool_fingerprints, mcp_token);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_vibe_chat_gets_a_new_address_for_a_tool_server_only_when_its_tools_change() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+
+    let (first, _) = fingerprints_at_start(&server, &mut link, "vibe").await;
+    let (second, _) = fingerprints_at_start(&server, &mut link, "vibe").await;
+    add_lab(&server).await;
+    let (with_lab, _) = fingerprints_at_start(&server, &mut link, "vibe").await;
+    let (claude, _) = fingerprints_at_start(&server, &mut link, "claude").await;
+
+    let (first, with_lab) = (first.unwrap(), with_lab.unwrap());
+    assert_eq!(second.as_ref(), Some(&first));
+    assert_eq!(with_lab.mycelium, first.mycelium);
+    assert_ne!(with_lab.integrations, first.integrations);
+    assert_eq!(claude, None);
+}
+
+#[tokio::test]
+async fn a_tool_server_answers_the_same_with_and_without_a_fingerprint_in_its_address() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    add_lab(&server).await;
+    let (_, token) = fingerprints_at_start(&server, &mut link, "vibe").await;
+
+    for path in ["/api/v1/mcp", "/api/v1/mcp/integrations"] {
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        let with = format!("{path}?tools=0123456789abcdef");
+        let anonymous = server.anonymous();
+        let (refused, _) = anonymous.json(anonymous.post(&with).json(&list)).await;
+
+        assert_eq!(mcp_at(&server, path, &token, list.clone()).await, mcp_at(&server, &with, &token, list).await);
+        assert_eq!(refused, 401);
+    }
+}
+
+#[tokio::test]
+async fn a_vibe_chat_using_the_tools_vibe_already_holds_gets_no_notice() {
+    let server = Server::start_with(|config| config.tools_listing_grace = Duration::from_millis(300)).await;
+    let mut link = server.online_node("laptop").await;
+    let (_, token) = fingerprints_at_start(&server, &mut link, "vibe").await;
+    mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+
+    fingerprints_at_start(&server, &mut link, "vibe").await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+
+    let notices = sqlx::query_scalar::<_, i64>("select count(*) from events where kind = 'session_notice'").fetch_one(&server.pool).await.unwrap();
+    assert_eq!(notices, 0);
+}
+
+#[tokio::test]
+async fn a_codex_chat_keeps_its_agent_when_mycelium_only_changed_a_tool() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = idle_chat_that_listed(&server, &mut link, "codex", "a description").await;
+
+    send_prompt(&server, id, "first").await;
+
+    assert_eq!(link.expect_prompt().await.1, "first");
+}
+
+#[tokio::test]
+async fn a_claude_chat_loads_a_new_tool_itself_so_its_agent_keeps_running() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let claude = idle_chat_that_listed(&server, &mut link, "claude", "a tool").await;
+    send_prompt(&server, claude, "first").await;
+
+    assert_eq!(link.expect_prompt().await.1, "first");
 }
 
 #[tokio::test]

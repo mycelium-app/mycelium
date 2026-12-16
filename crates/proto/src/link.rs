@@ -19,6 +19,12 @@ pub struct NodeTerminal {
     pub rows: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolFingerprints {
+    pub mycelium: String,
+    pub integrations: String,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentProvider {
     pub id: String,
@@ -547,6 +553,8 @@ pub enum ControlToNode {
         env: Vec<(String, String)>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         mcp_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_fingerprints: Option<ToolFingerprints>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<AgentProvider>,
     },

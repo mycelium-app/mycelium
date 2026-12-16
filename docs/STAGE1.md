@@ -632,7 +632,7 @@ Control plane to node:
 | `ack` | `conversation_id, seq` |
 | `stop_process` | `request_id, pid, name` (send SIGTERM to the process if it is still called `name` and is stoppable) |
 | `use_reset` | `request_id, agent, account?, idempotency_key` (redeem a banked Codex reset for that account through `codex app-server`) |
-| `start_session` | `conversation_id, agent, cwd, resume?: acp_session_id, account?, instructions?` |
+| `start_session` | `conversation_id, agent, cwd, resume?: acp_session_id, account?, instructions?, tool_fingerprints?: {mycelium, integrations}` |
 | `instructions` | `revision, global?` |
 | `prompt` | `conversation_id, prompt_id, text, attachments?` (`[{name, media_type, data}]`, `data` base64). The node sends PNG, JPEG, GIF and WebP as ACP `image` blocks when the agent's `promptCapabilities.image` is true, other valid UTF-8 files as embedded `resource` blocks when `embeddedContext` is true, and writes the rest under `<cwd>/.mycelium/attachments/<prompt_id>/` (a `.gitignore` of `*` sits in `.mycelium/`) and names the path in the prompt. The node link accepts messages up to 64 MiB |
 | `steer` | `conversation_id, request_id, text, attachments?` (as `prompt`; the node calls the ACP extension `_session/steering` with `idleBehavior` `promptRequired`, which injects the message into the running turn, and answers `steered`. Sent only to nodes of 0.10.1 or later) |
@@ -672,6 +672,8 @@ On `hello` the control plane marks every `working` or `input` conversation on th
 The node reconnects with exponential backoff (1s to 60s, jitter) and sends `hello` with the last
 acknowledged `seq` per live conversation; the control plane replies with `ack`s and the node
 replays everything after them from the keepers.
+
+Codex and Mistral Vibe load their tools only when their process starts. When Mycelium's own tool list has gained a tool since then, the next prompt is preceded by a `start_session` with `reload` and `resume`, so the agent restarts between turns. Vibe also keeps each server's tools on disk for 24 hours, by the server's address, so `start_session` carries `tool_fingerprints` for Vibe: a short hash of the names and definitions that chat is given by each server. The node adds it to the address as `?tools=`, and the control plane ignores it.
 
 The control plane acknowledges an event only once it is saved. While the database is unavailable (no connection, a timeout, a deadlock or a serialisation failure) it holds the events in order and retries with a growing delay of up to ten seconds, without closing the link. It holds up to 10,000 events; the rest stay with the node, and the link closes once after the held ones are saved, so the node sends them again. An event the database refuses is skipped after five tries and reported with its conversation, kind and database error code.
 

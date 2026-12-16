@@ -25,6 +25,27 @@ pub async fn listed(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
+pub async fn loaded(state: &AppState, token_hash: &[u8]) -> ApiResult<()> {
+    keep_current(state).await?;
+    sqlx::query("update mcp_session_tokens set tool_list = $2 where token_hash = $1 and tool_list is null").bind(token_hash).bind(&CURRENT.0).execute(&state.pool).await?;
+
+    Ok(())
+}
+
+pub async fn gained_a_tool(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
+    let loaded = sqlx::query_scalar::<_, Value>(
+        "select known.definitions from (select tool_list from mcp_session_tokens where conversation_id = $1 order by created_at desc limit 1) latest
+         join tool_lists known on known.hash = latest.tool_list where known.hash <> $2",
+    )
+    .bind(conversation_id)
+    .bind(&CURRENT.0)
+    .fetch_optional(&state.pool)
+    .await?;
+    let loaded = loaded.as_ref().and_then(Value::as_array);
+
+    Ok(loaded.is_some_and(|loaded| CURRENT.1.as_array().into_iter().flatten().any(|tool| !loaded.iter().any(|known| known["name"] == tool["name"]))))
+}
+
 pub async fn inherit(state: &AppState, from: Uuid, to: Uuid) -> ApiResult<()> {
     sqlx::query("insert into conversation_tool_lists (conversation_id, tool_list) select $2, tool_list from conversation_tool_lists where conversation_id = $1 on conflict (conversation_id) do nothing").bind(from).bind(to).execute(&state.pool).await?;
 

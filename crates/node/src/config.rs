@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use mycelium_proto::conversation::AgentId;
+use mycelium_proto::link::ToolFingerprints;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -171,16 +172,19 @@ impl NodeConfig {
         self.state_dir.join("sessions")
     }
 
-    pub fn mcp_servers(&self, session_token: &str) -> Vec<Value> {
+    pub fn mcp_servers(&self, session_token: &str, fingerprints: Option<&ToolFingerprints>) -> Vec<Value> {
         let base = self.control_plane.trim_end_matches('/');
 
         MCP_SERVERS
             .iter()
             .map(|(name, path)| {
+                let fingerprint = fingerprints.map(|given| if *name == "mycelium" { &given.mycelium } else { &given.integrations });
+                let query = fingerprint.map(|fingerprint| format!("?tools={fingerprint}")).unwrap_or_default();
+
                 json!({
                     "type": "http",
                     "name": name,
-                    "url": format!("{base}{path}"),
+                    "url": format!("{base}{path}{query}"),
                     "headers": [
                         {"name": "Authorization", "value": format!("Bearer {session_token}")},
                     ],
@@ -522,7 +526,7 @@ mod tests {
 
     #[test]
     fn mycelium_tools_and_integration_tools_are_two_servers_carrying_the_session_token_and_never_the_node_token() {
-        let servers = sample().mcp_servers("myc_session_example");
+        let servers = sample().mcp_servers("myc_session_example", None);
         let authorised = json!([{"name": "Authorization", "value": "Bearer myc_session_example"}]);
 
         assert_eq!(
@@ -532,6 +536,15 @@ mod tests {
                 json!({"type": "http", "name": "mycelium-integrations", "url": "https://mycelium.example/api/v1/mcp/integrations", "headers": authorised}),
             ]
         );
+    }
+
+    #[test]
+    fn a_fingerprint_of_the_tools_is_added_to_the_address_of_its_server() {
+        let fingerprints = ToolFingerprints { mycelium: "0123456789abcdef".into(), integrations: "fedcba9876543210".into() };
+        let servers = sample().mcp_servers("myc_session_example", Some(&fingerprints));
+        let addresses: Vec<&str> = servers.iter().filter_map(|server| server["url"].as_str()).collect();
+
+        assert_eq!(addresses, ["https://mycelium.example/api/v1/mcp?tools=0123456789abcdef", "https://mycelium.example/api/v1/mcp/integrations?tools=fedcba9876543210"]);
     }
 
     #[test]

@@ -443,6 +443,31 @@ pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surfa
     Ok(Sse::new(notice.chain(answer)).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
 }
 
+pub async fn tools_given(caller: &Caller<'_>, surface: Surface) -> ApiResult<Vec<Value>> {
+    if surface == Surface::Integrations {
+        return Ok(servable(integration_tools::listed(caller).await?));
+    }
+
+    let mut tools = tool_definitions().as_array().cloned().unwrap_or_default();
+    let conversation = caller.conversation().await?;
+    let learning = match conversation {
+        Some((conversation_id, _)) => learned::active_source(caller.state, conversation_id).await?.is_some(),
+        None => false,
+    };
+
+    if !learning {
+        tools.retain(|tool| tool["name"].as_str() != Some("note_learned"));
+    }
+
+    if let Some((conversation_id, _)) = conversation {
+        let declared = crate::client_tools::declared(caller.state, conversation_id).await?;
+
+        tools.extend(crate::client_tools::definitions(&declared));
+    }
+
+    Ok(servable(tools))
+}
+
 pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> ApiResult<Response> {
     let Some(id) = request.get("id").cloned() else {
         return Ok(StatusCode::ACCEPTED.into_response());
@@ -460,27 +485,7 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
             response
         }
         "ping" => reply(&id, json!({})),
-        "tools/list" if surface == Surface::Integrations => reply(&id, json!({"tools": servable(integration_tools::listed(&caller).await?)})),
-        "tools/list" => {
-            let mut tools = tool_definitions().as_array().cloned().unwrap_or_default();
-            let conversation = caller.conversation().await?;
-            let learning = match conversation {
-                Some((conversation_id, _)) => learned::active_source(state, conversation_id).await?.is_some(),
-                None => false,
-            };
-
-            if !learning {
-                tools.retain(|tool| tool["name"].as_str() != Some("note_learned"));
-            }
-
-            if let Some((conversation_id, _)) = conversation {
-                let declared = crate::client_tools::declared(state, conversation_id).await?;
-
-                tools.extend(crate::client_tools::definitions(&declared));
-            }
-
-            reply(&id, json!({"tools": servable(tools)}))
-        }
+        "tools/list" => reply(&id, json!({"tools": tools_given(&caller, surface).await?})),
         "tools/call" => {
             let mut arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
             let mut called = params.get("name").and_then(Value::as_str).map(String::from);
