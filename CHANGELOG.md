@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.144
+
+- The group selector at the top of the sidebar has the same space above it as below, and lines up with the sidebar button beside it.
+- Clicking the active mode in the rail (Assistants, Workspaces or Chats) hides the sidebar, and clicking it again shows it.
+- In Report from anywhere, changing the project keeps the type you chose. If the project's group has no type of that name, the form uses its first type.
+- Report from anywhere draws faster: it sends the screenshot to the graphics card once instead of on every frame.
+
 ## v0.34.143
 
 - A workspace row keeps its height while its branch loads. Mycelium v0.34.142 made it start one line tall and grow when the branch arrived; chats outside a project stay one line.
