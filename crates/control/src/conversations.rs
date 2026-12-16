@@ -600,6 +600,27 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         None => None,
     };
 
+    let chosen_model = request.model.as_deref().map(str::trim);
+    let mut switched_to = None;
+    let mut interrupted = false;
+
+    if request.provider_id.is_some() || chosen_model.is_some() {
+        if !chats::is_chat(&find_owned(&state.pool, id, user.id).await?) {
+            return Err(ApiError::bad_request("not_a_chat", "Only a chat can change its model."));
+        }
+
+        let Some(provider_id) = request.provider_id else {
+            return Err(ApiError::bad_request("provider_required", "Choose a model provider for this chat."));
+        };
+        let provider = model_providers::find_owned(&state, provider_id, user.id).await?;
+        let Some(model) = chosen_model.filter(|model| !model.is_empty()) else {
+            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
+        };
+
+        switched_to = Some((provider, model.to_string()));
+        interrupted = crate::prompts::interrupt(&state, user.id, id).await?;
+    }
+
     let mut tx = state.pool.begin().await?;
     let before = lock_owned(&mut tx, id, user.id).await?;
     let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty());
@@ -615,27 +636,6 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         }
 
         require_signed_in_account(&state, before.node_id, parse_enum(&before.agent)?, account).await?;
-    }
-
-    let chosen_model = request.model.as_deref().map(str::trim);
-    let mut switched_to = None;
-    let mut interrupted = false;
-
-    if request.provider_id.is_some() || chosen_model.is_some() {
-        if !chats::is_chat(&before) {
-            return Err(ApiError::bad_request("not_a_chat", "Only a chat can change its model."));
-        }
-
-        let Some(provider_id) = request.provider_id else {
-            return Err(ApiError::bad_request("provider_required", "Choose a model provider for this chat."));
-        };
-        let provider = model_providers::find_owned(&state, provider_id, user.id).await?;
-        let Some(model) = chosen_model.filter(|model| !model.is_empty()) else {
-            return Err(ApiError::bad_request("model_required", "Choose a model for this chat."));
-        };
-
-        switched_to = Some((provider, model.to_string()));
-        interrupted = crate::prompts::interrupt(&state, user.id, id).await?;
     }
 
     if (request.project_id.is_some() || request.clear_project == Some(true)) && chats::is_chat(&before) {
@@ -733,7 +733,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     }
 
     if interrupted {
-        crate::prompts::pump(&state, id, false).await?;
+        chats::pump_queue(&state, user.id, id).await?;
     }
 
     Ok(Json(conversation))

@@ -536,6 +536,32 @@ async fn switching_a_chat_to_another_provider_and_model_carries_the_history_and_
 }
 
 #[tokio::test]
+async fn switching_a_chat_while_it_replies_stops_the_reply_and_answers_the_queued_message_on_the_new_model() {
+    let server = Server::start().await;
+    let (openai, ollama) = fake_openai(None);
+    let (anthropic, claude) = fake_anthropic();
+    let openai_base = serve(openai).await;
+    let anthropic_base = serve(anthropic).await;
+    let provider = add_openai(&server, &openai_base, None).await;
+    let claude_provider = add_anthropic(&server, &anthropic_base).await;
+    let chat = new_chat(&server, &provider, "Plan the rollout and wait").await;
+    let id = chat["id"].as_str().unwrap();
+    eventually("the first reply to start", || async { (!ollama.requests.lock().unwrap().is_empty()).then_some(()) }).await;
+    sqlx::query("insert into queued_prompts (conversation_id, position, text) values ($1, 1, 'And the office')").bind(id.parse::<uuid::Uuid>().unwrap()).execute(&server.pool).await.unwrap();
+
+    let switch = server.user.json(server.user.patch(&format!("/api/v1/conversations/{id}")).json(&switch_to(&claude_provider, "claude-opus-5-5")));
+    let (status, switched) = tokio::time::timeout(std::time::Duration::from_secs(5), switch).await.expect("the switch finishes while the chat is replying");
+    eventually("the queued message to be answered", || async { (server.events(id.parse().unwrap()).await.iter().filter(|event| event["kind"] == "turn_end").count() == 2).then_some(()) }).await;
+    let events = server.events(id.parse().unwrap()).await;
+    let ends: Vec<&Value> = events.iter().filter(|event| event["kind"] == "turn_end").map(|event| &event["payload"]["stop_reason"]).collect();
+
+    assert_eq!((status, switched["model"].clone()), (200, json!("claude-opus-5-5")), "{switched}");
+    assert_eq!(ends, [&json!("cancelled"), &json!("end_turn")]);
+    assert_eq!(claude.requests.lock().unwrap()[0]["model"], "claude-opus-5-5");
+    assert_eq!(ollama.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn choosing_the_model_a_chat_already_uses_records_nothing() {
     let server = Server::start().await;
     let (router, _) = fake_openai(None);
