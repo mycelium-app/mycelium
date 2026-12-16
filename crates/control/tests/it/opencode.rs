@@ -34,6 +34,10 @@ async fn report_opencode(link: &mut NodeLink, available: bool) {
 async fn node_with_opencode(server: &Server, name: &str) -> NodeLink {
     let mut link = server.online_node(name).await;
     report_opencode(&mut link, false).await;
+    eventually("the node to list OpenCode", || async {
+        sqlx::query_scalar::<_, bool>("select exists (select 1 from agents where node_id = $1 and agent = 'opencode')").bind(link.id).fetch_one(&server.pool).await.unwrap().then_some(())
+    })
+    .await;
 
     link
 }

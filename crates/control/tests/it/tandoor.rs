@@ -631,9 +631,8 @@ async fn a_meal_planned_while_its_approval_waits_streams_keep_alives_and_is_save
         received.push_str(&String::from_utf8_lossy(&chunk));
     }
 
-    let data = received.lines().find_map(|line| line.strip_prefix("data:")).expect(&received);
-    let reply: Value = serde_json::from_str(data.trim()).unwrap();
-    assert_eq!(reply["id"], 1);
+    let messages = received.lines().filter_map(|line| line.strip_prefix("data:")).map(|data| serde_json::from_str::<Value>(data.trim()).unwrap());
+    let reply = messages.into_iter().find(|message| message["id"] == 1).expect(&received);
     assert_ne!(reply["result"]["isError"], true, "{reply}");
     assert_eq!(sent(&fake, Method::POST, "/api/meal-plan/")[0].json()["title"], "Leftover curry");
 }
