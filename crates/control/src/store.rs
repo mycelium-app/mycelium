@@ -297,10 +297,12 @@ pub async fn append_event(tx: &mut Tx<'_>, conversation_id: Uuid, kind: EventKin
         &redacted
     };
 
+    sqlx::query("select id from conversations where id = $1 for no key update").bind(conversation_id).execute(&mut **tx).await?;
+
     let inserted = sqlx::query_as::<_, (i64, chrono::DateTime<chrono::Utc>)>(
         "insert into events (conversation_id, seq, kind, payload, node_seq)
          select $1, coalesce(max(seq), 0) + 1, $2, $3, $4 from events where conversation_id = $1
-         on conflict do nothing returning seq, created_at",
+         on conflict (conversation_id, node_seq) where node_seq is not null do nothing returning seq, created_at",
     )
     .bind(conversation_id)
     .bind(enum_text(&kind))

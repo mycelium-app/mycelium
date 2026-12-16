@@ -1,4 +1,5 @@
-use crate::common::Server;
+use crate::common::{self, Server};
+use crate::mcp_live_tools::session_token_from_start;
 use mycelium_proto::link::NodeToControl;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -159,4 +160,116 @@ async fn a_harness_plan_keeps_the_persons_silent_edits_until_the_agent_is_told()
     link.barrier(conversation.id, 15).await;
 
     assert_eq!(latest_plan(&server, conversation.id).await, json!([{"content": "Fix the redirect", "status": "completed", "priority": "medium"}, {"content": "Ask Sam to review", "status": "pending"}]));
+}
+
+async fn until_the_save_waits_for_the_node(server: &Server) {
+    common::eventually("the save to wait for the node's transaction", || async {
+        let waiting = sqlx::query_scalar::<_, String>("select query from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'").fetch_all(&server.pool).await.unwrap();
+
+        waiting.iter().any(|query| query.contains("insert into events") || query.contains("for no key update")).then_some(())
+    })
+    .await;
+}
+
+async fn node_update(tx: &mut sqlx::PgTransaction<'_>, conversation: Uuid) {
+    sqlx::query("insert into events (conversation_id, seq, kind, payload, node_seq) select $1, coalesce(max(seq), 0) + 1, 'acp_update', $2, 900 from events where conversation_id = $1")
+        .bind(conversation)
+        .bind(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Halfway"}}}))
+        .execute(&mut **tx)
+        .await
+        .unwrap();
+}
+
+async fn save_while_the_node_writes(node_writes_first: bool) -> (Value, Vec<i64>, Value) {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("Fix the login")).await.id;
+    let token = session_token_from_start(&mut link).await;
+    let server = &server;
+    let mut tx = server.pool.begin().await.unwrap();
+    sqlx::query("select id from conversations where id = $1 for update").bind(conversation).execute(&mut *tx).await.unwrap();
+
+    if node_writes_first {
+        node_update(&mut tx, conversation).await;
+    }
+
+    let saving = call(server, &token, Some(conversation), json!({"todos": [{"content": "Fix it", "status": "pending"}]}));
+    let writing = async move {
+        until_the_save_waits_for_the_node(server).await;
+
+        if !node_writes_first {
+            node_update(&mut tx, conversation).await;
+        }
+
+        tx.commit().await.unwrap();
+    };
+    let (saved, ()) = tokio::join!(saving, writing);
+    let node_events = sqlx::query_scalar::<_, i64>("select node_seq from events where conversation_id = $1 and node_seq = 900").bind(conversation).fetch_all(&server.pool).await.unwrap();
+
+    (saved["result"]["isError"].clone(), node_events, latest_plan(server, conversation).await)
+}
+
+#[tokio::test]
+async fn a_list_saved_while_the_node_is_about_to_write_waits_and_both_are_kept() {
+    let kept = save_while_the_node_writes(false).await;
+
+    assert_eq!(kept, (json!(false), vec![900], json!([{"content": "Fix it", "status": "pending"}])));
+}
+
+#[tokio::test]
+async fn a_list_saved_while_the_node_is_writing_is_not_dropped() {
+    let kept = save_while_the_node_writes(true).await;
+
+    assert_eq!(kept, (json!(false), vec![900], json!([{"content": "Fix it", "status": "pending"}])));
+}
+
+#[tokio::test]
+async fn everything_several_connections_write_to_one_chat_at_once_is_kept_in_order() {
+    const CONNECTIONS: usize = 6;
+    const LISTS: usize = 5;
+    const NODE_UPDATES: i64 = 60;
+
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("Fix the login")).await.id;
+    let token = link.token.clone();
+
+    let savers = futures_util::future::join_all((0..CONNECTIONS).map(|connection| {
+        let (server, token) = (&server, &token);
+
+        async move {
+            let mut saved = 0;
+
+            for list in 0..LISTS {
+                let reply = call(server, token, Some(conversation), json!({"todos": [{"content": format!("{connection}-{list}"), "status": "pending"}]})).await;
+                saved += usize::from(reply["result"]["isError"] == false);
+            }
+
+            saved
+        }
+    }));
+    let node = async {
+        for step in 0..NODE_UPDATES {
+            let update = json!({"update": {"sessionUpdate": "tool_call", "toolCallId": format!("step-{step}"), "title": "Read"}});
+            link.send(NodeToControl::AcpUpdate { conversation_id: conversation, seq: 10 + step, update }).await;
+            tokio::task::yield_now().await;
+        }
+
+        link.barrier(conversation, 10 + NODE_UPDATES).await;
+    };
+    let (saved, ()) = tokio::join!(savers, node);
+
+    let events = server.events(conversation).await;
+    let numbers: Vec<i64> = events.iter().map(|event| event["seq"].as_i64().unwrap()).collect();
+    let steps: Vec<&str> = events.iter().filter_map(|event| event["payload"]["update"]["toolCallId"].as_str()).collect();
+    let lists: Vec<&str> = events.iter().filter_map(|event| event["payload"]["update"]["entries"][0]["content"].as_str()).collect();
+
+    assert_eq!(saved, [LISTS; CONNECTIONS]);
+    assert_eq!(numbers, (1..=events.len() as i64).collect::<Vec<_>>());
+    assert_eq!(steps, (0..NODE_UPDATES).map(|step| format!("step-{step}")).collect::<Vec<_>>());
+
+    for connection in 0..CONNECTIONS {
+        let own: Vec<&str> = lists.iter().copied().filter(|list| list.starts_with(&format!("{connection}-"))).collect();
+        assert_eq!(own, (0..LISTS).map(|list| format!("{connection}-{list}")).collect::<Vec<_>>());
+    }
 }

@@ -399,7 +399,7 @@ async fn find_and_call_integration_tool_reach_a_server_added_after_tools_list() 
     assert_eq!(wrong["result"]["isError"], true);
 }
 
-async fn session_token_from_start(link: &mut NodeLink) -> String {
+pub(crate) async fn session_token_from_start(link: &mut NodeLink) -> String {
     loop {
         if let ControlToNode::StartSession { mcp_token, .. } = link.next().await {
             return mcp_token;
