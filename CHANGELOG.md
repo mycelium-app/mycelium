@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.152
+
+- A chat that could not start always shows the real reason, for example a missing folder. The node keeps the reason on disk until the control plane has saved it, so a restart or a lost connection no longer replaces it with a general message.
+- A chat whose agent had crashed shows why its next start failed. That reason was dropped before.
+- A running Codex or Mistral Vibe chat gets a new Mycelium tool with your next message. Its agent restarts between turns and keeps the conversation.
+- A new Mistral Vibe chat sees a new or changed tool straight away. Vibe used to show it up to 24 hours late.
+
 ## v0.34.151
 
 - A chat no longer loses events when the database is briefly unavailable. The control plane acknowledges an event only once it is saved, keeps trying for as long as the database is away, and the node keeps every event until then. Each one arrives once and in order.
