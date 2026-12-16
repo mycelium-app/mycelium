@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.148
+
+- The columns of the Nodes table stay in place when an update becomes available.
+- The latest release is the newest one that has fully published. A newer release that fails no longer keeps nodes and apps on an older version, and the container images' latest tag moves only after its release is published.
+
 ## v0.34.147
 
 - OpenCode is a fourth agent beside Claude Code, Codex and Mistral Vibe. It runs on the providers in Chat models, so a provider such as SubQ can power an agent that works in a folder.
