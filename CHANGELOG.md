@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.149
+
+- A chat that stays open across an update gets Mycelium's new tools without a new session, in Claude Code and OpenCode. Codex and Mistral Vibe do not load new tools into a running chat.
+- When an update changes a tool a chat already has, the chat is told once what changed, so it can use new parameters straight away.
+- An agent that sends true, false, a number or a list as text is understood. A value a Mycelium tool cannot use is refused by name instead of being ignored.
+
 ## v0.34.148
 
 - The columns of the Nodes table stay in place when an update becomes available.

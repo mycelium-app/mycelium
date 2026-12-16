@@ -289,6 +289,7 @@ pub struct Hub {
     chat_approvals: Mutex<HashMap<(Uuid, String), oneshot::Sender<String>>>,
     responses: Mutex<HashMap<(Uuid, String), PendingResponse>>,
     tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<()>>>,
+    current_tool_lists: Mutex<HashMap<(crate::mcp::Surface, Vec<u8>), Uuid>>,
     client_tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<crate::client_tools::Notice>>>,
     client_tool_waiters: Mutex<HashMap<(Uuid, String), oneshot::Sender<crate::client_tools::Answer>>>,
     session_starts: Mutex<HashMap<Uuid, std::time::Instant>>,
@@ -303,7 +304,17 @@ impl Hub {
         streams.entry(user).or_insert_with(|| broadcast::channel(16).0).subscribe()
     }
 
+    pub fn has_current_tools(&self, surface: crate::mcp::Surface, token_hash: &[u8]) -> bool {
+        self.current_tool_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&(surface, token_hash.to_vec()))
+    }
+
+    pub fn tools_current(&self, user: Uuid, surface: crate::mcp::Surface, token_hash: Vec<u8>) {
+        self.current_tool_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((surface, token_hash), user);
+    }
+
     pub fn tools_changed(&self, user: Uuid) {
+        self.current_tool_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, owner| *owner != user);
+
         if let Ok(streams) = self.tool_streams.lock()
             && let Some(sender) = streams.get(&user)
         {

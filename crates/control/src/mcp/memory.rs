@@ -20,7 +20,7 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Words to search for."},
-                    "limit": {"type": "number", "description": "How many memories to return. Defaults to 5."},
+                    "limit": {"type": "integer", "description": "How many memories to return. Defaults to 5."},
                     "groups": {"description": "Limit the search to this conversation's own group, the global memories and these groups: a list of group names, or \"all\" for every group, the default.", "oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string", "enum": ["all"]}]},
                 },
                 "required": ["query"],

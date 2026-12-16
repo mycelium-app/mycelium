@@ -460,6 +460,11 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
     let instructions = instructions::session_layer(state, row.id).await?;
     let env = assistants::secret_env(state, row.id).await?;
     let mcp_token = crate::mcp_tokens::mint(state, request.node_id, row.id).await?;
+
+    if let Some(parent) = parent.as_ref().filter(|_| fork_of.is_some()) {
+        crate::mcp::tool_changes::inherit(state, parent.id, row.id).await?;
+    }
+
     let provider = crate::opencode::provider_for(state, row.id, request.agent, account).await?;
     let started = state.hub.start_session(request.node_id, ControlToNode::StartSession { conversation_id: row.id, agent: request.agent, cwd, resume: fork_of.clone(), fork: fork_of.is_some(), account: account.map(str::to_string), instructions, reload: false, env, model: row.model.clone(), mcp_token, provider });
 

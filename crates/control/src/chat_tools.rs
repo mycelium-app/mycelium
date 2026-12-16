@@ -404,6 +404,13 @@ async fn outcome_of(state: &AppState, owner: Uuid, id: Uuid, toolbox: &mut Toolb
         return Ok((refusal, true, None));
     }
 
+    if matches!(tool.source, Source::Own) {
+        arguments = match mcp::arguments::typed_arguments(&tool.original, arguments) {
+            Ok(arguments) => arguments,
+            Err(refusal) => return Ok((refusal, true, None)),
+        };
+    }
+
     let edits_by_setting = tool.server_row().is_some_and(|server| server.effective(&tool.original, &arguments).edit);
     let mut decision = "auto";
     let mut answer = None;

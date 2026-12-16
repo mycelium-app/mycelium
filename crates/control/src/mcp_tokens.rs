@@ -23,6 +23,7 @@ pub struct RevokeRequest {
 pub async fn mint(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<String> {
     let secret = new_token();
 
+    crate::mcp::tool_changes::forget_without_session(state, conversation_id).await?;
     let token_id = sqlx::query_scalar::<_, Uuid>("insert into mcp_session_tokens (token_hash, conversation_id, node_id) values ($1, $2, $3) returning id").bind(hash_token(&secret)).bind(conversation_id).bind(node_id).fetch_one(&state.pool).await?;
     sqlx::query("delete from mcp_session_tokens where conversation_id = $1 and created_at < now() - make_interval(days => $2)").bind(conversation_id).bind(IDLE_DAYS).execute(&state.pool).await?;
 

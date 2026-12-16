@@ -26,7 +26,7 @@ pub fn definitions() -> Value {
                 "properties": {
                     "query": {"type": "string", "description": "Words that must each appear in the conversation's title, project name or folder."},
                     "group": {"type": "string", "description": "Only conversations in the group with this name, or none for conversations that are in no group."},
-                    "limit": {"type": "number", "description": "How many conversations to return. Defaults to 10."},
+                    "limit": {"type": "integer", "description": "How many conversations to return. Defaults to 10."},
                 },
             },
         },
@@ -134,8 +134,8 @@ pub fn definitions() -> Value {
                 "properties": {
                     "conversation": {"type": "string", "description": "The id of the conversation or assistant to read, or the conversation's exact title or the assistant's name."},
                     "query": {"type": "string", "description": "Words to search for in its messages."},
-                    "before": {"type": "number", "description": "Only messages before this number, as given in the last answer, to page back."},
-                    "limit": {"type": "number", "description": "How many messages to return. Defaults to 10, at most 50."},
+                    "before": {"type": "integer", "description": "Only messages before this number, as given in the last answer, to page back."},
+                    "limit": {"type": "integer", "description": "How many messages to return. Defaults to 10, at most 50."},
                 },
                 "required": ["conversation"],
             },

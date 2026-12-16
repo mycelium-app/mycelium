@@ -14,7 +14,7 @@ pub fn definitions() -> Value {
                     "since": {"type": "string", "description": "Only traces started at or after this RFC 3339 time, such as 2026-11-15T09:00:00Z."},
                     "name": {"type": "string", "description": "Only traces whose route or tool contains this text, such as /api/v1/conversations or send_to_conversation."},
                     "min_duration_ms": {"type": "number", "description": "Only traces that took at least this many milliseconds."},
-                    "limit": {"type": "number", "description": "How many traces to return. Defaults to 20, at most 100."},
+                    "limit": {"type": "integer", "description": "How many traces to return. Defaults to 20, at most 100."},
                 },
             },
         },

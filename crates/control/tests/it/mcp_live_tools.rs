@@ -346,6 +346,41 @@ async fn an_open_stream_is_told_when_a_server_is_switched_back_on() {
     }
 }
 
+async fn streamed_call(server: &Server, token: &str) -> String {
+    let anonymous = server.anonymous();
+    let call = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "list_places", "arguments": {}}});
+    let answer = anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {token}")).header("accept", "application/json, text/event-stream").json(&call).send().await.unwrap();
+
+    answer.text().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_session_without_a_stream_is_told_of_changed_tools_once_in_its_next_call() {
+    let server = Server::start().await;
+    let token = own_session_token(&server).await;
+    mcp(&server, &token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
+    let unchanged = streamed_call(&server, &token).await;
+
+    add_lab(&server).await;
+    let first = streamed_call(&server, &token).await;
+    let second = streamed_call(&server, &token).await;
+
+    let told = |answer: &str| answer.matches("notifications/tools/list_changed").count();
+    assert_eq!((told(&unchanged), told(&first), told(&second)), (0, 1, 0));
+    assert!(first.find("list_changed") < first.find(r#""id":7"#), "{first}");
+}
+
+#[tokio::test]
+async fn a_session_that_listed_its_tools_before_a_restart_is_told_to_list_them_again() {
+    let server = Server::start().await;
+    let token = own_session_token(&server).await;
+
+    let first = streamed_call(&server, &token).await;
+
+    assert_eq!(first.matches("notifications/tools/list_changed").count(), 1, "{first}");
+    assert!(first.contains(r#""id":7"#), "{first}");
+}
+
 #[tokio::test]
 async fn find_and_call_integration_tool_reach_a_server_added_after_tools_list() {
     let server = Server::start().await;

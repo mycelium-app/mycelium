@@ -12,7 +12,7 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "node": {"type": "string", "description": "The node to reach: its name or id."},
-                    "minutes": {"type": "number", "description": "How long the access lasts, 5 to 1440 (24 hours). Defaults to 30. More than 240 needs longer_because."},
+                    "minutes": {"type": "integer", "description": "How long the access lasts, 5 to 1440 (24 hours). Defaults to 30. More than 240 needs longer_because."},
                     "reason": {"type": "string", "description": "A short reason the person should approve it."},
                     "longer_because": {"type": "string", "description": "Required for more than 240 minutes: why the work needs more than 4 hours. Shown on the card."},
                 },

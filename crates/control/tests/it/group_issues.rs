@@ -1,5 +1,6 @@
 use crate::assistants;
 use crate::common::{self, Client, NodeLink, Server, call_tool};
+use mycelium_proto::link::NodeToControl;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -222,6 +223,128 @@ async fn an_agent_closes_and_reopens_an_issue() {
     assert_eq!((text(&closed), while_closed), ("Changed closed on #1.".to_string(), json!(false)));
     assert_eq!((text(&reopened), shown["issue"]["open"].clone()), ("Changed open on #1.".to_string(), json!(true)));
     assert_eq!(timeline, [(json!("closed"), json!(conversation)), (json!("reopened"), json!(conversation))]);
+}
+
+#[tokio::test]
+async fn false_sent_as_text_closes_an_issue() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+
+    let closed = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": "1", "open": "false", "add_labels": "[\"Jackdaw\"]"})).await;
+
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    assert_eq!((closed["isError"].clone(), shown["issue"]["open"].clone(), shown["issue"]["labels"].clone()), (json!(false), json!(false), json!(["UX", "Jackdaw"])), "{closed}");
+}
+
+#[tokio::test]
+async fn a_value_that_cannot_be_used_is_refused_by_name_and_nothing_changes() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+
+    let refused = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "status": "building", "open": "no"})).await;
+
+    let shown = detail(&server.user, issue["id"].as_str().unwrap()).await;
+    assert_eq!((refused["isError"].clone(), text(&refused)), (json!(true), "update_issue did nothing. open must be a boolean, true or false.".to_string()));
+    assert_eq!((shown["issue"]["status"].clone(), shown["issue"]["open"].clone(), shown["entries"].clone()), (json!("reported"), json!(true), json!([])));
+}
+
+#[tokio::test]
+async fn a_text_field_that_says_false_stays_text() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+
+    let opened = call_tool(&server, &link.token, conversation, "create_issue", json!({"title": "false", "description": "[1, 2]"})).await;
+
+    let (_, listed) = server.user.json(server.user.get(&format!("/api/v1/group-issues?group_id={slop}"))).await;
+    let shown = detail(&server.user, listed[0]["id"].as_str().unwrap()).await;
+    assert_eq!((shown["issue"]["title"].clone(), shown["issue"]["body"].clone()), (json!("false"), json!("[1, 2]")), "{opened}");
+}
+
+async fn list_tools(server: &Server, token: &str, conversation: Uuid) {
+    let anonymous = server.anonymous();
+    let request = anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {token}")).header("x-mycelium-conversation", conversation.to_string()).json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let (status, body) = anonymous.json(request).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+async fn update_mycelium_after_listing(server: &Server, conversation: Uuid) {
+    let mut older = mycelium_control::test_support::mcp::tool_definitions();
+    let tool = older.as_array_mut().unwrap().iter_mut().find(|tool| tool["name"] == "update_issue").unwrap();
+    tool["description"] = json!("Move an issue along.");
+    tool["inputSchema"]["properties"].as_object_mut().unwrap().remove("open");
+
+    sqlx::query("insert into tool_lists (hash, definitions) values ('older', $1) on conflict do nothing").bind(older).execute(&server.pool).await.unwrap();
+    let held = sqlx::query("update conversation_tool_lists set tool_list = 'older' where conversation_id = $1").bind(conversation).execute(&server.pool).await.unwrap();
+    assert_eq!(held.rows_affected(), 1);
+}
+
+fn change_note(result: &Value) -> Option<String> {
+    result["content"].as_array().unwrap().iter().filter_map(|part| part["text"].as_str()).find(|text| text.starts_with("Mycelium was updated")).map(str::to_string)
+}
+
+#[tokio::test]
+async fn a_chat_open_across_an_update_is_told_once_what_changed_and_can_use_it() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+    let issue = open_issue(&server.user, &slop, "Composer has no edge", "").await;
+    list_tools(&server, &link.token, conversation).await;
+    let before = call_tool(&server, &link.token, conversation, "list_issues", json!({})).await;
+
+    update_mycelium_after_listing(&server, conversation).await;
+    list_tools(&server, &link.token, conversation).await;
+    let told = call_tool(&server, &link.token, conversation, "list_issues", json!({})).await;
+    let closed = call_tool(&server, &link.token, conversation, "update_issue", json!({"number": 1, "open": "false"})).await;
+
+    let note = change_note(&told).expect("a note");
+    let changes = note.split_once("\n\n").unwrap().1;
+    assert_eq!((change_note(&before), change_note(&closed)), (None, None));
+    assert!(changes.starts_with("update_issue\nDescription: Move an issue of this conversation's group along"), "{note}");
+    assert!(changes.ends_with("New parameters: {\"open\":{\"description\":\"false closes the issue, true reopens it.\",\"type\":\"boolean\"}}"), "{note}");
+    assert_eq!(detail(&server.user, issue["id"].as_str().unwrap()).await["issue"]["open"], json!(false));
+}
+
+#[tokio::test]
+async fn a_chat_that_never_listed_its_tools_is_not_told_of_changes() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (link, conversation) = agent_in(&server, &slop).await;
+
+    let answer = call_tool(&server, &link.token, conversation, "list_issues", json!({})).await;
+
+    assert_eq!(change_note(&answer), None);
+}
+
+#[tokio::test]
+async fn a_fork_is_told_what_changed_and_a_fresh_session_is_not() {
+    let server = Server::start().await;
+    let slop = group(&server.user, "slop").await;
+    let (mut link, parent) = agent_in(&server, &slop).await;
+    link.expect_start_session().await;
+    link.start_session(parent, "acp-1").await;
+    common::eventually("the session to be recorded", || async { (!server.conversation(parent).await["acp_session_id"].is_null()).then_some(()) }).await;
+    list_tools(&server, &link.token, parent).await;
+    update_mycelium_after_listing(&server, parent).await;
+
+    let (status, fork) = server.user.json(server.user.post(&format!("/api/v1/conversations/{parent}/side")).json(&json!({"kind": "fork"}))).await;
+    assert_eq!(status, 201, "{fork}");
+    link.expect_start_session().await;
+    let forked = call_tool(&server, &link.token, fork["id"].as_str().unwrap().parse().unwrap(), "list_issues", json!({})).await;
+
+    link.send(NodeToControl::SessionFailed { conversation_id: parent, seq: 1, message: "could not resume the session".into() }).await;
+    common::eventually("the session to be given up", || async { server.conversation(parent).await["acp_session_id"].is_null().then_some(()) }).await;
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{parent}/prompt")).json(&json!({"text": "Carry on"}))).await;
+    link.expect_start_session().await;
+    list_tools(&server, &link.token, parent).await;
+    let fresh = call_tool(&server, &link.token, parent, "list_issues", json!({})).await;
+
+    assert!(change_note(&forked).is_some(), "{forked}");
+    assert_eq!(change_note(&fresh), None);
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ pub fn definitions() -> Value {
                     "until": {"type": "string", "description": "Only events before this RFC 3339 time."},
                     "client": {"type": "string", "enum": ["web", "desktop", "android"], "description": "Only events from this client."},
                     "kind": {"type": "string", "enum": KINDS, "description": "Only events of this kind."},
-                    "limit": {"type": "number", "description": "How many events to return. Defaults to 100, at most 500."},
+                    "limit": {"type": "integer", "description": "How many events to return. Defaults to 100, at most 500."},
                 },
             },
         },

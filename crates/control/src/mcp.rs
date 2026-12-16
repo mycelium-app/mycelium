@@ -1,5 +1,6 @@
 mod api_access;
 mod approval;
+pub mod arguments;
 mod artifacts;
 mod assistants;
 mod browser_task;
@@ -26,6 +27,7 @@ mod server_tools;
 mod ssh_access;
 pub(crate) mod terminals;
 mod todos;
+pub mod tool_changes;
 mod traces;
 mod workflows;
 
@@ -57,7 +59,7 @@ const INTERNAL_ERROR: i64 = -32603;
 const TOOLS_CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
 pub const INTEGRATIONS_SERVER_PATH: &str = "/api/v1/mcp/integrations";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
     Own,
     Integrations,
@@ -219,6 +221,27 @@ fn tool_text(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
+async fn with_changes(caller: &Caller<'_>, surface: Surface, mut result: Value) -> Value {
+    let Some(conversation_id) = caller.conversation_id.filter(|_| surface == Surface::Own) else {
+        return result;
+    };
+
+    match tool_changes::untold(caller.state, conversation_id).await {
+        Ok(Some(note)) => {
+            if let Some(content) = result["content"].as_array_mut() {
+                content.push(json!({"type": "text", "text": note}));
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            let cause = error.into_cause();
+            tracing::warn!("could not look up the tool changes {conversation_id} has not been told: {cause}");
+        }
+    }
+
+    result
+}
+
 const READ_ONLY_TOOLS: [&str; 26] = [
     "find_integration_tools",
     "list_places",
@@ -356,10 +379,21 @@ pub struct McpQuery {
 
 pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surface, Query(query): Query<McpQuery>, headers: HeaderMap, Json(request): Json<Value>) -> ApiResult<Response> {
     let method = request.get("method").and_then(Value::as_str);
+    let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
+    let mut tools_outdated = false;
     let (node_id, conversation_id, user, group, surface) = match auth {
         McpAuth::Session(session) => {
+            let reads_tools = method == Some("tools/list");
+
+            if (reads_tools || (streams && method == Some("tools/call"))) && !state.hub.has_current_tools(surface, &session.token_hash) {
+                let caller = Caller { state: &state, node_id: session.node_id, conversation_id: Some(session.conversation_id), user: None, group: None, headers: &headers };
+                state.hub.tools_current(caller.owner().await?, surface, session.token_hash.clone());
+                tools_outdated = !reads_tools;
+            }
+
             if method == Some("tools/list") && surface == Surface::Own {
                 crate::mcp_tokens::mark_tools_listed(&state, &session.token_hash).await?;
+                tool_changes::listed(&state, session.conversation_id).await?;
             }
 
             (session.node_id, Some(session.conversation_id), None, None, surface)
@@ -378,7 +412,6 @@ pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surfa
             (Uuid::nil(), None, Some(user.id), query.group_id, Surface::Integrations)
         }
     };
-    let streams = headers.get(axum::http::header::ACCEPT).and_then(|accept| accept.to_str().ok()).is_some_and(|accept| accept.contains("text/event-stream"));
 
     if !streams || method != Some("tools/call") {
         return respond(Caller { state: &state, node_id, conversation_id, user, group, headers: &headers }, surface, request).await;
@@ -405,7 +438,9 @@ pub async fn handle(State(state): State<AppState>, auth: McpAuth, surface: Surfa
         Ok::<Event, Infallible>(Event::default().event("message").data(data))
     });
 
-    Ok(Sse::new(answer).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
+    let notice = futures_util::stream::iter(tools_outdated.then(|| Ok::<Event, Infallible>(Event::default().event("message").data(TOOLS_CHANGED))));
+
+    Ok(Sse::new(notice.chain(answer)).keep_alive(KeepAlive::new().interval(keep_alive)).into_response())
 }
 
 pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> ApiResult<Response> {
@@ -450,6 +485,13 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
             let mut arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
             let mut called = params.get("name").and_then(Value::as_str).map(String::from);
 
+            if let Some(tool) = called.as_deref() {
+                arguments = match arguments::typed_arguments(tool, arguments) {
+                    Ok(arguments) => arguments,
+                    Err(refusal) => return Ok(reply(&id, with_changes(&caller, surface, tool_text(&refusal, true)).await)),
+                };
+            }
+
             if called.as_deref() == Some("call_integration_tool") {
                 let inner = arguments.get("name").and_then(Value::as_str).filter(|name| name.contains("__") && !WORKSPACE_ONLY_TOOLS.contains(name)).map(String::from);
                 let Some(inner) = inner else {
@@ -475,8 +517,8 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
                     let outcome = outcome?;
 
                     match outcome {
-                        ToolReply::Text { text, is_error } => reply(&id, tool_text(&text, is_error)),
-                        ToolReply::Image { data, media_type } => reply(&id, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})),
+                        ToolReply::Text { text, is_error } => reply(&id, with_changes(&caller, surface, tool_text(&text, is_error)).await),
+                        ToolReply::Image { data, media_type } => reply(&id, with_changes(&caller, surface, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})).await),
                         ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
                     }
                 }

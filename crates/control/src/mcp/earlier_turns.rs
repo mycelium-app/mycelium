@@ -13,8 +13,8 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Words to search for in the earlier messages."},
-                    "before": {"type": "number", "description": "Only messages before this number, as given in the last answer, to page back."},
-                    "limit": {"type": "number", "description": "How many messages to return. Defaults to 10, at most 50."},
+                    "before": {"type": "integer", "description": "Only messages before this number, as given in the last answer, to page back."},
+                    "limit": {"type": "integer", "description": "How many messages to return. Defaults to 10, at most 50."},
                 },
             },
         },
