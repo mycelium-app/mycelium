@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.151
+
+- A chat no longer loses events when the database is briefly unavailable. The control plane acknowledges an event only once it is saved, keeps trying for as long as the database is away, and the node keeps every event until then. Each one arrives once and in order.
+- An event the database itself refuses is skipped alone after five tries and reported to error reporting with its chat, kind and database error code, never its content.
+- Updates an agent streams while its node reconnects arrive after the ones sent again, instead of before them.
+- A message sent to a new Any node or scratch chat before its agent has started waits for that agent, instead of starting it a second time.
+
 ## v0.34.150
 
 - A to-do list, an approval request or another event is no longer lost when two things write to the same chat at the same moment.
