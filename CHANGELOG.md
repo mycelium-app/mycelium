@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.156
+
+- Sending a message, creating a conversation or chat, and messaging an assistant no longer hold a database connection open while the work runs, so a burst of them cannot use up the connections the rest of Mycelium needs.
+- Sending the same request again while the first is still being handled no longer waits on the server: the apps resend it after a second until the first has finished, and it is still applied once.
+
 ## v0.34.155
 
 - Assistants are back in the Workspaces sidebar, listed above Conversations, with Show all opening the Assistants page. The rail has two sidebar modes, Workspaces and Chats, and Workspaces stays highlighted while an assistant, its settings or the Assistants page is open.
