@@ -265,7 +265,6 @@ async fn connecting_a_supported_node_finds_a_logo_for_an_existing_project_and_pr
 
     let request_id = loop {
         match link.raw().await {
-            ControlToNode::Git { request_id, cwd, command: GitCommand::Register } => link.send(NodeToControl::GitResult { request_id, ok: true, output: json!({"path": cwd, "repository": true}), error: None }).await,
             ControlToNode::Git { request_id, cwd, command } => {
                 assert_eq!((cwd.as_str(), command), ("/work/app", GitCommand::FindLogo));
                 break request_id;

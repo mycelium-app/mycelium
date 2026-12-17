@@ -1229,6 +1229,7 @@ async fn connecting_a_node_merges_its_folder_project_into_the_project_of_the_sam
     let (orion_id, token) = server.join("node", "orion").await;
     let owner = sqlx::query_scalar::<_, Uuid>("select owner from projects where id = $1").bind(repository_project).fetch_one(&server.pool).await.unwrap();
     let folder_project = sqlx::query_scalar::<_, Uuid>("insert into projects (owner, node_id, name, path, test_command) values ($1, $2, 'backups', '/srv/backups', 'cargo test') returning id").bind(owner).bind(orion_id).fetch_one(&server.pool).await.unwrap();
+    sqlx::query("update project_checkouts set remotes_read_at = null where project_id = $1").bind(folder_project).execute(&server.pool).await.unwrap();
     let conversation = sqlx::query_scalar::<_, Uuid>("insert into conversations (owner, node_id, agent, cwd, title, status, project_id) values ($1, $2, 'claude', '/srv/backups', 'Restore drill', 'done', $3) returning id")
         .bind(owner)
         .bind(orion_id)

@@ -546,7 +546,7 @@ pub async fn find_icon(State(state): State<AppState>, user: AuthUser, Path(id): 
 }
 
 pub async fn join_known_repositories(state: &AppState, node_id: Uuid) {
-    let folders = sqlx::query_as::<_, (Uuid, Uuid, String)>("select p.owner, p.id, c.path from projects p join project_checkouts c on c.project_id = p.id where c.node_id = $1 and p.repository is null order by p.created_at, p.id")
+    let folders = sqlx::query_as::<_, (Uuid, Uuid, String)>("select p.owner, p.id, c.path from projects p join project_checkouts c on c.project_id = p.id where c.node_id = $1 and c.remotes_read_at is null and p.repository is null order by p.created_at, p.id")
         .bind(node_id)
         .fetch_all(&state.pool)
         .await;
@@ -561,6 +561,8 @@ pub async fn join_known_repositories(state: &AppState, node_id: Uuid) {
 
         let joined = async {
             let answer = relay(state, node_id, path, GitCommand::Register).await?;
+            sqlx::query("update project_checkouts set remotes_read_at = now() where project_id = $1 and node_id = $2").bind(project_id).bind(node_id).execute(&state.pool).await?;
+
             let Some((forge_id, repository)) = known_repository(state, owner, &answer).await? else {
                 return Ok(());
             };
