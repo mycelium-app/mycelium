@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.155
+
+- Assistants are back in the Workspaces sidebar, listed above Conversations, with Show all opening the Assistants page. The rail has two sidebar modes, Workspaces and Chats, and Workspaces stays highlighted while an assistant, its settings or the Assistants page is open.
+
 ## v0.34.154
 
 - A Claude Code workflow keeps working when the instructions change. The agent restarts with the first message after the workflow's agents have finished.
