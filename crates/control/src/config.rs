@@ -8,6 +8,7 @@ pub const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(600);
 pub const AGENT_UPDATE_RETRY: Duration = Duration::from_secs(60 * 60);
 pub const MCP_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
+pub const ABANDONED_CLAIM: Duration = Duration::from_secs(600);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 pub const FORGE_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 pub const FORGE_SYNC_MOST_DOUBLINGS: u32 = 5;

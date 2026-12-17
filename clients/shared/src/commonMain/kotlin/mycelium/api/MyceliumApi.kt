@@ -30,6 +30,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -83,6 +84,10 @@ const val FellBehindCloseCode = 4000
 class StreamClosed(val code: Int?, val reason: String) : Exception("The server closed the stream" + (code?.let { " with $it" } ?: "") + reason.takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty())
 
 private const val ConnectTimeoutMillis = 10_000L
+
+private const val InFlightResendMillis = 1_000L
+
+private const val InFlightResends = 60
 
 private const val OutlineCollectionsLimit = 100
 
@@ -143,6 +148,22 @@ class MyceliumApi(
 
     private suspend fun call(path: String, block: suspend (String) -> HttpResponse): HttpResponse =
         block("$root/api/v1$path").ensureSuccess()
+
+    private suspend fun resent(path: String, block: suspend (String) -> HttpResponse): HttpResponse {
+        repeat(InFlightResends) {
+            try {
+                return call(path, block)
+            } catch (problem: ApiException) {
+                if (problem.code != "request_in_flight") {
+                    throw problem
+                }
+            }
+
+            delay(InFlightResendMillis)
+        }
+
+        return call(path, block)
+    }
 
     suspend fun workflows(): List<Workflow> = call("/workflows") { client.get(it) { authorise() } }.body()
 
@@ -636,7 +657,7 @@ class MyceliumApi(
     private fun filePath(path: String): String = path.split('/').joinToString("/") { it.encodeURLPathPart() }
 
     suspend fun promptAssistant(id: String, text: String, clientId: String? = null, model: ModelChoice? = null, nodeId: String? = null): Conversation =
-        call("/assistants/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, clientId = clientId, model = model, nodeId = nodeId)) } }.body()
+        resent("/assistants/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, clientId = clientId, model = model, nodeId = nodeId)) } }.body()
 
     suspend fun wellnessAssistant(): Assistant = call("/assistants/builtin/wellness") { client.get(it) { authorise() } }.body()
 
@@ -1175,10 +1196,10 @@ class MyceliumApi(
     }
 
     suspend fun createConversation(request: CreateConversationRequest): Conversation =
-        call("/conversations") { client.post(it) { authorise(); json(request) } }.body()
+        resent("/conversations") { client.post(it) { authorise(); json(request) } }.body()
 
     suspend fun createChat(request: CreateChatRequest): Conversation =
-        call("/chats") { client.post(it) { authorise(); json(request) } }.body()
+        resent("/chats") { client.post(it) { authorise(); json(request) } }.body()
 
     suspend fun importClaudeChats(export: ByteArray): ImportResult =
         call("/chats/import") { client.post(it) { authorise(); contentType(ContentType.Application.Json); setBody(export) } }.body()
@@ -1384,7 +1405,7 @@ class MyceliumApi(
         call("/conversations/$id/find") { client.get(it) { authorise(); parameter("q", query); before?.let { seq -> parameter("before", seq) } } }.body()
 
     suspend fun sendPrompt(id: String, text: String, attachments: List<Attachment> = emptyList(), clientId: String? = null): String? {
-        val response = call("/conversations/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, attachments, clientId = clientId)) } }
+        val response = resent("/conversations/$id/prompt") { client.post(it) { authorise(); json(PromptRequest(text, attachments, clientId = clientId)) } }
 
         if (response.status != HttpStatusCode.Accepted) {
             return null

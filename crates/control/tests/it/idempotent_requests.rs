@@ -143,3 +143,70 @@ async fn the_same_chat_created_twice_with_one_client_id_is_one_chat_with_one_mes
     assert_eq!(first["id"], second["id"]);
     assert_eq!(user_messages(&server, first["id"].as_str().unwrap().parse().unwrap()).await, 1);
 }
+
+#[tokio::test]
+async fn a_conversation_whose_creation_failed_is_created_on_a_retry_with_the_same_client_id() {
+    let server = Server::start().await;
+    let link = server.online_node("laptop").await;
+    let client_id = Uuid::new_v4();
+
+    let (refused, _) = post(&server, "/api/v1/conversations", json!({"node_id": Uuid::new_v4(), "agent": "claude", "cwd": "/work/app", "client_id": client_id})).await;
+    let (status, answer) = post(&server, "/api/v1/conversations", json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "client_id": client_id})).await;
+
+    assert!(refused >= 400, "{refused}");
+    assert_eq!(status, 201, "{answer}");
+}
+
+#[tokio::test]
+async fn a_prompt_with_a_client_id_keeps_no_transaction_open_while_it_waits_for_the_conversation() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, None).await;
+    link.expect_start_session().await;
+    link.start_session(conversation.id, "acp-1").await;
+    link.barrier(conversation.id, 1).await;
+    let mut holder = server.pool.begin().await.unwrap();
+    let holder_pid = sqlx::query_scalar::<_, i32>("select pg_backend_pid()").fetch_one(&mut *holder).await.unwrap();
+    sqlx::query("select id from conversations where id = $1 for update").bind(conversation.id).execute(&mut *holder).await.unwrap();
+    let path = format!("/api/v1/conversations/{}/prompt", conversation.id);
+    let sending = server.user.post(&path).json(&json!({"text": "hello", "client_id": Uuid::new_v4()})).send();
+    let sending = tokio::spawn(sending);
+
+    let waiting = "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'";
+    while sqlx::query_scalar::<_, i64>(waiting).fetch_one(&server.pool).await.unwrap() == 0 {
+        tokio::task::yield_now().await;
+    }
+
+    let idle = sqlx::query_scalar::<_, i64>("select count(*) from pg_stat_activity where datname = current_database() and state = 'idle in transaction' and pid <> $1").bind(holder_pid).fetch_one(&server.pool).await.unwrap();
+    holder.commit().await.unwrap();
+
+    assert_eq!(idle, 0);
+    assert_eq!(sending.await.unwrap().unwrap().status().as_u16(), 204);
+    assert_eq!(link.expect_prompt().await.1, "hello");
+}
+
+#[tokio::test]
+async fn a_repeat_while_the_first_create_is_in_flight_is_told_to_resend() {
+    let server = Server::start().await;
+    let link = server.online_node("laptop").await;
+    let owner = sqlx::query_scalar::<_, Uuid>("select id from users where email = 'dev@example.com'").fetch_one(&server.pool).await.unwrap();
+    let client_id = Uuid::new_v4();
+    sqlx::query("insert into client_requests (scope, client_id, settled) values ($1, $2, false)").bind(owner).bind(client_id).execute(&server.pool).await.unwrap();
+
+    let (status, answer) = post(&server, "/api/v1/conversations", json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "client_id": client_id})).await;
+
+    assert_eq!((status, answer["error"].as_str()), (409, Some("request_in_flight")), "{answer}");
+}
+
+#[tokio::test]
+async fn a_claim_left_unsettled_past_the_limit_is_taken_over_by_a_resend() {
+    let server = Server::start().await;
+    let link = server.online_node("laptop").await;
+    let owner = sqlx::query_scalar::<_, Uuid>("select id from users where email = 'dev@example.com'").fetch_one(&server.pool).await.unwrap();
+    let client_id = Uuid::new_v4();
+    sqlx::query("insert into client_requests (scope, client_id, settled, created_at) values ($1, $2, false, now() - make_interval(secs => $3))").bind(owner).bind(client_id).bind(mycelium_control::ABANDONED_CLAIM.as_secs_f64() + 1.0).execute(&server.pool).await.unwrap();
+
+    let (status, answer) = post(&server, "/api/v1/conversations", json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "client_id": client_id})).await;
+
+    assert_eq!(status, 201, "{answer}");
+}

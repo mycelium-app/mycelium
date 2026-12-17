@@ -262,17 +262,18 @@ pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     let entry = idempotency::enter(&state, id, request.client_id).await?;
     let claim = match entry {
         idempotency::Entry::Repeat(_) => return Ok(StatusCode::NO_CONTENT.into_response()),
+        idempotency::Entry::InFlight => return Err(idempotency::in_flight()),
         idempotency::Entry::Fresh(claim) => claim,
     };
-    let declared = client_tools::checked(declared)?;
+    let outcome = async {
+        let declared = client_tools::checked(declared)?;
 
-    client_tools::declare(&state, user.id, id, &declared).await?;
+        client_tools::declare(&state, user.id, id, &declared).await?;
 
-    let sent = send(&state, user.id, id, request).await?;
-
-    if let Some(claim) = claim {
-        claim.done(None).await?;
+        send(&state, user.id, id, request).await
     }
+    .await;
+    let sent = idempotency::settle(claim, outcome, |_| None).await?;
 
     let attended = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set flagged_at = null, flag_reason = null where id = $1 and owner = $2 and flagged_at is not null returning {CONVERSATION_COLUMNS}"))).bind(id).bind(user.id).fetch_optional(&state.pool).await?;
 

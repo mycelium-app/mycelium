@@ -250,13 +250,11 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
     let claim = match entry {
         idempotency::Entry::Repeat(Some(first)) => return Ok((StatusCode::CREATED, Json(find_owned(&state.pool, first, user.id).await?.to_proto()?))),
         idempotency::Entry::Repeat(None) => return Err(ApiError::not_found("That conversation")),
+        idempotency::Entry::InFlight => return Err(idempotency::in_flight()),
         idempotency::Entry::Fresh(claim) => claim,
     };
-    let conversation = start(&state, user.id, request).await?;
-
-    if let Some(claim) = claim {
-        claim.done(Some(conversation.id)).await?;
-    }
+    let outcome = start(&state, user.id, request).await;
+    let conversation = idempotency::settle(claim, outcome, |conversation| Some(conversation.id)).await?;
 
     Ok((StatusCode::CREATED, Json(conversation)))
 }

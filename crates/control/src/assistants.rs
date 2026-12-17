@@ -400,13 +400,11 @@ pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 
             return Ok(Json(store::find_owned(&state.pool, conversation, user.id).await?.to_proto()?));
         }
+        idempotency::Entry::InFlight => return Err(idempotency::in_flight()),
         idempotency::Entry::Fresh(claim) => claim,
     };
-    let conversation = wake(&state, user.id, id, request, &StartOverrides::default()).await?;
-
-    if let Some(claim) = claim {
-        claim.done(Some(conversation.id)).await?;
-    }
+    let outcome = wake(&state, user.id, id, request, &StartOverrides::default()).await;
+    let conversation = idempotency::settle(claim, outcome, |conversation| Some(conversation.id)).await?;
 
     Ok(Json(conversation))
 }
