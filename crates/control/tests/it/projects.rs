@@ -1187,3 +1187,70 @@ async fn another_person_cannot_archive_or_remove_a_project() {
 
     assert_eq!((archived, removed), (404, 404));
 }
+
+#[tokio::test]
+async fn a_folder_whose_remote_is_a_repository_already_a_project_joins_that_project_as_a_checkout() {
+    let server = Server::start().await;
+    let github = fake_forge("github").await;
+    let forge_id = connect_forge(&server, "github", &github, GITHUB_TOKEN).await;
+    let mut atlas = server.online_node("atlas").await;
+    let mut orion = server.online_node("orion").await;
+    let ((_, repository_project), _) = create_project(&server, &mut atlas, json!({"forge_id": forge_id, "repository": "acme-org/backups"}), Ok(json!({"path": "/home/sam/projects/acme-org/backups"}))).await;
+
+    let folder = json!({"path": "/srv/backups", "repository": true, "remotes": [format!("{github}/Acme-Org/backups.git")]});
+    let ((status, joined), _) = create_project(&server, &mut orion, json!({"path": "/srv/backups"}), Ok(folder)).await;
+    let (_, listed) = server.user.json(server.user.get("/api/v1/projects")).await;
+
+    assert_eq!((status, joined["id"].clone(), joined["checkout_added"].clone()), (200, repository_project["id"].clone(), json!(true)), "{joined}");
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+}
+
+#[tokio::test]
+async fn a_folder_whose_remote_is_on_a_connected_forge_is_registered_as_that_repository() {
+    let server = Server::start().await;
+    let github = fake_forge("github").await;
+    let forge_id = connect_forge(&server, "github", &github, GITHUB_TOKEN).await;
+    let mut link = server.online_node("atlas").await;
+
+    let folder = json!({"path": "/srv/backups", "repository": true, "remotes": [format!("{github}/acme-org/backups.git")]});
+    let ((status, project), _) = create_project(&server, &mut link, json!({"path": "/srv/backups"}), Ok(folder)).await;
+
+    assert_eq!((status, project["forge_id"].clone(), project["repository"].clone()), (201, json!(forge_id), json!("acme-org/backups")), "{project}");
+}
+
+#[tokio::test]
+async fn connecting_a_node_merges_its_folder_project_into_the_project_of_the_same_repository() {
+    let server = Server::start().await;
+    let github = fake_forge("github").await;
+    let forge_id = connect_forge(&server, "github", &github, GITHUB_TOKEN).await;
+    let mut atlas = server.online_node("atlas").await;
+    let ((_, repository_project), _) = create_project(&server, &mut atlas, json!({"forge_id": forge_id, "repository": "acme-org/backups"}), Ok(json!({"path": "/home/sam/projects/acme-org/backups"}))).await;
+    let repository_project: Uuid = serde_json::from_value(repository_project["id"].clone()).unwrap();
+    let (orion_id, token) = server.join("node", "orion").await;
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from projects where id = $1").bind(repository_project).fetch_one(&server.pool).await.unwrap();
+    let folder_project = sqlx::query_scalar::<_, Uuid>("insert into projects (owner, node_id, name, path, test_command) values ($1, $2, 'backups', '/srv/backups', 'cargo test') returning id").bind(owner).bind(orion_id).fetch_one(&server.pool).await.unwrap();
+    let conversation = sqlx::query_scalar::<_, Uuid>("insert into conversations (owner, node_id, agent, cwd, title, status, project_id) values ($1, $2, 'claude', '/srv/backups', 'Restore drill', 'done', $3) returning id")
+        .bind(owner)
+        .bind(orion_id)
+        .bind(folder_project)
+        .fetch_one(&server.pool)
+        .await
+        .unwrap();
+    let mut orion = server.connect_node(orion_id, &token).await;
+    orion.hello_as(env!("CARGO_PKG_VERSION"), vec![]).await;
+
+    let (cwd, command) = answer_next(&mut orion, Ok(json!({"path": "/srv/backups", "repository": true, "remotes": ["git@github.com:acme-org/backups.git"]}))).await;
+    common::eventually("folder project merged", || async {
+        let left = sqlx::query_scalar::<_, i64>("select count(*) from projects where id = $1").bind(folder_project).fetch_one(&server.pool).await.unwrap();
+
+        (left == 0).then_some(())
+    })
+    .await;
+
+    let moved = sqlx::query_scalar::<_, Uuid>("select project_id from conversations where id = $1").bind(conversation).fetch_one(&server.pool).await.unwrap();
+    let checkout = sqlx::query_as::<_, (Uuid, String)>("select project_id, path from project_checkouts where node_id = $1").bind(orion_id).fetch_one(&server.pool).await.unwrap();
+    let test_command = sqlx::query_scalar::<_, Option<String>>("select test_command from projects where id = $1").bind(repository_project).fetch_one(&server.pool).await.unwrap();
+    assert_eq!((cwd.as_str(), command), ("/srv/backups", GitCommand::Register));
+    assert_eq!((moved, checkout), (repository_project, (repository_project, "/srv/backups".to_string())));
+    assert_eq!(test_command.as_deref(), Some("cargo test"));
+}

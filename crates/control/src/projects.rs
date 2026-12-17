@@ -167,6 +167,43 @@ fn remote_location(url: &str) -> Option<(String, String)> {
     (!host.is_empty()).then_some((host, path))
 }
 
+fn remote_locations(answer: &Value) -> Vec<(String, String)> {
+    let known = match answer["resolved_remotes"].is_array() {
+        true => &answer["resolved_remotes"],
+        false => &answer["remotes"],
+    };
+
+    known.as_array().into_iter().flatten().filter_map(|remote| remote.as_str().and_then(remote_location)).collect()
+}
+
+async fn known_repository(state: &AppState, owner: Uuid, answer: &Value) -> ApiResult<Option<(Uuid, String)>> {
+    let remotes = remote_locations(answer);
+
+    if remotes.is_empty() {
+        return Ok(None);
+    }
+
+    let forges = sqlx::query_as::<_, (Uuid, String)>("select id, base_url from forges where owner = $1 order by created_at, id").bind(owner).fetch_all(&state.pool).await?;
+    let paths: Vec<String> = remotes.iter().map(|(_, path)| path.to_lowercase()).collect();
+    let projects = sqlx::query_as::<_, (Uuid, String)>("select forge_id, repository from projects where owner = $1 and forge_id is not null and lower(repository) = any($2) order by created_at, id")
+        .bind(owner)
+        .bind(&paths)
+        .fetch_all(&state.pool)
+        .await?;
+    let forge_host = |forge_id: Uuid| forges.iter().find(|(id, _)| *id == forge_id).and_then(|(_, base_url)| remote_location(base_url)).map(|(host, _)| host);
+    let on_forge_host = projects.iter().find(|(forge_id, repository)| remotes.iter().any(|(host, path)| path.eq_ignore_ascii_case(repository) && forge_host(*forge_id).as_deref() == Some(host.as_str())));
+
+    if let Some(project) = on_forge_host.or(projects.first()) {
+        return Ok(Some(project.clone()));
+    }
+
+    let on_a_forge = remotes.iter().filter(|(_, path)| valid_repository(path)).find_map(|(host, path)| {
+        forges.iter().find(|(_, base_url)| remote_location(base_url).is_some_and(|(forge_host, _)| forge_host == *host)).map(|(id, _)| (*id, path.clone()))
+    });
+
+    Ok(on_a_forge)
+}
+
 fn check_checkout(answer: &Value, registered: &str, base_url: &str, clone_urls: &[String], repository: &str) -> ApiResult<()> {
     let choose = format!("Choose the folder that holds {repository}.");
 
@@ -175,11 +212,7 @@ fn check_checkout(answer: &Value, registered: &str, base_url: &str, clone_urls: 
     }
 
     let forge_host = remote_location(base_url).map(|(host, _)| host).unwrap_or_default();
-    let known = match answer["resolved_remotes"].is_array() {
-        true => &answer["resolved_remotes"],
-        false => &answer["remotes"],
-    };
-    let remotes: Vec<(String, String)> = known.as_array().into_iter().flatten().filter_map(|remote| remote.as_str().and_then(remote_location)).collect();
+    let remotes = remote_locations(answer);
 
     let clones: Vec<(String, String)> = clone_urls.iter().filter_map(|url| remote_location(url)).collect();
     let on_forge = |host: &str| host == forge_host || clones.iter().any(|(clone_host, _)| clone_host == host);
@@ -306,10 +339,16 @@ async fn create_project(state: AppState, user: AuthUser, request: CreateProjectR
             let answer = relay(&state, request.node_id, path, GitCommand::Register).await?;
             let registered = answer["path"].as_str().unwrap_or_default().to_string();
             let name = registered.rsplit('/').next().unwrap_or(&registered).to_string();
+            let (forge_id, repository) = known_repository(&state, user.id, &answer).await?.unzip();
 
-            (name, registered, None, None)
+            (name, registered, forge_id, repository)
         }
         _ => return Err(ApiError::bad_request("project_source_required", "Choose a forge repository or enter the folder on the node.")),
+    };
+
+    let held = match (held, request.forge_id, forge_id, repository.as_deref()) {
+        (None, None, Some(forge_id), Some(repository)) => find_by_repository(&state, user.id, forge_id, repository).await?.filter(|project| project.checkout_on(request.node_id).is_none()),
+        (held, ..) => held,
     };
 
     let (project_id, checkout_added) = match held {
@@ -504,6 +543,46 @@ pub async fn find_icon(State(state): State<AppState>, user: AuthUser, Path(id): 
     find_automatic_icon(&state, user.id, id).await;
 
     Ok(Json(find_owned(&state, id, user.id).await?.to_proto()))
+}
+
+pub async fn join_known_repositories(state: &AppState, node_id: Uuid) {
+    let folders = sqlx::query_as::<_, (Uuid, Uuid, String)>("select p.owner, p.id, c.path from projects p join project_checkouts c on c.project_id = p.id where c.node_id = $1 and p.repository is null order by p.created_at, p.id")
+        .bind(node_id)
+        .fetch_all(&state.pool)
+        .await;
+    let Ok(folders) = folders else {
+        return;
+    };
+
+    for (owner, project_id, path) in folders {
+        if !state.hub.is_online(node_id) {
+            return;
+        }
+
+        let joined = async {
+            let answer = relay(state, node_id, path, GitCommand::Register).await?;
+            let Some((forge_id, repository)) = known_repository(state, owner, &answer).await? else {
+                return Ok(());
+            };
+            let target = find_by_repository(state, owner, forge_id, &repository).await?.filter(|target| target.id != project_id && target.checkout_on(node_id).is_none());
+            let checkouts = sqlx::query_scalar::<_, i64>("select count(*) from project_checkouts where project_id = $1").bind(project_id).fetch_one(&state.pool).await?;
+
+            if let Some(target) = target && checkouts == 1 {
+                sqlx::query("select merge_project($1, $2)").bind(project_id).bind(target.id).execute(&state.pool).await?;
+                state.publish(Some(owner), StreamMessage::ProjectRemoved { project_id });
+
+                return publish_project(state, owner, target.id).await;
+            }
+
+            sqlx::query("update projects set forge_id = $2, repository = $3 where id = $1 and repository is null").bind(project_id).bind(forge_id).bind(&repository).execute(&state.pool).await?;
+
+            publish_project(state, owner, project_id).await
+        };
+
+        if let Err(cause) = joined.await {
+            tracing::warn!("matching project {project_id} to its repository on node {node_id} failed: {cause:?}");
+        }
+    }
 }
 
 pub async fn find_automatic_icon(state: &AppState, owner: Uuid, id: Uuid) {
