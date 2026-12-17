@@ -175,7 +175,12 @@ class ScreensRenderTest {
 
     @Test
     fun theRailWithItsSidebarModesRendersAt1280() {
-        assertTrue(renderAt("rail-modes-1280", true, false, width = 1280, content = shell(Route.New)).length() > 10_000)
+        val assistants = """[{"id":"as1","name":"Archivist","state":"idle","session_count":0,"created_at":"2026-10-01T10:00:00Z","secrets":[]},{"id":"as2","name":"Release captain","state":"working","session_count":1,"created_at":"2026-10-01T10:00:00Z","secrets":[]}]"""
+        val store = Store(fakeApi(extra = mapOf("/assistants" to assistants)), scopes.create())
+
+        runBlocking { store.refresh(); store.refreshAssistants() }
+
+        assertTrue(renderAt("rail-modes-1280", true, false, width = 1280) { Shell(store, PlatformStub, me, onSignOut = {}, initialRoute = Route.New) }.length() > 10_000)
     }
 
     @Test

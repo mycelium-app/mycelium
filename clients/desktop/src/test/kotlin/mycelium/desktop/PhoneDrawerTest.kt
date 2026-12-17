@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -180,9 +181,11 @@ class PhoneDrawerTest {
         rule.onNodeWithContentDescription("Settings").assertExists()
         assertEquals(0, rule.onAllNodesWithContentDescription("Hide the sidebar").fetchSemanticsNodes().size)
 
-        for (mode in listOf("Assistants", "Workspaces", "Chats")) {
+        for (mode in listOf("Workspaces", "Chats")) {
             rule.onNode(sidebarMode(mode)).assertExists()
         }
+
+        rule.onAllNodes(sidebarMode("Assistants")).assertCountEquals(0)
 
         rule.captureScreen("rail-modes-360")
     }

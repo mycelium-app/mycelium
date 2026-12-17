@@ -104,7 +104,7 @@ internal fun NavRail(
                     }
 
                     Column(Modifier.semantics { contentDescription = "Sidebar mode"; selectableGroup() }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                        for ((mode, icon) in listOf(AssistantsMode to MyIcon.Agent, WorkspacesMode to MyIcon.Folder, ChatsMode to MyIcon.Chat)) {
+                        for ((mode, icon) in listOf(WorkspacesMode to MyIcon.Folder, ChatsMode to MyIcon.Chat)) {
                             val on = highlightedMode == mode
                             val sidebar = if (sidebarShown) "Sidebar shown" else "Sidebar hidden"
 

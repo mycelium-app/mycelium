@@ -97,7 +97,6 @@ class RailActiveStateTest {
 
         rule.onNodeWithContentDescription("Inbox").assertIsSelected()
         rule.onNode(sidebarMode("Workspaces")).assertIsNotSelected()
-        rule.onNode(sidebarMode("Assistants")).assertIsNotSelected()
         rule.onNode(sidebarMode("Chats")).assertIsNotSelected()
     }
 

@@ -193,9 +193,6 @@ internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, 
 
     }
 
-    item(key = "assistants-gap") {
-        Spacer(Modifier.height(Tokens.Space.S4))
-    }
 }
 
 private const val AssistantsList = "assistants"

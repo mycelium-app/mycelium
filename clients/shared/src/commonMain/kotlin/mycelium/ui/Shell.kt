@@ -792,7 +792,6 @@ private fun routeGroup(route: Route, state: AppState, selected: String): String 
 }
 
 private const val LoadMoreWithinRows = 10
-internal const val AssistantsMode = "Assistants"
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 
@@ -822,7 +821,7 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
     Route.NewChat -> ChatsMode
     Route.New, is Route.NewIn -> WorkspacesMode
-    Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> AssistantsMode
+    Route.Assistants, is Route.Assistant, Route.NewAssistant, is Route.AssistantSettings -> WorkspacesMode
     else -> null
 }
 
@@ -913,11 +912,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
         CompositionLocalProvider(LocalNarrowSidebar provides narrow) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
-                if (mode == AssistantsMode) {
-                    if (!everythingClosed) {
-                        sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
-                    }
-                } else if (mode == ChatsMode) {
+                if (mode == ChatsMode) {
                     if (appClosed && closedLine != null) {
                         item(key = "closed") {
                             Label(closedLine, Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted)
@@ -930,6 +925,13 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                         conversationRows(section.name, section.rows, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = true)
                     }
                 } else {
+                    if (!everythingClosed) {
+                        sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
+
+                        item(key = "conversations-label") {
+                            Label("Conversations", Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, colors.textMuted)
+                        }
+                    }
 
                     conversationRows(PinnedName, pinned, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
 
