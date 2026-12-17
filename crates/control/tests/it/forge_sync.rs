@@ -12,11 +12,14 @@ use uuid::Uuid;
 
 const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
 const REFUSED: &str = "slop/locked";
+const SLOW: &str = "slop/slow";
+const SLOW_ANSWER: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Default)]
 struct Fake {
     issue_lookups: Arc<Mutex<Vec<(String, Instant)>>>,
     looked_up: Arc<Notify>,
+    merge_requests_answered: Arc<Mutex<Vec<Instant>>>,
 }
 
 impl Fake {
@@ -45,9 +48,14 @@ async fn serve_gitlab(fake: &Fake) -> String {
         Json(json!([]))
     }
 
-    async fn merge_requests(Path(repository): Path<String>) -> Response {
+    async fn merge_requests(State(fake): State<Fake>, Path(repository): Path<String>) -> Response {
         if repository == REFUSED {
             return (StatusCode::FORBIDDEN, Json(json!({"message": "403 Forbidden"}))).into_response();
+        }
+
+        if repository == SLOW {
+            tokio::time::sleep(SLOW_ANSWER).await;
+            fake.merge_requests_answered.lock().unwrap().push(Instant::now());
         }
 
         Json(json!([])).into_response()
@@ -96,11 +104,12 @@ async fn a_repository_is_synced_once_an_interval_however_often_the_scheduler_tic
     let fake = Fake::default();
     let gitlab = serve_gitlab(&fake).await;
     let server = server_syncing_every(Duration::from_millis(300)).await;
-    project_on(&server, &gitlab, &["slop/app"]).await;
+    project_on(&server, &gitlab, &[SLOW]).await;
 
-    let asked = fake.until_asked("slop/app", 2).await;
+    let asked = fake.until_asked(SLOW, 2).await;
+    let finished = fake.merge_requests_answered.lock().unwrap()[0];
 
-    assert!(asked[1] - asked[0] >= Duration::from_millis(300), "asked again after {:?}", asked[1] - asked[0]);
+    assert!(asked[1] - finished >= Duration::from_millis(300), "asked again {:?} after the last sync finished", asked[1] - finished);
 }
 
 #[tokio::test]

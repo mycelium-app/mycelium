@@ -72,7 +72,7 @@ async fn sync(state: &AppState, repositories: &Repositories) -> ApiResult<()> {
 
             let current = signature(&issues) ^ signature(&pull_requests).rotate_left(1);
             synced.failures = 0;
-            synced.due = Some(now + interval);
+            synced.due = Some(Instant::now() + interval);
 
             (synced.signature.replace(current), current)
         };
