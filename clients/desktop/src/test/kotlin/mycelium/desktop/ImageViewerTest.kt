@@ -51,7 +51,7 @@ class ImageViewerTest {
     @get:Rule
     val scopes = TestScopes()
 
-    private val first = testPng(tint = 0x2f9e44)
+    private var first = testPng(tint = 0x2f9e44)
     private val second = testPng(tint = 0xc92a2a)
 
     private fun thread(later: Int): String {
@@ -166,4 +166,40 @@ class ImageViewerTest {
         rule.onNodeWithText("Fix the build").assertIsDisplayed()
         assertEquals(before, rule.onNodeWithContentDescription("first.png").getBoundsInRoot())
     }
+
+    @Test
+    fun zoomingInShowsSinglePixelDetailOfTheOriginal() {
+        first = stripedPng(2400, 1600)
+        open()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("first.png").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("first.png").performClick()
+        val viewer = rule.onNodeWithContentDescription("Image: first.png")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Loading first.png").fetchSemanticsNodes().isEmpty() }
+
+        viewer.performMouseInput {
+            moveTo(center)
+            repeat(20) { scroll(-1f) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("800%").assertIsDisplayed()
+
+        val size = viewer.fetchSemanticsNode().size
+        val pixels = rule.onAllNodes(isRoot()).onLast().captureToImage().toPixelMap()
+        val sourcePixelsOnScreen = 8 * minOf(size.width.toFloat(), size.height * 1.5f) / 2400
+        val row = (size.width / 2 - 80 until size.width / 2 + 80).map { x -> pixels[x, size.height / 2].red > 0.5f }
+        val lines = row.zipWithNext().count { (left, right) -> left != right }
+        assertTrue(lines >= 0.8f * 160 / sourcePixelsOnScreen, "expected a line every $sourcePixelsOnScreen px at 8x, got $lines lines in 160 px")
+    }
+}
+
+private fun stripedPng(width: Int, height: Int): ByteArray {
+    val image = java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+
+    for (x in 0 until width) {
+        for (y in 0 until height) {
+            image.setRGB(x, y, if (x % 2 == 0) 0x000000 else 0xffffff)
+        }
+    }
+
+    return java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(image, "png", it) }.toByteArray()
 }
