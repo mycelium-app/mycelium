@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.158
+
+- A node that connects no longer asks every folder project for its git remotes each time: each checkout is checked once.
+- A repository synced from a slow forge waits a full minute after its last sync finishes before it is asked again.
+
 ## v0.34.157
 
 - A folder registered as a project joins the project of the repository it holds, so a repository checked out on several nodes shows as one project with its logo. Folder projects that already duplicate a repository project are merged into it, with their conversations and checkouts, when their node connects.
