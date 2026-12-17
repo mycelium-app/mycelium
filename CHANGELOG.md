@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.157
+
+- A folder registered as a project joins the project of the repository it holds, so a repository checked out on several nodes shows as one project with its logo. Folder projects that already duplicate a repository project are merged into it, with their conversations and checkouts, when their node connects.
+- Zooming an enlarged image with the wheel or a pinch keeps the point under the pointer or fingers where it was.
+- Opening an image from a conversation no longer scrolls the conversation, so it is where you left it after Esc or Close.
+
 ## v0.34.156
 
 - Sending a message, creating a conversation or chat, and messaging an assistant no longer hold a database connection open while the work runs, so a burst of them cannot use up the connections the rest of Mycelium needs.
