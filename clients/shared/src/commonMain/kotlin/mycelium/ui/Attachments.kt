@@ -3,6 +3,7 @@ package mycelium.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -285,6 +293,7 @@ fun MessageAttachments(files: List<Attachment>, images: List<ThreadImage>) {
 }
 
 private const val ImageFrameAspect = 1.5f
+private val OpeningKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)
 
 @Composable
 fun ThreadImageView(image: ThreadImage, alt: String, tileHeight: Dp? = null) {
@@ -301,14 +310,31 @@ fun ThreadImageView(image: ThreadImage, alt: String, tileHeight: Dp? = null) {
     val loaded by rememberLoadedImage(image)
     val bitmap = (loaded as? ImageState.Shown)?.bitmap
     var enlarged by remember { mutableStateOf(false) }
+    val focused = remember { mutableStateOf(false) }
     val height = tileHeight ?: (Tokens.Size.Measure / 3)
     val frame = Modifier
         .size(height * ImageFrameAspect, height)
         .clip(ControlShape)
         .background(colors.bgPanel)
+    val opens = frame
+        .then(if (tileHeight == null) Modifier else Modifier.testTag("queued-thumbnail"))
+        .onFocusChanged { focused.value = it.isFocused }
+        .onKeyEvent { event ->
+            val opening = event.type == KeyEventType.KeyDown && event.key in OpeningKeys
+
+            if (opening) {
+                enlarged = true
+            }
+
+            opening
+        }
+        .focusable()
+        .focusRing(focused, ControlShape, inside = true)
+        .focusProperties { canFocus = false }
+        .clickable(onClickLabel = "Open larger", role = Role.Button) { enlarged = true }
 
     Box(
-        if (bitmap == null) frame else frame.then(if (tileHeight == null) Modifier else Modifier.testTag("queued-thumbnail")).clickable(onClickLabel = "Open larger", role = Role.Button) { enlarged = true },
+        if (bitmap == null) frame else opens,
         contentAlignment = Alignment.Center,
     ) {
         when {

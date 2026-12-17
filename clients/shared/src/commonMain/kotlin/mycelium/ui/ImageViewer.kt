@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,7 +115,9 @@ fun ImageViewer(images: List<ThreadImage>, start: Int, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     val center = Offset(window.width / 2, window.height / 2)
 
-    fun fitted(): Size = bitmap?.let { fitSize(Size(it.width.toFloat(), it.height.toFloat()), window) } ?: Size.Zero
+    val shown by rememberUpdatedState(bitmap)
+
+    fun fitted(): Size = shown?.let { fitSize(Size(it.width.toFloat(), it.height.toFloat()), window) } ?: Size.Zero
 
     fun zoomTo(scale: Float, anchor: Offset = Offset.Zero) {
         transform = zoomAbout(transform, scale, anchor, fitted(), window)

@@ -1,14 +1,26 @@
 package mycelium.desktop
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
@@ -24,8 +36,10 @@ import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
 import java.util.Base64
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private const val ChatJson = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/app","title":"Fix the build","status":"done",
 "acp_session_id":"s","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null}"""
@@ -40,22 +54,23 @@ class ImageViewerTest {
     private val first = testPng(tint = 0x2f9e44)
     private val second = testPng(tint = 0xc92a2a)
 
-    private fun thread(): String {
+    private fun thread(later: Int): String {
         val sent = """{"conversation_id":"c1","seq":1,"kind":"user_message","payload":{"text":"look at these","attachments":[{"sha256":"${sha256Hex(first)}","name":"first.png","media_type":"image/png","size":${first.size}}]}}"""
         val data = Base64.getEncoder().encodeToString(second)
         val read = """{"conversation_id":"c1","seq":2,"kind":"acp_update","payload":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read /work/second.png","kind":"read","status":"completed","content":[{"type":"content","content":{"type":"image","data":"$data","mimeType":"image/png"}}]}}}"""
+        val replies = (1..later).joinToString("") { n -> """,{"conversation_id":"c1","seq":${n + 2},"kind":"user_message","payload":{"text":"Reply $n"}}""" }
 
-        return "[$sent,$read]"
+        return "[$sent,$read$replies]"
     }
 
-    private fun open() {
+    private fun open(later: Int = 0) {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
 
             when {
                 path.startsWith("/api/v1/attachments/") -> respond(first, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
-                path.endsWith("/events") -> respond(thread(), HttpStatusCode.OK, json)
+                path.endsWith("/events") -> respond(thread(later), HttpStatusCode.OK, json)
                 path.endsWith("/conversations") -> respond("[$ChatJson]", HttpStatusCode.OK, json)
                 path.endsWith("/conversations/c1") -> respond(ChatJson, HttpStatusCode.OK, json)
                 path.endsWith("/queue") || path.endsWith("/nodes") -> respond("[]", HttpStatusCode.OK, json)
@@ -96,5 +111,59 @@ class ImageViewerTest {
         rule.onNodeWithContentDescription("Close image").performClick()
         rule.waitForIdle()
         assertEquals(0, rule.onAllNodesWithContentDescription("Close image").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun wheelZoomKeepsThePointUnderTheCursorWhereItWas() {
+        open()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("first.png").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("first.png").performClick()
+        val viewer = rule.onNodeWithContentDescription("Image: first.png")
+        val size = viewer.fetchSemanticsNode().size
+        val fittedWidth = minOf(size.width.toFloat(), size.height * 96f / 64f)
+        val cursor = Offset(size.width / 2f - fittedWidth * 0.3f, size.height / 2f + fittedWidth * 0.1f)
+        val before = rule.onAllNodes(isRoot()).onLast().captureToImage().toPixelMap()[cursor.x.toInt(), cursor.y.toInt()]
+
+        viewer.performMouseInput {
+            moveTo(cursor)
+            repeat(10) { scroll(-1f) }
+        }
+        rule.waitForIdle()
+
+        val after = rule.onAllNodes(isRoot()).onLast().captureToImage().toPixelMap()[cursor.x.toInt(), cursor.y.toInt()]
+        assertTrue(abs(after.green - before.green) < 0.05f && abs(after.blue - before.blue) < 0.05f, "expected $before under the cursor, got $after")
+    }
+
+    @Test
+    fun theKeyboardOpensAThumbnailWithEnter() {
+        open()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("first.png") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("first.png").requestFocus().performKeyInput { pressKey(Key.Enter) }
+
+        rule.onNodeWithContentDescription("Close image").assertIsDisplayed()
+    }
+
+    @Test
+    fun escapeClosesTheViewerAndLeavesTheConversationWhereItWas() {
+        open(later = 40)
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Reply 40").fetchSemanticsNodes().isNotEmpty() }
+        repeat(30) {
+            if (rule.onAllNodesWithContentDescription("first.png").fetchSemanticsNodes().isEmpty()) {
+                rule.onRoot().performMouseInput { moveTo(center); scroll(-5f) }
+                rule.waitForIdle()
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("first.png") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        val before = rule.onNodeWithContentDescription("first.png").getBoundsInRoot()
+
+        rule.onNodeWithContentDescription("first.png").performClick()
+        rule.onNodeWithContentDescription("Image: first.png").performKeyInput { pressKey(Key.Escape) }
+        rule.waitForIdle()
+
+        assertEquals(0, rule.onAllNodesWithContentDescription("Close image").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Fix the build").assertIsDisplayed()
+        assertEquals(before, rule.onNodeWithContentDescription("first.png").getBoundsInRoot())
     }
 }
