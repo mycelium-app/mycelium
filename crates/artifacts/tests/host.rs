@@ -331,6 +331,15 @@ async fn a_public_page_is_served_without_a_login_under_a_content_security_policy
 }
 
 #[tokio::test]
+async fn a_page_may_ask_the_browser_for_the_viewers_location() {
+    let harness = Harness::start().await;
+
+    let shell = harness.get("open-page", "/", None).await.text().await.unwrap();
+
+    assert!(shell.contains("allow=\"geolocation\""), "{shell}");
+}
+
+#[tokio::test]
 async fn a_signed_in_visitor_who_does_not_own_a_private_artifact_is_refused_and_cannot_write_its_data() {
     let harness = Harness::start().await;
     let other = harness.session_as("someone-else").await;

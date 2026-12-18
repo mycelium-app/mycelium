@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.162
+
+- Pages can ask for the viewer's location. The browser still asks the viewer first.
+
+## v0.34.161
+
+- Same as v0.34.160. The tag was pushed by mistake.
+
 ## v0.34.160
 
 - Pages can save to the viewer's own browser with `window.mycelium.device.list()` and `.set(key, value)`, without signing in. Each artefact keeps its own store, and nothing is shared with other people who open it.
