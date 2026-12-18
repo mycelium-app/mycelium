@@ -1607,24 +1607,17 @@ class Store(
         val openedAt = timeSource.markNow()
         val eventsRequestId = newRequestId()
         val reopened = conversationId in state.value.openedConversations
-        var after = if (reopened) state.value.events[conversationId]?.lastOrNull()?.seq ?: 0 else 0
+        val after = if (reopened) state.value.events[conversationId]?.lastOrNull()?.seq ?: 0 else 0
         mutableState.update { it.copy(openedConversations = it.openedConversations + conversationId) }
 
         coroutineScope {
             launch {
                 val fetched = mutableListOf<mycelium.api.Event>()
+                val caughtUp = if (reopened) api.events(conversationId, after, eventPageSize, requestId = eventsRequestId) else emptyList()
+                val gapped = reopened && caughtUp.size >= eventPageSize
 
-                if (reopened) {
-                    while (true) {
-                        val page = api.events(conversationId, after, eventPageSize, requestId = eventsRequestId)
-                        fetched += page
-
-                        if (page.size < eventPageSize) {
-                            break
-                        }
-
-                        after = page.maxOf { it.seq }
-                    }
+                if (reopened && !gapped) {
+                    fetched += caughtUp
                 } else {
                     fetched += api.events(conversationId, before = Long.MAX_VALUE, limit = eventPageSize, requestId = eventsRequestId)
                 }
@@ -1633,7 +1626,13 @@ class Store(
                     val delivered = fetched.filter { event -> event.kind == EventKinds.UserMessage }.mapNotNull { event -> (event.payload as? JsonObject)?.string("text") }
                     val outbox = delivered.fold(it.outbox) { waiting, text -> waiting.withoutFirst(conversationId, text) }
 
-                    it.copy(events = it.events + (conversationId to mergeEvents(it.events[conversationId].orEmpty(), fetched)), outbox = outbox)
+                    val kept = if (gapped) it.events[conversationId].orEmpty().filter { event -> event.seq > (fetched.maxOfOrNull { newest -> newest.seq } ?: 0) } else it.events[conversationId].orEmpty()
+
+                    it.copy(
+                        events = it.events + (conversationId to mergeEvents(kept, fetched)),
+                        completeHistories = if (gapped) it.completeHistories - conversationId else it.completeHistories,
+                        outbox = outbox,
+                    )
                 }
 
                 report("timing", "conversation opened", mapOf("ms" to openedAt.elapsedNow().inWholeMilliseconds, "request_id" to eventsRequestId, "events" to fetched.size, "reopened" to reopened))

@@ -163,6 +163,37 @@ class StoreTest {
     }
 
     @Test
+    fun reopeningAConversationThatGrewByMoreThanAPageFetchesOnlyItsNewestPage() = runTest {
+        val requested = MutableStateFlow(emptyList<String>())
+        val newest = MutableStateFlow(150L)
+        val engine = MockEngine { request ->
+            val parameters = request.url.parameters
+            val body = if (request.url.encodedPath.endsWith("/events")) {
+                requested.update { it + request.url.toString() }
+                val limit = parameters["limit"]!!.toInt()
+                val after = parameters["after"]?.toLong()
+                val seqs = if (after != null) (after + 1..newest.value).take(limit) else (1..newest.value).toList().takeLast(limit)
+
+                seqs.joinToString(",", "[", "]") { """{"conversation_id":"c1","seq":$it,"kind":"turn_end","payload":{}}""" }
+            } else {
+                "[]"
+            }
+
+            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val store = Store(MyceliumApi("https://mycelium.test", null, engine), backgroundScope)
+        store.open("c1")
+        newest.value = 20_150L
+        requested.value = emptyList()
+
+        store.open("c1")
+
+        assertTrue(requested.value.size <= 2, "reopening fetched ${requested.value.size} pages")
+        assertEquals((20_051L..20_150L).toList(), store.state.value.events.getValue("c1").map { it.seq })
+        assertTrue(store.state.value.hasOlderEvents("c1"))
+    }
+
+    @Test
     fun loadOlderPrependsThePreviousPageAndStopsWhenNoneRemain() = runTest {
         val requested = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
