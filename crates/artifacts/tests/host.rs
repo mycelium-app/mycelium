@@ -355,6 +355,17 @@ async fn the_page_runtime_and_shell_scripts_are_served_for_the_data_store_bridge
 }
 
 #[tokio::test]
+async fn the_page_runtime_offers_a_store_kept_in_the_viewers_browser() {
+    let harness = Harness::start().await;
+
+    let runtime = harness.get("open-page", "/_runtime.js", None).await.text().await.unwrap();
+    let shell = harness.get("open-page", "/_shell.js", None).await.text().await.unwrap();
+
+    assert!(runtime.contains("device: {") && runtime.contains("store: \"device\""), "{runtime}");
+    assert!(shell.contains("window.localStorage.setItem"), "{shell}");
+}
+
+#[tokio::test]
 async fn markdown_is_rendered_with_raw_html_and_script_links_made_inert() {
     let harness = Harness::start().await;
 

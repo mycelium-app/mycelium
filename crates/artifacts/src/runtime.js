@@ -42,5 +42,13 @@
         return ask({ op: "set", key: key, value: value });
       },
     },
+    device: {
+      list: function () {
+        return ask({ op: "list", store: "device" });
+      },
+      set: function (key, value) {
+        return ask({ op: "set", store: "device", key: key, value: value });
+      },
+    },
   };
 })();

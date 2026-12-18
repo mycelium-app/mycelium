@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.160
+
+- Pages can save to the viewer's own browser with `window.mycelium.device.list()` and `.set(key, value)`, without signing in. Each artefact keeps its own store, and nothing is shared with other people who open it.
+
 ## v0.34.159
 
 - Reopening a conversation that has grown by more than a page since the app last showed it loads its newest messages straight away, and scrolling up loads the rest. It used to fetch every new event first, which took minutes for a busy conversation.
