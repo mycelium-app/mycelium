@@ -14,6 +14,11 @@
       return;
     }
 
+    if (reply.mycelium === "orientation-reply") {
+      window.dispatchEvent(new DeviceOrientationEvent(reply.type, reply.reading));
+      return;
+    }
+
     if (reply.mycelium !== "data-reply") {
       return;
     }
@@ -97,6 +102,17 @@
   navigator.vibrate = function (pattern) {
     window.parent.postMessage({ mycelium: "vibrate", pattern: pattern }, "*");
     return true;
+  };
+
+  const listen = window.addEventListener;
+  let orienting = false;
+  window.addEventListener = function (type) {
+    if (!orienting && (type === "deviceorientation" || type === "deviceorientationabsolute")) {
+      orienting = true;
+      window.parent.postMessage({ mycelium: "orientation" }, "*");
+    }
+
+    return listen.apply(this, arguments);
   };
 
   window.mycelium = {

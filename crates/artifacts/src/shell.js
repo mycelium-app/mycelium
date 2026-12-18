@@ -43,6 +43,21 @@
     return { status: 200, body: entries };
   }
 
+  let orienting = false;
+
+  function orient(source) {
+    if (orienting) {
+      return;
+    }
+
+    orienting = true;
+    const type = "ondeviceorientationabsolute" in window ? "deviceorientationabsolute" : "deviceorientation";
+    window.addEventListener(type, function (event) {
+      const reading = { alpha: event.alpha, beta: event.beta, gamma: event.gamma, absolute: event.absolute };
+      source.postMessage({ mycelium: "orientation-reply", type: type, reading: reading }, "*");
+    });
+  }
+
   const watches = new Map();
 
   function locate(source, request) {
@@ -107,6 +122,11 @@
 
     if (request.mycelium === "location") {
       locate(event.source, request);
+      return;
+    }
+
+    if (request.mycelium === "orientation") {
+      orient(event.source);
       return;
     }
 

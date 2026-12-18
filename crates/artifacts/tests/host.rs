@@ -353,6 +353,17 @@ async fn a_page_vibrates_the_viewers_phone_through_the_artefacts_own_frame() {
 }
 
 #[tokio::test]
+async fn a_page_reads_the_viewers_compass_through_the_artefacts_own_frame() {
+    let harness = Harness::start().await;
+
+    let runtime = harness.get("open-page", "/_runtime.js", None).await.text().await.unwrap();
+    let shell = harness.get("open-page", "/_shell.js", None).await.text().await.unwrap();
+
+    assert!(runtime.contains("mycelium: \"orientation\"") && runtime.contains("new DeviceOrientationEvent(reply.type, reply.reading)"), "{runtime}");
+    assert!(shell.contains("mycelium: \"orientation-reply\""), "{shell}");
+}
+
+#[tokio::test]
 async fn the_page_frame_fills_the_screen_without_a_white_gap_below_it() {
     let harness = Harness::start().await;
 

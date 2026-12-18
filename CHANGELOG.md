@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.167
+
+- Pages can read the phone's compass, so a map can turn to face the way the viewer is looking. The readings come through the artefact's own frame, because browsers refuse them to a page inside another site's frame.
+
 ## v0.34.166
 
 - Pages can vibrate the viewer's phone. Chrome refuses vibration to a page inside another site's frame, so the request goes through the artefact's own frame.
