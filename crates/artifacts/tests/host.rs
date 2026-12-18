@@ -340,6 +340,18 @@ async fn a_page_may_ask_the_browser_for_the_viewers_location() {
 }
 
 #[tokio::test]
+async fn the_page_frame_fills_the_screen_without_a_white_gap_below_it() {
+    let harness = Harness::start().await;
+
+    let shell = harness.get("open-page", "/", None).await.text().await.unwrap();
+
+    assert!(shell.contains("color-scheme:light dark;background:Canvas"), "{shell}");
+    assert!(shell.contains("overflow:hidden"), "{shell}");
+    assert!(shell.contains("display:block"), "{shell}");
+    assert!(shell.contains("height:100dvh"), "{shell}");
+}
+
+#[tokio::test]
 async fn a_signed_in_visitor_who_does_not_own_a_private_artifact_is_refused_and_cannot_write_its_data() {
     let harness = Harness::start().await;
     let other = harness.session_as("someone-else").await;

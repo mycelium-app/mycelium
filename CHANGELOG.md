@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.164
+
+- A page no longer leaves a white strip below it on a phone when the address bar hides, and the space around it follows the light or dark setting.
+
 ## v0.34.163
 
 - Pages can show map tiles from CARTO and Esri. Images from any other site stay blocked.
