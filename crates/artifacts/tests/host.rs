@@ -331,12 +331,14 @@ async fn a_public_page_is_served_without_a_login_under_a_content_security_policy
 }
 
 #[tokio::test]
-async fn a_page_may_ask_the_browser_for_the_viewers_location() {
+async fn a_page_asks_for_the_viewers_location_through_the_artefacts_own_frame() {
     let harness = Harness::start().await;
 
-    let shell = harness.get("open-page", "/", None).await.text().await.unwrap();
+    let runtime = harness.get("open-page", "/_runtime.js", None).await.text().await.unwrap();
+    let shell = harness.get("open-page", "/_shell.js", None).await.text().await.unwrap();
 
-    assert!(shell.contains("allow=\"geolocation\""), "{shell}");
+    assert!(runtime.contains("navigator.geolocation.watchPosition = function") && runtime.contains("mycelium: \"location\""), "{runtime}");
+    assert!(shell.contains("navigator.geolocation.watchPosition(found, failed, options)"), "{shell}");
 }
 
 #[tokio::test]

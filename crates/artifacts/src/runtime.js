@@ -5,7 +5,16 @@
   window.addEventListener("message", function (event) {
     const reply = event.data;
 
-    if (event.source !== window.parent || !reply || reply.mycelium !== "data-reply") {
+    if (event.source !== window.parent || !reply) {
+      return;
+    }
+
+    if (reply.mycelium === "location-reply") {
+      answerLocation(reply);
+      return;
+    }
+
+    if (reply.mycelium !== "data-reply") {
       return;
     }
 
@@ -31,6 +40,58 @@
 
       return reply.body;
     });
+  }
+
+  const locating = new Map();
+
+  function answerLocation(reply) {
+    const listener = locating.get(reply.id);
+
+    if (!listener) {
+      return;
+    }
+
+    if (listener.once) {
+      locating.delete(reply.id);
+    }
+
+    if (reply.error) {
+      if (listener.failure) {
+        listener.failure(Object.assign({ PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }, reply.error));
+      }
+
+      return;
+    }
+
+    listener.success(reply.position);
+  }
+
+  function locate(op, success, failure, options) {
+    counter += 1;
+    locating.set(counter, { success: success, failure: failure, once: op === "once" });
+    const wanted = options || {};
+    window.parent.postMessage({
+      mycelium: "location",
+      op: op,
+      id: counter,
+      options: { enableHighAccuracy: Boolean(wanted.enableHighAccuracy), timeout: wanted.timeout, maximumAge: wanted.maximumAge },
+    }, "*");
+
+    return counter;
+  }
+
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition = function (success, failure, options) {
+      locate("once", success, failure, options);
+    };
+    navigator.geolocation.watchPosition = function (success, failure, options) {
+      return locate("watch", success, failure, options);
+    };
+    navigator.geolocation.clearWatch = function (id) {
+      if (locating.delete(id)) {
+        window.parent.postMessage({ mycelium: "location", op: "clear", id: id }, "*");
+      }
+    };
   }
 
   window.mycelium = {

@@ -377,7 +377,7 @@ async fn content(State(state): State<AppState>, site: Site, method: Method, uri:
 
 fn page_shell(title: &str) -> Response {
     let title = render::escape(title);
-    let body = format!("<!doctype html><html lang=\"en-GB\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>html{{color-scheme:light dark;background:Canvas}}html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;border:0;width:100%;height:100%;height:100dvh}}</style></head><body><iframe id=\"artifact\" title=\"{title}\" allow=\"geolocation\" sandbox=\"allow-scripts allow-forms allow-popups\" src=\"/_page\"></iframe><script src=\"/_shell.js\"></script></body></html>");
+    let body = format!("<!doctype html><html lang=\"en-GB\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>html{{color-scheme:light dark;background:Canvas}}html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;border:0;width:100%;height:100%;height:100dvh}}</style></head><body><iframe id=\"artifact\" title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-popups\" src=\"/_page\"></iframe><script src=\"/_shell.js\"></script></body></html>");
 
     no_cache(render::html(StatusCode::OK, body, SHELL_POLICY))
 }

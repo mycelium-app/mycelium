@@ -43,10 +43,74 @@
     return { status: 200, body: entries };
   }
 
+  const watches = new Map();
+
+  function locate(source, request) {
+    const send = function (payload) {
+      source.postMessage(Object.assign({ mycelium: "location-reply", id: request.id }, payload), "*");
+    };
+    const found = function (position) {
+      const coords = position.coords;
+      send({
+        position: {
+          timestamp: position.timestamp,
+          coords: {
+            latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, altitude: coords.altitude,
+            altitudeAccuracy: coords.altitudeAccuracy, heading: coords.heading, speed: coords.speed,
+          },
+        },
+      });
+    };
+    const failed = function (error) {
+      send({ error: { code: error.code, message: error.message } });
+    };
+
+    if (request.op === "clear") {
+      if (watches.has(request.id)) {
+        navigator.geolocation.clearWatch(watches.get(request.id));
+        watches.delete(request.id);
+      }
+
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      failed({ code: 2, message: "This browser cannot share a location." });
+      return;
+    }
+
+    const wanted = request.options || {};
+    const options = { enableHighAccuracy: Boolean(wanted.enableHighAccuracy) };
+
+    if (typeof wanted.timeout === "number") {
+      options.timeout = wanted.timeout;
+    }
+
+    if (typeof wanted.maximumAge === "number") {
+      options.maximumAge = wanted.maximumAge;
+    }
+
+    if (request.op === "watch") {
+      watches.set(request.id, navigator.geolocation.watchPosition(found, failed, options));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(found, failed, options);
+  }
+
   window.addEventListener("message", async function (event) {
     const request = event.data;
 
-    if (event.source !== frame.contentWindow || !request || request.mycelium !== "data") {
+    if (event.source !== frame.contentWindow || !request) {
+      return;
+    }
+
+    if (request.mycelium === "location") {
+      locate(event.source, request);
+      return;
+    }
+
+    if (request.mycelium !== "data") {
       return;
     }
 

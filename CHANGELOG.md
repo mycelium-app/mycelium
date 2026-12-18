@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.165
+
+- Pages get the viewer's location through the artefact's own frame, so the browser asks for the artefact's address. Firefox and other browsers that refuse location to sandboxed pages now share it.
+
 ## v0.34.164
 
 - A page no longer leaves a white strip below it on a phone when the address bar hides, and the space around it follows the light or dark setting.
