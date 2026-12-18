@@ -320,7 +320,7 @@ async fn a_public_page_is_served_without_a_login_under_a_content_security_policy
     assert!(policy.starts_with("sandbox allow-scripts allow-forms allow-popups;"), "{policy}");
     assert!(policy.contains("script-src 'self' 'unsafe-inline'"));
     assert!(policy.contains("style-src 'unsafe-inline'"));
-    assert!(policy.contains("img-src 'self' data: blob:"), "{policy}");
+    assert!(policy.contains("img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://server.arcgisonline.com;"), "{policy}");
     assert!(!policy.contains("img-src https:"));
     assert!(policy.contains("font-src https:"));
     assert!(policy.contains("frame-ancestors 'self'"));

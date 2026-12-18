@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.163
+
+- Pages can show map tiles from CARTO and Esri. Images from any other site stay blocked.
+
 ## v0.34.162
 
 - Pages can ask for the viewer's location. The browser still asks the viewer first.
