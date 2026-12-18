@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.159
+
+- Reopening a conversation that has grown by more than a page since the app last showed it loads its newest messages straight away, and scrolling up loads the rest. It used to fetch every new event first, which took minutes for a busy conversation.
+- When a conversation cannot start because the disk is full, the error says so and how much space is free.
+
 ## v0.34.158
 
 - A node that connects no longer asks every folder project for its git remotes each time: each checkout is checked once.
