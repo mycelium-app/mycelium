@@ -25,6 +25,7 @@ const KEEPER_SOCKET_ATTEMPTS: usize = 250;
 const KEEPER_SOCKET_RETRY: Duration = Duration::from_millis(20);
 const PREVIOUS_KEEPER_ATTEMPTS: usize = 750;
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
+const FULL_DISK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[cfg(unix)]
 const LONGEST_SOCKET_PATH: usize = if cfg!(target_os = "linux") { 107 } else { 103 };
@@ -752,7 +753,24 @@ async fn connect_socket(dir: &Path) -> Result<Client> {
         tokio::time::sleep(KEEPER_SOCKET_RETRY).await;
     }
 
-    bail!("The keeper for this conversation did not start. Check {}.", dir.join("stderr.log").display());
+    bail!(keeper_did_not_start(dir, free_bytes(dir)));
+}
+
+fn free_bytes(path: &Path) -> Option<u64> {
+    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+
+    disks.iter().filter(|disk| path.starts_with(disk.mount_point())).max_by_key(|disk| disk.mount_point().as_os_str().len()).map(|disk| disk.available_space())
+}
+
+fn keeper_did_not_start(dir: &Path, free: Option<u64>) -> String {
+    match free {
+        Some(free) if free < FULL_DISK_BYTES => {
+            let shown = if free < 1024 * 1024 { format!("{free} bytes") } else { format!("{} MB", free / (1024 * 1024)) };
+
+            format!("The keeper for this conversation did not start because the disk holding {} is full: {shown} free. Free some space on it, then retry.", dir.display())
+        }
+        _ => format!("The keeper for this conversation did not start. Check {}.", dir.join("stderr.log").display()),
+    }
 }
 
 async fn wait_for_the_previous_keeper(dir: &Path) -> Result<()> {
@@ -830,6 +848,16 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keeper_that_did_not_start_on_a_full_disk_says_the_disk_is_full_and_how_much_is_free() {
+        let dir = Path::new("/state/sessions/c1");
+
+        assert_eq!(keeper_did_not_start(dir, Some(3 * 1024 * 1024)), "The keeper for this conversation did not start because the disk holding /state/sessions/c1 is full: 3 MB free. Free some space on it, then retry.");
+        assert_eq!(keeper_did_not_start(dir, Some(512)), "The keeper for this conversation did not start because the disk holding /state/sessions/c1 is full: 512 bytes free. Free some space on it, then retry.");
+        assert_eq!(keeper_did_not_start(dir, Some(40 * 1024 * 1024 * 1024)), format!("The keeper for this conversation did not start. Check {}.", dir.join("stderr.log").display()));
+        assert_eq!(keeper_did_not_start(dir, None), format!("The keeper for this conversation did not start. Check {}.", dir.join("stderr.log").display()));
+    }
 
     #[cfg(unix)]
     fn fake_keeper(dir: &Path, script: &str) -> Launch {
