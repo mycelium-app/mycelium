@@ -94,6 +94,11 @@
     };
   }
 
+  navigator.vibrate = function (pattern) {
+    window.parent.postMessage({ mycelium: "vibrate", pattern: pattern }, "*");
+    return true;
+  };
+
   window.mycelium = {
     data: {
       list: function () {

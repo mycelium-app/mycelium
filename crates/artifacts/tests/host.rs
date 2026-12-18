@@ -342,6 +342,17 @@ async fn a_page_asks_for_the_viewers_location_through_the_artefacts_own_frame() 
 }
 
 #[tokio::test]
+async fn a_page_vibrates_the_viewers_phone_through_the_artefacts_own_frame() {
+    let harness = Harness::start().await;
+
+    let runtime = harness.get("open-page", "/_runtime.js", None).await.text().await.unwrap();
+    let shell = harness.get("open-page", "/_shell.js", None).await.text().await.unwrap();
+
+    assert!(runtime.contains("navigator.vibrate = function") && runtime.contains("mycelium: \"vibrate\""), "{runtime}");
+    assert!(shell.contains("navigator.vibrate(request.pattern)"), "{shell}");
+}
+
+#[tokio::test]
 async fn the_page_frame_fills_the_screen_without_a_white_gap_below_it() {
     let harness = Harness::start().await;
 

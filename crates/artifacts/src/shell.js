@@ -110,6 +110,14 @@
       return;
     }
 
+    if (request.mycelium === "vibrate") {
+      if (navigator.vibrate) {
+        navigator.vibrate(request.pattern);
+      }
+
+      return;
+    }
+
     if (request.mycelium !== "data") {
       return;
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.166
+
+- Pages can vibrate the viewer's phone. Chrome refuses vibration to a page inside another site's frame, so the request goes through the artefact's own frame.
+
 ## v0.34.165
 
 - Pages get the viewer's location through the artefact's own frame, so the browser asks for the artefact's address. Firefox and other browsers that refuse location to sandboxed pages now share it.
