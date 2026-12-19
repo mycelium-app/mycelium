@@ -745,3 +745,63 @@ async fn a_conversation_cannot_move_to_its_own_node_to_a_busy_move_or_to_an_offl
     let (status, unknown) = moving.server.user.json(moving.server.user.post(&format!("/api/v1/conversations/{}/move", moving.conversation)).json(&json!({"node_id": offline}))).await;
     assert_eq!((status, unknown["error"].clone()), (404, json!("not_found")));
 }
+
+#[tokio::test]
+async fn a_conversation_whose_node_went_offline_moves_from_its_last_working_copy() {
+    let mut moving = start(true, false).await;
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    let Moving { server, source, mut target, conversation, .. } = moving;
+    let user = server.user.clone();
+    eventually("the working copy", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
+    let source_id = source.id;
+    drop(source);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        (nodes.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(())
+    })
+    .await;
+
+    let (status, accepted) = user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
+    assert_eq!((status, accepted["state"].clone()), (202, json!("moving")), "{accepted}");
+
+    let (cwd, command) = answer_next(&mut target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
+    let engine = base64::engine::general_purpose::STANDARD;
+    match command {
+        GitCommand::Apply { branch, patch, bundle, .. } => assert_eq!((cwd.as_str(), branch.as_str(), patch, bundle), (TARGET_PATH, "feature/moves", engine.encode("diff --git a/a.txt b/a.txt\n"), Some(engine.encode("bundle bytes")))),
+        other => panic!("expected apply, got {other:?}"),
+    }
+    match next_command(&mut target).await {
+        ControlToNode::RestoreTranscript { path, data, .. } => assert_eq!((path.as_str(), data), (".claude/projects/-b-acme-org-app/acp-1.jsonl", engine.encode("one\ntwo\nxyz"))),
+        other => panic!("expected the transcript, got {other:?}"),
+    }
+    assert!(matches!(next_command(&mut target).await, ControlToNode::ContinueSequence { .. }));
+    match next_command(&mut target).await {
+        ControlToNode::StartSession { cwd, resume, .. } => assert_eq!((cwd.as_str(), resume.as_deref()), (TARGET_PATH, Some(SESSION))),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    target.start_session(conversation, SESSION).await;
+    eventually("the move to finish", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await.1["state"] == json!("done")).then_some(()) }).await;
+
+    assert_eq!(server.conversation(conversation).await["node_id"], json!(target.id));
+}
+
+#[tokio::test]
+async fn a_conversation_whose_node_went_offline_without_a_working_copy_cannot_move() {
+    let moving = start(true, false).await;
+    let Moving { server, source, target, conversation, .. } = moving;
+    let user = server.user.clone();
+    let source_id = source.id;
+    drop(source);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        (nodes.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(())
+    })
+    .await;
+
+    let (status, refused) = user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
+
+    assert_eq!((status, refused["error"].clone()), (409, json!("no_working_copy")), "{refused}");
+}

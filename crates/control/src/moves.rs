@@ -10,6 +10,7 @@ use crate::projects::{self, CHECKOUT_COLUMNS, CheckoutRow, PROJECT_COLUMNS, Proj
 use crate::prompts::pump;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, ConversationRow, TURN_HAS_ENDED, enum_text, find_owned, highest_node_seq, parse_enum};
+use crate::working_copies::{self, WorkingCopy};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -43,6 +44,7 @@ struct Route {
     source_checkout: Option<CheckoutRow>,
     target_checkout: Option<CheckoutRow>,
     assistant_id: Option<Uuid>,
+    working_copy: Option<WorkingCopy>,
 }
 
 async fn route(state: &AppState, owner: Uuid, id: Uuid, target_node_id: Uuid) -> ApiResult<Route> {
@@ -59,9 +61,18 @@ async fn route(state: &AppState, owner: Uuid, id: Uuid, target_node_id: Uuid) ->
         return Err(ApiError::conflict("same_node", "This conversation is already on that node. Choose another node."));
     }
 
-    if !state.hub.is_online(target_node_id) || !state.hub.is_online(source.node_id) {
+    if !state.hub.is_online(target_node_id) {
         return Err(node_offline());
     }
+
+    let working_copy = match state.hub.is_online(source.node_id) {
+        true => None,
+        false => {
+            let copy = working_copies::load(state, id).await?.filter(|copy| copy.node_id == source.node_id);
+
+            Some(copy.ok_or_else(|| ApiError::conflict("no_working_copy", "This conversation's node is offline and has not sent Mycelium a copy of its work yet, so it cannot continue elsewhere. Start that node, then try again."))?)
+        }
+    };
 
     let available = crate::opencode::startable(state, target_node_id, &source.agent).await?;
 
@@ -74,6 +85,10 @@ async fn route(state: &AppState, owner: Uuid, id: Uuid, target_node_id: Uuid) ->
     }
 
     let assistant_id = source.assistant_id.filter(|assistant_id| source.cwd == assistants::folder_of(*assistant_id));
+
+    if assistant_id.is_some() && working_copy.is_some() {
+        return Err(node_offline());
+    }
 
     if assistant_id.is_some() {
         for node_id in [source.node_id, target_node_id] {
@@ -117,7 +132,7 @@ async fn route(state: &AppState, owner: Uuid, id: Uuid, target_node_id: Uuid) ->
         None => None,
     };
 
-    Ok(Route { source, source_node_name, source_project, source_checkout, target_checkout, assistant_id })
+    Ok(Route { source, source_node_name, source_project, source_checkout, target_checkout, assistant_id, working_copy })
 }
 
 fn stays_behind(sample: &ResourceSample, conversation_id: Uuid, cwd: &str) -> (Vec<u16>, Vec<String>) {
@@ -206,7 +221,7 @@ pub async fn current(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 
 pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<MoveRequest>) -> ApiResult<(StatusCode, Json<MoveProgress>)> {
     let route = route(&state, user.id, id, request.node_id).await?;
-    let busy = !between_turns(&state, id, &route.source.status).await?;
+    let busy = route.working_copy.is_none() && !between_turns(&state, id, &route.source.status).await?;
     let state_now = if busy { MoveState::Waiting } else { MoveState::Moving };
     let progress = MoveProgress { conversation_id: id, node_id: request.node_id, fork: request.fork, state: state_now, message: None, result_id: None };
 
@@ -288,7 +303,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
     let retry = format!("Nothing has changed: the conversation is still on {source_name}. Choose Move to try again.");
     let reason = |text: &str| format!("{text} {retry}");
 
-    let idle = between_turns(state, conversation_id, &route.source.status).await.map_err(|error| reason(error.message()))?;
+    let idle = route.working_copy.is_some() || between_turns(state, conversation_id, &route.source.status).await.map_err(|error| reason(error.message()))?;
 
     if !idle {
         return Err(reason("The conversation is not between turns."));
@@ -320,7 +335,10 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
                 return Err(reason("This folder is not a forge repository, so Mycelium cannot find the same project on the other node."));
             };
 
-            let snapshot = relay(state, source.node_id, source.cwd.clone(), GitCommand::Snapshot { session_id: source.acp_session_id.clone() }).await.map_err(|error| reason(error.message()))?;
+            let snapshot = match &route.working_copy {
+                Some(copy) => copy.copy.clone(),
+                None => relay(state, source.node_id, source.cwd.clone(), GitCommand::Snapshot { session_id: source.acp_session_id.clone() }).await.map_err(|error| reason(error.message()))?,
+            };
 
             let forge = forges::find_owned(state, forge_id, owner).await.map_err(|error| reason(error.message()))?;
             let target_checkout = match route.target_checkout.clone() {
@@ -358,7 +376,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
 
 
         if let Some(session_id) = &source.acp_session_id {
-            copy_transcript(state, source, target_node_id, session_id, &snapshot["transcript"], &transcript_cwd).await.map_err(|text| reason(&text))?;
+            copy_transcript(state, source, target_node_id, session_id, &snapshot["transcript"], &transcript_cwd, route.working_copy.is_some()).await.map_err(|text| reason(&text))?;
         }
 
         let agent: AgentId = parse_enum(&source.agent).map_err(|error| reason(error.message()))?;
@@ -481,7 +499,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
     }
 }
 
-async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node_id: Uuid, session_id: &str, saved: &serde_json::Value, target_cwd: &str) -> Result<(), String> {
+async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node_id: Uuid, session_id: &str, saved: &serde_json::Value, target_cwd: &str, source_offline: bool) -> Result<(), String> {
     let (Some(path), Some(bytes)) = (saved["path"].as_str(), saved["bytes"].as_i64()) else {
         return Err(format!("The agent's session {session_id} was not found on its node, so it cannot resume elsewhere."));
     };
@@ -492,8 +510,12 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
     loop {
         let copied = sqlx::query_scalar::<_, i64>("select bytes from transcripts where node_id = $1 and path = $2").bind(source.node_id).bind(path).fetch_optional(&state.pool).await.map_err(|error| ApiError::from(error).message().to_string())?;
 
-        if copied.is_some_and(|copied| copied >= bytes) {
+        if copied.is_some_and(|copied| copied >= bytes || source_offline) {
             break;
+        }
+
+        if source_offline {
+            return Err("No copy of the agent's transcript reached Mycelium before its node went offline, so it cannot resume elsewhere.".to_string());
         }
 
         if Instant::now() >= deadline {
