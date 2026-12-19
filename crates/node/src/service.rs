@@ -9,6 +9,7 @@ pub const DISPLAY_NAME: &str = "Mycelium node";
 pub const DESCRIPTION: &str = "Runs this machine's Mycelium node, whether or not anyone is signed in.";
 pub const LOCAL_SERVICE: &str = r"NT AUTHORITY\LocalService";
 pub const RESTART_DELAY: Duration = Duration::from_secs(3);
+pub const SERVICE_CONNECT_CHECKS: usize = 60;
 const PASSED_THROUGH: [&str; 4] = ["MYCELIUM_CLAUDE_ACP", "MYCELIUM_CODEX_ACP", "MYCELIUM_VIBE_ACP", "MYCELIUM_OPENCODE_ACP"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +76,30 @@ impl ServicePlan {
     }
 }
 
+pub fn install_account(requested: Option<&str>, current_user: &str) -> Account {
+    Account::parse(Some(requested.unwrap_or(current_user)))
+}
+
+pub fn switch_to_service(start: impl FnOnce() -> Result<()>, mut connected: impl FnMut() -> bool, checks: usize, wait: Duration, remove_service: impl FnOnce() -> Result<()>, stop_task: impl FnOnce() -> Result<()>) -> Result<()> {
+    if let Err(error) = start() {
+        remove_service()?;
+        anyhow::bail!("The service did not start, so the node keeps running from the sign-in task: {error:#}");
+    }
+
+    for check in 0..checks {
+        if connected() {
+            return stop_task();
+        }
+
+        if check + 1 < checks {
+            std::thread::sleep(wait);
+        }
+    }
+
+    remove_service()?;
+    anyhow::bail!("The service's node did not connect within {} seconds, so the service is removed and the node keeps running from the sign-in task.", (wait * checks as u32).as_secs())
+}
+
 pub fn task_removal_arguments(task: &str) -> [Vec<String>; 2] {
     [["/End", "/TN", task].map(String::from).to_vec(), ["/Delete", "/TN", task, "/F"].map(String::from).to_vec()]
 }
@@ -82,7 +107,7 @@ pub fn task_removal_arguments(task: &str) -> [Vec<String>; 2] {
 pub fn task_node_stop_arguments(executable: &Path) -> Vec<String> {
     let binary = executable.display().to_string().replace('\'', "''");
     let script = format!(
-        "Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe' or Name = 'mycelium.exe'\" | Where-Object {{ $_.CommandLine -and ($_.CommandLine.Contains('node.ps1') -or ($_.ExecutablePath -eq '{binary}' -and $_.CommandLine -match '\\snode\\s+run(\\s|$)')) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+        "Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe' or Name = 'mycelium.exe'\" | Where-Object {{ $_.SessionId -ne 0 -and $_.CommandLine -and ($_.CommandLine.Contains('node.ps1') -or ($_.ExecutablePath -eq '{binary}' -and $_.CommandLine -match '\\snode\\s+run(\\s|$)')) }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
     );
 
     ["-NoProfile", "-NonInteractive", "-Command", &script].map(String::from).to_vec()
@@ -259,7 +284,8 @@ mod windows {
     }
 
     pub fn install(account: Option<String>) -> Result<()> {
-        let account = Account::parse(account.as_deref());
+        let current_user = format!(r"{}\{}", std::env::var("USERDOMAIN").unwrap_or_else(|_| ".".into()), std::env::var("USERNAME").context("Could not tell which user is installing the service")?);
+        let account = install_account(account.as_deref(), &current_user);
         let user_config = crate::config::config_path();
         let plan = plan(&std::env::current_exe()?, account, &user_config, &program_data(), |name| std::env::var(name).ok());
 
@@ -299,7 +325,7 @@ mod windows {
             account_name: Some(OsString::from(plan.account.logon_name())),
             account_password: password.map(OsString::from),
         };
-        let service = manager.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START).context("Could not create the Mycelium node service. It may already be installed: check with mycelium node service status")?;
+        let service = manager.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START | ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE).context("Could not create the Mycelium node service. It may already be installed: check with mycelium node service status")?;
         service.set_description(DESCRIPTION)?;
         let restart = ServiceAction { action_type: ServiceActionType::Restart, delay: Duration::from_secs(5) };
         service.update_failure_actions(ServiceFailureActions { reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(24 * 60 * 60)), reboot_msg: None, command: None, actions: Some(vec![restart.clone(), restart.clone(), restart]) })?;
@@ -308,12 +334,28 @@ mod windows {
             bail!("Could not store the node's settings for the service.");
         }
 
-        for arguments in task_removal_arguments(&task_name()) {
-            run_tool("schtasks", &arguments)?;
-        }
+        let state_dir = crate::config::NodeConfig::load(&plan.config)?.state_dir;
+        let service_node_connected = || {
+            let service_pid = service.query_status().ok().and_then(|status| status.process_id);
+            let status = std::fs::read_to_string(crate::daemon::status_file_path(&state_dir)).ok().and_then(|text| serde_json::from_str::<crate::daemon::StatusFile>(&text).ok());
 
-        run_tool("powershell.exe", &task_node_stop_arguments(&plan.executable))?;
-        service.start(&[] as &[&OsStr]).context("The service was installed but did not start")?;
+            match (service_pid, status) {
+                (Some(service_pid), Some(status)) => status.connected && crate::commands::running_processes().get(&status.pid).is_some_and(|node| node.parent == service_pid),
+                _ => false,
+            }
+        };
+        let remove_service = || {
+            let _ = service.stop();
+            service.delete().context("Could not remove the service that did not come up")
+        };
+        let stop_task = || {
+            for arguments in task_removal_arguments(&task_name()).into_iter().rev() {
+                run_tool("schtasks", &arguments)?;
+            }
+
+            run_tool("powershell.exe", &task_node_stop_arguments(&plan.executable)).map(drop)
+        };
+        switch_to_service(|| service.start(&[] as &[&OsStr]).map_err(anyhow::Error::from), service_node_connected, SERVICE_CONNECT_CHECKS, Duration::from_secs(1), remove_service, stop_task)?;
         println!("The Mycelium node now runs as a Windows service, as {}, and starts when Windows starts. The sign-in task is removed.", plan.account.logon_name());
 
         Ok(())
@@ -489,6 +531,54 @@ mod tests {
         assert_eq!(Account::parse(Some("sam")).logon_name(), r".\sam");
         assert_eq!(Account::parse(Some(r"ATLAS\sam")).logon_name(), r"ATLAS\sam");
         assert_eq!(Account::parse(Some("sam@example.com")).logon_name(), "sam@example.com");
+    }
+
+    #[test]
+    fn a_service_whose_node_never_connects_is_removed_and_the_sign_in_task_keeps_running() {
+        let stopped = std::cell::Cell::new(false);
+        let removed = std::cell::Cell::new(false);
+
+        let refused = switch_to_service(|| Ok(()), || false, 3, Duration::ZERO, || { removed.set(true); Ok(()) }, || { stopped.set(true); Ok(()) }).unwrap_err();
+
+        assert!(!stopped.get(), "the sign-in task was stopped before the service connected");
+        assert!(removed.get());
+        assert!(refused.to_string().contains("keeps running from the sign-in task"), "{refused}");
+    }
+
+    #[test]
+    fn a_service_that_does_not_start_is_removed_and_the_sign_in_task_keeps_running() {
+        let stopped = std::cell::Cell::new(false);
+        let removed = std::cell::Cell::new(false);
+
+        let refused = switch_to_service(|| Err(anyhow::anyhow!("Access is denied.")), || true, 3, Duration::ZERO, || { removed.set(true); Ok(()) }, || { stopped.set(true); Ok(()) }).unwrap_err();
+
+        assert!(!stopped.get());
+        assert!(removed.get());
+        assert!(refused.to_string().contains("Access is denied."), "{refused}");
+    }
+
+    #[test]
+    fn the_sign_in_task_stops_only_once_the_service_node_has_connected() {
+        let checks = std::cell::Cell::new(0);
+        let stopped_after = std::cell::Cell::new(None);
+
+        switch_to_service(|| Ok(()), || { checks.set(checks.get() + 1); checks.get() == 2 }, 5, Duration::ZERO, || Ok(()), || { stopped_after.set(Some(checks.get())); Ok(()) }).unwrap();
+
+        assert_eq!(stopped_after.get(), Some(2));
+    }
+
+    #[test]
+    fn the_service_runs_as_the_installing_user_unless_another_account_is_named() {
+        assert_eq!(install_account(None, r"ATLAS\sam"), Account::Named(r"ATLAS\sam".into()));
+        assert_eq!(install_account(Some("LocalService"), r"ATLAS\sam"), Account::LocalService);
+        assert_eq!(install_account(Some("alex"), r"ATLAS\sam"), Account::Named("alex".into()));
+    }
+
+    #[test]
+    fn stopping_the_sign_in_node_spares_the_service_node_in_session_zero() {
+        let script = task_node_stop_arguments(Path::new(r"C:\Programs\Mycelium\mycelium.exe")).pop().unwrap();
+
+        assert!(script.contains("$_.SessionId -ne 0"), "{script}");
     }
 
     #[test]

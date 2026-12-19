@@ -115,7 +115,7 @@ enum NodeCommand {
 enum ServiceCommand {
     /// Install and start the service, and remove the task that starts the node at sign-in
     Install {
-        /// The Windows account the service runs as, such as sam or ATLAS\sam; LocalService when left out
+        /// The Windows account the service runs as, such as sam or ATLAS\sam, or LocalService; the installing user when left out
         #[arg(long)]
         account: Option<String>,
     },
