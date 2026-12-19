@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.168
+
+- `mycelium node service install` on Windows starts the service and waits until its node has connected before it removes the sign-in task. If the service does not start, or its node does not connect within 60 seconds, the service is removed and the node keeps running from the sign-in task, with the reason. The service runs as the installing user unless `--account` names another, because LocalService cannot read the user's profile, where `mycelium.exe` and the agents' sign-ins live.
+- A node with the Codex CLI but without `codex-acp` gets `codex-acp` installed on its own, so Codex installed with npm is offered as an agent.
+
 ## v0.34.167
 
 - Pages can read the phone's compass, so a map can turn to face the way the viewer is looking. The readings come through the artefact's own frame, because browsers refuse them to a page inside another site's frame.
