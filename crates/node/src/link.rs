@@ -157,6 +157,10 @@ async fn connect_once(daemon: &Arc<Daemon>, outgoing: &mut mpsc::UnboundedReceiv
                     return Ok(Ended::Dropped);
                 };
 
+                if let NodeToControl::TurnEnd { conversation_id, .. } = &message {
+                    daemon.keep_working_copy(*conversation_id);
+                }
+
                 send(&mut socket, &message).await.context("sending a message")?;
             }
         }

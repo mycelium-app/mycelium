@@ -75,6 +75,7 @@ pub struct SessionHandle {
     closing: Arc<AtomicBool>,
     launched_as: Option<(AgentId, Option<String>)>,
     last_active: Arc<AtomicU64>,
+    cwd: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn now_millis() -> u64 {
@@ -96,6 +97,13 @@ impl SessionHandle {
 
     pub fn last_active(&self) -> u64 {
         self.last_active.load(Ordering::SeqCst)
+    }
+
+    pub fn working_folder(&self) -> Option<(PathBuf, Option<String>)> {
+        let cwd = self.cwd.lock().ok()?.clone()?;
+        let session_id = self.acp_session_id.lock().ok().and_then(|slot| slot.clone());
+
+        Some((cwd, session_id))
     }
 
     pub fn close(&self) {
@@ -266,7 +274,7 @@ pub fn spawn_session(spec: SessionSpec, out: mpsc::UnboundedSender<NodeToControl
     #[cfg(windows)]
     let local = true;
     let already_ended = spec.launch.is_none() && (spec.dir.join("exit.json").exists() || (local && !socket_path(&spec.dir).exists()));
-    let handle = SessionHandle { messages, acked: acked.clone(), ended: Arc::new(AtomicBool::new(already_ended)), acp_session_id: Arc::new(Mutex::new(None)), busy: Arc::new(AtomicBool::new(true)), closing: Arc::new(AtomicBool::new(false)), launched_as: spec.launch.as_ref().map(|launch| (launch.agent, launch.account.clone())), last_active: Arc::new(AtomicU64::new(now_millis())) };
+    let handle = SessionHandle { messages, acked: acked.clone(), ended: Arc::new(AtomicBool::new(already_ended)), acp_session_id: Arc::new(Mutex::new(None)), busy: Arc::new(AtomicBool::new(true)), closing: Arc::new(AtomicBool::new(false)), launched_as: spec.launch.as_ref().map(|launch| (launch.agent, launch.account.clone())), last_active: Arc::new(AtomicU64::new(now_millis())), cwd: Arc::new(Mutex::new(None)) };
 
     let base = if spec.launch.is_some() { start_new_journal_epoch(&spec.dir) } else { read_base(&spec.dir) };
     let saved = if spec.launch.is_none() { load_snapshot(&spec.dir, base) } else { None };
@@ -309,6 +317,10 @@ pub fn spawn_session(spec: SessionSpec, out: mpsc::UnboundedSender<NodeToControl
     };
     if spec.launch.is_none() && closed_path(&spec.dir).exists() {
         state.mark_closing();
+    }
+
+    if let Ok(mut cwd) = handle.cwd.lock() {
+        *cwd = state.cwd().map(PathBuf::from);
     }
 
     handle.record_activity(&state);
@@ -933,7 +945,7 @@ mod tests {
     fn actor_for_run(dir: &Path, headers_file: &Path) -> Actor {
         let (messages, _inbox) = mpsc::unbounded_channel();
         let (out, _replies) = mpsc::unbounded_channel();
-        let handle = SessionHandle { messages, acked: Arc::new(AtomicI64::new(0)), ended: Arc::new(AtomicBool::new(false)), acp_session_id: Arc::new(Mutex::new(None)), busy: Arc::new(AtomicBool::new(false)), closing: Arc::new(AtomicBool::new(false)), launched_as: None, last_active: Arc::new(AtomicU64::new(0)) };
+        let handle = SessionHandle { messages, acked: Arc::new(AtomicI64::new(0)), ended: Arc::new(AtomicBool::new(false)), acp_session_id: Arc::new(Mutex::new(None)), busy: Arc::new(AtomicBool::new(false)), closing: Arc::new(AtomicBool::new(false)), launched_as: None, last_active: Arc::new(AtomicU64::new(0)), cwd: Arc::new(Mutex::new(None)) };
 
         Actor { conversation_id: Uuid::from_u128(1), dir: dir.to_path_buf(), base: 0, attach_after: 0, mcp_headers_file: Some(headers_file.to_path_buf()), out, handle, outbox: VecDeque::new(), started: None, received_prompts: HashSet::new(), written_prompts: HashSet::new() }
     }

@@ -909,6 +909,27 @@ impl Daemon {
         sessions.iter().map(|(id, handle)| (*id, handle.clone())).collect()
     }
 
+    pub fn keep_working_copy(&self, conversation_id: Uuid) {
+        let folder = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).and_then(SessionHandle::working_folder));
+        let Some((cwd, session_id)) = folder else {
+            return;
+        };
+        let out = self.out.clone();
+        let home = self.options.home.clone();
+        let transcript_roots = crate::agents::transcript_roots(&self.options.home, &accounts_dir(&self.config.state_dir), &self.options.transcript_roots);
+
+        tokio::task::spawn_blocking(move || match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone() }) {
+            Ok(mut copy) => {
+                if let Some((path, bytes)) = session_id.and_then(|session_id| crate::transcripts::locate(&home, &transcript_roots, &session_id)) {
+                    copy["transcript"] = serde_json::json!({"path": path, "bytes": bytes});
+                }
+
+                let _ = out.send(NodeToControl::WorkingCopy { conversation_id, copy });
+            }
+            Err(error) => tracing::debug!(conversation = %conversation_id, "kept no working copy: {error:#}"),
+        });
+    }
+
     fn close_session(&self, conversation_id: Uuid) {
         let handle = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).cloned()).filter(|handle| !handle.ended());
 

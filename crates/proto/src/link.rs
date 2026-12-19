@@ -227,6 +227,10 @@ pub enum NodeToControl {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<i64>,
     },
+    WorkingCopy {
+        conversation_id: Uuid,
+        copy: Value,
+    },
     Workflow {
         conversation_id: Uuid,
         run_id: String,

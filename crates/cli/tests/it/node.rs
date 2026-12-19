@@ -2319,3 +2319,28 @@ async fn the_first_opencode_chat_installs_it_and_a_failed_install_can_be_tried_a
     assert!(messages.iter().filter_map(update_text).any(|text| text.starts_with("the provider answered")));
     assert_eq!(files_holding(fixture.root.path(), PROVIDER_KEY), Vec::<PathBuf>::new());
 }
+
+#[tokio::test]
+async fn a_finished_turn_sends_a_copy_of_the_working_tree_with_its_unsaved_changes() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let folder = fixture.root.path().join("projects").join("demo");
+    let git = |arguments: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]).args(arguments).current_dir(&folder).status().unwrap().success());
+    git(&["init", "-q", "-b", "feature/sync"]);
+    std::fs::write(folder.join("notes.txt"), "first\n").unwrap();
+    git(&["add", "notes.txt"]);
+    git(&["commit", "-q", "-m", "first"]);
+    std::fs::write(folder.join("notes.txt"), "first\nsecond\n").unwrap();
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(1);
+    start_conversation(&mut connection, conversation).await;
+
+    prompt(&connection, conversation, "hello");
+    let copy = connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { .. })).await;
+
+    let NodeToControl::WorkingCopy { conversation_id, copy } = copy else {
+        unreachable!();
+    };
+    assert_eq!((conversation_id, copy["branch"].as_str(), copy["changed_files"].as_u64()), (conversation, Some("feature/sync"), Some(1)));
+}

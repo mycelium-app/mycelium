@@ -273,6 +273,10 @@ impl SessionState {
         self.head
     }
 
+    pub fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
     pub fn acp_session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
     }
