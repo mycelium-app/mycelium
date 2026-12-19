@@ -67,15 +67,19 @@ pub async fn offer(state: &AppState, node_id: Uuid) -> ApiResult<()> {
         return Ok(());
     }
 
-    let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
-        "select n.created_by, a.agent, a.version, a.cli_version from agents a join nodes n on n.id = a.node_id where a.node_id = $1 and a.available and n.revoked_at is null and n.kubernetes is null",
+    let rows = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>, bool)>(
+        "select n.created_by, a.agent, a.version, a.cli_version, a.available from agents a join nodes n on n.id = a.node_id where a.node_id = $1 and (a.available or a.cli_version is not null) and n.revoked_at is null and n.kubernetes is null",
     )
     .bind(node_id)
     .fetch_all(&state.pool)
     .await?;
 
-    for (owner, agent, version, cli_version) in rows {
-        let Some(version) = target(state, &agent, version.as_deref(), cli_version.as_deref()) else {
+    for (owner, agent, version, cli_version, available) in rows {
+        let wanted_version = match available {
+            true => target(state, &agent, version.as_deref(), cli_version.as_deref()),
+            false => Some(state.latest.get(&agent).unwrap_or_else(|| "latest".to_string())),
+        };
+        let Some(version) = wanted_version else {
             continue;
         };
         let wanted = format!("{version} {}", state.latest.get(CLAUDE_CLI).unwrap_or_default());

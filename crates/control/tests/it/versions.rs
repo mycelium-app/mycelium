@@ -373,6 +373,33 @@ async fn a_claude_command_behind_is_updated_even_when_the_adapter_reports_no_ver
 }
 
 #[tokio::test]
+async fn a_node_with_the_codex_cli_but_no_adapter_gets_the_adapter_installed_without_anyone_asking() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let mut link = server.online_node("willow").await;
+
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None, cli_version: Some("codex-cli 0.50.0".into()) }] }).await;
+    let offer = next_matching(&mut link, |message| match message {
+        ControlToNode::UpdateAgent { agent: AgentId::Codex, version, .. } => Some(version.clone()),
+        _ => None,
+    });
+
+    assert_eq!(tokio::time::timeout(Duration::from_millis(700), offer).await.ok().as_deref(), Some("latest"));
+}
+
+#[tokio::test]
+async fn a_missing_agent_without_its_cli_is_not_installed_without_anyone_asking() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let mut link = server.online_node("willow").await;
+
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Codex, version: None, available: false, update_available: None, cli_version: None }] }).await;
+    let offer = next_matching(&mut link, |message| matches!(message, ControlToNode::UpdateAgent { agent: AgentId::Codex, .. }).then_some(()));
+
+    assert!(tokio::time::timeout(Duration::from_millis(700), offer).await.is_err());
+}
+
+#[tokio::test]
 async fn an_update_that_failed_is_offered_again_after_a_wait() {
     let (_, base) = publisher("v0.1.16", "2.2.0").await;
     let address = base.clone();

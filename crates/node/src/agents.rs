@@ -74,7 +74,11 @@ pub fn pod_agents() -> Vec<AgentInfo> {
 }
 
 pub async fn detect_default_agents() -> Vec<AgentInfo> {
-    detect_agents(agent_command, |agent| sign_in_cli(&login_command, agent)).await
+    detect_agents(agent_command, |agent| match agent {
+        AgentId::Codex => resolve_program("codex"),
+        _ => sign_in_cli(&login_command, agent),
+    })
+    .await
 }
 
 #[derive(Debug, Clone, PartialEq)]
