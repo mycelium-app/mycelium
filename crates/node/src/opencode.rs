@@ -3,7 +3,10 @@ use mycelium_keeper::relay::{KeyHeader, RELAY_URL_ENV, Relay};
 use mycelium_proto::api::ModelProviderKind;
 use mycelium_proto::link::AgentProvider;
 use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub const RELEASES: &str = "https://github.com/anomalyco/opencode/releases";
 pub const KNOWN_PROVIDERS: [&str; 3] = ["anthropic", "openrouter", "subq"];
@@ -57,6 +60,59 @@ pub fn write_instructions(session_dir: &Path, text: &str) -> std::io::Result<Pat
     write_private_file_at(&path, text.as_bytes(), true)?;
 
     Ok(path)
+}
+
+pub fn keep_export(program: &Path, session_id: &str, kept: &Path) -> anyhow::Result<()> {
+    let output = Command::new(program).args(["export", session_id]).stdin(Stdio::null()).output()?;
+    anyhow::ensure!(output.status.success(), "OpenCode could not export the session: {}", String::from_utf8_lossy(&output.stderr).trim());
+    let export: Value = serde_json::from_slice(&output.stdout)?;
+    let known = std::fs::read_to_string(kept).unwrap_or_default();
+    let known: HashSet<&str> = known.lines().collect();
+    let messages = export["messages"].as_array().into_iter().flatten().map(|message| json!({"message": message}));
+    let added: String = std::iter::once(json!({"session": export["info"]})).chain(messages).map(|record| record.to_string()).filter(|line| !known.contains(line.as_str())).map(|line| line + "\n").collect();
+
+    if added.is_empty() {
+        return Ok(());
+    }
+
+    if let Some(folder) = kept.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+
+    std::fs::OpenOptions::new().create(true).append(true).open(kept)?.write_all(added.as_bytes())?;
+
+    Ok(())
+}
+
+pub fn import(program: &Path, kept: &Path, folder: &Path, session_dir: &Path, env: &[(String, String)]) -> anyhow::Result<()> {
+    let mut info = Value::Null;
+    let mut messages: Vec<Value> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+
+    for record in std::fs::read_to_string(kept)?.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        if let Some(session) = record.get("session") {
+            info = session.clone();
+        } else if let Some(message) = record.get("message") {
+            let id = message["info"]["id"].to_string();
+            match positions.get(&id) {
+                Some(position) => messages[*position] = message.clone(),
+                None => {
+                    positions.insert(id, messages.len());
+                    messages.push(message.clone());
+                }
+            }
+        }
+    }
+
+    create_private_directory(session_dir)?;
+    let file = session_dir.join("opencode-import.json");
+    std::fs::write(&file, json!({"info": info, "messages": messages}).to_string())?;
+    let output = Command::new(program).arg("import").arg(&file).current_dir(folder).envs(env.iter().map(|(name, value)| (name, value))).stdin(Stdio::null()).output();
+    let _ = std::fs::remove_file(&file);
+    let output = output?;
+    anyhow::ensure!(output.status.success(), "OpenCode could not import the session: {}", String::from_utf8_lossy(&output.stderr).trim());
+
+    Ok(())
 }
 
 pub fn download(releases: &str, version: &str) -> Result<String, String> {
@@ -133,5 +189,34 @@ mod tests {
     fn a_version_is_downloaded_from_its_own_release() {
         assert!(download("https://example.com/releases/", "2.5.1").unwrap().starts_with("https://example.com/releases/download/v2.5.1/opencode-"));
         assert!(download("https://example.com/releases", "latest").unwrap().starts_with("https://example.com/releases/latest/download/opencode-"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_session_only_grows_and_imports_the_latest_of_each_message() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let exported = folder.path().join("exported.json");
+        let imported = folder.path().join("imported.json");
+        let program = folder.path().join("opencode");
+        std::fs::write(&program, format!("#!/bin/sh\nif [ \"$1\" = export ]; then cat '{}'; else cp \"$2\" '{}'; fi\n", exported.display(), imported.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let kept = folder.path().join("sessions").join("session-1.jsonl");
+        let export = |version: u32, messages: Value| std::fs::write(&exported, json!({"info": {"id": "session-1", "version": version}, "messages": messages}).to_string()).unwrap();
+
+        export(1, json!([{"info": {"id": "first"}, "parts": ["draft"]}]));
+        keep_export(&program, "session-1", &kept).unwrap();
+        let before = std::fs::read_to_string(&kept).unwrap();
+        export(2, json!([{"info": {"id": "first"}, "parts": ["final"]}, {"info": {"id": "second"}, "parts": ["reply"]}]));
+        keep_export(&program, "session-1", &kept).unwrap();
+        keep_export(&program, "session-1", &kept).unwrap();
+        import(&program, &kept, folder.path(), &folder.path().join("session"), &[]).unwrap();
+
+        let after = std::fs::read_to_string(&kept).unwrap();
+        assert!(after.starts_with(&before));
+        assert_eq!(after.lines().count(), 5);
+        let imported: Value = serde_json::from_str(&std::fs::read_to_string(&imported).unwrap()).unwrap();
+        assert_eq!(imported, json!({"info": {"id": "session-1", "version": 2}, "messages": [{"info": {"id": "first"}, "parts": ["final"]}, {"info": {"id": "second"}, "parts": ["reply"]}]}));
     }
 }

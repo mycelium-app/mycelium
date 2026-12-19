@@ -942,24 +942,43 @@ impl Daemon {
     }
 
     pub fn keep_working_copy(&self, conversation_id: Uuid) {
-        let folder = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).and_then(SessionHandle::working_folder));
-        let Some((cwd, session_id)) = folder else {
+        let found = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).and_then(|handle| handle.working_folder().map(|folder| (folder, handle.agent()))));
+        let Some(((cwd, session_id), agent)) = found else {
             return;
         };
+        let opencode_export = session_id.as_deref().filter(|_| agent == Some(AgentId::Opencode)).and_then(|session_id| {
+            let program = (self.options.agent_commands)(AgentId::Opencode).first().and_then(|program| resolve_program(program))?;
+
+            Some((program, session_id.to_string(), self.opencode_session_file(session_id)))
+        });
         let out = self.out.clone();
         let home = self.options.home.clone();
         let transcript_roots = crate::agents::transcript_roots(&self.options.home, &accounts_dir(&self.config.state_dir), &self.options.transcript_roots);
 
-        tokio::task::spawn_blocking(move || match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone() }) {
-            Ok(mut copy) => {
-                if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
-                    copy["transcript"] = transcript;
-                }
-
-                let _ = out.send(NodeToControl::WorkingCopy { conversation_id, copy });
+        tokio::task::spawn_blocking(move || {
+            if let Some((program, session_id, kept)) = opencode_export
+                && let Err(error) = crate::opencode::keep_export(&program, &session_id, &kept)
+            {
+                tracing::debug!(conversation = %conversation_id, "kept no copy of the OpenCode session: {error:#}");
             }
-            Err(error) => tracing::debug!(conversation = %conversation_id, "kept no working copy: {error:#}"),
+
+            match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone() }) {
+                Ok(mut copy) => {
+                    if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
+                        copy["transcript"] = transcript;
+                    }
+
+                    let _ = out.send(NodeToControl::WorkingCopy { conversation_id, copy });
+                }
+                Err(error) => tracing::debug!(conversation = %conversation_id, "kept no working copy: {error:#}"),
+            }
         });
+    }
+
+    fn opencode_session_file(&self, session_id: &str) -> PathBuf {
+        let default_home = crate::agents::account_homes(&self.options.home, &accounts_dir(&self.config.state_dir), AgentId::Opencode).remove(0);
+
+        crate::agents::transcript_root(AgentId::Opencode, &default_home).join(format!("{session_id}.jsonl"))
     }
 
     fn close_session(&self, conversation_id: Uuid) {
@@ -1328,8 +1347,6 @@ impl Daemon {
             {
                 agent_command[0] = program.to_string_lossy().into_owned();
             }
-            #[cfg(unix)]
-            let _ = program;
 
             let mut env = agent_env(agent);
             match crate::secrets_file::write(&self.session_dir(conversation_id), &secrets) {
@@ -1416,6 +1433,16 @@ impl Daemon {
                 self.refuse(conversation_id, format!("The folder {} is outside {}. Choose a folder inside it.", requested.display(), self.config.projects_root.display()));
 
                 return;
+            }
+
+            if let (AgentId::Opencode, Some(session_id)) = (agent, &resume) {
+                let kept = self.opencode_session_file(session_id);
+
+                if kept.is_file()
+                    && let Err(error) = crate::opencode::import(&program, &kept, &folder, &self.session_dir(conversation_id), &env)
+                {
+                    tracing::warn!(conversation = %conversation_id, "could not hand OpenCode its copy of the session: {error:#}");
+                }
             }
 
             agent_command = [crate::direnv::exec_prefix(&folder), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();

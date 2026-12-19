@@ -2253,6 +2253,37 @@ async fn a_subq_chat_streams_from_the_responses_route_with_its_key() {
 }
 
 #[tokio::test]
+async fn an_opencode_session_travels_with_the_working_copy_and_resumes_where_opencode_never_held_it() {
+    let mut control = ControlServer::start().await;
+    let provider = FakeProvider::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    use_fake_opencode(&mut fixture);
+    let folder = fixture.root.path().join("projects").join("demo");
+    let git = |arguments: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]).args(arguments).current_dir(&folder).status().unwrap().success());
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let held_by_opencode = fixture.root.path().join("home").join("opencode").join("fake-sessions");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(147);
+
+    start_opencode(&connection, conversation, Some(provider.with_key("first-placeholder")), false);
+    connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+    prompt(&connection, conversation, "remember the atlas notes");
+    let copy = connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { copy, .. } if copy.get("transcript").is_some())).await;
+    std::fs::remove_dir_all(&held_by_opencode).unwrap();
+    start_opencode(&connection, conversation, Some(provider.with_key("first-placeholder")), true);
+    let started = connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. } | NodeToControl::SessionFailed { .. })).await;
+
+    let NodeToControl::WorkingCopy { copy, .. } = copy else {
+        unreachable!();
+    };
+    assert!(copy["transcript"]["path"].as_str().unwrap().ends_with("opencode-session-1.jsonl"), "{copy}");
+    assert!(matches!(started, NodeToControl::SessionStarted { .. }), "{started:?}");
+    assert!(std::fs::read_to_string(held_by_opencode.join("opencode-session-1.json")).unwrap().contains("remember the atlas notes"));
+}
+
+#[tokio::test]
 async fn a_changed_provider_key_is_used_from_the_next_start() {
     let mut control = ControlServer::start().await;
     let provider = FakeProvider::start().await;

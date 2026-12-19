@@ -87,6 +87,10 @@ impl SessionHandle {
         !self.ended() && !self.closing.load(Ordering::SeqCst)
     }
 
+    pub fn agent(&self) -> Option<AgentId> {
+        self.launched_as.as_ref().map(|(agent, _)| *agent)
+    }
+
     pub fn launched_as(&self, agent: AgentId, account: &Option<String>) -> bool {
         self.launched_as.as_ref().is_none_or(|(launched_agent, launched_account)| *launched_agent == agent && launched_account == account)
     }

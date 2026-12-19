@@ -15,6 +15,31 @@ if sys.argv[1:] == ["--version"]:
     print("opencode v2.5.1")
     sys.exit(0)
 
+STORE = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "opencode", "fake-sessions")
+
+
+def stored(session_id):
+    with open(os.path.join(STORE, session_id + ".json")) as file:
+        return json.load(file)
+
+
+def store(session):
+    os.makedirs(STORE, exist_ok=True)
+    with open(os.path.join(STORE, session["info"]["id"] + ".json"), "w") as file:
+        json.dump(session, file)
+
+
+if sys.argv[1:2] == ["export"]:
+    print(json.dumps(stored(sys.argv[2])))
+    sys.exit(0)
+
+if sys.argv[1:2] == ["import"]:
+    with open(sys.argv[2]) as file:
+        session = json.load(file)
+    session["info"]["directory"] = os.getcwd()
+    store(session)
+    sys.exit(0)
+
 config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
 provider_id, provider = next(iter(config["provider"].items()))
 address = provider["options"]["baseURL"].replace("{env:MYCELIUM_RELAY_URL}", os.environ["MYCELIUM_RELAY_URL"])
@@ -62,9 +87,17 @@ for line in sys.stdin:
     if method == "initialize":
         send({"id": ident, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": []}})
     elif method in ("session/new", "session/load"):
+        if method == "session/new":
+            store({"info": {"id": "opencode-session-1", "directory": frame["params"]["cwd"]}, "messages": []})
+        elif not os.path.exists(os.path.join(STORE, frame["params"]["sessionId"] + ".json")):
+            send({"id": ident, "error": {"code": -32603, "message": "Session not found"}})
+            continue
         send({"id": ident, "result": {"sessionId": "opencode-session-1", "modes": {"currentModeId": "build", "availableModes": [{"id": "build", "name": "Build"}, {"id": "plan", "name": "Plan"}]}}})
     elif method == "session/prompt":
         text = "".join(block.get("text", "") for block in frame["params"]["prompt"])
+        session = stored(frame["params"]["sessionId"])
+        session["messages"].append({"info": {"id": "message-%d" % len(session["messages"])}, "parts": [{"type": "text", "text": text}]})
+        store(session)
         for said in (ask(text), seen()):
             send({"method": "session/update", "params": {"sessionId": frame["params"]["sessionId"], "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": said}}}})
         send({"id": ident, "result": {"stopReason": "end_turn"}})
