@@ -51,6 +51,20 @@ pub(super) fn move_plan(cwd: &Path) -> Result<Value> {
     Ok(json!({"branch": branch, "head": head, "changed_files": changed_files}))
 }
 
+pub fn working_tree_fingerprint(cwd: &Path) -> Result<String> {
+    let head = git(cwd, &["rev-parse", "HEAD"], &[]).unwrap_or_default();
+    let listed = git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], &[])?;
+    let mut fingerprint = String::from_utf8_lossy(&head).trim().to_string();
+
+    for entry in listed.split(|byte| *byte == 0).filter(|entry| entry.len() > 3) {
+        let path = String::from_utf8_lossy(&entry[3..]).into_owned();
+        let stamp = std::fs::metadata(cwd.join(&path)).ok().map(|metadata| (metadata.len(), metadata.modified().ok()));
+        fingerprint.push_str(&format!("\n{} {path} {stamp:?}", String::from_utf8_lossy(&entry[..2])));
+    }
+
+    Ok(fingerprint)
+}
+
 pub(super) fn snapshot(cwd: &Path) -> Result<Value> {
     let (branch, head) = branch_and_head(cwd)?;
     let patch = working_tree_changes(cwd, &["--binary", "--full-index"])?;
@@ -195,6 +209,25 @@ mod tests {
             credentials: None,
             approved_urls: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_fingerprint_changes_with_every_edit_and_stays_put_without_one() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        let clean = working_tree_fingerprint(dir.path()).unwrap();
+        assert_eq!(working_tree_fingerprint(dir.path()).unwrap(), clean);
+
+        write(&dir, "a.txt", "one\ntwo\n");
+        let edited = working_tree_fingerprint(dir.path()).unwrap();
+        write(&dir, "a.txt", "one\ntwo\nthree\n");
+        let edited_again = working_tree_fingerprint(dir.path()).unwrap();
+        write(&dir, "new/b.txt", "untracked\n");
+        let untracked = working_tree_fingerprint(dir.path()).unwrap();
+
+        assert!(edited != clean && edited_again != edited && untracked != edited_again);
+        assert_eq!(working_tree_fingerprint(dir.path()).unwrap(), untracked);
     }
 
     #[test]

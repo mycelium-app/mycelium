@@ -48,6 +48,7 @@ const UPDATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const RESOURCE_INTERVAL: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const POD_INTERVAL: Duration = Duration::from_secs(3);
+const WORKING_COPY_INTERVAL: Duration = Duration::from_secs(2);
 #[cfg(windows)]
 const WINDOWS_ENVIRONMENT_UNAVAILABLE: &str = "Desktop environments are unavailable on this node.";
 const USAGE_INTERVAL: Duration = Duration::from_secs(310);
@@ -111,6 +112,7 @@ pub struct Daemon {
     config_file: PathBuf,
     options: DaemonOptions,
     out: mpsc::UnboundedSender<NodeToControl>,
+    working_copy_marks: Mutex<HashMap<Uuid, String>>,
     sessions: Mutex<HashMap<Uuid, SessionHandle>>,
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
@@ -305,6 +307,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         watcher: Watcher::new(out.clone(), PathBuf::from("/proc"), watched_disks(&config.projects_root), RESOURCE_INTERVAL),
         transcripts: Mutex::new(transcripts),
         sessions: Mutex::new(HashMap::new()),
+        working_copy_marks: Mutex::default(),
         launched_secrets: Mutex::new(HashMap::new()),
         refused_starts: Mutex::new(std::collections::HashSet::new()),
         waiting_for_install: Mutex::default(),
@@ -321,6 +324,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     daemon.write_status();
     tokio::spawn(follow_transcripts(daemon.clone()));
     tokio::spawn(follow_usage(daemon.clone()));
+    tokio::spawn(follow_working_copies(daemon.clone()));
 
     #[cfg(unix)]
     if daemon.pods.is_some() {
@@ -381,6 +385,29 @@ async fn follow_transcripts(daemon: Arc<Daemon>) {
 
         transcripts.roots = crate::agents::transcript_roots(&daemon.options.home, &accounts_dir(&daemon.config.state_dir), &daemon.options.transcript_roots);
         transcripts.poll(connected, |acp_session_id| daemon.conversation_for_session(acp_session_id));
+    }
+}
+
+async fn follow_working_copies(daemon: Arc<Daemon>) {
+    let mut ticker = tokio::time::interval(WORKING_COPY_INTERVAL);
+
+    loop {
+        ticker.tick().await;
+
+        if !daemon.connected.load(Ordering::SeqCst) {
+            continue;
+        }
+
+        let folders: Vec<(Uuid, PathBuf)> = daemon.session_handles().into_iter().filter(|(_, handle)| handle.running()).filter_map(|(conversation_id, handle)| handle.working_folder().map(|(cwd, _)| (conversation_id, cwd))).collect();
+        let fingerprints = tokio::task::spawn_blocking(move || folders.into_iter().filter_map(|(conversation_id, cwd)| crate::git::working_tree_fingerprint(&cwd).ok().map(|fingerprint| (conversation_id, fingerprint))).collect::<Vec<_>>()).await.unwrap_or_default();
+
+        for (conversation_id, fingerprint) in fingerprints {
+            let changed = daemon.working_copy_marks.lock().is_ok_and(|mut marks| marks.insert(conversation_id, fingerprint.clone()).as_ref() != Some(&fingerprint));
+
+            if changed {
+                daemon.keep_working_copy(conversation_id);
+            }
+        }
     }
 }
 
@@ -600,6 +627,11 @@ impl Daemon {
     pub fn on_disconnected(&self) {
         self.connected.store(false, Ordering::SeqCst);
         self.ssh.close_all();
+
+        if let Ok(mut marks) = self.working_copy_marks.lock() {
+            marks.clear();
+        }
+
         self.write_status();
     }
 

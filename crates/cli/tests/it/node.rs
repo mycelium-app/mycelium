@@ -2344,3 +2344,26 @@ async fn a_finished_turn_sends_a_copy_of_the_working_tree_with_its_unsaved_chang
     };
     assert_eq!((conversation_id, copy["branch"].as_str(), copy["changed_files"].as_u64()), (conversation, Some("feature/sync"), Some(1)));
 }
+
+#[tokio::test]
+async fn an_edit_between_turns_sends_a_new_copy_of_the_working_tree_within_seconds() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let folder = fixture.root.path().join("projects").join("demo");
+    let git = |arguments: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]).args(arguments).current_dir(&folder).status().unwrap().success());
+    git(&["init", "-q", "-b", "feature/sync"]);
+    std::fs::write(folder.join("notes.txt"), "first\n").unwrap();
+    git(&["add", "notes.txt"]);
+    git(&["commit", "-q", "-m", "first"]);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(1);
+    start_conversation(&mut connection, conversation).await;
+    connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { copy, .. } if copy["changed_files"] == 0)).await;
+
+    std::fs::write(folder.join("notes.txt"), "first\nedited by hand\n").unwrap();
+    let edited = tokio::time::Instant::now();
+    connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { copy, .. } if copy["changed_files"] == 1)).await;
+
+    assert!(edited.elapsed() < Duration::from_secs(5), "took {:?}", edited.elapsed());
+}
