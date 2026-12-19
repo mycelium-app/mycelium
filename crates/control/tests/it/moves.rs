@@ -60,6 +60,10 @@ async fn create_project(server: &Server, link: &mut NodeLink, forge_id: Uuid, pa
 }
 
 async fn start(target_has_project: bool, working: bool) -> Moving {
+    start_as("claude", target_has_project, working).await
+}
+
+async fn start_as(agent: &str, target_has_project: bool, working: bool) -> Moving {
     let server = Server::start().await;
     let forge = serve(Router::new().route("/api/v3/user", get(|| async { Json(json!({"login": "sam"})) })).route("/api/v3/user/orgs", get(|| async { Json(json!([])) }))).await;
     let (status, connected) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": "github", "base_url": forge, "token": TOKEN}))).await;
@@ -73,7 +77,7 @@ async fn start(target_has_project: bool, working: bool) -> Moving {
         create_project(&server, &mut target, forge_id, TARGET_PATH).await;
     }
 
-    let (status, conversation) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": source.id, "agent": "claude", "project_id": project["id"], "prompt": "go"}))).await;
+    let (status, conversation) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": source.id, "agent": agent, "project_id": project["id"], "prompt": "go"}))).await;
     assert_eq!(status, 201, "{conversation}");
     let conversation: Uuid = conversation["id"].as_str().unwrap().parse().unwrap();
     source.expect_start_session().await;
@@ -804,4 +808,30 @@ async fn a_conversation_whose_node_went_offline_without_a_working_copy_cannot_mo
     let (status, refused) = user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
 
     assert_eq!((status, refused["error"].clone()), (409, json!("no_working_copy")), "{refused}");
+}
+
+#[tokio::test]
+async fn a_vibe_conversation_moves_with_its_session_folder_pointed_at_the_new_folder() {
+    let mut moving = start_as("vibe", true, false).await;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let messages = ".vibe/logs/session/session_20261219_101500_acp-1/messages.jsonl";
+    moving.source.send(NodeToControl::Transcript { path: messages.into(), offset: 0, data: engine.encode("{}\n"), size: None }).await;
+    let mut copied = snapshot();
+    copied["transcript"] = json!({"path": messages, "bytes": 3, "meta": engine.encode(r#"{"session_id": "acp-1", "environment": {"working_directory": "/w/acme-org/app"}}"#)});
+
+    request_move(&moving, false).await;
+    answer_next(&mut moving.source, Ok(copied)).await;
+    answer_next(&mut moving.target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
+
+    match next_command(&mut moving.target).await {
+        ControlToNode::RestoreTranscript { path, .. } => assert_eq!(path, messages),
+        other => panic!("expected the messages, got {other:?}"),
+    }
+    match next_command(&mut moving.target).await {
+        ControlToNode::RestoreTranscript { path, offset, data } => {
+            let meta: Value = serde_json::from_slice(&engine.decode(data).unwrap()).unwrap();
+            assert_eq!((path.as_str(), offset, meta["environment"]["working_directory"].clone(), meta["session_id"].clone()), (".vibe/logs/session/session_20261219_101500_acp-1/meta.json", 0, json!(TARGET_PATH), json!("acp-1")));
+        }
+        other => panic!("expected the session details, got {other:?}"),
+    }
 }

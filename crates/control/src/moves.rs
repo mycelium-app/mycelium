@@ -553,8 +553,23 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
         offset = end;
 
         if offset >= content.len() {
-            return Ok(());
+            break;
         }
+    }
+
+    let Some(meta) = saved["meta"].as_str() else {
+        return Ok(());
+    };
+    let mut meta: serde_json::Value = engine.decode(meta).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).ok_or_else(|| "The agent's session details could not be read, so it cannot resume elsewhere.".to_string())?;
+    meta["environment"]["working_directory"] = serde_json::json!(target_cwd);
+    let meta_path = match target_path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/meta.json"),
+        None => "meta.json".to_string(),
+    };
+
+    match state.hub.send(target_node_id, ControlToNode::RestoreTranscript { path: meta_path, offset: 0, data: engine.encode(meta.to_string()) }) {
+        true => Ok(()),
+        false => Err("The other node went offline while the transcript was being copied.".to_string()),
     }
 }
 

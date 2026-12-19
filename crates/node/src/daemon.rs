@@ -810,8 +810,8 @@ impl Daemon {
                                 output["chunks"] = serde_json::json!(pieces.len());
                             }
 
-                            if let Some((path, bytes)) = session_id.and_then(|session_id| crate::transcripts::locate(&home, &transcript_roots, &session_id)) {
-                                output["transcript"] = serde_json::json!({"path": path, "bytes": bytes});
+                            if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
+                                output["transcript"] = transcript;
                             }
 
                             NodeToControl::GitResult { request_id, ok: true, output, error: None }
@@ -952,8 +952,8 @@ impl Daemon {
 
         tokio::task::spawn_blocking(move || match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone() }) {
             Ok(mut copy) => {
-                if let Some((path, bytes)) = session_id.and_then(|session_id| crate::transcripts::locate(&home, &transcript_roots, &session_id)) {
-                    copy["transcript"] = serde_json::json!({"path": path, "bytes": bytes});
+                if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
+                    copy["transcript"] = transcript;
                 }
 
                 let _ = out.send(NodeToControl::WorkingCopy { conversation_id, copy });

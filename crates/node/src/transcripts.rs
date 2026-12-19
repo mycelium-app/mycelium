@@ -174,7 +174,13 @@ fn copies_of(roots: &[PathBuf], session_id: &str) -> Vec<PathBuf> {
 
     files.sort();
     files.dedup();
-    files.retain(|path| path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == session_id || stem.ends_with(&format!("-{session_id}"))));
+    let vibe_folder_suffix = session_id.get(..8).map(|short| format!("_{short}"));
+    files.retain(|path| {
+        let named_by_id = path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == session_id || stem.ends_with(&format!("-{session_id}")));
+        let in_vibe_folder = path.file_name().is_some_and(|name| name == "messages.jsonl") && vibe_folder_suffix.as_ref().is_some_and(|suffix| path.parent().and_then(Path::file_name).and_then(|folder| folder.to_str()).is_some_and(|folder| folder.ends_with(suffix.as_str())));
+
+        named_by_id || in_vibe_folder
+    });
 
     files
 }
@@ -193,6 +199,16 @@ pub fn locate(home: &Path, roots: &[PathBuf], session_id: &str) -> Option<(Strin
     let relative = newest.strip_prefix(home).ok()?.display().to_string();
 
     Some((relative, length_of(newest)))
+}
+
+pub fn describe(home: &Path, roots: &[PathBuf], session_id: &str) -> Option<serde_json::Value> {
+    let (path, bytes) = locate(home, roots, session_id)?;
+    let meta = Path::new(&path).file_name().is_some_and(|name| name == "messages.jsonl").then(|| std::fs::read(home.join(&path).with_file_name("meta.json")).ok()).flatten();
+
+    Some(match meta {
+        Some(meta) => serde_json::json!({"path": path, "bytes": bytes, "meta": STANDARD.encode(meta)}),
+        None => serde_json::json!({"path": path, "bytes": bytes}),
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -281,7 +297,7 @@ pub fn restore(home: &Path, roots: &[PathBuf], path: &str, offset: i64, data: &s
     let plain = relative.components().all(|component| matches!(component, std::path::Component::Normal(_)));
     let full = home.join(relative);
     let root = roots.iter().find(|root| full.starts_with(root));
-    let in_a_transcript_folder = root.is_some() && path.ends_with(".jsonl");
+    let in_a_transcript_folder = root.is_some() && (path.ends_with(".jsonl") || (relative.file_name().is_some_and(|name| name == "meta.json") && full.with_file_name("messages.jsonl").exists()));
 
     if !plain || !in_a_transcript_folder || !(0..=MOST_RESTORED_OFFSET).contains(&offset) {
         bail!("{path} is not a place this node keeps transcripts.");
@@ -726,6 +742,34 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.join("escape")).unwrap();
         assert!(restore(home.path(), &[root], ".claude/projects/escape/session.jsonl", 0, &STANDARD.encode("example\n")).is_err());
         assert!(!outside.path().join("session.jsonl").exists());
+    }
+
+    #[test]
+    fn a_vibe_session_is_found_by_its_folder_and_carries_its_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let vibe = dir.path().join(".vibe/logs/session");
+        let folder = vibe.join("session_20261219_101500_0a1b2c3d");
+        append(&folder.join("messages.jsonl"), "{}\n");
+        std::fs::write(folder.join("meta.json"), "{\"environment\": {\"working_directory\": \"/w/app\"}}").unwrap();
+        append(&vibe.join("session_20261219_101600_99999999").join("messages.jsonl"), "{}\n");
+
+        let described = describe(dir.path(), &[vibe], "0a1b2c3d-1111-2222-3333-444455556666").unwrap();
+
+        assert_eq!(described["path"], ".vibe/logs/session/session_20261219_101500_0a1b2c3d/messages.jsonl");
+        assert_eq!(String::from_utf8(STANDARD.decode(described["meta"].as_str().unwrap()).unwrap()).unwrap(), "{\"environment\": {\"working_directory\": \"/w/app\"}}");
+    }
+
+    #[test]
+    fn a_vibe_meta_file_is_restored_beside_its_messages_and_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join(".vibe/logs/session")];
+        let folder = ".vibe/logs/session/session_20261219_101500_0a1b2c3d";
+
+        assert!(restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}")).is_err());
+        restore(dir.path(), &roots, &format!("{folder}/messages.jsonl"), 0, &STANDARD.encode("{}\n")).unwrap();
+        restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.path().join(folder).join("meta.json")).unwrap(), "{}");
     }
 
     #[test]
