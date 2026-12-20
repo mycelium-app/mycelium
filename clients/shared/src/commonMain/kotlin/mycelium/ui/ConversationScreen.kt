@@ -1122,6 +1122,9 @@ private fun ConversationHeader(
     val measured = barWidth > 0.dp
     val ideInMore = !compact && ide != null && measured && barWidth < reserved + placeWidth + ideWidth
     val placeInMore = !compact && measured && barWidth < reserved + placeWidth
+    val touch = touchMin(Tokens.Size.ControlMd)
+    val phoneTools = if (conversation.place != ConversationPlace.Scratch) 3 else 1
+    val toolsInMore = compact && slots != null && measured && barWidth < touch * (4 + phoneTools) + Tokens.Size.HeaderTitleMin
 
     val nodeMenu: @Composable () -> Unit = {
         if (nodeMenuOpen && handOver != null) {
@@ -1205,12 +1208,14 @@ private fun ConversationHeader(
                 MyButton(onNode, icon = node?.let(::nodeIcon) ?: MyIcon.Server, description = "Running on ${node?.name ?: "an unknown node"}", muted = true)
             }
 
-            if (conversation.place != ConversationPlace.Scratch) {
-                MyButton(onTerminal, icon = MyIcon.Terminal, description = if (terminalShown) "Hide terminal" else "Show terminal", muted = true, selected = terminalShown)
-                MyButton(onGit, icon = MyIcon.Branch, description = "Git", muted = true)
-            }
+            if (!toolsInMore) {
+                if (conversation.place != ConversationPlace.Scratch) {
+                    MyButton(onTerminal, icon = MyIcon.Terminal, description = if (terminalShown) "Hide terminal" else "Show terminal", muted = true, selected = terminalShown)
+                    MyButton(onGit, icon = MyIcon.Branch, description = "Git", muted = true)
+                }
 
-            MyButton(onEnvironment, icon = MyIcon.Desktop, description = "Environment", muted = true)
+                MyButton(onEnvironment, icon = MyIcon.Desktop, description = "Environment", muted = true)
+            }
         } else {
             if (!placeInMore) {
                 Row(Modifier.onSizeChanged { placeWidth = with(density) { it.width.toDp() } }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
@@ -1292,6 +1297,16 @@ private fun ConversationHeader(
 
                     if (ideInMore && ide != null) {
                         MenuItem("Open in ${ide.main.label}", onClick = { menuOpen = false; ideMenuOpen = true }, hint = ide.where, leading = MyIcon.Code)
+                    }
+
+                    if (toolsInMore) {
+                        if (conversation.place != ConversationPlace.Scratch) {
+                            MenuItem(if (terminalShown) "Hide terminal" else "Show terminal", onClick = { menuOpen = false; onTerminal() }, leading = MyIcon.Terminal)
+                            MenuItem("Git", onClick = { menuOpen = false; onGit() }, leading = MyIcon.Branch)
+                        }
+
+                        MenuItem("Environment", onClick = { menuOpen = false; onEnvironment() }, leading = MyIcon.Desktop)
+                        Hairline(Modifier.padding(vertical = Tokens.Space.S1))
                     }
 
                     if (slots != null) {

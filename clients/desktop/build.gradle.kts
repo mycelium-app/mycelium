@@ -20,6 +20,8 @@ dependencies {
     testImplementation(libs.compose.ui.test)
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.ktor.client.cio)
+    testImplementation(libs.ktor.server.cio)
+    testImplementation(libs.ktor.server.websockets)
     testImplementation(libs.kotlinx.coroutines.test)
 }
 

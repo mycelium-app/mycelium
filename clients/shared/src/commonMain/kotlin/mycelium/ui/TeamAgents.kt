@@ -291,6 +291,7 @@ fun DutyPanel(store: Store, state: AppState, assistant: Assistant, onOpenConvers
 
     LaunchedEffect(assistant.id) {
         store.load { store.refreshDuty(assistant.id) }
+        store.load { store.refreshProjects() }
     }
 
     if (duty == null) {

@@ -15,13 +15,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
@@ -34,6 +28,7 @@ import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import org.junit.After
 import org.junit.Rule
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -49,6 +44,8 @@ private fun teamAgentJson(id: String, name: String, duty: String) =
     """{"id":"$id","name":"$name","state":"idle","session_count":1,"conversation_id":"c-$id","duty":$duty,"created_at":"2026-10-22T10:00:00Z"}"""
 
 private fun plainAssistantJson(id: String, name: String) = """{"id":"$id","name":"$name","state":"idle","session_count":0,"created_at":"2026-10-22T10:00:00Z"}"""
+
+private val ThreadedArchivist = """{"id":"archivist","name":"Archivist","state":"idle","session_count":1,"conversation_id":"c-archivist","created_at":"2026-10-22T10:00:00Z"}"""
 
 private val SleepingScout = teamAgentJson("scout", "Patch scout", """{"state":"sleeping","paused":false,"sleep_until":"${Today}T14:20:00Z"}""")
 private val WorkingGardener = teamAgentJson("gardener", "Gardener", """{"state":"working","paused":false,"activity":"Testing ui-kit 0.32 on harbour"}""")
@@ -72,33 +69,33 @@ private fun project(id: String, name: String) = """{"id":"$id","node_id":"n1","n
 private fun conversation(id: String, title: String) = """{"id":"$id","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"$title","status":"review",
 "acp_session_id":"s","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null}"""
 
-private fun teamStore(scopes: TestScopes, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: String): Store {
-    val json = headersOf(HttpHeaders.ContentType, "application/json")
-    val engine = MockEngine { request ->
-        val path = request.url.encodedPath
-        val body = String(request.body.toByteArray())
+private fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: String): Store {
+    val plane = FakeControlPlane { method, path, body ->
+        requests += "$method $path" to body
 
-        requests += "${request.method.value} $path" to body
-
-        val (status, reply) = when {
+        when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
             path.endsWith("/team-roles") -> if (roles.startsWith("[")) HttpStatusCode.OK to roles else HttpStatusCode.Conflict to roles
-            path.endsWith("/assistants") && request.method == HttpMethod.Post -> HttpStatusCode.Created to plainAssistantJson("new", Regex("\"name\":\"([^\"]*)\"").find(body)!!.groupValues[1]).also { assistants += it }
+            path.endsWith("/assistants") && method == "POST" -> HttpStatusCode.Created to plainAssistantJson("new", Regex("\"name\":\"([^\"]*)\"").find(body)!!.groupValues[1]).also { assistants += it }
             path.endsWith("/assistants") -> HttpStatusCode.OK to assistants.joinToString(prefix = "[", postfix = "]")
             path.endsWith("/duty/results/i-212/pick-up") -> HttpStatusCode.Created to conversation("c-picked", "Pick up #212")
             path.endsWith("/duty/results") -> HttpStatusCode.OK to ScoutResults
             path.contains("/duty") -> HttpStatusCode.OK to ScoutDutyDetail
             path.endsWith("/assistants/scout") -> HttpStatusCode.OK to SleepingScout
-            path.endsWith("/conversations/c-scout") -> HttpStatusCode.OK to conversation("c-scout", "Patch scout").replace("\"status\"", "\"assistant_id\":\"scout\",\"status\"")
+            path.matches(Regex(".*/conversations/c-[a-z]+")) -> HttpStatusCode.OK to path.substringAfterLast("/c-").let { owner -> conversation("c-$owner", owner).replace("\"status\"", "\"assistant_id\":\"$owner\",\"status\"") }
+            path.endsWith("/assistants/archivist") -> HttpStatusCode.OK to ThreadedArchivist
             path.endsWith("/projects") -> HttpStatusCode.OK to "[${project("p-harbour", "harbour")},${project("p-ledger", "ledger")}]"
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/groups") || path.endsWith("/nodes") || path.endsWith("/conversations") -> HttpStatusCode.OK to "[]"
+            path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
+            path.endsWith("/goal") || path.endsWith("/walkthrough") -> HttpStatusCode.OK to "null"
             else -> HttpStatusCode.OK to "{}"
         }
-
-        respond(reply, status, json)
     }
-    val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+    val store = Store(MyceliumApi(plane.baseUrl, "token"), scopes.create())
+
+    planes += plane
     runBlocking { store.refresh() }
+    store.start()
 
     return store
 }
@@ -123,12 +120,17 @@ class TeamAgentsTest {
     @get:Rule
     val scopes = TestScopes()
 
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     private var roles = Roles
 
     private fun shell(assistants: MutableList<String>, route: Route) {
-        val store = teamStore(scopes, requests, assistants, roles)
+        val store = teamStore(scopes, planes, requests, assistants, roles)
 
         rule.setContent { MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
     }
@@ -222,12 +224,17 @@ class TeamAgentsRenderTest {
     @get:Rule
     val scopes = TestScopes()
 
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
     private val pageText = listOf("Patch scout", "Sleeping until", ScoutDuty, "Wakes on:", "#212 Uploads stall on a flaky connection", "harbour · scout/212-upload-retry", "Retesting", "Read write-up", "Pick up")
     private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed", "Team agents never push to main")
     private val newText = listOf("Roles are documents in Outline under Agents/Team", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "It starts sleeping and runs its first round", "Cancel", "Create")
 
     private fun render(width: Int, route: Route, name: String, waitFor: String, texts: List<String>, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = teamStore(scopes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(plainAssistantJson("archivist", "Archivist"), SleepingScout, WorkingGardener, QuotaScribe), Roles)
+        val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout, WorkingGardener, QuotaScribe), Roles)
 
         setContent {
             CompositionLocalProvider(LocalTouch provides (width < 600)) {
@@ -235,16 +242,24 @@ class TeamAgentsRenderTest {
             }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
         then()
         saveShot("team-$name-$width")
         textIsWhole(texts)
+
+        for (text in texts) {
+            assertTrue(onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty(), "\"$text\" is missing")
+        }
     }
 
     @Test
     fun theAgentPageIsWholeAtDesktopWidth() = render(1280, Route.Assistant("scout"), "page", "#212", pageText + listOf("Gardener", "Testing ui-kit 0.32 on harbour", "Waiting for spare quota"))
 
     @Test
-    fun theAgentPageIsWholeAtPhoneWidth() = render(360, Route.Assistant("scout"), "page", "#212", pageText.drop(1))
+    fun theAgentPageIsWholeAtPhoneWidth() = render(360, Route.Assistant("scout"), "page", "#212", pageText)
+
+    @Test
+    fun aPlainAssistantKeepsItsNameInThePhoneHeader() = render(360, Route.Assistant("archivist"), "plain", "Ask, plan or build", listOf("Archivist"))
 
     @Test
     fun theDutyTabIsWholeAtDesktopWidth() = render(1280, Route.AssistantSettings("scout", AssistantSection.Duty), "duty", "From Outline", dutyText)

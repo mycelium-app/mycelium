@@ -75,7 +75,6 @@ private val AssistantChat = OfflineChat.replace("\"cwd\":\"/work/backups\"", "\"
 private const val NodeCopies = """[{"conversation_id":"c1","title":"Backups","taken_at":"2026-10-22T13:02:39Z","goes_to":"n2","ready":[{"node_id":"n2","taken_at":"2026-10-22T13:02:39Z"}],"bytes":3500000},
 {"conversation_id":"c9","title":"Release checklist","taken_at":null,"goes_to":null,"ready":[],"bytes":0}]"""
 
-private val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches")
 
 private object HandOverPlatform : Platform {
     override val originUrl: String? = null
