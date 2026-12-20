@@ -455,6 +455,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/conversations/{id}/move-plan", get(moves::plan))
         .route("/api/v1/conversations/{id}/move", get(moves::current).post(moves::request).delete(moves::cancel))
         .route("/api/v1/conversations/{id}/working-copy", get(working_copies::get))
+        .route("/api/v1/conversations/{id}/left-behind/apply", post(working_copies::apply_left_behind))
         .route("/api/v1/handovers/timings", get(handovers::timings))
         .route("/api/v1/conversations/{id}/events", get(conversations::events))
         .route("/api/v1/conversations/{id}/find", get(conversations::find))

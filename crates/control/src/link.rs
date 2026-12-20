@@ -523,7 +523,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
 
             Ok(())
         }
-        NodeToControl::LeftBehind { conversation_id, branch, changed_files } => crate::working_copies::leave_behind(state, node_id, conversation_id, branch, changed_files).await,
+        NodeToControl::LeftBehind { conversation_id, branch, changed_files, base, patch } => crate::working_copies::leave_behind(state, node_id, conversation_id, branch, changed_files, base, patch).await,
         NodeToControl::Resources { sample } => {
             state.hub.record_resources(node_id, sample.clone());
             state.publish(None, StreamMessage::NodeResources { node_id, sample });

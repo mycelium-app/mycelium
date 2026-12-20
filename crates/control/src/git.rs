@@ -112,7 +112,7 @@ fn node_outdated(name: &str, since: (u64, u64, u64), doing: &str) -> ApiError {
 pub async fn relay(state: &AppState, node_id: Uuid, cwd: String, command: GitCommand) -> ApiResult<Value> {
     let timeout = match command {
         GitCommand::RunTests { timeout_secs, .. } => Duration::from_secs(u64::from(timeout_secs) + 30),
-        GitCommand::Remote { .. } | GitCommand::Fetch | GitCommand::Pull { .. } | GitCommand::Push { .. } | GitCommand::Snapshot { .. } | GitCommand::Apply { .. } | GitCommand::Undo { .. } => FETCH_TIMEOUT,
+        GitCommand::Remote { .. } | GitCommand::Fetch | GitCommand::Pull { .. } | GitCommand::Push { .. } | GitCommand::Snapshot { .. } | GitCommand::Apply { .. } | GitCommand::Undo { .. } | GitCommand::KeepLeftBehind { .. } | GitCommand::ApplyLeftBehind { .. } => FETCH_TIMEOUT,
         GitCommand::TownSync | GitCommand::TownPropose => TOWN_TIMEOUT,
         GitCommand::Clone { .. } => CLONE_TIMEOUT,
         _ => state.config.git_timeout,

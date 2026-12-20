@@ -236,6 +236,10 @@ pub enum NodeToControl {
         conversation_id: Uuid,
         branch: String,
         changed_files: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        patch: Option<String>,
     },
     Workflow {
         conversation_id: Uuid,
@@ -523,6 +527,14 @@ pub enum GitCommand {
         credentials: Option<GitCredentials>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         approved_urls: Vec<String>,
+    },
+    KeepLeftBehind {
+        branch: String,
+        base: String,
+        patch: String,
+    },
+    ApplyLeftBehind {
+        commit: String,
     },
     Undo {
         branch: String,

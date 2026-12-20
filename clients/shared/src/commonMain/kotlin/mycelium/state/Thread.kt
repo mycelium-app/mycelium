@@ -205,6 +205,8 @@ sealed interface ThreadItem {
 
     data class HandedOver(override val key: String, val from: String, val to: String, val at: String, val copiedAt: String, val stopped: List<String>, val leftFiles: List<String>) : ThreadItem
 
+    data class LeftBehind(override val key: String, val from: String, val branch: String, val changedFiles: Int, val leftAt: String, val copiedAt: String, val commit: String?) : ThreadItem
+
     data class Continued(override val key: String, val text: String, val from: ContinuedFrom? = null, val why: String? = null) : ThreadItem
 
     data class TeachMode(override val key: String, val on: Boolean) : ThreadItem
@@ -327,6 +329,7 @@ class ThreadBuilder {
             EventKinds.BroughtInConversation -> items += ThreadItem.BroughtIn(key, payload.string("conversation_id").orEmpty(), payload.string("title").orEmpty())
             EventKinds.GoalReport -> items += ThreadItem.GoalReport(key, payload.string("outcome").orEmpty(), payload.string("reason").orEmpty(), payload.string("at").orEmpty())
             EventKinds.HandedOver -> items += ThreadItem.HandedOver(key, payload.string("from_node_name").orEmpty(), payload.string("to_node_name").orEmpty(), event.createdAt.orEmpty(), payload.string("copied_at").orEmpty(), runningTools(items), (payload["ignored_files"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
+            EventKinds.LeftBehind -> items += ThreadItem.LeftBehind(key, payload.string("from_node_name").orEmpty(), payload.string("branch").orEmpty(), payload.int("changed_files") ?: 0, payload.string("left_at").orEmpty(), payload.string("copied_at").orEmpty(), payload.string("commit"))
         }
     }
 }

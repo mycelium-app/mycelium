@@ -13,10 +13,11 @@ pub struct Handover {
     pub from_ready_copy: bool,
     pub ready_ms: u64,
     pub running_ms: u64,
+    pub copied_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn record(state: &AppState, conversation_id: Uuid, to_node_id: Uuid, handover: &Handover) -> ApiResult<()> {
-    sqlx::query("insert into handovers (conversation_id, from_node_id, to_node_id, from_offline_node, from_ready_copy, ready_ms, running_ms) values ($1, $2, $3, $4, $5, $6, $7)")
+    sqlx::query("insert into handovers (conversation_id, from_node_id, to_node_id, from_offline_node, from_ready_copy, ready_ms, running_ms, copied_at) values ($1, $2, $3, $4, $5, $6, $7, coalesce($8, now()))")
         .bind(conversation_id)
         .bind(handover.from_node_id)
         .bind(to_node_id)
@@ -24,6 +25,7 @@ pub async fn record(state: &AppState, conversation_id: Uuid, to_node_id: Uuid, h
         .bind(handover.from_ready_copy)
         .bind(handover.ready_ms.min(i32::MAX as u64) as i32)
         .bind(handover.running_ms.min(i32::MAX as u64) as i32)
+        .bind(handover.copied_at)
         .execute(&state.pool)
         .await?;
 

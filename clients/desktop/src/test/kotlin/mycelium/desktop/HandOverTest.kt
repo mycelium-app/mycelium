@@ -59,6 +59,8 @@ private const val RunningTest = """[{"conversation_id":"c1","seq":1,"kind":"acp_
 
 private const val HandedOver = """[{"conversation_id":"c1","seq":1,"kind":"handed_over","created_at":"2026-10-22T13:02:44Z","payload":{"reason":"offline","from_node_id":"n1","from_node_name":"willow","to_node_id":"n2","to_node_name":"build-01","copied_at":"2026-10-22T13:02:39Z","ignored_files":[".env"]}}]"""
 
+private const val LeftBehind = """[{"conversation_id":"c1","seq":1,"kind":"left_behind","created_at":"2026-10-22T13:41:02Z","payload":{"from_node_id":"n1","from_node_name":"willow","branch":"mycelium/left/c1-20261022T134100Z","changed_files":3,"left_at":"2026-10-22T13:41:00Z","copied_at":"2026-10-22T13:02:39Z","commit":"89abcdef0123456789abcdef0123456789abcdef"}}]"""
+
 private const val NodeCopies = """[{"conversation_id":"c1","title":"Backups","taken_at":"2026-10-22T13:02:39Z","goes_to":"n2","ready":[{"node_id":"n2","taken_at":"2026-10-22T13:02:39Z"}],"bytes":3500000},
 {"conversation_id":"c9","title":"Release checklist","taken_at":null,"goes_to":null,"ready":[],"bytes":0}]"""
 
@@ -86,6 +88,8 @@ class HandOverTest {
 
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
+    private var refusesApply = false
+
     private fun store(events: String = "[]", nodes: String = OfflineNodes): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
@@ -96,6 +100,7 @@ class HandOverTest {
                 path.endsWith("/working-copy") -> Copy
                 path.endsWith("/working-copies") -> NodeCopies
                 path.endsWith("/hand-over") -> """{"handing_over":1}"""
+                path.endsWith("/left-behind/apply") -> if (refusesApply) """{"error":"left_behind_refused","message":"The changes left behind do not apply to this folder."}""" else """{"applied_files":3}"""
                 path.endsWith("/move") && request.method == HttpMethod.Post -> """{"conversation_id":"c1","node_id":"n2","state":"moving"}"""
                 path.endsWith("/move") -> "null"
                 path.endsWith("/nodes") -> nodes
@@ -108,7 +113,7 @@ class HandOverTest {
 
             requests += "${request.method.value} $path" to body
 
-            respond(reply, HttpStatusCode.OK, json)
+            respond(reply, if (refusesApply && path.endsWith("/left-behind/apply")) HttpStatusCode.Conflict else HttpStatusCode.OK, json)
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
@@ -238,6 +243,42 @@ class HandOverTest {
         rule.onNodeWithText(".env stays on willow.", substring = true).assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithContentDescription("willow is offline, open the node menu").fetchSemanticsNodes().size)
     }
+
+    @Test
+    fun changesLeftOnTheOldNodeCanBeAppliedHere() {
+        open(LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"))
+        waitForText("Changes left on willow")
+
+        rule.onNodeWithText("willow came back at 22 Oct 13:41 UTC with 3 files changed after 22 Oct 13:02:39 UTC. They are on willow in mycelium/left/c1-20261022T134100Z.", substring = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Apply the changes left on willow here").performClick()
+
+        rule.onNodeWithText("Applied here").assertIsDisplayed()
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/conversations/c1/left-behind/apply" } }
+        assertEquals("""{"branch":"mycelium/left/c1-20261022T134100Z"}""", requests.last { it.first == "POST /api/v1/conversations/c1/left-behind/apply" }.second)
+    }
+
+    @Test
+    fun changesLeftBehindThatAreRefusedOfferApplyAgain() {
+        refusesApply = true
+        open(LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"))
+        waitForText("Changes left on willow")
+
+        rule.onNodeWithContentDescription("Apply the changes left on willow here").performClick()
+
+        waitForText("do not apply to this folder")
+        rule.onNodeWithContentDescription("Apply the changes left on willow here").assertIsDisplayed()
+    }
+
+    @Test
+    fun viewOpensTheChangesLeftBehindInTheGitPanel() {
+        open(LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"))
+        waitForText("Changes left on willow")
+
+        rule.onNodeWithContentDescription("View the changes left on willow").performClick()
+
+        waitForText("Left on willow")
+        rule.onNodeWithContentDescription("Close git").assertIsDisplayed()
+    }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -270,7 +311,7 @@ class HandOverRenderTest {
         return store
     }
 
-    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String, check: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 800) {
+    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String, waitFor: String = "went offline", check: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 800) {
         val store = store(events, nodes)
 
         setContent {
@@ -278,7 +319,7 @@ class HandOverRenderTest {
                 MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) }
             }
         }
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("went offline", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
         if (opensMenu) {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Continue on build-01").fetchSemanticsNodes().isNotEmpty() }
@@ -296,9 +337,9 @@ class HandOverRenderTest {
         ImageIO.write(onAllNodes(isRoot()).onLast().captureToImage().toAwtImage(), "png", out)
     }
 
-    private fun ComposeUiTest.menuTextIsWhole() {
-        val texts = listOf("willow is offline", "Since ", "Hand over to", "build-01", "Ready now, with the copy from", "atlas", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "When its node goes offline")
+    private fun ComposeUiTest.menuTextIsWhole() = textIsWhole(listOf("willow is offline", "Since ", "Hand over to", "build-01", "Ready now, with the copy from", "atlas", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "When its node goes offline"))
 
+    private fun ComposeUiTest.textIsWhole(texts: List<String>) {
         for (text in texts) {
             for (node in onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes()) {
                 val layouts = mutableListOf<TextLayoutResult>()
@@ -335,6 +376,12 @@ class HandOverRenderTest {
 
     @Test
     fun rendersTheMovedMarkerAtPhoneWidth() = render(360, HandedOver, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "moved")
+
+    @Test
+    fun theChangesLeftCardIsWholeAtDesktopWidth() = render(1280, LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "left", waitFor = "Changes left on", check = { textIsWhole(listOf("Changes left on willow", "willow came back at", "View", "Apply here")) })
+
+    @Test
+    fun theChangesLeftCardIsWholeAtPhoneWidth() = render(360, LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "left", waitFor = "Changes left on", check = { textIsWhole(listOf("Changes left on willow", "willow came back at", "View", "Apply here")) })
 
     private fun renderRowMenu(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {
         val store = store("[]", OfflineNodes)

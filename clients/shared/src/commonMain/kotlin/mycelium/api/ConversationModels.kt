@@ -43,6 +43,7 @@ object EventKinds {
     const val GoalReport = "goal_report"
     const val Environment = "environment"
     const val HandedOver = "handed_over"
+    const val LeftBehind = "left_behind"
 }
 
 @Serializable
@@ -307,6 +308,12 @@ data class NodeWorkingCopy(
     val ready: List<ReadyCopy> = emptyList(),
     val bytes: Long = 0,
 )
+
+@Serializable
+data class ApplyLeftBehindRequest(val branch: String)
+
+@Serializable
+data class AppliedLeftBehind(@SerialName("applied_files") val appliedFiles: Int = 0)
 
 @Serializable
 data class MoveProgress(

@@ -401,6 +401,7 @@ private fun ThreadRow(item: ThreadItem, onAnswer: (String, String) -> Unit, onSt
         is ThreadItem.Workflow -> if (workflowPinKey(item.progress.runId) in LocalPinnedKeys.current) PinnedReference("Workflow") else WorkflowCard(item.progress, onStopWorkflow)
         is ThreadItem.ModelChanged -> ModelChangedDivider("Switched to ${item.provider} · ${item.model}")
         is ThreadItem.HandedOver -> HandedOverMarker(item)
+        is ThreadItem.LeftBehind -> LeftBehindCard(item)
         is ThreadItem.Notice -> Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "Notice: ${item.text}" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.Top) {
             Icon(MyIcon.Alert, MyTheme.colors.statusAttention, Tokens.Size.IconSm)
             Label(item.text, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)

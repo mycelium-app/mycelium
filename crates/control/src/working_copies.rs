@@ -1,11 +1,14 @@
 use crate::auth::AuthUser;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use crate::store::find_owned;
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::{DateTime, Utc};
-use mycelium_proto::link::{ControlToNode, SyncSettings};
+use mycelium_proto::conversation::EventKind;
+use mycelium_proto::link::{ControlToNode, GitCommand, SyncSettings};
+use mycelium_proto::stream::StreamMessage;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -44,16 +47,70 @@ pub async fn store(state: &AppState, node_id: Uuid, conversation_id: Uuid, copy:
     Ok(())
 }
 
-pub async fn leave_behind(state: &AppState, node_id: Uuid, conversation_id: Uuid, branch: String, changed_files: u64) -> ApiResult<()> {
-    sqlx::query("insert into left_behind (conversation_id, node_id, branch, changed_files) values ($1, $2, $3, $4) on conflict (conversation_id, branch) do nothing")
+pub async fn leave_behind(state: &AppState, node_id: Uuid, conversation_id: Uuid, branch: String, changed_files: u64, base: Option<String>, patch: Option<String>) -> ApiResult<()> {
+    let stored = sqlx::query("insert into left_behind (conversation_id, node_id, branch, changed_files, base, patch) values ($1, $2, $3, $4, $5, $6) on conflict (conversation_id, branch) do nothing")
         .bind(conversation_id)
         .bind(node_id)
-        .bind(branch)
+        .bind(&branch)
         .bind(changed_files as i64)
+        .bind(&base)
+        .bind(&patch)
         .execute(&state.pool)
         .await?;
 
+    if let (1, Some(base), Some(patch)) = (stored.rows_affected(), base, patch) {
+        tokio::spawn(keep_left_behind(state.clone(), node_id, conversation_id, branch, changed_files, base, patch));
+    }
+
     Ok(())
+}
+
+async fn keep_left_behind(state: AppState, from_node_id: Uuid, conversation_id: Uuid, branch: String, changed_files: u64, base: String, patch: String) {
+    let kept = async {
+        let (owner, node_id, cwd) = sqlx::query_as::<_, (Uuid, Uuid, String)>("select owner, node_id, cwd from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+        let commit = match crate::git::relay(&state, node_id, cwd, GitCommand::KeepLeftBehind { branch: branch.clone(), base, patch }).await {
+            Ok(kept) => kept["commit"].as_str().map(str::to_string),
+            Err(error) => {
+                tracing::warn!("could not keep the changes left behind for conversation {conversation_id} on node {node_id}: {}", error.message());
+                None
+            }
+        };
+        let (left_at, from_node_name) = sqlx::query_as::<_, (DateTime<Utc>, String)>("update left_behind l set commit = $3 from nodes n where l.conversation_id = $1 and l.branch = $2 and n.id = l.node_id returning l.left_at, n.name")
+            .bind(conversation_id)
+            .bind(&branch)
+            .bind(&commit)
+            .fetch_one(&state.pool)
+            .await?;
+        let copied_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select max(copied_at) from handovers where conversation_id = $1 and from_node_id = $2").bind(conversation_id).bind(from_node_id).fetch_one(&state.pool).await?;
+        let payload = json!({"from_node_id": from_node_id, "from_node_name": from_node_name, "branch": branch, "changed_files": changed_files, "left_at": left_at, "copied_at": copied_at, "commit": commit});
+        let mut tx = state.pool.begin().await?;
+        let event = crate::store::append_event(&mut tx, conversation_id, EventKind::LeftBehind, &payload, None).await?;
+        tx.commit().await?;
+
+        Ok::<_, sqlx::Error>(event.map(|event| (owner, event)))
+    };
+
+    match kept.await {
+        Ok(Some((owner, event))) => state.publish(Some(owner), StreamMessage::Event(event)),
+        Ok(None) => {}
+        Err(error) => tracing::warn!("could not record the changes left behind for conversation {conversation_id}: {error}"),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ApplyLeftBehindRequest {
+    branch: String,
+}
+
+pub async fn apply_left_behind(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ApplyLeftBehindRequest>) -> ApiResult<Json<Value>> {
+    let conversation = find_owned(&state.pool, id, user.id).await?;
+    let commit = sqlx::query_scalar::<_, Option<String>>("select commit from left_behind where conversation_id = $1 and branch = $2").bind(id).bind(&request.branch).fetch_optional(&state.pool).await?;
+    let Some(Some(commit)) = commit else {
+        return Err(ApiError::conflict("left_behind_not_here", "These changes are not on this conversation's node. Apply them on the node they were left on."));
+    };
+    let applied = crate::git::relay(&state, conversation.node_id, conversation.cwd, GitCommand::ApplyLeftBehind { commit }).await?;
+
+    Ok(Json(json!({"applied_files": applied["applied_files"]})))
 }
 
 pub async fn load(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<WorkingCopy>> {
@@ -98,8 +155,8 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         return Ok(Json(paused.map_or(Value::Null, |(node_id, _, _)| json!({"node_id": node_id, "ready": [], "left_behind": [], "ignored_files": [], "bytes": 0, "paused": paused_json}))));
     };
     let ready = crate::standby::ready(&state, id, copy.copy["transcript"]["bytes"].as_i64().unwrap_or(0)).await?;
-    let left_behind = sqlx::query_as::<_, (Uuid, String, i64, DateTime<Utc>)>("select node_id, branch, changed_files, left_at from left_behind where conversation_id = $1 order by left_at desc, branch").bind(id).fetch_all(&state.pool).await?;
-    let left_behind: Vec<Value> = left_behind.into_iter().map(|(node_id, branch, changed_files, left_at)| json!({"node_id": node_id, "branch": branch, "changed_files": changed_files, "left_at": left_at})).collect();
+    let left_behind = sqlx::query_as::<_, (Uuid, String, i64, DateTime<Utc>, Option<String>)>("select node_id, branch, changed_files, left_at, commit from left_behind where conversation_id = $1 order by left_at desc, branch").bind(id).fetch_all(&state.pool).await?;
+    let left_behind: Vec<Value> = left_behind.into_iter().map(|(node_id, branch, changed_files, left_at, commit)| json!({"node_id": node_id, "branch": branch, "changed_files": changed_files, "left_at": left_at, "commit": commit})).collect();
 
     Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready, "left_behind": left_behind, "ignored_files": copy.copy["ignored_files"], "bytes": copy_bytes(&copy.copy), "paused": paused_json})))
 }

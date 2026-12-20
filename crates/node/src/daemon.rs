@@ -782,8 +782,9 @@ impl Daemon {
                 let out = self.out.clone();
 
                 tokio::task::spawn_blocking(move || match crate::git::set_aside(&cwd, &branch) {
-                    Ok(Some(changed_files)) => {
-                        let _ = out.send(NodeToControl::LeftBehind { conversation_id, branch, changed_files });
+                    Ok(Some(left)) => {
+                        let patch = Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &left.patch));
+                        let _ = out.send(NodeToControl::LeftBehind { conversation_id, branch, changed_files: left.changed_files, base: Some(left.base), patch });
                     }
                     Ok(None) => {}
                     Err(error) => tracing::warn!(conversation = %conversation_id, "could not set the changes left on this node aside: {error:#}"),

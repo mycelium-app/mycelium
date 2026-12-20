@@ -71,7 +71,17 @@ pub fn working_tree_fingerprint(cwd: &Path) -> Result<String> {
     Ok(fingerprint)
 }
 
-pub fn set_aside(cwd: &Path, branch: &str) -> Result<Option<u64>> {
+pub struct LeftChanges {
+    pub changed_files: u64,
+    pub base: String,
+    pub patch: Vec<u8>,
+}
+
+fn mycelium_identity() -> [(String, String); 4] {
+    [("GIT_AUTHOR_NAME", "Mycelium"), ("GIT_AUTHOR_EMAIL", "noreply@mycelium.invalid"), ("GIT_COMMITTER_NAME", "Mycelium"), ("GIT_COMMITTER_EMAIL", "noreply@mycelium.invalid")].map(|(name, value)| (name.to_string(), value.to_string()))
+}
+
+pub fn set_aside(cwd: &Path, branch: &str) -> Result<Option<LeftChanges>> {
     let status = git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], &[])?;
     let changed_files = status.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()).count() as u64;
 
@@ -81,18 +91,71 @@ pub fn set_aside(cwd: &Path, branch: &str) -> Result<Option<u64>> {
 
     let on_branch = String::from_utf8_lossy(&git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"], &[1])?).trim().to_string();
     let head = String::from_utf8_lossy(&git(cwd, &["rev-parse", "HEAD"], &[])?).trim().to_string();
-    let identity = [("GIT_AUTHOR_NAME", "Mycelium"), ("GIT_AUTHOR_EMAIL", "noreply@mycelium.invalid"), ("GIT_COMMITTER_NAME", "Mycelium"), ("GIT_COMMITTER_EMAIL", "noreply@mycelium.invalid")].map(|(name, value)| (name.to_string(), value.to_string()));
 
     git(cwd, &["switch", "-q", "-c", branch], &[])?;
     git(cwd, &["add", "-A"], &[])?;
-    git_with_env(cwd, &["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "Changes left on this node after the conversation moved"], &[], &identity)?;
+    git_with_env(cwd, &["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "Changes left on this node after the conversation moved"], &[], &mycelium_identity())?;
 
     match on_branch.is_empty() {
         true => git(cwd, &["switch", "-q", "--detach", &head], &[])?,
         false => git(cwd, &["switch", "-q", &on_branch], &[])?,
     };
 
-    Ok(Some(changed_files))
+    let patch = git(cwd, &["diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", &head, branch], &[])?;
+
+    Ok(Some(LeftChanges { changed_files, base: head, patch }))
+}
+
+pub(super) fn keep_left_behind(cwd: &Path, branch: &str, base: &str, patch: &str) -> Result<Value> {
+    let branch_ref = format!("refs/heads/{branch}");
+
+    if !branch.starts_with("mycelium/left/") || git(cwd, &["check-ref-format", &branch_ref], &[]).is_err() {
+        bail!("{branch} is not a branch of changes left behind.");
+    }
+
+    if git(cwd, &["cat-file", "-e", &format!("{base}^{{commit}}")], &[]).is_err() {
+        bail!("This node does not have commit {}, which the changes left behind start from. Push it to the forge from the other node, then try again.", &base[..12.min(base.len())]);
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD.decode(patch).map_err(|_| anyhow!("The changes left behind were damaged in transit."))?;
+    let id = Uuid::new_v4();
+    let scratch_index = std::env::temp_dir().join(format!("mycelium-index-{id}"));
+    let scratch_patch = std::env::temp_dir().join(format!("mycelium-patch-{id}"));
+    let mut env = mycelium_identity().to_vec();
+    env.push(("GIT_INDEX_FILE".to_string(), scratch_index.to_string_lossy().into_owned()));
+
+    let commit = std::fs::write(&scratch_patch, &bytes).map_err(|cause| anyhow!("Could not write the changes left behind: {cause}.")).and_then(|_| {
+        git_with_env(cwd, &["read-tree", base], &[], &env)?;
+        git_with_env(cwd, &["apply", "--cached", "--binary", "--whitespace=nowarn", &scratch_patch.to_string_lossy()], &[], &env)?;
+        let tree = String::from_utf8_lossy(&git_with_env(cwd, &["write-tree"], &[], &env)?).trim().to_string();
+
+        git_with_env(cwd, &["commit-tree", &tree, "-p", base, "-m", "Changes left on another node after the conversation moved"], &[], &env)
+    });
+    let _ = std::fs::remove_file(&scratch_index);
+    let _ = std::fs::remove_file(&scratch_patch);
+    let commit = String::from_utf8_lossy(&commit?).trim().to_string();
+    git(cwd, &["update-ref", &branch_ref, &commit], &[])?;
+
+    Ok(json!({"commit": commit}))
+}
+
+pub(super) fn apply_left_behind(cwd: &Path, commit: &str) -> Result<Value> {
+    if commit.len() < 40 || !commit.chars().all(|character| character.is_ascii_hexdigit()) || git(cwd, &["cat-file", "-e", &format!("{commit}^{{commit}}")], &[]).is_err() {
+        bail!("This node does not have the changes left behind. Wait for them to arrive, then try again.");
+    }
+
+    let patch = git(cwd, &["diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", &format!("{commit}^"), commit], &[])?;
+    let applied_files = patch.split(|byte| *byte == b'\n').filter(|line| line.starts_with(b"diff --git ")).count();
+    let scratch = std::env::temp_dir().join(format!("mycelium-patch-{}", Uuid::new_v4()));
+    std::fs::write(&scratch, &patch).map_err(|cause| anyhow!("Could not write the changes left behind: {cause}."))?;
+    let applied = git(cwd, &["apply", "--binary", "--whitespace=nowarn", &scratch.to_string_lossy()], &[]);
+    let _ = std::fs::remove_file(&scratch);
+
+    if let Err(cause) = applied {
+        bail!("The changes left behind do not apply to this folder: {cause}");
+    }
+
+    Ok(json!({"applied_files": applied_files}))
 }
 
 pub(super) fn snapshot(cwd: &Path, sync: &SyncSettings) -> Result<Value> {
@@ -276,18 +339,73 @@ mod tests {
         let dir = repository();
         write(&dir, "a.txt", "one\n");
         commit_all(&dir, "first");
-        assert_eq!(set_aside(dir.path(), "mycelium/left/example").unwrap(), None);
+        assert!(set_aside(dir.path(), "mycelium/left/example").unwrap().is_none());
 
         write(&dir, "a.txt", "one\nlater\n");
         write(&dir, "notes/b.txt", "untracked\n");
         let set = set_aside(dir.path(), "mycelium/left/example").unwrap();
 
-        assert_eq!(set, Some(2));
+        assert_eq!(set.map(|left| left.changed_files), Some(2));
         assert_eq!(String::from_utf8(git(dir.path(), &["symbolic-ref", "--short", "HEAD"], &[]).unwrap()).unwrap().trim(), "main");
         assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
         assert!(!dir.path().join("notes/b.txt").exists());
         assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:notes/b.txt"], &[]).unwrap()).unwrap(), "untracked\n");
         assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:a.txt"], &[]).unwrap()).unwrap(), "one\nlater\n");
+    }
+
+    fn left_on(source: &tempfile::TempDir) -> GitCommand {
+        let left = set_aside(source.path(), "mycelium/left/example").unwrap().unwrap();
+
+        GitCommand::KeepLeftBehind { branch: "mycelium/left/example".into(), base: left.base, patch: base64::engine::general_purpose::STANDARD.encode(left.patch) }
+    }
+
+    #[test]
+    fn changes_left_on_one_node_are_kept_on_another_as_the_same_branch_without_touching_its_folder() {
+        let origin = bare_origin_with_a_commit();
+        let source = clone_of(&origin);
+        let target = clone_of(&origin);
+        write(&source, "a.txt", "changed on the old node\n");
+        write(&source, "notes/b.txt", "untracked\n");
+
+        let kept = run(target.path(), left_on(&source)).unwrap();
+        let commit = kept["commit"].as_str().unwrap();
+
+        assert_eq!(String::from_utf8(git(target.path(), &["rev-parse", "mycelium/left/example"], &[]).unwrap()).unwrap().trim(), commit);
+        assert_eq!(String::from_utf8(git(target.path(), &["show", "mycelium/left/example:notes/b.txt"], &[]).unwrap()).unwrap(), "untracked\n");
+        assert!(git(target.path(), &["status", "--porcelain"], &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn applying_changes_left_behind_brings_them_in_as_uncommitted_changes() {
+        let origin = bare_origin_with_a_commit();
+        let source = clone_of(&origin);
+        let target = clone_of(&origin);
+        write(&source, "a.txt", "changed on the old node\n");
+        write(&source, "notes/b.txt", "untracked\n");
+        let head = git(target.path(), &["rev-parse", "HEAD"], &[]).unwrap();
+        let kept = run(target.path(), left_on(&source)).unwrap();
+
+        let applied = run(target.path(), GitCommand::ApplyLeftBehind { commit: kept["commit"].as_str().unwrap().into() }).unwrap();
+
+        assert_eq!(applied["applied_files"].as_u64(), Some(2));
+        assert_eq!(std::fs::read_to_string(target.path().join("a.txt")).unwrap(), "changed on the old node\n");
+        assert_eq!(std::fs::read_to_string(target.path().join("notes/b.txt")).unwrap(), "untracked\n");
+        assert_eq!(git(target.path(), &["rev-parse", "HEAD"], &[]).unwrap(), head);
+    }
+
+    #[test]
+    fn changes_left_behind_that_clash_with_this_folder_are_refused_and_the_folder_is_left_as_it_was() {
+        let origin = bare_origin_with_a_commit();
+        let source = clone_of(&origin);
+        let target = clone_of(&origin);
+        write(&source, "a.txt", "changed on the old node\n");
+        let kept = run(target.path(), left_on(&source)).unwrap();
+        write(&target, "a.txt", "changed here too\n");
+
+        let error = run(target.path(), GitCommand::ApplyLeftBehind { commit: kept["commit"].as_str().unwrap().into() }).unwrap_err().to_string();
+
+        assert!(error.contains("do not apply to this folder"), "{error}");
+        assert_eq!(std::fs::read_to_string(target.path().join("a.txt")).unwrap(), "changed here too\n");
     }
 
     #[test]

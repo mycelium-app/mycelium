@@ -97,6 +97,7 @@ pub enum EventKind {
     Environment,
     SessionNotice,
     HandedOver,
+    LeftBehind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -886,11 +886,27 @@ async fn a_node_that_comes_back_after_its_conversation_moved_is_told_to_set_its_
         _ => None,
     })
     .await;
-    back.send(NodeToControl::LeftBehind { conversation_id: conversation, branch: branch.clone(), changed_files: 2 }).await;
+    let base = "0123456789abcdef0123456789abcdef01234567";
+    let patch = base64::engine::general_purpose::STANDARD.encode("diff --git a/a.txt b/a.txt\n");
+    back.send(NodeToControl::LeftBehind { conversation_id: conversation, branch: branch.clone(), changed_files: 2, base: Some(base.into()), patch: Some(patch.clone()) }).await;
+    let commit = "89abcdef0123456789abcdef0123456789abcdef";
+    let (cwd, kept) = answer_next(&mut target, Ok(json!({"commit": commit}))).await;
+    let card = eventually("the card in the thread", || async { server.events(conversation).await.into_iter().find(|event| event["kind"] == json!("left_behind")) }).await;
     let left = eventually("the changes left behind", || async { user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["left_behind"].as_array().filter(|left| !left.is_empty()).cloned() }).await;
+    let applying = tokio::spawn({
+        let user = user.clone();
+        let branch = branch.clone();
+
+        async move { user.json(user.post(&format!("/api/v1/conversations/{conversation}/left-behind/apply")).json(&json!({"branch": branch}))).await }
+    });
+    let (apply_cwd, applied) = answer_next(&mut target, Ok(json!({"applied_files": 2}))).await;
+    let (status, answer) = applying.await.unwrap();
 
     assert!(branch.starts_with(&format!("mycelium/left/{conversation}-")), "{branch}");
-    assert_eq!((left[0]["node_id"].clone(), left[0]["branch"].clone(), left[0]["changed_files"].clone()), (json!(source_id), json!(branch), json!(2)));
+    assert_eq!((cwd.as_str(), kept), (TARGET_PATH, GitCommand::KeepLeftBehind { branch: branch.clone(), base: base.into(), patch }));
+    assert_eq!((card["payload"]["from_node_id"].clone(), card["payload"]["branch"].clone(), card["payload"]["changed_files"].clone(), card["payload"]["commit"].clone()), (json!(source_id), json!(branch), json!(2), json!(commit)));
+    assert_eq!((left[0]["node_id"].clone(), left[0]["branch"].clone(), left[0]["changed_files"].clone(), left[0]["commit"].clone()), (json!(source_id), json!(branch), json!(2), json!(commit)));
+    assert_eq!((apply_cwd.as_str(), applied, status, answer["applied_files"].clone()), (TARGET_PATH, GitCommand::ApplyLeftBehind { commit: commit.into() }, 200, json!(2)));
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use anyhow::{Result, anyhow, bail};
 use commits::{changed, commit, push, remote, undo_last_commit};
 use folder::{create_directory, directories, edit_file, read_file, write_file};
 use history::{branches, diff, graph, head, log, scope_diff, show, status, switch};
-use moves::{apply, move_plan, snapshot, undo};
+use moves::{apply, apply_left_behind, keep_left_behind, move_plan, snapshot, undo};
 pub use moves::{set_aside, working_tree_fingerprint};
 use mycelium_proto::link::GitCommand;
 use repository::{add_remote_worktree, add_worktree, clone, existing_worktrees, register};
@@ -79,6 +79,8 @@ pub fn run(cwd: &Path, command: GitCommand) -> Result<Value> {
         GitCommand::TownPropose => run_town(cwd, &["propose"]),
         GitCommand::MovePlan => move_plan(cwd),
         GitCommand::Snapshot { sync, .. } => snapshot(cwd, &sync),
+        GitCommand::KeepLeftBehind { branch, base, patch } => keep_left_behind(cwd, &branch, &base, &patch),
+        GitCommand::ApplyLeftBehind { commit } => apply_left_behind(cwd, &commit),
         GitCommand::Folder { .. } => Ok(serde_json::json!({"path": cwd.display().to_string()})),
         GitCommand::Apply { branch, head, patch, bundle, credentials, approved_urls } => apply(cwd, &branch, &head, &patch, bundle.as_deref(), credentials.as_ref(), &approved_urls),
         GitCommand::Undo { branch, previous, branch_before } => undo(cwd, &branch, &previous, branch_before.as_deref()),

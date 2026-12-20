@@ -1258,6 +1258,8 @@ class MyceliumApi(
 
     suspend fun currentMove(id: String): MoveProgress? = call("/conversations/$id/move") { client.get(it) { authorise() } }.body()
 
+    suspend fun applyLeftBehind(id: String, branch: String): AppliedLeftBehind = call("/conversations/$id/left-behind/apply") { client.post(it) { authorise(); json(ApplyLeftBehindRequest(branch)) } }.body()
+
     suspend fun cancelMove(id: String) {
         call("/conversations/$id/move") { client.delete(it) { authorise() } }
     }

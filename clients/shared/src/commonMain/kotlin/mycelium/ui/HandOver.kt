@@ -38,6 +38,7 @@ import mycelium.api.NodeWorkingCopy
 import mycelium.api.PatchConversationRequest
 import mycelium.api.WorkingCopy
 import mycelium.state.AppState
+import mycelium.state.DiffTab
 import mycelium.state.Store
 import mycelium.state.ThreadItem
 import mycelium.state.hasWorkspace
@@ -316,5 +317,71 @@ fun RunningMark() {
         StatusMark("Stopped when $node went offline", Tone.Muted, MyIcon.Stop)
     } else {
         StatusMark("Running", Tone.Working, MyIcon.Working)
+    }
+}
+
+class LeftBehindActions(val store: Store, val conversationId: String, val onView: (DiffTab) -> Unit)
+
+val LocalLeftBehind = compositionLocalOf<LeftBehindActions?> { null }
+
+@Composable
+fun LeftBehindCard(item: ThreadItem.LeftBehind) {
+    val actions = LocalLeftBehind.current
+    val colors = MyTheme.colors
+    var applied by remember(item.key) { mutableStateOf(false) }
+    val files = if (item.changedFiles == 1) "1 file" else "${item.changedFiles} files"
+    val after = item.copiedAt.takeIf { it.isNotEmpty() }?.let { " after ${utcStamp(it, withSeconds = true)}" }.orEmpty()
+    val where = "${item.from} came back at ${utcStamp(item.leftAt)} with $files changed$after. They are on ${item.from} in "
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < Tokens.Size.LoginPopover
+        val buttons = @Composable {
+            if (actions != null && item.commit != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                    MyButton({ actions.onView(DiffTab(key = "left:${item.commit}", title = "Left on ${item.from}", closeLabel = "Close Left on ${item.from}", hash = item.commit)) }, text = "View", size = ButtonSize.Sm, muted = true, description = "View the changes left on ${item.from}")
+
+                    if (applied) {
+                        Label("Applied here", style = Tokens.Type.Meta, color = colors.textMuted)
+                    } else {
+                        MyButton({
+                            applied = true
+                            actions.store.act {
+                                try {
+                                    actions.store.api.applyLeftBehind(actions.conversationId, item.branch)
+                                } catch (error: Throwable) {
+                                    applied = false
+                                    throw error
+                                }
+                            }
+                        }, text = "Apply here", size = ButtonSize.Sm, variant = ButtonVariant.Primary, description = "Apply the changes left on ${item.from} here")
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(MyIcon.Branch, colors.textMuted, Tokens.Size.IconSm)
+
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+                Label("Changes left on ${item.from}", style = Tokens.Type.UiStrong)
+                BasicText(buildAnnotatedString {
+                    append(where)
+                    withStyle(SpanStyle(fontFamily = Tokens.Type.Code.fontFamily)) { append(item.branch) }
+                    append(".")
+                }, style = Tokens.Type.Meta.copy(color = colors.textMuted))
+
+                if (stacked) {
+                    buttons()
+                }
+            }
+
+            if (!stacked) {
+                buttons()
+            }
+        }
     }
 }

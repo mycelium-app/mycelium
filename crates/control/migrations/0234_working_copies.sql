@@ -19,6 +19,9 @@ create table left_behind (
     node_id uuid not null references nodes(id) on delete cascade,
     branch text not null,
     changed_files bigint not null,
+    base text,
+    patch text,
+    commit text,
     left_at timestamptz not null default now(),
     primary key (conversation_id, branch)
 );
@@ -32,6 +35,7 @@ create table handovers (
     from_ready_copy boolean not null,
     ready_ms integer not null,
     running_ms integer not null,
+    copied_at timestamptz not null default now(),
     moved_at timestamptz not null default now()
 );
 

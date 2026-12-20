@@ -472,7 +472,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             Some(session_id) => copy_transcript(state, source, target_node_id, session_id, &snapshot["transcript"], &transcript_cwd, route.working_copy.is_some()).await.map_err(|text| reason(&text))?,
             None => false,
         };
-        let handover = |result_id: Uuid, ready_ms: u64| Handover { result_id, from_node_id: source.node_id, from_offline_node: route.working_copy.is_some(), from_ready_copy, ready_ms, running_ms: began.elapsed().as_millis() as u64 };
+        let handover = |result_id: Uuid, ready_ms: u64| Handover { result_id, from_node_id: source.node_id, from_offline_node: route.working_copy.is_some(), from_ready_copy, ready_ms, running_ms: began.elapsed().as_millis() as u64, copied_at: route.working_copy.as_ref().map(|copy| copy.taken_at) };
 
         let agent: AgentId = parse_enum(&source.agent).map_err(|error| reason(error.message()))?;
         let last_event = sqlx::query_scalar::<_, i64>("select coalesce(max(id), 0) from events where conversation_id = $1").bind(conversation_id).fetch_one(&state.pool).await.map_err(|error| reason(ApiError::from(error).message()))?;
