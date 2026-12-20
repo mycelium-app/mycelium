@@ -11,6 +11,7 @@ pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 pub const ABANDONED_CLAIM: Duration = Duration::from_secs(600);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
 pub const DEPENDENCY_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
+pub const DUTY_DIGEST_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 pub const FORGE_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 pub const FORGE_SYNC_MOST_DOUBLINGS: u32 = 5;
 pub const STEER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,6 +124,7 @@ pub struct Config {
     pub scheduler_tick: Duration,
     pub forge_watch_interval: Duration,
     pub dependency_check_interval: Duration,
+    pub duty_digest_interval: Duration,
     pub forge_sync_interval: Duration,
     pub github_api_url: String,
     pub forge_cache_ttl: Duration,
@@ -246,6 +248,7 @@ impl Config {
             scheduler_tick: SCHEDULER_TICK,
             forge_watch_interval: FORGE_WATCH_INTERVAL,
             dependency_check_interval: DEPENDENCY_CHECK_INTERVAL,
+            duty_digest_interval: DUTY_DIGEST_INTERVAL,
             forge_sync_interval: FORGE_SYNC_INTERVAL,
             github_api_url: optional(lookup, "MYCELIUM_GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()).trim_end_matches('/').to_string(),
             forge_cache_ttl: crate::forge_cache::FORGE_CACHE_TTL,

@@ -17,6 +17,7 @@ create table duties (
     wake_detail text,
     pending_wake text,
     round_started_at timestamptz,
+    digest_posted_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );

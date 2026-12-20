@@ -476,6 +476,7 @@ impl Server {
             scheduler_tick: mycelium_control::SCHEDULER_TICK,
             forge_watch_interval: mycelium_control::FORGE_WATCH_INTERVAL,
             dependency_check_interval: mycelium_control::DEPENDENCY_CHECK_INTERVAL,
+            duty_digest_interval: mycelium_control::DUTY_DIGEST_INTERVAL,
             forge_sync_interval: mycelium_control::FORGE_SYNC_INTERVAL,
             github_api_url: "http://127.0.0.1:1".into(),
             forge_cache_ttl: mycelium_control::FORGE_CACHE_TTL,

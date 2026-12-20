@@ -482,6 +482,43 @@ pub async fn watch_dependencies_regularly(state: AppState) {
     run_while_ready(&state, "check the dependency releases that wake duties", state.config.dependency_check_interval, || check_dependencies(&state)).await;
 }
 
+pub async fn post_digests_regularly(state: AppState) {
+    run_while_ready(&state, "post the daily digests of team agents", state.config.scheduler_tick, || post_digests(&state)).await;
+}
+
+async fn post_digests(state: &AppState) -> ApiResult<()> {
+    let due = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>)>(
+        "select d.assistant_id, a.owner, a.conversation_id, a.name, coalesce(d.digest_posted_at, d.created_at) from duties d join assistants a on a.id = d.assistant_id
+         where a.archived_at is null and a.conversation_id is not null and (d.digest_posted_at is null or d.digest_posted_at <= now() - make_interval(secs => $1))",
+    )
+    .bind(state.config.duty_digest_interval.as_secs_f64())
+    .fetch_all(&state.pool)
+    .await?;
+
+    for (assistant_id, owner, conversation_id, name, since) in due {
+        let counts = sqlx::query_as::<_, (String, i64)>("select state, count(*) from duty_results where assistant_id = $1 and updated_at > $2 group by state").bind(assistant_id).bind(since).fetch_all(&state.pool).await?;
+        let count_of = |wanted: &str| counts.iter().find(|(found, _)| found == wanted).map_or(0, |(_, count)| *count);
+        let parts: Vec<String> = [("ready", "ready for you", "ready for you"), ("retesting", "retesting", "retesting"), ("stale", "stale", "stale"), ("write_up", "write-up", "write-ups")]
+            .into_iter()
+            .filter_map(|(wanted, one, many)| match count_of(wanted) {
+                0 => None,
+                1 => Some(format!("1 {one}")),
+                count => Some(format!("{count} {many}")),
+            })
+            .collect();
+
+        if parts.is_empty() {
+            continue;
+        }
+
+        let message = format!("{name} since its last digest: {}.", parts.join(", "));
+        crate::inbox_feed::post_from_agent(state, owner, conversation_id, &json!({"message": message})).await?.map_err(|problem| ApiError::internal(problem))?;
+        sqlx::query("update duties set digest_posted_at = now() where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+    }
+
+    Ok(())
+}
+
 async fn check_dependencies(state: &AppState) -> ApiResult<()> {
     let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
         "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)

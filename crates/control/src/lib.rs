@@ -154,7 +154,7 @@ pub use forge_cache::FORGE_CACHE_TTL;
 pub use activity_sweep::conversation_sweeps;
 pub use routing::CONVERSATIONS_WAITING_FOR_A_NODE;
 pub use traces::recorder;
-pub use config::{ABANDONED_CLAIM, AGENT_UPDATE_RETRY, Cidr, Config, DEPENDENCY_CHECK_INTERVAL, DEVICE_CODE_LIFETIME, FORGE_SYNC_INTERVAL, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, CLIENT_TOOL_TIMEOUT, VERSION_CHECK_INTERVAL};
+pub use config::{ABANDONED_CLAIM, AGENT_UPDATE_RETRY, Cidr, Config, DEPENDENCY_CHECK_INTERVAL, DUTY_DIGEST_INTERVAL, DEVICE_CODE_LIFETIME, FORGE_SYNC_INTERVAL, FORGE_WATCH_INTERVAL, OidcConfig, TokenExchangeConfig, PublicFetchRouting, SCHEDULER_TICK, STEER_TIMEOUT, STOP_DEADLINE, LOST_SESSION_GRACE, STREAM_CAPACITY, STREAM_HEARTBEAT_INTERVAL, STREAM_RECHECK_INTERVAL, TRACE_KEPT_IN_FULL, GIT_TIMEOUT, MCP_KEEP_ALIVE, TOOLS_LISTING_GRACE, CLIENT_TOOL_TIMEOUT, VERSION_CHECK_INTERVAL};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -372,6 +372,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(duties::run_regularly(state.clone()));
     tokio::spawn(duties::watch_forges_regularly(state.clone()));
     tokio::spawn(duties::watch_dependencies_regularly(state.clone()));
+    tokio::spawn(duties::post_digests_regularly(state.clone()));
     tokio::spawn(conversations::wake_regularly(state.clone()));
     tokio::spawn(watches::deliver_regularly(state.clone()));
     tokio::spawn(forge_sync::sync_regularly(state.clone()));

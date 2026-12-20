@@ -900,3 +900,32 @@ async fn when_main_moves_a_prepared_branch_is_retested_and_comes_back_ready_or_s
     submit(json!({})).await;
     assert_eq!(state_of_result().await, "ready");
 }
+
+async fn feed_messages(server: &Server) -> Vec<String> {
+    let (_, feed) = server.user.json(server.user.get("/api/v1/inbox/feed")).await;
+
+    feed["posts"].as_array().unwrap().iter().map(|post| post["message"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_digest_of_new_results_goes_to_the_feed_and_counts_only_what_changed_since_the_last_one() {
+    let server = Server::start_with(|config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.duty_digest_interval = Duration::ZERO;
+    })
+    .await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let (agent, _) = submitted(&server, &mut link, Some("scout/212-upload-retry")).await;
+
+    let first = common::eventually("the first digest", || async { feed_messages(&server).await.into_iter().find(|message| message.contains("Patch scout")) }).await;
+    assert_eq!(first, "Patch scout since its last digest: 1 ready for you.");
+
+    let harbour: Uuid = sqlx::query_scalar("select id from projects where name = 'harbour'").fetch_one(&server.pool).await.unwrap();
+    let group: Uuid = sqlx::query_scalar("select group_id from assistants where id = $1::uuid").bind(&agent.id).fetch_one(&server.pool).await.unwrap();
+    let (_, crash) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": group, "title": "Crash when a webhook has no body", "body": "Send an empty webhook.", "project_id": harbour}))).await;
+    let write_up = common::call_tool(&server, &agent.token, agent.conversation, "submit_result", json!({"number": crash["number"], "summary": "Two directions, needs your call", "write_up": "Reject an empty body or treat it as a ping."})).await;
+    assert!(write_up["isError"] != json!(true), "{crash} {write_up}");
+
+    let second = common::eventually("the second digest", || async { feed_messages(&server).await.into_iter().find(|message| message.contains("Patch scout") && message.contains("write-up")) }).await;
+    assert_eq!(second, "Patch scout since its last digest: 1 write-up.");
+}
