@@ -18,12 +18,10 @@ import mycelium.state.instantOrNull
 import mycelium.state.utcStamp
 
 @Composable
-internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, onPick: (String) -> Unit) {
-    var open by remember(assistant.id) { mutableStateOf(false) }
+internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, open: Boolean, onOpen: (Boolean) -> Unit, button: Boolean, onPick: (String) -> Unit) {
     var query by remember(assistant.id) { mutableStateOf("") }
     var sessions by remember(assistant.id) { mutableStateOf<List<AssistantSession>?>(null) }
     val runner = rememberAction(assistant.id)
-    val touch = LocalTouch.current
 
     LaunchedEffect(open) {
         if (open) {
@@ -33,19 +31,21 @@ internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, on
     }
 
     Box {
-        MyButton(
-            { open = true },
-            text = "Sessions".takeUnless { touch },
-            icon = MyIcon.Restore,
-            description = "Sessions",
-            muted = true,
-            size = ButtonSize.Sm,
-            selected = open,
-            trailingIcon = MyIcon.ChevronDown.takeUnless { touch },
-        )
+        if (button) {
+            MyButton(
+                { onOpen(true) },
+                text = "Sessions",
+                icon = MyIcon.Restore,
+                description = "Sessions",
+                muted = true,
+                size = ButtonSize.Sm,
+                selected = open,
+                trailingIcon = MyIcon.ChevronDown,
+            )
+        }
 
         if (open) {
-            MenuPopup(onDismiss = { open = false }, width = Tokens.Size.SessionsMenu, loading = sessions == null && runner.failure == null) {
+            MenuPopup(onDismiss = { onOpen(false) }, width = Tokens.Size.SessionsMenu, loading = sessions == null && runner.failure == null) {
                 TextInput(query, { query = it }, label = "Search sessions", showLabel = false, placeholder = "Search sessions", leadingIcon = MyIcon.Search, modifier = Modifier.padding(Tokens.Space.S1))
                 runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
@@ -62,7 +62,7 @@ internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, on
                     for (session in members) {
                         MenuItem(
                             session.title,
-                            onClick = { open = false; onPick(session.id) },
+                            onClick = { onOpen(false); onPick(session.id) },
                             checked = session.id == shown,
                             hint = "Current".takeIf { session.current },
                             detail = "${sessionStarted(session.startedAt, now)} · ${if (session.turns == 1L) "1 turn" else "${session.turns} turns"}",

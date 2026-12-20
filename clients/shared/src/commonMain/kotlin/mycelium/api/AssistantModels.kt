@@ -267,3 +267,17 @@ data class TeamRole(
     @SerialName("comment_write_up") val commentWriteUp: Boolean? = null,
     @SerialName("post_digest") val postDigest: Boolean? = null,
 )
+
+@Serializable
+data class OutlineAccount(val id: String, val name: String)
+
+@Serializable
+data class RolesLocation(
+    @SerialName("integration_id") val integrationId: String,
+    @SerialName("collection_id") val collectionId: String,
+    @SerialName("integration_name") val integrationName: String = "",
+    @SerialName("collection_name") val collectionName: String = "",
+)
+
+@Serializable
+data class PutRolesLocation(@SerialName("integration_id") val integrationId: String, @SerialName("collection_id") val collectionId: String)

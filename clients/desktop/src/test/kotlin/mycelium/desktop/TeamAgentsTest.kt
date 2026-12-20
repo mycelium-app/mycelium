@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performClick
@@ -26,6 +27,7 @@ import mycelium.state.Store
 import mycelium.ui.AssistantSection
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.TeamSettings
 import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.After
@@ -69,13 +71,24 @@ private fun project(id: String, name: String) = """{"id":"$id","node_id":"n1","n
 private fun conversation(id: String, title: String) = """{"id":"$id","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"$title","status":"review",
 "acp_session_id":"s","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null}"""
 
-private fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: String): Store {
+private const val Located = """{"integration_id":"o-personal","collection_id":"col-agents","integration_name":"Personal docs","collection_name":"Agents"}"""
+
+private const val Outlines = """[{"id":"o-personal","name":"Personal docs"},{"id":"o-work","name":"Work docs"},{"id":"o-lab","name":"Lab docs"}]"""
+
+private const val Collections = """[{"id":"col-handbook","name":"Handbook"},{"id":"col-agents","name":"Agents"},{"id":"col-empty","name":"Engineering"}]"""
+
+private fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: () -> String, location: () -> String = { Located }): Store {
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
         when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
-            path.endsWith("/team-roles") -> if (roles.startsWith("[")) HttpStatusCode.OK to roles else HttpStatusCode.Conflict to roles
+            path.endsWith("/team-roles/location") && method == "PUT" -> HttpStatusCode.OK to Located.replace("col-agents", Regex("\"collection_id\":\"([^\"]*)\"").find(body)!!.groupValues[1])
+            path.endsWith("/team-roles/location") -> HttpStatusCode.OK to location()
+            path.endsWith("/team-roles/outlines") -> HttpStatusCode.OK to Outlines
+            path.endsWith("/collections") -> HttpStatusCode.OK to Collections
+            path.endsWith("/team-roles/base") -> HttpStatusCode.OK to Roles
+            path.endsWith("/team-roles") -> roles().let { if (it.startsWith("[")) HttpStatusCode.OK to it else HttpStatusCode.Conflict to it }
             path.endsWith("/assistants") && method == "POST" -> HttpStatusCode.Created to plainAssistantJson("new", Regex("\"name\":\"([^\"]*)\"").find(body)!!.groupValues[1]).also { assistants += it }
             path.endsWith("/assistants") -> HttpStatusCode.OK to assistants.joinToString(prefix = "[", postfix = "]")
             path.endsWith("/duty/results/i-212/pick-up") -> HttpStatusCode.Created to conversation("c-picked", "Pick up #212")
@@ -128,9 +141,10 @@ class TeamAgentsTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     private var roles = Roles
+    private var location = Located
 
     private fun shell(assistants: MutableList<String>, route: Route) {
-        val store = teamStore(scopes, planes, requests, assistants, roles)
+        val store = teamStore(scopes, planes, requests, assistants, { roles }, { location })
 
         rule.setContent { MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
     }
@@ -176,11 +190,68 @@ class TeamAgentsTest {
     }
 
     @Test
-    fun withoutOutlineTheDialogSaysHowToAddRoles() {
-        roles = """{"error":"outline_missing","message":"Connect Outline in Settings, Integrations to read team roles."}"""
+    fun beforeRolesHaveAPlaceTheDialogAsksForAnOutlineAccountAndCollectionAndWritesNothing() {
+        location = "null"
+        roles = """[]"""
         shell(mutableListOf(), Route.NewTeamAgent)
 
-        waitForText("Connect Outline in Settings, Integrations to read team roles.")
+        waitForText("Choose an account")
+        rule.onNodeWithText("Choose an account").performClick()
+        waitForText("Work docs")
+        rule.onNodeWithText("Work docs").performClick()
+        waitForText("Choose a collection")
+        rule.onNodeWithText("Choose a collection").performClick()
+        waitForText("Engineering")
+        rule.onNodeWithText("Engineering").performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/team-roles/location" } }
+        assertEquals("""{"integration_id":"o-work","collection_id":"col-empty"}""", requests.first { it.first == "PUT /api/v1/team-roles/location" }.second)
+        waitForText("Add the four base roles here")
+        assertEquals(0, requests.count { it.first == "POST /api/v1/team-roles/base" })
+    }
+
+    @Test
+    fun anEmptyCollectionGetsTheBaseRolesOnlyWhenThePersonAsksForThem() {
+        roles = """[]"""
+        shell(mutableListOf(), Route.NewTeamAgent)
+
+        waitForText("Add the four base roles here")
+        assertEquals(0, requests.count { it.first == "POST /api/v1/team-roles/base" })
+        rule.onNodeWithText("Add the four base roles here").performClick()
+
+        waitForText("Prepares a tested patch and a write-up for open issues")
+        assertEquals(1, requests.count { it.first == "POST /api/v1/team-roles/base" })
+    }
+
+    @Test
+    fun whereRolesLiveCanBeChangedFromTheDialogAndProjectsSayWhatTheyAreFor() {
+        shell(mutableListOf(), Route.NewTeamAgent)
+
+        waitForText("Roles are documents under Team in Agents on Personal docs. Add a document there to add a role.")
+        waitForText("The repositories it watches and prepares branches in.")
+        rule.onNodeWithText("Change where roles live").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Choose where they live.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, rule.onAllNodesWithText("Personal docs").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Change where roles live").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun settingsTeamChoosesWhereRolesLive() {
+        location = "null"
+        val store = teamStore(scopes, planes, requests, mutableListOf(), { roles }, { location })
+        rule.setContent { MyceliumTheme(true) { TeamSettings(store) } }
+
+        waitForText("Choose an account")
+        rule.onNodeWithText("Choose an account").performClick()
+        waitForText("Lab docs")
+        rule.onNodeWithText("Lab docs").performClick()
+        rule.onNodeWithText("Choose a collection").performClick()
+        waitForText("Agents")
+        rule.onAllNodesWithText("Agents").onLast().performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/team-roles/location" } }
+        assertEquals("""{"integration_id":"o-lab","collection_id":"col-agents"}""", requests.first { it.first == "PUT /api/v1/team-roles/location" }.second)
     }
 
     @Test
@@ -224,6 +295,9 @@ class TeamAgentsRenderTest {
     @get:Rule
     val scopes = TestScopes()
 
+    private var roles = Roles
+    private var location = Located
+
     private val planes = mutableListOf<FakeControlPlane>()
 
     @After
@@ -231,10 +305,10 @@ class TeamAgentsRenderTest {
 
     private val pageText = listOf("Patch scout", "Sleeping until", ScoutDuty, "Wakes on:", "#212 Uploads stall on a flaky connection", "harbour · scout/212-upload-retry", "Retesting", "Read write-up", "Pick up")
     private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed", "Team agents never push to main")
-    private val newText = listOf("Roles are documents in Outline under Agents/Team", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "It starts sleeping and runs its first round", "Cancel", "Create")
+    private val newText = listOf("Roles are documents under Team in Agents on Personal docs", "Change where roles live", "The repositories it watches and prepares branches in.", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "It starts sleeping and runs its first round", "Cancel", "Create")
 
     private fun render(width: Int, route: Route, name: String, waitFor: String, texts: List<String>, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout, WorkingGardener, QuotaScribe), Roles)
+        val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout, WorkingGardener, QuotaScribe), { roles }, { location })
 
         setContent {
             CompositionLocalProvider(LocalTouch provides (width < 600)) {
@@ -272,4 +346,19 @@ class TeamAgentsRenderTest {
 
     @Test
     fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick() }
+
+    private val chooseText = listOf("Roles are documents under Team in an Outline collection. Choose where they live.", "Outline account", "Choose an account", "Collection", "Choose an account first", "The repositories it watches and prepares branches in.")
+    private val emptyText = listOf("Roles are documents under Team in Agents on Personal docs", "Agents has no roles yet.", "Add the four base roles here", "Change where roles live")
+
+    @Test
+    fun theDialogBeforeRolesHaveAPlaceIsWholeAtDesktopWidth() { location = "null"; roles = "[]"; render(1280, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
+
+    @Test
+    fun theDialogBeforeRolesHaveAPlaceIsWholeAtPhoneWidth() { location = "null"; roles = "[]"; render(360, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
+
+    @Test
+    fun theDialogWithAnEmptyCollectionIsWholeAtDesktopWidth() { roles = "[]"; render(1280, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) }
+
+    @Test
+    fun theDialogWithAnEmptyCollectionIsWholeAtPhoneWidth() { roles = "[]"; render(360, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) }
 }

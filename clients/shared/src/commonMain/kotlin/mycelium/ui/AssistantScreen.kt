@@ -57,9 +57,19 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
     }
 
     var viewing by remember(id) { mutableStateOf<String?>(null) }
+    var sessionsOpen by remember(id) { mutableStateOf(false) }
+    val touch = LocalTouch.current
     val conversationId = viewing ?: assistant.conversationId
-    val title: @Composable RowScope.() -> Unit = { AssistantTitle(store, state, assistant, conversationId, onBack, onPick = { viewing = it.takeUnless { picked -> picked == assistant.conversationId } }) }
-    val menu: @Composable (() -> Unit) -> Unit = { close -> AssistantMenuItems(store, state, assistant, close, onOpenSettings) }
+    val title: @Composable RowScope.() -> Unit = { AssistantTitle(state, assistant, onBack) {
+            SessionsMenu(store, assistant, conversationId, sessionsOpen, { sessionsOpen = it }, button = !touch) { picked -> viewing = picked.takeUnless { it == assistant.conversationId } }
+        } }
+    val menu: @Composable (() -> Unit) -> Unit = { close ->
+        if (touch) {
+            MenuItem("Sessions", onClick = { close(); sessionsOpen = true }, leading = MyIcon.Restore)
+        }
+
+        AssistantMenuItems(store, state, assistant, close, onOpenSettings)
+    }
     val notices: @Composable () -> Unit = {
         if (assistant.duty != null) {
             DutyPanel(store, state, assistant, onOpenConversation, onOpenIssue)
@@ -94,7 +104,7 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
 }
 
 @Composable
-private fun RowScope.AssistantTitle(store: Store, state: AppState, assistant: Assistant, shown: String?, onBack: () -> Unit, onPick: (String) -> Unit) {
+private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBack: () -> Unit, sessions: @Composable () -> Unit) {
     val groupName = assistant.groupId?.let { state.groups[it]?.name }
     val subtitle = (if (assistant.duty != null) teamSubtitle(state, state.duties[assistant.id]) ?: "Team" else groupName).takeUnless { LocalTouch.current }
 
@@ -108,7 +118,7 @@ private fun RowScope.AssistantTitle(store: Store, state: AppState, assistant: As
         subtitle?.let { Label(it, Modifier.weight(1f, fill = false), style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
     }
 
-    SessionsMenu(store, assistant, shown, onPick)
+    sessions()
 }
 
 @Composable
