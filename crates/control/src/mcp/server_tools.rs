@@ -35,11 +35,16 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         return Ok(ToolReply::text(&refusal, true));
     }
 
+    let conversation = caller.conversation_id().await?;
+
+    if let Some(refusal) = crate::duties::forge_write_refusal(state, conversation, server, tool).await? {
+        return Ok(ToolReply::text(&refusal, true));
+    }
+
     if let Err(refusal) = server.limit_arguments(&audience, tool, &mut arguments) {
         return Ok(ToolReply::text(&refusal, true));
     }
 
-    let conversation = caller.conversation_id().await?;
     let mut decision = "auto";
     let mut answer = None;
     let filter = response_editor::take_filter(&mut arguments);

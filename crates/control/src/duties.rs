@@ -2,6 +2,7 @@ use crate::account_usage;
 use crate::assistants::{self, StartOverrides};
 use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
+use crate::chat_tool_servers::ServerRow;
 use crate::chats::CHAT_AGENT;
 use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
@@ -12,7 +13,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use mycelium_proto::api::PromptRequest;
+use mycelium_proto::api::{PromptRequest, ToolKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -193,6 +194,20 @@ pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .await?;
 
     Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn forge_write_refusal(state: &AppState, conversation_id: Option<Uuid>, server: &ServerRow, tool: &str) -> ApiResult<Option<String>> {
+    let Some(conversation_id) = conversation_id else {
+        return Ok(None);
+    };
+
+    if server.forge_id.is_none() || server.tool_kind(tool) == ToolKind::Read {
+        return Ok(None);
+    }
+
+    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+
+    Ok(team_agent.then(|| format!("Team agents only prepare work, so {} refused {tool}: they never comment on a forge, open pull or merge requests, or change a repository through it. Push your branch through Mycelium and put the write-up on the Mycelium issue instead.", server.name)))
 }
 
 pub async fn round_ended(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {

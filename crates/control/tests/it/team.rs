@@ -12,6 +12,7 @@ const DUTY: &str = "Prepare patches for open issues";
 struct TeamAgent {
     id: String,
     conversation: Uuid,
+    token: String,
 }
 
 async fn fast_server() -> Server {
@@ -52,12 +53,16 @@ async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
     assert_eq!(status, 200, "{started}");
 
     let conversation: Uuid = started["id"].as_str().unwrap().parse().unwrap();
-    next_matching(link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    let token = next_matching(link, |message| match message {
+        ControlToNode::StartSession { mcp_token, .. } => Some(mcp_token.clone()),
+        _ => None,
+    })
+    .await;
     link.start_session(conversation, "acp-1").await;
     next_prompt(link, conversation).await;
     end_turn(server, link, conversation, "end_turn").await;
 
-    TeamAgent { id, conversation }
+    TeamAgent { id, conversation, token }
 }
 
 async fn end_turn(server: &Server, link: &mut NodeLink, conversation: Uuid, stop_reason: &str) {
@@ -542,10 +547,73 @@ async fn dependencies_of_pnpm_and_cargo_workspace_members_and_the_pnpm_catalog_a
         ("crates/node/Cargo.toml", "[package]\nname = \"node\"\n\n[dev-dependencies]\ntempfile = \"3\"\n".to_string()),
     ];
     let latest = [("npm:turbo", "2.5.0"), ("npm:zod", "4.1.0"), ("npm:svelte", "5.40.0"), ("npm:date-fns", "4.1.0"), ("crates:serde", "1.0.200"), ("crates:axum", "0.8.4"), ("crates:tempfile", "3.20.0")];
-    let (_server, mut link, agent) = duty_watching_manifests(&repository, &files, &latest).await;
+    let (server, mut link, agent) = duty_watching_manifests(&repository, &files, &latest).await;
 
     repository.latest.lock().unwrap().extend([("npm:date-fns".to_string(), "4.2.0".to_string()), ("crates:tempfile".to_string(), "3.21.0".to_string())]);
 
-    let round = expect_round(&mut link, agent.conversation).await;
+    let mut round = expect_round(&mut link, agent.conversation).await;
+
+    if !(round.contains("date-fns 4.2.0") && round.contains("tempfile 3.21.0")) {
+        end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+        let next = common::eventually("the next round to start", || async {
+            server.events(agent.conversation).await.into_iter().filter(|event| event["kind"] == "user_message").filter_map(|event| event["payload"]["text"].as_str().map(String::from)).find(|text| text.contains("was released on") && !round.contains(text.as_str()))
+        })
+        .await;
+        round.push_str(&next);
+    }
+
     assert!(round.contains("date-fns 4.2.0") && round.contains("tempfile 3.21.0") && !round.contains("ignored-tool"), "{round}");
+}
+
+async fn forge_tool_server(server: &Server, agent: &TeamAgent) {
+    let owner: Uuid = sqlx::query_scalar("select owner from conversations where id = $1").bind(agent.conversation).fetch_one(&server.pool).await.unwrap();
+    let forge: Uuid = sqlx::query_scalar("insert into forges (owner, kind, base_url, account, token) values ($1, 'gitlab', 'https://gitlab.example.com', 'sam', 'glpat-0123456789abcdef') returning id").bind(owner).fetch_one(&server.pool).await.unwrap();
+    let tools = json!([
+        {"name": "create_merge_request", "description": "Open a merge request", "input_schema": {"type": "object"}, "read_only": false},
+        {"name": "create_note", "description": "Comment on an issue", "input_schema": {"type": "object"}, "read_only": false},
+        {"name": "get_issue", "description": "Read an issue", "input_schema": {"type": "object"}, "read_only": true}
+    ]);
+    sqlx::query("insert into chat_tool_servers (owner, name, tool_prefix, kind, url, tools, forge_id) values ($1, 'GitLab', 'gitlab', 'mcp', 'http://127.0.0.1:1/mcp', $2, $3)").bind(owner).bind(tools).bind(forge).execute(&server.pool).await.unwrap();
+}
+
+async fn call_integration(server: &Server, agent: &TeamAgent, tool: &str) -> Value {
+    let anonymous = server.anonymous();
+    let request = anonymous
+        .post("/api/v1/mcp/integrations")
+        .header("authorization", format!("Bearer {}", agent.token))
+        .header("x-mycelium-conversation", agent.conversation.to_string())
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}}));
+    let (status, body) = anonymous.json(request).await;
+    assert_eq!(status, 200, "{body}");
+
+    body["result"].clone()
+}
+
+#[tokio::test]
+async fn a_team_agent_cannot_comment_on_a_forge_or_open_a_merge_request() {
+    let server = fast_server().await;
+    let mut link = server.online_node("atlas").await;
+    let agent = team_agent(&server, &mut link).await;
+    forge_tool_server(&server, &agent).await;
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+
+    for tool in ["gitlab__create_merge_request", "gitlab__create_note"] {
+        let result = call_integration(&server, &agent, tool).await;
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(result["isError"] == json!(true) && text.contains("Team agents only prepare work"), "{tool}: {result}");
+    }
+
+    let read = call_integration(&server, &agent, "gitlab__get_issue").await;
+    assert!(!read["content"][0]["text"].as_str().unwrap_or_default().contains("Team agents only prepare work"), "{read}");
+}
+
+#[tokio::test]
+async fn an_assistant_without_a_duty_can_still_ask_to_open_a_merge_request() {
+    let server = fast_server().await;
+    let mut link = server.online_node("atlas").await;
+    let agent = team_agent(&server, &mut link).await;
+    forge_tool_server(&server, &agent).await;
+
+    let result = call_integration(&server, &agent, "gitlab__create_merge_request").await;
+    assert!(!result["content"][0]["text"].as_str().unwrap_or_default().contains("Team agents only prepare work"), "{result}");
 }

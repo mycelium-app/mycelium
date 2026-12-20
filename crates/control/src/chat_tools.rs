@@ -311,6 +311,10 @@ impl Toolbox {
                 Ok((answer.text(), answer.is_error))
             }
             Source::BuiltIn { server } => {
+                if let Some(refusal) = crate::duties::forge_write_refusal(state, Some(conversation_id), server, &tool.original).await? {
+                    return Ok((refusal, true));
+                }
+
                 let Some(integration) = server.integration() else {
                     return Ok((format!("{} is not a built-in integration Mycelium knows. Remove it and add it again.", tool.server), true));
                 };
@@ -320,6 +324,10 @@ impl Toolbox {
                 Ok(output.text_only())
             }
             Source::Remote { server } => {
+                if let Some(refusal) = crate::duties::forge_write_refusal(state, Some(conversation_id), server, &tool.original).await? {
+                    return Ok((refusal, true));
+                }
+
                 if let Some(refusal) = server.refusal(&tool.original, input) {
                     return Ok((refusal, true));
                 }
