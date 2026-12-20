@@ -1,4 +1,5 @@
 pub mod relay;
+pub mod sandbox;
 
 use anyhow::{Context, Result, bail};
 use relay::{RELAY_URL_ENV, Relay};
@@ -81,7 +82,7 @@ impl Shared {
     }
 }
 
-pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Result<()> {
+pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>, sandbox: Option<sandbox::Rules>) -> Result<()> {
     let Some((program, args)) = command.split_first() else {
         bail!("Give the agent command after --.");
     };
@@ -120,7 +121,19 @@ pub async fn run(dir: PathBuf, command: Vec<String>, relay: Option<Relay>) -> Re
     });
 
     #[cfg(unix)]
-    let mut agent = Command::new(program);
+    let mut agent = match &sandbox {
+        Some(rules) => {
+            let mut command = Command::new(std::env::current_exe()?);
+            command.args(["sandboxed", "--rules", &serde_json::to_string(rules)?, "--", program]);
+            command
+        }
+        None => Command::new(program),
+    };
+    #[cfg(windows)]
+    if sandbox.is_some() {
+        bail!("This node cannot sandbox a team agent yet, so its session was not started.");
+    }
+
     #[cfg(windows)]
     let mut agent = {
         let mut command = Command::new(std::env::current_exe()?);

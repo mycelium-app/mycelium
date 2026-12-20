@@ -9,6 +9,8 @@ license = "WTFPL"
 publish = false
 
 [workspace.dependencies]
+landlock = "0.4.8"
+seccompiler = "0.5.0"
 mycelium-proto = { path = "crates/proto" }
 mycelium-reporting = { path = "crates/reporting" }
 mycelium-control = { path = "crates/control" }

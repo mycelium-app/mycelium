@@ -128,7 +128,7 @@ async fn the_token_stops_working_when_the_agent_ends_and_is_in_no_journal_or_log
     let noted = outside.path().join("url");
     let script = format!("printf '%s' \"$MYCELIUM_RELAY_URL\" > '{}'; env >&2; echo \"{{\\\"url\\\":\\\"$MYCELIUM_RELAY_URL\\\"}}\"", noted.display());
 
-    run(dir.path().to_path_buf(), vec!["sh".into(), "-c".into(), script], Some(provider.relay())).await.unwrap();
+    run(dir.path().to_path_buf(), vec!["sh".into(), "-c".into(), script], Some(provider.relay()), None).await.unwrap();
 
     let url = std::fs::read_to_string(noted).unwrap();
     let journal = std::fs::read_to_string(dir.path().join("journal.jsonl")).unwrap();

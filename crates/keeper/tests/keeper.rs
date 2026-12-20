@@ -43,7 +43,7 @@ impl Client {
 }
 
 fn start(dir: &Path, script: &str) -> tokio::task::JoinHandle<anyhow::Result<()>> {
-    tokio::spawn(run(dir.to_path_buf(), vec!["sh".into(), "-c".into(), script.into()], None))
+    tokio::spawn(run(dir.to_path_buf(), vec!["sh".into(), "-c".into(), script.into()], None, None))
 }
 
 #[tokio::test]

@@ -37,6 +37,16 @@ enum Command {
         /// Read the model provider to relay to, with its key, from standard input
         #[arg(long)]
         relay: bool,
+        /// Run the agent in a sandbox with these rules, as JSON
+        #[arg(long)]
+        sandbox: Option<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    #[command(hide = true)]
+    Sandboxed {
+        #[arg(long)]
+        rules: String,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
@@ -166,13 +176,20 @@ async fn main() -> Result<()> {
             ServiceCommand::Run => mycelium_node::service::run(),
         },
         Command::Node { command: NodeCommand::VibeSignIn } => mycelium_node::vibe_sign_in::run().await,
-        Command::Keeper { dir, relay, command } => {
+        Command::Keeper { dir, relay, sandbox, command } => {
             let relay = match relay {
                 true => Some(serde_json::from_reader(std::io::stdin()).context("read the model provider")?),
                 false => None,
             };
 
-            mycelium_keeper::run(dir, command, relay).await
+            let sandbox = sandbox.map(|rules| serde_json::from_str(&rules)).transpose().context("read the sandbox rules")?;
+
+            mycelium_keeper::run(dir, command, relay, sandbox).await
+        }
+        Command::Sandboxed { rules, command } => {
+            let rules = serde_json::from_str(&rules).context("read the sandbox rules")?;
+
+            match mycelium_keeper::sandbox::exec(&rules, &command)? {}
         }
         #[cfg(windows)]
         Command::KeeperChild { command } => std::process::exit(mycelium_keeper::windows::run_child(command)?),
