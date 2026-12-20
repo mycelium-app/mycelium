@@ -61,7 +61,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "submit_result",
-            "description": "Team agents only. Hand the person a prepared result for an issue: posts the write-up as a comment on the issue, links the branch you pushed through Mycelium when there is one, and puts the result in your Ready for you list. Submitting again for the same issue replaces the listed result, which is how a branch retested after main moves comes back Ready or goes Stale.",
+            "description": "Team agents only. Hand the person a prepared result for an issue: puts it in your Ready for you list and, unless your duty turns this off, posts the write-up as a comment on the issue and links the branch you pushed through Mycelium. Submitting again for the same issue replaces the listed result, which is how a branch retested after main moves comes back Ready or goes Stale.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -475,7 +475,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             }
         }
         "submit_result" => {
-            let Some(prefix) = crate::duties::branch_prefix(state, conversation_id).await? else {
+            let Some((prefix, comment_write_up)) = crate::duties::submission_settings(state, conversation_id).await? else {
                 return Ok(ToolReply::text("Only a team agent submits results. Comment on the issue with comment_on_issue instead.", true));
             };
             let text_of = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
@@ -491,17 +491,22 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 return Ok(ToolReply::text(&format!("Nothing was submitted. Give the branch you pushed through Mycelium, which starts with {prefix}; {branch} does not."), true));
             }
 
-            let actor = Actor::agent(state, conversation_id).await?;
-            let entry = match group_issues::comment(state, owner, &issue, &actor, write_up).await {
-                Ok(entry) => entry,
-                Err(error) => return Ok(ToolReply::text(&format!("Nothing was submitted. {}", error.message()), true)),
-            };
+            let mut write_up_entry_id = None;
 
-            if let Some(branch) = branch {
-                group_issues::link_branch(state, owner, &issue, &actor, branch).await?;
+            if comment_write_up {
+                let actor = Actor::agent(state, conversation_id).await?;
+
+                match group_issues::comment(state, owner, &issue, &actor, write_up).await {
+                    Ok(entry) => write_up_entry_id = Some(entry.id),
+                    Err(error) => return Ok(ToolReply::text(&format!("Nothing was submitted. {}", error.message()), true)),
+                }
+
+                if let Some(branch) = branch {
+                    group_issues::link_branch(state, owner, &issue, &actor, branch).await?;
+                }
             }
 
-            crate::duties::record_result(state, conversation_id, issue.id, branch, stale, summary, entry.id).await?;
+            crate::duties::record_result(state, conversation_id, issue.id, branch, stale, summary, write_up, write_up_entry_id).await?;
 
             Ok(ToolReply::text(&format!("Submitted a result for #{number}. It is in your Ready for you list."), false))
         }

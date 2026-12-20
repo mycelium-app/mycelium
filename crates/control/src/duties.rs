@@ -28,7 +28,7 @@ const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail";
+const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest";
 
 #[derive(sqlx::FromRow)]
 struct Duty {
@@ -47,6 +47,8 @@ struct Duty {
     project_ids: Vec<Uuid>,
     branch_prefix: String,
     wake_detail: Option<String>,
+    comment_write_up: bool,
+    post_digest: bool,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +62,8 @@ pub struct PutDutyRequest {
     wake_on: Option<Vec<String>>,
     project_ids: Option<Vec<Uuid>>,
     branch_prefix: Option<String>,
+    comment_write_up: Option<bool>,
+    post_digest: Option<bool>,
 }
 
 async fn load(state: &AppState, assistant_id: Uuid) -> ApiResult<Option<Duty>> {
@@ -101,6 +105,8 @@ async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
         "wake_on": duty.wake_on,
         "project_ids": duty.project_ids,
         "branch_prefix": duty.branch_prefix,
+        "comment_write_up": duty.comment_write_up,
+        "post_digest": duty.post_digest,
         "tokens_today": tokens_today(state, assistant_id).await?,
     }))
 }
@@ -147,12 +153,13 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     let default_prefix = format!("{}/", named.split_whitespace().last().map(slug).filter(|word| !word.is_empty()).unwrap_or_else(|| "team".to_string()));
 
     sqlx::query(
-        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix)
-         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11))
+        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest)
+         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true))
          on conflict (assistant_id) do update set text = excluded.text, role = excluded.role,
              wake_every_seconds = coalesce($4, duties.wake_every_seconds), five_hour_limit = coalesce($5, duties.five_hour_limit),
              weekly_limit = coalesce($6, duties.weekly_limit), daily_token_cap = coalesce($7, duties.daily_token_cap),
-             wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix), updated_at = now()",
+             wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix),
+             comment_write_up = coalesce($12, duties.comment_write_up), post_digest = coalesce($13, duties.post_digest), updated_at = now()",
     )
     .bind(id)
     .bind(text)
@@ -165,6 +172,8 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.project_ids)
     .bind(branch_prefix)
     .bind(default_prefix)
+    .bind(request.comment_write_up)
+    .bind(request.post_digest)
     .execute(&state.pool)
     .await?;
     assistants::push_secrets(&state, id).await?;
@@ -265,11 +274,11 @@ pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -
     Ok(true)
 }
 
-pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, stale: bool, summary: &str, write_up_entry_id: Uuid) -> ApiResult<()> {
+pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, stale: bool, summary: &str, write_up: &str, write_up_entry_id: Option<Uuid>) -> ApiResult<()> {
     let recorded = sqlx::query_scalar::<_, Uuid>(
-        "insert into duty_results (assistant_id, issue_id, branch, state, summary, write_up_entry_id)
-         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' when $6 then 'stale' else 'ready' end, $4, $5 from conversations c where c.id = $1 and c.assistant_id is not null
-         on conflict (assistant_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
+        "insert into duty_results (assistant_id, issue_id, branch, state, summary, write_up, write_up_entry_id)
+         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' when $6 then 'stale' else 'ready' end, $4, $7, $5 from conversations c where c.id = $1 and c.assistant_id is not null
+         on conflict (assistant_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up = excluded.write_up, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
          returning assistant_id",
     )
     .bind(conversation_id)
@@ -278,6 +287,7 @@ pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uu
     .bind(summary)
     .bind(write_up_entry_id)
     .bind(stale)
+    .bind(write_up)
     .fetch_all(&state.pool)
     .await?;
     changed(state, &recorded).await?;
@@ -287,8 +297,8 @@ pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uu
 
 pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
-    let rows = sqlx::query_as::<_, (Uuid, i32, String, Option<String>, Option<String>, String, String, Option<Uuid>, DateTime<Utc>)>(
-        "select i.id, i.number, i.title, p.name, r.branch, r.state, r.summary, r.write_up_entry_id, r.updated_at from duty_results r join group_issues i on i.id = r.issue_id left join projects p on p.id = i.project_id where r.assistant_id = $1 and i.closed_at is null order by r.updated_at desc, i.number desc",
+    let rows = sqlx::query_as::<_, (Uuid, i32, String, Option<String>, Option<String>, String, String, String, Option<Uuid>, DateTime<Utc>)>(
+        "select i.id, i.number, i.title, p.name, r.branch, r.state, r.summary, r.write_up, r.write_up_entry_id, r.updated_at from duty_results r join group_issues i on i.id = r.issue_id left join projects p on p.id = i.project_id where r.assistant_id = $1 and i.closed_at is null order by r.updated_at desc, i.number desc",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -296,15 +306,15 @@ pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 
     Ok(Json(Value::Array(
         rows.into_iter()
-            .map(|(issue_id, number, title, project, branch, state, summary, write_up_entry_id, updated_at)| json!({"issue_id": issue_id, "number": number, "title": title, "project": project, "branch": branch, "state": state, "summary": summary, "write_up_entry_id": write_up_entry_id, "updated_at": updated_at}))
+            .map(|(issue_id, number, title, project, branch, state, summary, write_up, write_up_entry_id, updated_at)| json!({"issue_id": issue_id, "number": number, "title": title, "project": project, "branch": branch, "state": state, "summary": summary, "write_up": write_up, "write_up_entry_id": write_up_entry_id, "updated_at": updated_at}))
             .collect(),
     )))
 }
 
 pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, issue_id)): Path<(Uuid, Uuid)>, Json(request): Json<StartWorkspaceRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
     let assistant = assistants::find_owned(&state, id, user.id).await?;
-    let found = sqlx::query_as::<_, (i32, String, Option<Uuid>, Option<String>, Option<String>)>(
-        "select i.number, i.title, i.project_id, r.branch, e.body from duty_results r join group_issues i on i.id = r.issue_id left join group_issue_entries e on e.id = r.write_up_entry_id where r.assistant_id = $1 and r.issue_id = $2",
+    let found = sqlx::query_as::<_, (i32, String, Option<Uuid>, Option<String>, String)>(
+        "select i.number, i.title, i.project_id, r.branch, r.write_up from duty_results r join group_issues i on i.id = r.issue_id where r.assistant_id = $1 and r.issue_id = $2",
     )
     .bind(id)
     .bind(issue_id)
@@ -323,12 +333,17 @@ pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, is
     let project = projects::find_owned(&state, project_id, user.id).await?;
     let checkout = project.oldest_checkout()?;
     let cwd = worktrees::for_remote_branch(&state, checkout, &branch).await?;
-    let write_up = write_up.map(|text| format!("\n\n{}", text.trim())).unwrap_or_default();
-    let prompt = format!("Pick up #{number} {title}: {} prepared {branch}.{write_up}", assistant.name);
+    let prompt = format!("Pick up #{number} {title}: {} prepared {branch}.\n\n{}", assistant.name, write_up.trim());
     let start = CreateConversationRequest { mode: None, config: None, account: None, node_id: checkout.node_id, agent: request.agent, cwd, project_id: None, branch: None, worktree_path: None, title: Some(format!("#{number} {title}")), prompt: Some(prompt), parent_id: None, side_kind: None, model: None, routing: None, client_id: None };
     let conversation = conversations::start(&state, user.id, start).await?;
 
     Ok((StatusCode::CREATED, Json(conversation)))
+}
+
+pub async fn submission_settings(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<(String, bool)>> {
+    let settings = sqlx::query_as::<_, (String, bool)>("select d.branch_prefix, d.comment_write_up from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+    Ok(settings)
 }
 
 pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
@@ -489,7 +504,7 @@ pub async fn post_digests_regularly(state: AppState) {
 async fn post_digests(state: &AppState) -> ApiResult<()> {
     let due = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>)>(
         "select d.assistant_id, a.owner, a.conversation_id, a.name, coalesce(d.digest_posted_at, d.created_at) from duties d join assistants a on a.id = d.assistant_id
-         where a.archived_at is null and a.conversation_id is not null and (d.digest_posted_at is null or d.digest_posted_at <= now() - make_interval(secs => $1))",
+         where a.archived_at is null and a.conversation_id is not null and d.post_digest and (d.digest_posted_at is null or d.digest_posted_at <= now() - make_interval(secs => $1))",
     )
     .bind(state.config.duty_digest_interval.as_secs_f64())
     .fetch_all(&state.pool)

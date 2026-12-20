@@ -929,3 +929,48 @@ async fn a_digest_of_new_results_goes_to_the_feed_and_counts_only_what_changed_s
     let second = common::eventually("the second digest", || async { feed_messages(&server).await.into_iter().find(|message| message.contains("Patch scout") && message.contains("write-up")) }).await;
     assert_eq!(second, "Patch scout since its last digest: 1 write-up.");
 }
+
+#[tokio::test]
+async fn with_commenting_off_a_result_stays_off_the_issue_and_its_write_up_is_kept_for_ready_for_you() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "comment_write_up": false})).await;
+    let issue = open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+
+    let result = common::call_tool(&server, &agent.token, agent.conversation, "submit_result", json!({"number": issue["number"], "branch": "scout/212-upload-retry", "summary": "Tests pass", "write_up": "Retry with backoff. 41 of 41 upload tests pass."})).await;
+    assert!(result["isError"] != json!(true), "{result}");
+
+    let (_, shown) = server.user.json(server.user.get(&format!("/api/v1/group-issues/{}", issue["id"].as_str().unwrap()))).await;
+    let kinds: Vec<Value> = shown["entries"].as_array().unwrap().iter().map(|entry| entry["kind"].clone()).collect();
+    assert!(!kinds.contains(&json!("comment")) && !kinds.contains(&json!("branch")), "{shown}");
+
+    let (_, results) = server.user.json(server.user.get(&format!("/api/v1/assistants/{}/duty/results", agent.id))).await;
+    assert_eq!((results[0]["write_up"].clone(), results[0]["state"].clone()), (json!("Retry with backoff. 41 of 41 upload tests pass."), json!("ready")), "{results}");
+}
+
+#[tokio::test]
+async fn only_team_agents_that_post_a_digest_post_one() {
+    let server = Server::start_with(|config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.duty_digest_interval = Duration::ZERO;
+    })
+    .await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let quiet = team_agent(&server, &mut link).await;
+    let (status, renamed) = server.user.json(server.user.patch(&format!("/api/v1/assistants/{}", quiet.id)).json(&json!({"name": "Quiet scout"}))).await;
+    assert_eq!(status, 200, "{renamed}");
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &quiet, json!({"text": DUTY, "project_ids": [harbour], "post_digest": false})).await;
+    let issue = open_group_issue(&server, &quiet, harbour, "Uploads stall on a flaky connection").await;
+    common::call_tool(&server, &quiet.token, quiet.conversation, "submit_result", json!({"number": issue["number"], "branch": "scout/212-upload-retry", "summary": "Tests pass", "write_up": "Retry with backoff."})).await;
+
+    let loud = team_agent(&server, &mut link).await;
+    sqlx::query("update assistants set group_id = (select group_id from assistants where id = $1::uuid) where id = $2::uuid").bind(&quiet.id).bind(&loud.id).execute(&server.pool).await.unwrap();
+    asleep_after_first_round(&server, &mut link, &loud, json!({"text": DUTY, "project_ids": [harbour]})).await;
+    common::call_tool(&server, &loud.token, loud.conversation, "submit_result", json!({"number": issue["number"], "branch": "scout/212-upload-retry", "summary": "Tests pass", "write_up": "Retry with backoff."})).await;
+
+    common::eventually("the digest of the agent that posts one", || async { feed_messages(&server).await.into_iter().find(|message| message.starts_with("Patch scout")) }).await;
+    assert!(!feed_messages(&server).await.iter().any(|message| message.starts_with("Quiet scout")));
+}

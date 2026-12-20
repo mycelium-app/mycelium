@@ -18,6 +18,8 @@ create table duties (
     pending_wake text,
     round_started_at timestamptz,
     digest_posted_at timestamptz,
+    comment_write_up boolean not null default true,
+    post_digest boolean not null default true,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
@@ -50,6 +52,7 @@ create table duty_results (
     branch text,
     state text not null check (state in ('ready', 'retesting', 'stale', 'write_up')),
     summary text not null,
+    write_up text not null,
     write_up_entry_id uuid references group_issue_entries(id) on delete set null,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
