@@ -250,7 +250,7 @@ class HandOverTest {
         open(LeftBehind, OfflineNodes.replace("\"online\":false", "\"online\":true"))
         waitForText("Changes left on willow")
 
-        rule.onNodeWithText("willow came back at 22 Oct 13:41 UTC with 3 files changed after 22 Oct 13:02:39 UTC. They are on willow in mycelium/left/c1-20261022T134100Z.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("willow came back at 22 Oct 13:41 UTC with 3 files changed after 22 Oct 13:02:39 UTC. They're kept in mycelium/left/c1-20261022T134100Z.", substring = true).assertIsDisplayed()
         rule.onNodeWithContentDescription("Apply the changes left on willow here").performClick()
 
         rule.onNodeWithText("Applied here").assertIsDisplayed()

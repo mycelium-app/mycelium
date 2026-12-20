@@ -331,7 +331,7 @@ fun LeftBehindCard(item: ThreadItem.LeftBehind) {
     var applied by remember(item.key) { mutableStateOf(false) }
     val files = if (item.changedFiles == 1) "1 file" else "${item.changedFiles} files"
     val after = item.copiedAt.takeIf { it.isNotEmpty() }?.let { " after ${utcStamp(it, withSeconds = true)}" }.orEmpty()
-    val where = "${item.from} came back at ${utcStamp(item.leftAt)} with $files changed$after. They are on ${item.from} in "
+    val where = "${item.from} came back at ${utcStamp(item.leftAt)} with $files changed$after. They're kept in "
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < Tokens.Size.LoginPopover
