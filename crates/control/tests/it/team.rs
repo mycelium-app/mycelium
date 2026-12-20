@@ -617,3 +617,30 @@ async fn an_assistant_without_a_duty_can_still_ask_to_open_a_merge_request() {
     let result = call_integration(&server, &agent, "gitlab__create_merge_request").await;
     assert!(!result["content"][0]["text"].as_str().unwrap_or_default().contains("Team agents only prepare work"), "{result}");
 }
+
+async fn next_secrets(link: &mut NodeLink, conversation: Uuid) -> Vec<(String, String)> {
+    next_matching(link, |message| match message {
+        ControlToNode::SecretsChanged { conversation_id, env } if *conversation_id == conversation => Some(env.clone()),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_team_agent_session_runs_without_ssh_or_git_credentials_until_its_duty_is_removed() {
+    let server = fast_server().await;
+    let mut link = server.online_node("atlas").await;
+    let agent = team_agent(&server, &mut link).await;
+
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+    let locked = next_secrets(&mut link, agent.conversation).await;
+    let value = |env: &[(String, String)], name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone());
+    assert_eq!(value(&locked, "SSH_AUTH_SOCK").as_deref(), Some(""), "{locked:?}");
+    assert!(value(&locked, "GIT_SSH_COMMAND").is_some_and(|command| command.contains("Team agents cannot push")), "{locked:?}");
+    assert_eq!((value(&locked, "GIT_CONFIG_KEY_0").as_deref(), value(&locked, "GIT_CONFIG_VALUE_0").as_deref()), (Some("credential.helper"), Some("")), "{locked:?}");
+
+    let (status, _) = server.user.json(server.user.delete(&format!("/api/v1/assistants/{}/duty", agent.id))).await;
+    assert_eq!(status, 204);
+    let released = next_secrets(&mut link, agent.conversation).await;
+    assert!(value(&released, "GIT_SSH_COMMAND").is_none(), "{released:?}");
+}

@@ -141,6 +141,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.project_ids)
     .execute(&state.pool)
     .await?;
+    assistants::push_secrets(&state, id).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -148,6 +149,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     assistants::find_owned(&state, id, user.id).await?;
     sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&state.pool).await?;
+    assistants::push_secrets(&state, id).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -194,6 +196,35 @@ pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .await?;
 
     Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Vec<(String, String)>> {
+    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+
+    if !team_agent {
+        return Ok(Vec::new());
+    }
+
+    Ok(locked_down_vars().into_iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
+}
+
+fn locked_down_vars() -> [(&'static str, &'static str); 14] {
+    [
+        ("SSH_AUTH_SOCK", ""),
+        ("GIT_SSH_COMMAND", "echo \"Team agents cannot push or fetch over SSH. Mycelium pushes the branches a team agent prepares.\" >&2; exit 1; :"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_ASKPASS", "false"),
+        ("SSH_ASKPASS", "false"),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "credential.helper"),
+        ("GIT_CONFIG_VALUE_0", ""),
+        ("GH_TOKEN", ""),
+        ("GITHUB_TOKEN", ""),
+        ("GITLAB_TOKEN", ""),
+        ("GLAB_TOKEN", ""),
+        ("GH_CONFIG_DIR", "/nonexistent/mycelium-team-agent"),
+        ("GLAB_CONFIG_DIR", "/nonexistent/mycelium-team-agent"),
+    ]
 }
 
 pub async fn forge_write_refusal(state: &AppState, conversation_id: Option<Uuid>, server: &ServerRow, tool: &str) -> ApiResult<Option<String>> {
@@ -632,7 +663,30 @@ fn grouped(number: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cargo_members, crate_dependencies, manifests_in, npm_dependencies, npm_workspaces, pnpm_workspace};
+    use super::{cargo_members, crate_dependencies, locked_down_vars, manifests_in, npm_dependencies, npm_workspaces, pnpm_workspace};
+
+    fn git(dir: &std::path::Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+        std::process::Command::new("git").args(args).current_dir(dir).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").envs(env.iter().copied()).output().unwrap()
+    }
+
+    #[test]
+    fn a_team_agent_cannot_push_over_ssh_even_when_the_repository_names_an_ssh_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ssh-ran");
+        let repository = dir.path().join("harbour");
+        std::fs::create_dir(&repository).unwrap();
+        git(&repository, &["init", "-q", "-b", "fix/focus-ring"], &[]);
+        git(&repository, &["-c", "user.name=Sam", "-c", "user.email=sam@example.com", "commit", "-q", "--allow-empty", "-m", "Fix the focus ring"], &[]);
+        git(&repository, &["remote", "add", "origin", "ssh://git@git.example.com/acme/harbour.git"], &[]);
+        git(&repository, &["config", "core.sshCommand", &format!("touch {}; false", marker.display())], &[]);
+
+        let pushed = git(&repository, &["push", "origin", "fix/focus-ring"], &locked_down_vars());
+        let said = String::from_utf8_lossy(&pushed.stderr);
+
+        assert!(!pushed.status.success(), "{said}");
+        assert!(said.contains("Team agents cannot push or fetch over SSH"), "{said}");
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn crate_dependencies_name_registry_crates_by_their_package_and_leave_out_path_and_git_ones() {

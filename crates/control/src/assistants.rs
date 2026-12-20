@@ -942,10 +942,13 @@ pub async fn secret_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Ve
     .fetch_all(&state.pool)
     .await?;
 
-    Ok(rows.into_iter().map(|(name, value)| (name, value.into_string())).collect())
+    let mut env: Vec<(String, String)> = rows.into_iter().map(|(name, value)| (name, value.into_string())).collect();
+    env.extend(crate::duties::locked_down_env(state, conversation_id).await?);
+
+    Ok(env)
 }
 
-async fn push_secrets(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
+pub async fn push_secrets(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
     let sessions = sqlx::query_as::<_, (Uuid, Uuid)>("select id, node_id from conversations where assistant_id = $1 and agent <> $2").bind(assistant_id).bind(chats::CHAT_AGENT).fetch_all(&state.pool).await?;
 
     for (conversation_id, node_id) in sessions {
