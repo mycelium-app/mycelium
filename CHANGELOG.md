@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.173
+
+- The Hand over by itself checkbox lines up with the heading of the node menu and the phone node sheet.
+
 ## v0.34.172
 
 - On phones the node sheet lines up with the header: its heading, hand-over rows, System and Agents rows, Move and All nodes all start 16 px from the screen edge. In the desktop node menu the heading, Hand over to and the node rows now share one left edge.
