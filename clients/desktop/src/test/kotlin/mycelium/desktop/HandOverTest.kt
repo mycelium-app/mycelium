@@ -28,7 +28,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
@@ -39,6 +41,7 @@ import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import org.junit.After
 import org.junit.Rule
 import java.io.File
 import javax.imageio.ImageIO
@@ -341,9 +344,13 @@ class HandOverRenderTest {
     @get:org.junit.Rule
     val scopes = TestScopes()
 
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
     private fun store(events: String, nodes: String, copy: String = Copy, chat: String = OfflineChat): Store {
-        val engine = MockEngine { request ->
-            val path = request.url.encodedPath
+        val plane = FakeControlPlane { _, path, _ ->
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
                 path.endsWith("/working-copy") -> copy
@@ -359,10 +366,14 @@ class HandOverRenderTest {
                 else -> "{}"
             }
 
-            respond(reply, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            HttpStatusCode.OK to reply
         }
-        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        val store = Store(MyceliumApi(plane.baseUrl, "token"), scopes.create())
+
+        planes += plane
         runBlocking { store.refresh() }
+        store.start()
+        runBlocking { withTimeout(5_000) { store.state.first { it.connected } } }
 
         return store
     }
@@ -383,6 +394,11 @@ class HandOverRenderTest {
         }
 
         save("$name-$width")
+
+        if (opensMenu) {
+            checkboxStartsWith("Hand over by itself", "willow is offline")
+        }
+
         check()
     }
 
@@ -492,6 +508,7 @@ class HandOverRenderTest {
             startsAt("System", 16f)
             startsAt("Hand over to", 16f)
             startsAt(if (nodes == OfflineNodes) "willow is offline" else "willow", 16f)
+            checkboxStartsWith("Hand over by itself", if (nodes == OfflineNodes) "willow is offline" else "willow")
         }
 
         textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "is offline", "Since ", "Move", "All nodes"))

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.text.TextLayoutResult
 import java.io.File
@@ -54,4 +55,13 @@ internal fun ComposeUiTest.startsAt(text: String, left: Float) {
     val bounds = onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInWindow
 
     assertTrue(kotlin.math.abs(bounds.left - left) <= 1f, "\"$text\" starts at ${bounds.left}, not $left")
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.checkboxStartsWith(description: String, text: String, box: Float = 16f) {
+    val target = onNodeWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+    val visible = target.left + (target.width - box) / 2
+    val heading = onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInWindow.left
+
+    assertTrue(kotlin.math.abs(visible - heading) <= 1f, "the \"$description\" box starts at $visible, not at \"$text\" ($heading)")
 }

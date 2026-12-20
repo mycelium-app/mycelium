@@ -3,6 +3,7 @@ package mycelium.ui
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -244,11 +246,18 @@ fun HandOverContent(handOver: HandOver, onDismiss: () -> Unit, project: Project?
         Hairline()
 
         Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()).padding(horizontal = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(byItself, "Hand over by itself", {
-                val on = !byItself
-                byItself = on
-                handOver.setByItself(on)
-            }, checkedState = "On", uncheckedState = "Off")
+            Box(Modifier.layout { measurable, constraints ->
+                val box = measurable.measure(constraints)
+                val inset = ((box.width - Tokens.Size.IconMd.roundToPx()) / 2).coerceAtLeast(0)
+
+                layout(box.width - inset, box.height) { box.place(-inset, 0) }
+            }) {
+                Checkbox(byItself, "Hand over by itself", {
+                    val on = !byItself
+                    byItself = on
+                    handOver.setByItself(on)
+                }, checkedState = "On", uncheckedState = "Off")
+            }
 
             Column(Modifier.weight(1f)) {
                 Label("Hand over by itself")
