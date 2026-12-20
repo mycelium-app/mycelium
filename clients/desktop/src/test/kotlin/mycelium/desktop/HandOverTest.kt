@@ -38,6 +38,9 @@ import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 
 private const val OfflineNodes = """[{"id":"n1","name":"willow","hostname":"willow","os":"linux","arch":"x86_64","version":"v0.1.10","address":"10.0.0.5","online":false,"draining":false,"last_seen_at":"2026-10-22T13:02:40Z","sessions":[],"agents":[{"agent":"claude","available":true}],"logins":[]},
 {"id":"n2","name":"build-01","hostname":"build-01","os":"linux","arch":"x86_64","version":"v0.1.10","address":"10.0.0.6","online":true,"draining":false,"sessions":[],"agents":[{"agent":"claude","available":true}],"logins":[]},
@@ -198,7 +201,7 @@ class HandOverRenderTest {
     @get:org.junit.Rule
     val scopes = TestScopes()
 
-    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String) = runDesktopComposeUiTest(width = width, height = 800) {
+    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String, check: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 800) {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val reply = when {
@@ -232,6 +235,7 @@ class HandOverRenderTest {
         }
 
         save("$name-$width")
+        check()
     }
 
     private fun ComposeUiTest.save(name: String) {
@@ -240,6 +244,28 @@ class HandOverRenderTest {
         out.parentFile.mkdirs()
         ImageIO.write(onAllNodes(isRoot()).onLast().captureToImage().toAwtImage(), "png", out)
     }
+
+    private fun ComposeUiTest.menuTextIsWhole() {
+        val texts = listOf("willow is offline", "Since ", "Hand over to", "build-01", "Ready now, with the copy from", "atlas", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "When its node goes offline")
+
+        for (text in texts) {
+            for (node in onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes()) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+
+                val layout = layouts.single()
+                val wider = !layout.layoutInput.softWrap && layout.multiParagraph.intrinsics.maxIntrinsicWidth > layout.size.width + 1
+
+                assertFalse(wider || layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized), "\"${layout.layoutInput.text}\" is cut off")
+            }
+        }
+    }
+
+    @Test
+    fun everyLineOfTheHandOverMenuIsWholeAtDesktopWidth() = render(1280, RunningTest, OfflineNodes, opensMenu = true, "menu", check = { menuTextIsWhole() })
+
+    @Test
+    fun everyLineOfTheHandOverMenuIsWholeAtPhoneWidth() = render(360, RunningTest, OfflineNodes, opensMenu = true, "menu", check = { menuTextIsWhole() })
 
     @Test
     fun rendersTheOfflineConversationAtDesktopWidth() = render(1280, RunningTest, OfflineNodes, opensMenu = false, "offline")

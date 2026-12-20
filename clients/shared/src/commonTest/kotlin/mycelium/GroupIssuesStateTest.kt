@@ -108,6 +108,14 @@ class GroupIssuesStateTest {
     }
 
     @Test
+    fun stampsWithSecondsGiveTheTimeAloneTodayAndTheDateOnEarlierDays() {
+        val now = Instant.parse("2026-12-07T15:00:00Z")
+
+        assertEquals("13:02:39 UTC", utcStamp("2026-12-07T13:02:39Z", now, withSeconds = true))
+        assertEquals("6 Dec 13:02:39 UTC", utcStamp("2026-12-06T13:02:39Z", now, withSeconds = true))
+    }
+
+    @Test
     fun anImageGoesInOnItsOwnLineAtTheCursor() {
         val value = TextFieldValue("See this:", TextRange(9))
 

@@ -1184,8 +1184,8 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
 
         if (detail != null) {
             Column(Modifier.weight(1f)) {
-                Label(label, color = if (greyed) colors.textFaint else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Label(detail, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Label(label, color = if (greyed) colors.textFaint else colors.text)
+                Label(detail, style = Tokens.Type.Meta, color = colors.textMuted)
             }
         } else {
             Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else if (danger) colors.statusFailed else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
