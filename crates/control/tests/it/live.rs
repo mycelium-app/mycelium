@@ -244,6 +244,11 @@ const SILENT_ROUTES: &[&str] = &[
     "POST /api/v1/assistants/{id}/prompt",
     "POST /api/v1/assistants/{id}/instructions/reset",
     "POST /api/v1/assistants/{id}/clear",
+    "PUT /api/v1/assistants/{id}/duty",
+    "DELETE /api/v1/assistants/{id}/duty",
+    "POST /api/v1/assistants/{id}/duty/run",
+    "POST /api/v1/assistants/{id}/duty/pause",
+    "POST /api/v1/assistants/{id}/duty/resume",
     "PUT /api/v1/assistants/{id}/files/{*path}",
     "DELETE /api/v1/assistants/{id}/files/{*path}",
     "PUT /api/v1/assistants/{id}/backup",
@@ -2008,4 +2013,24 @@ async fn linking_a_sub_issue_streams_the_parent_with_its_progress_and_type_chang
     .await;
 
     assert_eq!((progressed.sub_issues_done, types.iter().map(|found| found.name.as_str()).collect::<Vec<_>>()), (0, vec!["Bug", "Feature", "Task", "Chore"]));
+}
+
+#[tokio::test]
+async fn every_change_to_a_duty_is_streamed_to_its_owner() {
+    let server = Server::start().await;
+    let mut stream = server.user.stream().await;
+    let assistant = crate::assistants::create(&server.user, json!({"name": "Patch scout", "instructions": "Prepare patches."})).await;
+    let id = assistant["id"].as_str().unwrap().to_string();
+    let duty = format!("/api/v1/assistants/{id}/duty");
+
+    for request in [server.user.put(&duty).json(&json!({"text": "Prepare a patch for every open issue.", "wake_every_seconds": 3600})), server.user.post(&format!("{duty}/pause")), server.user.post(&format!("{duty}/resume")), server.user.post(&format!("{duty}/run")), server.user.delete(&duty)] {
+        let (status, body) = server.user.json(request).await;
+        assert!(status < 300, "{status} {body}");
+        stream
+            .until(|message| match message {
+                StreamMessage::DutyChanged { assistant_id } if assistant_id.to_string() == id => Some(()),
+                _ => None,
+            })
+            .await;
+    }
 }

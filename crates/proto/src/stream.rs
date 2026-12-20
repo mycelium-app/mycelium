@@ -128,6 +128,9 @@ pub enum StreamMessage {
     WatchesChanged {
         conversation_id: Uuid,
     },
+    DutyChanged {
+        assistant_id: Uuid,
+    },
     ForgeChanged,
     ErrorReportingChanged,
     WellnessChanged,

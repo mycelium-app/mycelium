@@ -650,6 +650,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/assistants/{id}/prompt", post(assistants::prompt))
         .route("/api/v1/assistants/{id}/duty", get(duties::get).put(duties::put).delete(duties::delete))
         .route("/api/v1/assistants/{id}/duty/run", post(duties::run))
+        .route("/api/v1/assistants/{id}/duty/results", get(duties::results))
         .route("/api/v1/assistants/{id}/duty/pause", post(duties::pause))
         .route("/api/v1/assistants/{id}/duty/resume", post(duties::resume))
         .route("/api/v1/assistants/{id}/clear", post(assistants::clear))

@@ -755,3 +755,55 @@ async fn a_team_agent_is_not_started_unsandboxed_on_windows_macos_or_a_node_too_
     let outdated = duty_refused_on("0.34.169", "linux").await;
     assert!(outdated.contains("needs Mycelium v0.34.170 or newer to sandbox a team agent"), "{outdated}");
 }
+
+fn tool_text(result: &Value) -> String {
+    result["content"][0]["text"].as_str().unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_submitted_result_links_its_branch_posts_its_write_up_and_is_ready_for_the_person() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour]})).await;
+    let stall = open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+    let (status, crash) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": stall["group_id"], "title": "Crash when a webhook has no body", "body": "Send an empty webhook.", "project_id": harbour}))).await;
+    assert_eq!(status, 201, "{crash}");
+    let submit = |arguments: Value| common::call_tool(&server, &agent.token, agent.conversation, "submit_result", arguments);
+
+    let outside = submit(json!({"number": stall["number"], "branch": "main", "summary": "Tests pass", "write_up": "Retry with backoff."})).await;
+    assert!(outside["isError"] == json!(true) && tool_text(&outside).contains("starts with scout/"), "{outside}");
+
+    let patch = submit(json!({"number": stall["number"], "branch": "scout/212-upload-retry", "summary": "Tests pass, 3 files, +84 -12", "write_up": "## Change\nRetry with backoff in the upload queue.\n\n## Tests\n41 of 41 upload tests pass.\n\n## Directions considered\nRetrying in the client drops queued uploads."})).await;
+    assert!(patch["isError"] != json!(true), "{patch}");
+    let write_up = submit(json!({"number": crash["number"], "summary": "Write-up only: two directions, needs your call", "write_up": "Either reject an empty body or treat it as a ping."})).await;
+    assert!(write_up["isError"] != json!(true), "{write_up}");
+
+    let (status, issue) = server.user.json(server.user.get(&format!("/api/v1/group-issues/{}", stall["id"].as_str().unwrap()))).await;
+    assert_eq!(status, 200, "{issue}");
+    let entries = issue["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|entry| entry["kind"] == "comment" && entry["body"].as_str().unwrap().contains("41 of 41 upload tests pass")), "{issue}");
+    assert!(entries.iter().any(|entry| entry["kind"] == "branch" && entry["to"] == "scout/212-upload-retry"), "{issue}");
+
+    let (status, results) = server.user.json(server.user.get(&format!("/api/v1/assistants/{}/duty/results", agent.id))).await;
+    assert_eq!(status, 200, "{results}");
+    let found: Vec<(Value, Value, Value, Value, Value)> = results.as_array().unwrap().iter().map(|result| (result["number"].clone(), result["project"].clone(), result["branch"].clone(), result["state"].clone(), result["summary"].clone())).collect();
+    assert_eq!(found, [
+        (crash["number"].clone(), json!("harbour"), Value::Null, json!("write_up"), json!("Write-up only: two directions, needs your call")),
+        (stall["number"].clone(), json!("harbour"), json!("scout/212-upload-retry"), json!("ready"), json!("Tests pass, 3 files, +84 -12")),
+    ]);
+}
+
+#[tokio::test]
+async fn only_a_team_agent_can_submit_a_result() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    let issue = open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+
+    let refused = common::call_tool(&server, &agent.token, agent.conversation, "submit_result", json!({"number": issue["number"], "summary": "Tests pass", "write_up": "Retry with backoff."})).await;
+
+    assert!(refused["isError"] == json!(true) && tool_text(&refused).contains("Only a team agent submits results"), "{refused}");
+}

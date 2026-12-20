@@ -60,6 +60,20 @@ pub fn definitions() -> Value {
             },
         },
         {
+            "name": "submit_result",
+            "description": "Team agents only. Hand the person a prepared result for an issue: posts the write-up as a comment on the issue, links the branch you pushed through Mycelium when there is one, and puts the result in your Ready for you list. Submitting again for the same issue replaces the listed result.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "number": {"type": "integer", "description": "The issue number."},
+                    "branch": {"type": "string", "description": "The branch with the prepared change, starting with your branch prefix. Leave it out for a write-up without a change."},
+                    "summary": {"type": "string", "description": "One line for the Ready for you list, such as \"Tests pass, 3 files, +84 -12\" or \"Write-up only: two directions, needs your call\"."},
+                    "write_up": {"type": "string", "description": "The write-up in Markdown: the change, the test evidence, and the directions considered."},
+                },
+                "required": ["number", "summary", "write_up"],
+            },
+        },
+        {
             "name": "create_issue",
             "description": "Open a new issue, authored by this conversation. It goes in this conversation's group, or in a group the person has connected this one to in Settings, Agent connections. The description is Markdown and renders like a comment. Returns the new issue's number. Close it with update_issue. You cannot delete issues: that is the person's.",
             "inputSchema": {
@@ -458,6 +472,36 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 Ok(_) => Ok(ToolReply::text(&format!("Commented on #{number}."), false)),
                 Err(error) => Ok(ToolReply::text(error.message(), true)),
             }
+        }
+        "submit_result" => {
+            let Some(prefix) = crate::duties::branch_prefix(state, conversation_id).await? else {
+                return Ok(ToolReply::text("Only a team agent submits results. Comment on the issue with comment_on_issue instead.", true));
+            };
+            let text_of = |key: &str| arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
+            let (Some(summary), Some(write_up)) = (text_of("summary"), text_of("write_up")) else {
+                return Ok(ToolReply::invalid("submit_result needs summary, one line for the Ready for you list, and write_up, the write-up in Markdown."));
+            };
+            let branch = text_of("branch");
+
+            if let Some(branch) = branch
+                && !branch.starts_with(&prefix)
+            {
+                return Ok(ToolReply::text(&format!("Nothing was submitted. Give the branch you pushed through Mycelium, which starts with {prefix}; {branch} does not."), true));
+            }
+
+            let actor = Actor::agent(state, conversation_id).await?;
+            let entry = match group_issues::comment(state, owner, &issue, &actor, write_up).await {
+                Ok(entry) => entry,
+                Err(error) => return Ok(ToolReply::text(&format!("Nothing was submitted. {}", error.message()), true)),
+            };
+
+            if let Some(branch) = branch {
+                group_issues::link_branch(state, owner, &issue, &actor, branch).await?;
+            }
+
+            crate::duties::record_result(state, conversation_id, issue.id, branch, summary, entry.id).await?;
+
+            Ok(ToolReply::text(&format!("Submitted a result for #{number}. It is in your Ready for you list."), false))
         }
         "update_issue" => {
             let actor = Actor::agent(state, conversation_id).await?;

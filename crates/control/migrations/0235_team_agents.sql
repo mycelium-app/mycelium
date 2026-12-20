@@ -42,3 +42,15 @@ create table duty_forge_marks (
     checked_at timestamptz not null default now(),
     primary key (forge_id, repository)
 );
+
+create table duty_results (
+    assistant_id uuid not null references assistants(id) on delete cascade,
+    issue_id uuid not null references group_issues(id) on delete cascade,
+    branch text,
+    state text not null check (state in ('ready', 'retesting', 'stale', 'write_up')),
+    summary text not null,
+    write_up_entry_id uuid references group_issue_entries(id) on delete set null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    primary key (assistant_id, issue_id)
+);

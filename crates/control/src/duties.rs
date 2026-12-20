@@ -14,6 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::{PromptRequest, ToolKind};
+use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -163,6 +164,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .execute(&state.pool)
     .await?;
     assistants::push_secrets(&state, id).await?;
+    changed(&state, &[id]).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -171,6 +173,7 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     assistants::find_owned(&state, id, user.id).await?;
     sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&state.pool).await?;
     assistants::push_secrets(&state, id).await?;
+    changed(&state, &[id]).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -186,6 +189,7 @@ pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     }
 
     sqlx::query("update duties set state = 'sleeping', sleep_until = now(), wake_reason = 'run_now', reason = null, updated_at = now() where assistant_id = $1").bind(id).execute(&state.pool).await?;
+    changed(&state, &[id]).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -200,6 +204,7 @@ pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(id)
     .execute(&state.pool)
     .await?;
+    changed(&state, &[id]).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -215,6 +220,7 @@ pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .bind(id)
     .execute(&state.pool)
     .await?;
+    changed(&state, &[id]).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -253,6 +259,41 @@ pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -
     }
 
     Ok(true)
+}
+
+pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, summary: &str, write_up_entry_id: Uuid) -> ApiResult<()> {
+    let recorded = sqlx::query_scalar::<_, Uuid>(
+        "insert into duty_results (assistant_id, issue_id, branch, state, summary, write_up_entry_id)
+         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' else 'ready' end, $4, $5 from conversations c where c.id = $1 and c.assistant_id is not null
+         on conflict (assistant_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
+         returning assistant_id",
+    )
+    .bind(conversation_id)
+    .bind(issue_id)
+    .bind(branch)
+    .bind(summary)
+    .bind(write_up_entry_id)
+    .fetch_all(&state.pool)
+    .await?;
+    changed(state, &recorded).await?;
+
+    Ok(())
+}
+
+pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    assistants::find_owned(&state, id, user.id).await?;
+    let rows = sqlx::query_as::<_, (Uuid, i32, String, Option<String>, Option<String>, String, String, Option<Uuid>, DateTime<Utc>)>(
+        "select i.id, i.number, i.title, p.name, r.branch, r.state, r.summary, r.write_up_entry_id, r.updated_at from duty_results r join group_issues i on i.id = r.issue_id left join projects p on p.id = i.project_id where r.assistant_id = $1 and i.closed_at is null order by r.updated_at desc, i.number desc",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(Value::Array(
+        rows.into_iter()
+            .map(|(issue_id, number, title, project, branch, state, summary, write_up_entry_id, updated_at)| json!({"issue_id": issue_id, "number": number, "title": title, "project": project, "branch": branch, "state": state, "summary": summary, "write_up_entry_id": write_up_entry_id, "updated_at": updated_at}))
+            .collect(),
+    )))
 }
 
 pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
@@ -308,24 +349,36 @@ pub async fn forge_write_refusal(state: &AppState, conversation_id: Option<Uuid>
     Ok(team_agent.then(|| format!("Team agents only prepare work, so {} refused {tool}: they never comment on a forge, open pull or merge requests, or change a repository through it. Push your branch through Mycelium and put the write-up on the Mycelium issue instead.", server.name)))
 }
 
+async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
+    let owners = sqlx::query_as::<_, (Uuid, Uuid)>("select id, owner from assistants where id = any($1)").bind(assistant_ids).fetch_all(&state.pool).await?;
+
+    for (assistant_id, owner) in owners {
+        state.publish(Some(owner), StreamMessage::DutyChanged { assistant_id });
+    }
+
+    Ok(())
+}
+
 pub async fn round_ended(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
-    sqlx::query(
+    let ended = sqlx::query_scalar::<_, Uuid>(
         "update duties d set state = case when d.paused then 'paused' else 'sleeping' end,
              sleep_until = case when d.paused then null when d.pending_wake is not null then now() else now() + make_interval(secs => d.wake_every_seconds) end,
              wake_reason = case when d.paused then null when d.pending_wake is not null then 'event' else 'timer' end,
              wake_detail = case when d.paused then null else d.pending_wake end, pending_wake = null, round_started_at = null, updated_at = now()
          from assistants a
-         where a.id = d.assistant_id and a.conversation_id = $1 and d.state = 'working'",
+         where a.id = d.assistant_id and a.conversation_id = $1 and d.state = 'working'
+         returning d.assistant_id",
     )
     .bind(conversation_id)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
+    changed(state, &ended).await?;
 
     Ok(())
 }
 
 pub async fn wake_for(state: &AppState, owner: Uuid, project_ids: &[Uuid], kind: &str, detail: &str) -> ApiResult<()> {
-    sqlx::query(
+    let woken = sqlx::query_scalar::<_, Uuid>(
         "update duties d set
              sleep_until = case when d.state in ('sleeping', 'waiting_for_quota') then now() else d.sleep_until end,
              wake_detail = case when d.state not in ('sleeping', 'waiting_for_quota') then d.wake_detail
@@ -334,14 +387,16 @@ pub async fn wake_for(state: &AppState, owner: Uuid, project_ids: &[Uuid], kind:
              pending_wake = case when d.state = 'working' then coalesce(d.pending_wake || E'\\n', '') || $4 else d.pending_wake end,
              updated_at = now()
          from assistants a
-         where a.id = d.assistant_id and a.owner = $1 and a.archived_at is null and d.project_ids && $2 and $3 = any(d.wake_on) and not d.paused",
+         where a.id = d.assistant_id and a.owner = $1 and a.archived_at is null and d.project_ids && $2 and $3 = any(d.wake_on) and not d.paused
+         returning d.assistant_id",
     )
     .bind(owner)
     .bind(project_ids)
     .bind(kind)
     .bind(detail)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
+    changed(state, &woken).await?;
 
     Ok(())
 }
@@ -638,6 +693,8 @@ async fn start_due(state: &AppState) -> ApiResult<()> {
     .fetch_all(&state.pool)
     .await?;
 
+    let started: Vec<Uuid> = due.iter().map(|(assistant_id, _)| *assistant_id).collect();
+
     for (assistant_id, wake_reason) in due {
         if let Err(error) = start_round(state, assistant_id, wake_reason.as_deref()).await {
             let cause = error.into_cause();
@@ -649,6 +706,8 @@ async fn start_due(state: &AppState) -> ApiResult<()> {
                 .await?;
         }
     }
+
+    changed(state, &started).await?;
 
     Ok(())
 }

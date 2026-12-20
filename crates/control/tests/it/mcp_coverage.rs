@@ -546,6 +546,7 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("PUT", "/api/v1/assistants/{id}/duty"),
     ("DELETE", "/api/v1/assistants/{id}/duty"),
     ("POST", "/api/v1/assistants/{id}/duty/run"),
+    ("GET", "/api/v1/assistants/{id}/duty/results"),
     ("POST", "/api/v1/assistants/{id}/duty/pause"),
     ("POST", "/api/v1/assistants/{id}/duty/resume"),
     ("POST", "/api/v1/assistants/{id}/clear"),

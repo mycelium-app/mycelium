@@ -146,7 +146,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "browser_task" => Some(Area::BrowserTask),
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "post_to_feed" => Some(Area::Feed),
-        "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" => Some(Area::Issues),
+        "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" | "submit_result" => Some(Area::Issues),
         name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
