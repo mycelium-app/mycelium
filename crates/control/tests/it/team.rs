@@ -862,3 +862,41 @@ async fn a_write_up_without_a_branch_cannot_be_picked_up() {
 
     assert_eq!((status, refused["error"].clone()), (409, json!("result_without_branch")), "{refused}");
 }
+
+#[tokio::test]
+async fn when_main_moves_a_prepared_branch_is_retested_and_comes_back_ready_or_stale() {
+    let repository = Repository::default();
+    *repository.head.lock().unwrap() = "1111111aaaa".into();
+    let github = serve_repository(&repository).await;
+    let server = fast_server_for(&github).await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    let forge = connect_github(&server, &github).await;
+    let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": []})).await;
+    let issue = open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+    let submit = |extra: Value| {
+        let mut arguments = json!({"number": issue["number"], "branch": "scout/212-upload-retry", "summary": "Tests pass, 3 files, +84 -12", "write_up": "Retry with backoff."});
+        arguments.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        common::call_tool(&server, &agent.token, agent.conversation, "submit_result", arguments)
+    };
+    let state_of_result = || async {
+        let (_, results) = server.user.json(server.user.get(&format!("/api/v1/assistants/{}/duty/results", agent.id))).await;
+        results[0]["state"].as_str().unwrap_or_default().to_string()
+    };
+    submit(json!({})).await;
+    common::eventually("main's head to be seen", || async { sqlx::query_scalar::<_, Option<String>>("select head from duty_forge_marks").fetch_optional(&server.pool).await.unwrap().flatten() }).await;
+
+    *repository.head.lock().unwrap() = "2222222bbbb".into();
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("scout/212-upload-retry") && round.contains("Rebase"), "{round}");
+    assert_eq!(state_of_result().await, "retesting");
+
+    let stale = submit(json!({"stale": true, "summary": "Rebase conflicts with main in upload.rs"})).await;
+    assert!(stale["isError"] != json!(true), "{stale}");
+    assert_eq!(state_of_result().await, "stale");
+
+    submit(json!({})).await;
+    assert_eq!(state_of_result().await, "ready");
+}

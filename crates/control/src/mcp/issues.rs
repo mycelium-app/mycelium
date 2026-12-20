@@ -61,7 +61,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "submit_result",
-            "description": "Team agents only. Hand the person a prepared result for an issue: posts the write-up as a comment on the issue, links the branch you pushed through Mycelium when there is one, and puts the result in your Ready for you list. Submitting again for the same issue replaces the listed result.",
+            "description": "Team agents only. Hand the person a prepared result for an issue: posts the write-up as a comment on the issue, links the branch you pushed through Mycelium when there is one, and puts the result in your Ready for you list. Submitting again for the same issue replaces the listed result, which is how a branch retested after main moves comes back Ready or goes Stale.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -69,6 +69,7 @@ pub fn definitions() -> Value {
                     "branch": {"type": "string", "description": "The branch with the prepared change, starting with your branch prefix. Leave it out for a write-up without a change."},
                     "summary": {"type": "string", "description": "One line for the Ready for you list, such as \"Tests pass, 3 files, +84 -12\" or \"Write-up only: two directions, needs your call\"."},
                     "write_up": {"type": "string", "description": "The write-up in Markdown: the change, the test evidence, and the directions considered."},
+                    "stale": {"type": "boolean", "description": "True when the branch no longer rebases cleanly on main or its tests fail, so the result shows as Stale until you submit it again."},
                 },
                 "required": ["number", "summary", "write_up"],
             },
@@ -482,6 +483,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 return Ok(ToolReply::invalid("submit_result needs summary, one line for the Ready for you list, and write_up, the write-up in Markdown."));
             };
             let branch = text_of("branch");
+            let stale = arguments.get("stale").and_then(Value::as_bool).unwrap_or(false);
 
             if let Some(branch) = branch
                 && !branch.starts_with(&prefix)
@@ -499,7 +501,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 group_issues::link_branch(state, owner, &issue, &actor, branch).await?;
             }
 
-            crate::duties::record_result(state, conversation_id, issue.id, branch, summary, entry.id).await?;
+            crate::duties::record_result(state, conversation_id, issue.id, branch, stale, summary, entry.id).await?;
 
             Ok(ToolReply::text(&format!("Submitted a result for #{number}. It is in your Ready for you list."), false))
         }

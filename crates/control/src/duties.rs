@@ -265,10 +265,10 @@ pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -
     Ok(true)
 }
 
-pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, summary: &str, write_up_entry_id: Uuid) -> ApiResult<()> {
+pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, stale: bool, summary: &str, write_up_entry_id: Uuid) -> ApiResult<()> {
     let recorded = sqlx::query_scalar::<_, Uuid>(
         "insert into duty_results (assistant_id, issue_id, branch, state, summary, write_up_entry_id)
-         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' else 'ready' end, $4, $5 from conversations c where c.id = $1 and c.assistant_id is not null
+         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' when $6 then 'stale' else 'ready' end, $4, $5 from conversations c where c.id = $1 and c.assistant_id is not null
          on conflict (assistant_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
          returning assistant_id",
     )
@@ -277,6 +277,7 @@ pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uu
     .bind(branch)
     .bind(summary)
     .bind(write_up_entry_id)
+    .bind(stale)
     .fetch_all(&state.pool)
     .await?;
     changed(state, &recorded).await?;
@@ -412,25 +413,59 @@ pub async fn round_ended(state: &AppState, conversation_id: Uuid) -> ApiResult<(
 }
 
 pub async fn wake_for(state: &AppState, owner: Uuid, project_ids: &[Uuid], kind: &str, detail: &str) -> ApiResult<()> {
+    let watching = sqlx::query_scalar::<_, Uuid>("select d.assistant_id from duties d join assistants a on a.id = d.assistant_id where a.owner = $1 and d.project_ids && $2 and $3 = any(d.wake_on)")
+        .bind(owner)
+        .bind(project_ids)
+        .bind(kind)
+        .fetch_all(&state.pool)
+        .await?;
+
+    wake_duties(state, &watching, detail).await
+}
+
+async fn wake_duties(state: &AppState, assistant_ids: &[Uuid], detail: &str) -> ApiResult<()> {
     let woken = sqlx::query_scalar::<_, Uuid>(
         "update duties d set
              sleep_until = case when d.state in ('sleeping', 'waiting_for_quota') then now() else d.sleep_until end,
              wake_detail = case when d.state not in ('sleeping', 'waiting_for_quota') then d.wake_detail
-                 when d.wake_reason = 'event' and d.wake_detail is not null then d.wake_detail || E'\\n' || $4 else $4 end,
+                 when d.wake_reason = 'event' and d.wake_detail is not null then d.wake_detail || E'\\n' || $2 else $2 end,
              wake_reason = case when d.state in ('sleeping', 'waiting_for_quota') then 'event' else d.wake_reason end,
-             pending_wake = case when d.state = 'working' then coalesce(d.pending_wake || E'\\n', '') || $4 else d.pending_wake end,
+             pending_wake = case when d.state = 'working' then coalesce(d.pending_wake || E'\\n', '') || $2 else d.pending_wake end,
              updated_at = now()
          from assistants a
-         where a.id = d.assistant_id and a.owner = $1 and a.archived_at is null and d.project_ids && $2 and $3 = any(d.wake_on) and not d.paused
+         where a.id = d.assistant_id and a.archived_at is null and d.assistant_id = any($1) and not d.paused
          returning d.assistant_id",
     )
-    .bind(owner)
-    .bind(project_ids)
-    .bind(kind)
+    .bind(assistant_ids)
     .bind(detail)
     .fetch_all(&state.pool)
     .await?;
     changed(state, &woken).await?;
+
+    Ok(())
+}
+
+async fn retest_after_push(state: &AppState, owner: Uuid, project_ids: &[Uuid], moved: &str) -> ApiResult<()> {
+    let retesting = sqlx::query_as::<_, (Uuid, String)>(
+        "update duty_results r set state = 'retesting', updated_at = now()
+         from group_issues i, assistants a
+         where i.id = r.issue_id and a.id = r.assistant_id and a.owner = $1 and i.project_id = any($2) and r.branch is not null and r.state in ('ready', 'stale')
+         returning r.assistant_id, r.branch",
+    )
+    .bind(owner)
+    .bind(project_ids)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut by_agent: std::collections::BTreeMap<Uuid, Vec<String>> = std::collections::BTreeMap::new();
+
+    for (assistant_id, branch) in retesting {
+        by_agent.entry(assistant_id).or_default().push(branch);
+    }
+
+    for (assistant_id, branches) in by_agent {
+        let detail = format!("{moved} Rebase these prepared branches on it and test them again: {}. Then submit each result again with submit_result, with stale set to true when the rebase conflicts or the tests fail.", branches.join(", "));
+        wake_duties(state, &[assistant_id], &detail).await?;
+    }
 
     Ok(())
 }
@@ -652,7 +687,7 @@ async fn latest_version(state: &AppState, ecosystem: &str, name: &str) -> Option
 async fn check_forges(state: &AppState) -> ApiResult<()> {
     let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
         "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)
-         where not d.paused and p.forge_id is not null and p.repository is not null and d.wake_on && array['issue', 'push', 'ci_failure']",
+         where not d.paused and p.forge_id is not null and p.repository is not null and (d.wake_on && array['issue', 'push', 'ci_failure'] or exists (select 1 from duty_results r where r.assistant_id = d.assistant_id and r.branch is not null))",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -699,7 +734,9 @@ async fn check_forge(state: &AppState, owner: Uuid, forge_id: Uuid, repository: 
 
     if marked_head.as_deref() != Some(head.as_str()) {
         let short: String = head.chars().take(7).collect();
-        wake_for(state, owner, &projects, "push", &format!("{branch} of {repository} moved to {short}.")).await?;
+        let moved = format!("{branch} of {repository} moved to {short}.");
+        wake_for(state, owner, &projects, "push", &moved).await?;
+        retest_after_push(state, owner, &projects, &moved).await?;
     }
 
     if let Some(run) = failed_run.filter(|run| marked_failure.as_deref() != Some(run.id.as_str())) {
