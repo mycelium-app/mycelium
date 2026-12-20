@@ -499,6 +499,12 @@ class HandOverRenderTest {
         }
 
         save("$name-$width")
+
+        if (width < 600) {
+            assertEquals(1, onAllNodesWithText("willow").fetchSemanticsNodes().size + onAllNodesWithText("willow is offline").fetchSemanticsNodes().size, "the sheet names the node more than once")
+            assertEquals(0, onAllNodesWithText("Running on").fetchSemanticsNodes().size)
+        }
+
         textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "is offline", "Since ", "Move", "All nodes"))
     }
 

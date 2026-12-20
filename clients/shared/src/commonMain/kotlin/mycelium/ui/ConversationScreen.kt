@@ -1550,11 +1550,14 @@ private fun NodeSheet(node: NodeSummary?, handOver: HandOver?, project: Project?
             Hairline()
         }
 
-        MenuLabel("Running on")
+        if (handOver == null) {
+            MenuLabel("Running on")
+        }
+
         InspectorSection(
-            node?.name ?: "Unknown node",
-            listOf(
-                "State" to if (node?.online == true) "Online" else "Offline",
+            (node?.name ?: "Unknown node").takeIf { handOver == null },
+            listOfNotNull(
+                ("State" to if (node?.online == true) "Online" else "Offline").takeIf { handOver == null },
                 "System" to listOfNotNull(node?.os, node?.arch).joinToString(" "),
                 "Agents" to node?.startableAgents?.joinToString(", ") { agentName(it.agent) }.orEmpty().ifEmpty { "None available" },
             ),
@@ -1569,11 +1572,13 @@ private fun NodeSheet(node: NodeSummary?, handOver: HandOver?, project: Project?
 }
 
 @Composable
-private fun InspectorSection(name: String, rows: List<Pair<String, String>>) {
+private fun InspectorSection(name: String?, rows: List<Pair<String, String>>) {
     val colors = MyTheme.colors
 
     Column(Modifier.fillMaxWidth().padding(bottom = Tokens.Space.S4)) {
-        SectionHead(name)
+        if (name != null) {
+            SectionHead(name)
+        }
 
         for ((label, value) in rows) {
             Row(
