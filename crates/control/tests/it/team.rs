@@ -274,6 +274,12 @@ async fn serve_repository(repository: &Repository) -> String {
         axum::Json(json!([{"sha": fake.head.lock().unwrap().clone()}]))
     }
 
+    async fn tree(axum::extract::State(fake): axum::extract::State<Repository>) -> axum::Json<Value> {
+        let entries: Vec<Value> = fake.files.lock().unwrap().keys().map(|path| json!({"path": path, "type": "blob", "sha": format!("blob-{path}")})).collect();
+
+        axum::Json(json!({"tree": entries}))
+    }
+
     async fn contents(axum::extract::State(fake): axum::extract::State<Repository>, axum::extract::Path((_, _, path)): axum::extract::Path<(String, String, String)>) -> Result<axum::Json<Value>, axum::http::StatusCode> {
         use base64::Engine;
 
@@ -291,6 +297,7 @@ async fn serve_repository(repository: &Repository) -> String {
         .route("/search/issues", axum::routing::get(issues))
         .route("/repos/{owner}/{name}/commits", axum::routing::get(last_commit))
         .route("/repos/{owner}/{name}/contents/{*path}", axum::routing::get(contents))
+        .route("/repos/{owner}/{name}/git/trees/{reference}", axum::routing::get(tree))
         .with_state(repository.clone());
 
     common::serve(axum::Router::new().nest("/api/v3", api)).await
@@ -476,10 +483,16 @@ async fn a_new_issue_or_comment_on_a_project_repository_wakes_the_duty_with_the_
 }
 
 async fn duty_watching_dependencies(repository: &Repository) -> (Server, NodeLink, TeamAgent) {
+    let files = [("package.json", json!({"dependencies": {"left-pad": "^1.3.0"}, "devDependencies": {"vitest": "^3.0.0"}}).to_string()), ("Cargo.toml", "[package]\nname = \"harbour\"\n\n[dependencies]\nserde = \"1\"\n\n[workspace.dependencies]\ntokio = { version = \"1\" }\n".into())];
+
+    duty_watching_manifests(repository, &files, &[("npm:left-pad", "1.3.0"), ("npm:vitest", "3.2.0"), ("crates:serde", "1.0.200"), ("crates:tokio", "1.40.0")]).await
+}
+
+async fn duty_watching_manifests(repository: &Repository, files: &[(&str, String)], latest: &[(&str, &str)]) -> (Server, NodeLink, TeamAgent) {
     *repository.head.lock().unwrap() = "1111111aaaa".into();
-    repository.files.lock().unwrap().insert("package.json".into(), json!({"dependencies": {"left-pad": "^1.3.0"}, "devDependencies": {"vitest": "^3.0.0"}}).to_string());
-    repository.files.lock().unwrap().insert("Cargo.toml".into(), "[package]\nname = \"harbour\"\n\n[dependencies]\nserde = \"1\"\n\n[workspace.dependencies]\ntokio = { version = \"1\" }\n".into());
-    repository.latest.lock().unwrap().extend([("npm:left-pad".to_string(), "1.3.0".to_string()), ("npm:vitest".to_string(), "3.2.0".to_string()), ("crates:serde".to_string(), "1.0.200".to_string()), ("crates:tokio".to_string(), "1.40.0".to_string())]);
+    repository.files.lock().unwrap().extend(files.iter().map(|(path, text)| (path.to_string(), text.clone())));
+    repository.latest.lock().unwrap().extend(latest.iter().map(|(name, version)| (name.to_string(), version.to_string())));
+    let expected = latest.len() as i64;
     let github = serve_repository(repository).await;
     let registry = serve_registry(repository).await;
     let server = fast_server_with_registry(&github, &registry).await;
@@ -488,7 +501,7 @@ async fn duty_watching_dependencies(repository: &Repository) -> (Server, NodeLin
     let forge = connect_github(&server, &github).await;
     let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
     asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["dependency_release"]})).await;
-    common::eventually("the dependencies to be recorded", || async { (sqlx::query_scalar::<_, i64>("select count(*) from duty_dependency_versions").fetch_one(&server.pool).await.unwrap() == 4).then_some(()) }).await;
+    common::eventually("the dependencies to be recorded", || async { (sqlx::query_scalar::<_, i64>("select count(*) from duty_dependency_versions").fetch_one(&server.pool).await.unwrap() == expected).then_some(()) }).await;
 
     (server, link, agent)
 }
@@ -513,4 +526,26 @@ async fn a_new_crates_io_release_of_a_dependency_wakes_the_duty_with_the_crate_a
 
     let round = expect_round(&mut link, agent.conversation).await;
     assert!(round.contains("tokio 1.41.0") && round.contains("acme/harbour") && !round.contains("serde"), "{round}");
+}
+
+#[tokio::test]
+async fn dependencies_of_pnpm_and_cargo_workspace_members_and_the_pnpm_catalog_are_watched() {
+    let repository = Repository::default();
+    let files = [
+        ("package.json", json!({"private": true, "devDependencies": {"turbo": "^2.0.0"}}).to_string()),
+        ("pnpm-workspace.yaml", "packages:\n  - apps/*\n  - packages/**\ncatalog:\n  zod: ^4.0.0\ncatalogs:\n  web:\n    svelte: ^5.0.0\n".to_string()),
+        ("apps/harbour/package.json", json!({"dependencies": {"zod": "catalog:", "date-fns": "^4.0.0"}}).to_string()),
+        ("packages/ui/kit/package.json", json!({"dependencies": {"svelte": "catalog:web"}}).to_string()),
+        ("tools/scratch/package.json", json!({"dependencies": {"ignored-tool": "^1.0.0"}}).to_string()),
+        ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nserde = \"1\"\n".to_string()),
+        ("crates/control/Cargo.toml", "[package]\nname = \"control\"\n\n[dependencies]\nserde.workspace = true\naxum = \"0.8\"\n".to_string()),
+        ("crates/node/Cargo.toml", "[package]\nname = \"node\"\n\n[dev-dependencies]\ntempfile = \"3\"\n".to_string()),
+    ];
+    let latest = [("npm:turbo", "2.5.0"), ("npm:zod", "4.1.0"), ("npm:svelte", "5.40.0"), ("npm:date-fns", "4.1.0"), ("crates:serde", "1.0.200"), ("crates:axum", "0.8.4"), ("crates:tempfile", "3.20.0")];
+    let (_server, mut link, agent) = duty_watching_manifests(&repository, &files, &latest).await;
+
+    repository.latest.lock().unwrap().extend([("npm:date-fns".to_string(), "4.2.0".to_string()), ("crates:tempfile".to_string(), "3.21.0".to_string())]);
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("date-fns 4.2.0") && round.contains("tempfile 3.21.0") && !round.contains("ignored-tool"), "{round}");
 }

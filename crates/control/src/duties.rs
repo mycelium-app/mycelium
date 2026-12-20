@@ -267,10 +267,39 @@ async fn check_repository_dependencies(state: &AppState, owner: Uuid, forge_id: 
     let forge = forges::find_owned(state, forge_id, owner).await?;
     let api = ForgeApi::from_row(&forge)?;
     let failed = |error: forges::ForgeError| error.into_api(api.kind, &api.base_url);
-    let package_json = api.file(&state.http, repository, "package.json").await.map_err(failed)?;
-    let cargo_toml = api.file(&state.http, repository, "Cargo.toml").await.map_err(failed)?;
-    let mut dependencies: Vec<(&str, String)> = package_json.map(|file| npm_dependencies(&file.text)).unwrap_or_default().into_iter().map(|name| ("npm", name)).collect();
-    dependencies.extend(cargo_toml.map(|file| crate_dependencies(&file.text)).unwrap_or_default().into_iter().map(|name| ("crates", name)));
+    let branch = api.default_branch(&state.http, repository).await.map_err(failed)?;
+    let paths: Vec<String> = api.tree(&state.http, repository, &branch).await.map_err(failed)?.into_iter().map(|entry| entry.path).collect();
+    let mut dependencies = std::collections::BTreeSet::new();
+
+    if let Some(root) = api.file(&state.http, repository, "Cargo.toml").await.map_err(failed)? {
+        dependencies.extend(crate_dependencies(&root.text).into_iter().map(|name| ("crates", name)));
+
+        for path in manifests_in(&paths, &cargo_members(&root.text), "Cargo.toml") {
+            if let Some(member) = api.file(&state.http, repository, &path).await.map_err(failed)? {
+                dependencies.extend(crate_dependencies(&member.text).into_iter().map(|name| ("crates", name)));
+            }
+        }
+    }
+
+    let mut npm_patterns = Vec::new();
+
+    if let Some(root) = api.file(&state.http, repository, "package.json").await.map_err(failed)? {
+        dependencies.extend(npm_dependencies(&root.text).into_iter().map(|name| ("npm", name)));
+        npm_patterns.extend(npm_workspaces(&root.text));
+    }
+
+    if let Some(pnpm) = api.file(&state.http, repository, "pnpm-workspace.yaml").await.map_err(failed)? {
+        let (patterns, catalog) = pnpm_workspace(&pnpm.text);
+        npm_patterns.extend(patterns);
+        dependencies.extend(catalog.into_iter().map(|name| ("npm", name)));
+    }
+
+    for path in manifests_in(&paths, &npm_patterns, "package.json") {
+        if let Some(member) = api.file(&state.http, repository, &path).await.map_err(failed)? {
+            dependencies.extend(npm_dependencies(&member.text).into_iter().map(|name| ("npm", name)));
+        }
+    }
+
     let mut released = Vec::new();
 
     for (ecosystem, name) in dependencies {
@@ -309,7 +338,12 @@ fn npm_dependencies(text: &str) -> Vec<String> {
     let Ok(manifest) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].iter().filter_map(|section| manifest[*section].as_object()).flat_map(|section| section.keys().cloned()).collect();
+    let local = |spec: &Value| spec.as_str().is_some_and(|spec| ["workspace:", "file:", "link:"].iter().any(|prefix| spec.starts_with(prefix)));
+    let mut names: Vec<String> = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+        .iter()
+        .filter_map(|section| manifest[*section].as_object())
+        .flat_map(|section| section.iter().filter(|(_, spec)| !local(spec)).map(|(name, _)| name.clone()))
+        .collect();
 
     names.sort();
     names.dedup();
@@ -332,6 +366,68 @@ fn crate_dependencies(text: &str) -> Vec<String> {
     names.dedup();
 
     names
+}
+
+fn cargo_members(text: &str) -> Vec<String> {
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let workspace = manifest.get("workspace");
+    let listed = |key: &str| workspace.and_then(|workspace| workspace.get(key)).and_then(toml::Value::as_array).into_iter().flatten().filter_map(toml::Value::as_str);
+
+    listed("members").map(str::to_string).chain(listed("exclude").map(|path| format!("!{path}"))).collect()
+}
+
+fn npm_workspaces(text: &str) -> Vec<String> {
+    let Ok(manifest) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let listed = manifest["workspaces"].as_array().or_else(|| manifest["workspaces"]["packages"].as_array());
+
+    listed.into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+#[derive(Deserialize, Default)]
+struct PnpmWorkspace {
+    #[serde(default)]
+    packages: Vec<String>,
+    #[serde(default)]
+    catalog: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    catalogs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
+}
+
+fn pnpm_workspace(text: &str) -> (Vec<String>, Vec<String>) {
+    let workspace: PnpmWorkspace = serde_saphyr::from_str(text).unwrap_or_default();
+    let catalog = workspace.catalog.into_keys().chain(workspace.catalogs.into_values().flat_map(|catalog| catalog.into_keys())).collect();
+
+    (workspace.packages, catalog)
+}
+
+fn manifests_in(paths: &[String], patterns: &[String], file_name: &str) -> Vec<String> {
+    let set = |excluded: bool| {
+        let mut builder = globset::GlobSetBuilder::new();
+
+        for pattern in patterns.iter().filter(|pattern| pattern.starts_with('!') == excluded) {
+            let pattern = pattern.trim_start_matches('!').trim_start_matches("./").trim_end_matches('/');
+
+            if let Ok(glob) = globset::GlobBuilder::new(pattern).literal_separator(true).build() {
+                builder.add(glob);
+            }
+        }
+
+        builder.build().unwrap_or_else(|_| globset::GlobSet::empty())
+    };
+    let (included, excluded) = (set(false), set(true));
+    let suffix = format!("/{file_name}");
+
+    paths
+        .iter()
+        .filter(|path| !path.split('/').any(|segment| segment == "node_modules"))
+        .filter_map(|path| path.strip_suffix(&suffix).map(|folder| (path, folder)))
+        .filter(|(_, folder)| included.is_match(folder) && !excluded.is_match(folder))
+        .map(|(path, _)| path.clone())
+        .collect()
 }
 
 async fn latest_version(state: &AppState, ecosystem: &str, name: &str) -> Option<String> {
@@ -521,7 +617,7 @@ fn grouped(number: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{crate_dependencies, npm_dependencies};
+    use super::{cargo_members, crate_dependencies, manifests_in, npm_dependencies, npm_workspaces, pnpm_workspace};
 
     #[test]
     fn crate_dependencies_name_registry_crates_by_their_package_and_leave_out_path_and_git_ones() {
@@ -536,5 +632,30 @@ mod tests {
 
         assert_eq!(npm_dependencies(manifest), vec!["left-pad", "svelte", "vitest"]);
         assert!(npm_dependencies("{ not json").is_empty());
+    }
+
+    #[test]
+    fn npm_dependencies_leave_out_workspace_and_local_packages() {
+        let manifest = r#"{"dependencies": {"@acme/ui": "workspace:*", "local-thing": "file:../thing", "linked": "link:../linked", "zod": "catalog:"}}"#;
+
+        assert_eq!(npm_dependencies(manifest), vec!["zod"]);
+    }
+
+    #[test]
+    fn manifests_in_matches_member_folders_one_level_for_a_star_and_any_depth_for_two_and_honours_exclusions() {
+        let paths: Vec<String> = ["apps/web/package.json", "apps/web/nested/package.json", "packages/ui/kit/package.json", "packages/old/package.json", "apps/web/node_modules/x/package.json", "tools/package.json"].iter().map(|path| path.to_string()).collect();
+        let patterns = vec!["apps/*".to_string(), "packages/**".to_string(), "!packages/old".to_string()];
+
+        assert_eq!(manifests_in(&paths, &patterns, "package.json"), vec!["apps/web/package.json", "packages/ui/kit/package.json"]);
+    }
+
+    #[test]
+    fn workspace_files_give_their_member_patterns_and_the_pnpm_catalogs_give_package_names() {
+        let cargo = "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/scratch\"]\n";
+        let pnpm = "packages:\n  - apps/*\ncatalog:\n  zod: ^4.0.0\ncatalogs:\n  web:\n    svelte: ^5.0.0\n";
+
+        assert_eq!(cargo_members(cargo), vec!["crates/*", "!crates/scratch"]);
+        assert_eq!(npm_workspaces(r#"{"workspaces": {"packages": ["apps/*"]}}"#), vec!["apps/*"]);
+        assert_eq!(pnpm_workspace(pnpm), (vec!["apps/*".to_string()], vec!["zod".to_string(), "svelte".to_string()]));
     }
 }
