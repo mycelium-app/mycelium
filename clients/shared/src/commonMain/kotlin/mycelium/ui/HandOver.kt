@@ -169,6 +169,16 @@ fun leftBehind(stopped: List<String>, files: List<String>, node: String): String
 
 @Composable
 fun HandOverMenu(handOver: HandOver, onDismiss: () -> Unit, project: Project? = null, onOpenProject: (String) -> Unit = {}, more: @Composable () -> Unit = {}) {
+    MenuPopup(onDismiss = onDismiss, width = Tokens.Size.LoginPopover) {
+        Column(Modifier.padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            HandOverContent(handOver, onDismiss, project, onOpenProject)
+            more()
+        }
+    }
+}
+
+@Composable
+fun HandOverContent(handOver: HandOver, onDismiss: () -> Unit, project: Project?, onOpenProject: (String) -> Unit) {
     val colors = MyTheme.colors
     val node = handOver.node
     val copy = handOver.copy
@@ -188,66 +198,62 @@ fun HandOverMenu(handOver: HandOver, onDismiss: () -> Unit, project: Project? = 
 
     LaunchedEffect(Unit) { handOver.refresh() }
 
-    MenuPopup(onDismiss = onDismiss, width = Tokens.Size.LoginPopover) {
-        Column(Modifier.padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            Column {
-                Label(if (handOver.offline) "${node.name} is offline" else node.name, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                status.takeIf { it.isNotEmpty() }?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        Column {
+            Label(if (handOver.offline) "${node.name} is offline" else node.name, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+            status.takeIf { it.isNotEmpty() }?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+        }
 
-            if (paused != null && !handOver.offline) {
-                SyncPausedNotice(paused, project?.let { shown -> { onDismiss(); onOpenProject(shown.id) } }, project?.name)
-            }
+        if (paused != null && !handOver.offline) {
+            SyncPausedNotice(paused, project?.let { shown -> { onDismiss(); onOpenProject(shown.id) } }, project?.name)
+        }
 
-            if (handOver.offline && takenAt == null) {
-                Label("No copy of this conversation's folder has been taken, so it continues when ${node.name} is back.", style = Tokens.Type.Meta, color = colors.textMuted)
-            } else if (handOver.targets.isEmpty()) {
-                Label("No other node is online. Start or join another node to hand over to it.", style = Tokens.Type.Meta, color = colors.textMuted)
-            } else {
-                Column(Modifier.selectableGroup().semantics { contentDescription = "Hand over to" }) {
-                    MenuLabel("Hand over to")
+        if (handOver.offline && takenAt == null) {
+            Label("No copy of this conversation's folder has been taken, so it continues when ${node.name} is back.", style = Tokens.Type.Meta, color = colors.textMuted)
+        } else if (handOver.targets.isEmpty()) {
+            Label("No other node is online. Start or join another node to hand over to it.", style = Tokens.Type.Meta, color = colors.textMuted)
+        } else {
+            Column(Modifier.selectableGroup().semantics { contentDescription = "Hand over to" }) {
+                MenuLabel("Hand over to")
 
-                    for (target in handOver.targets) {
-                        MenuItem(
-                            target.node.name,
-                            onClick = { chosenId = target.node.id },
-                            checked = target.node.id == chosen?.node?.id,
-                            leading = nodeIcon(target.node),
-                            leadingColour = nodeColour(target.node),
-                            detail = handOver.readiness(target),
-                        )
-                    }
-                }
-
-                if (handOver.moving) {
-                    IndeterminateProgress("Handing over to ${chosen?.node?.name.orEmpty()}")
-                }
-
-                handOver.failure?.let { ErrorBanner(it, onDismiss = handOver::dismissFailure) }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    chosen?.let { target ->
-                        MyButton({ handOver.start(target.node) { onDismiss() } }, text = "Hand over to ${target.node.name}", variant = ButtonVariant.Primary, size = ButtonSize.Sm)
-                    }
+                for (target in handOver.targets) {
+                    MenuItem(
+                        target.node.name,
+                        onClick = { chosenId = target.node.id },
+                        checked = target.node.id == chosen?.node?.id,
+                        leading = nodeIcon(target.node),
+                        leadingColour = nodeColour(target.node),
+                        detail = handOver.readiness(target),
+                    )
                 }
             }
 
-            Hairline()
-
-            Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(byItself, "Hand over by itself", {
-                    val on = !byItself
-                    byItself = on
-                    handOver.setByItself(on)
-                }, checkedState = "On", uncheckedState = "Off")
-
-                Column(Modifier.weight(1f)) {
-                    Label("Hand over by itself")
-                    Label("When its node goes offline, to the node with the freshest copy", style = Tokens.Type.Meta, color = colors.textMuted)
-                }
+            if (handOver.moving) {
+                IndeterminateProgress("Handing over to ${chosen?.node?.name.orEmpty()}")
             }
 
-            more()
+            handOver.failure?.let { ErrorBanner(it, onDismiss = handOver::dismissFailure) }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                chosen?.let { target ->
+                    MyButton({ handOver.start(target.node) { onDismiss() } }, text = "Hand over to ${target.node.name}", variant = ButtonVariant.Primary, size = ButtonSize.Sm)
+                }
+            }
+        }
+
+        Hairline()
+
+        Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(byItself, "Hand over by itself", {
+                val on = !byItself
+                byItself = on
+                handOver.setByItself(on)
+            }, checkedState = "On", uncheckedState = "Off")
+
+            Column(Modifier.weight(1f)) {
+                Label("Hand over by itself")
+                Label("When its node goes offline, to the node with the freshest copy", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
         }
     }
 }

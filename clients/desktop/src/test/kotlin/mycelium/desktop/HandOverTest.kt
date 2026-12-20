@@ -488,14 +488,18 @@ class HandOverRenderTest {
     @Test
     fun rendersTheOfflineNodePageAtPhoneWidth() = renderNodePage(360)
 
-    private fun renderNodeMenu(width: Int, copy: String, chat: String, description: String, name: String) = runDesktopComposeUiTest(width = width, height = 800) {
-        val store = store("[]", OnlineNodes, copy, chat)
+    private fun renderNodeMenu(width: Int, copy: String, chat: String, description: String, name: String, nodes: String = OnlineNodes, events: String = "[]") = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = store(events, nodes, copy, chat)
         setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) } } }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithContentDescription(description).performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Hand over to build-01").fetchSemanticsNodes().isNotEmpty() }
+        if (copy == PausedCopy) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open harbour settings").fetchSemanticsNodes().isNotEmpty() }
+        }
+
         save("$name-$width")
-        textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself"))
+        textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "is offline", "Since ", "Move", "All nodes"))
     }
 
     @Test
@@ -506,4 +510,16 @@ class HandOverRenderTest {
 
     @Test
     fun rendersTheAssistantNodeMenuAtDesktopWidth() = renderNodeMenu(1280, Copy, AssistantChat, "Running on willow, open the node menu", "assistant")
+
+    @Test
+    fun rendersTheSyncedNodeSheetAtPhoneWidth() = renderNodeMenu(360, Copy, OfflineChat, "Running on willow", "synced")
+
+    @Test
+    fun rendersThePausedNodeSheetAtPhoneWidth() = renderNodeMenu(360, PausedCopy, HarbourChat, "Running on willow, sync paused", "paused")
+
+    @Test
+    fun rendersTheOfflineNodeSheetAtPhoneWidth() = renderNodeMenu(360, Copy, OfflineChat, "willow is offline, open the node menu", "offline-sheet", nodes = OfflineNodes, events = RunningTest)
+
+    @Test
+    fun rendersTheAssistantNodeSheetAtPhoneWidth() = renderNodeMenu(360, Copy, AssistantChat, "Running on willow", "assistant")
 }

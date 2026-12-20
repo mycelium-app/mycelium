@@ -357,6 +357,13 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     val node = if (conversation.runsOnModel) null else state.nodes[conversation.nodeId]
     val handOver = rememberHandOver(store, state, conversation, node)
     val offlineHandOver = handOver?.takeIf { it.offline }
+
+    LaunchedEffect(conversation.projectId) {
+        if (conversation.projectId != null && state.projects[conversation.projectId] == null) {
+            store.load { store.refreshProjects() }
+        }
+    }
+
     val defaultSignIn = node?.logins?.firstOrNull { it.agent == conversation.agent && !it.managed && it.account?.contains('@') == true }
     val accountPicker = run {
         val favourites = rememberFavouriteModels(store)
@@ -1042,7 +1049,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     }
 
     if (compact && nodeSheetOpen) {
-        NodeSheet(node, onDismiss = { nodeSheetOpen = false }, onOpenNodes = { nodeSheetOpen = false; onOpenNodes() }, onMove = { nodeSheetOpen = false; moveOpen = true })
+        NodeSheet(node, handOver, state.projects[conversation.projectId], { nodeSheetOpen = false; onOpenProject(it) }, onDismiss = { nodeSheetOpen = false }, onOpenNodes = { nodeSheetOpen = false; onOpenNodes() }, onMove = { nodeSheetOpen = false; moveOpen = true })
     }
 
     if (compact && moveOpen) {
@@ -1191,10 +1198,9 @@ private fun ConversationHeader(
         } else if (compact) {
             WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch, compact = true)
             if (handOver?.offline == true) {
-                Box {
-                    MyButton({ nodeMenuOpen = true }, icon = nodeIcon(handOver.node), iconColour = colors.textFaint, description = "${handOver.node.name} is offline, open the node menu", muted = true, selected = nodeMenuOpen)
-                    nodeMenu()
-                }
+                MyButton(onNode, icon = nodeIcon(handOver.node), iconColour = colors.textFaint, description = "${handOver.node.name} is offline, open the node menu", muted = true)
+            } else if (handOver?.paused != null) {
+                MyButton(onNode, icon = MyIcon.Alert, iconColour = colors.statusAttention, description = "Running on ${handOver.node.name}, sync paused", muted = true)
             } else {
                 MyButton(onNode, icon = node?.let(::nodeIcon) ?: MyIcon.Server, description = "Running on ${node?.name ?: "an unknown node"}", muted = true)
             }
@@ -1534,8 +1540,16 @@ private fun SubagentsList(sections: List<SubagentSection>, currentId: String, pa
 }
 
 @Composable
-private fun NodeSheet(node: NodeSummary?, onDismiss: () -> Unit, onOpenNodes: () -> Unit, onMove: (() -> Unit)?) {
+private fun NodeSheet(node: NodeSummary?, handOver: HandOver?, project: Project?, onOpenProject: (String) -> Unit, onDismiss: () -> Unit, onOpenNodes: () -> Unit, onMove: (() -> Unit)?) {
     BottomSheet(onDismiss) {
+        if (handOver != null) {
+            Column(Modifier.padding(horizontal = Tokens.Space.S3).padding(bottom = Tokens.Space.S3)) {
+                HandOverContent(handOver, onDismiss, project, onOpenProject)
+            }
+
+            Hairline()
+        }
+
         MenuLabel("Running on")
         InspectorSection(
             node?.name ?: "Unknown node",
