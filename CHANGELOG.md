@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.172
+
+- On phones the node sheet lines up with the header: its heading, hand-over rows, System and Agents rows, Move and All nodes all start 16 px from the screen edge. In the desktop node menu the heading, Hand over to and the node rows now share one left edge.
+- The Sessions menu marks the open session with its tick alone, so its details no longer wrap on phones.
+
 ## v0.34.171
 
 - An assistant's earlier sessions open from a Sessions menu in its header, with search and Today, This week and Earlier groups; nothing from them loads until one is opened, and an opened session loads newest first. A busy assistant with many sessions no longer fetches them all when its thread opens.
