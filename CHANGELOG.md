@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.174
+
+- Snooze and Let an assistant manage this in the desktop conversation menu open with their choices again; since Mycelium v0.34.171 they opened with no room to show them.
+- Retrying a conversation straight after it hit a usage limit no longer leaves the automatic resume scheduled.
+
 ## v0.34.173
 
 - The Hand over by itself checkbox lines up with the heading of the node menu and the phone node sheet.
