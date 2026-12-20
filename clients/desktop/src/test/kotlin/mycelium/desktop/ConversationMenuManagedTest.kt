@@ -24,6 +24,7 @@ import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private const val Groups = """[{"id":"g1","name":"slop","folders":[]}]"""
 
@@ -100,7 +101,16 @@ class ConversationMenuManagedTest {
     }
 
     @Test
-    fun theMenuOffersNoAssistantWhenTheGroupHasNone() = runDesktopComposeUiTest(width = 1440, height = 900) {
+    fun snoozeOpensItsChoicesWithRoomToShowThem() = runDesktopComposeUiTest(width = 1440, height = 900) {
+        showChat(listOf(assistant("a2", "Elsewhere", "g2")))
+
+        onNodeWithText("Snooze").performClick()
+
+        assertTrue(onNodeWithText("Custom").fetchSemanticsNode().boundsInWindow.height > 0f, "the snooze choices have no height")
+    }
+
+    @Test
+    fun theMenuOffersNoAssistantWhenTheGroupHasNone() =runDesktopComposeUiTest(width = 1440, height = 900) {
         showChat(listOf(assistant("a2", "Elsewhere", "g2")))
 
         onNodeWithText("Snooze").assertExists()

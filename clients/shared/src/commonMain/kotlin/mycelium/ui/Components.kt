@@ -938,7 +938,8 @@ internal class BelowAnchor(private val gap: Int, private val centred: Boolean = 
     var room by mutableIntStateOf(Int.MAX_VALUE)
 
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-        room = maxOf(windowSize.height - anchorBounds.bottom, anchorBounds.top) - 2 * gap
+        val besideAButton = anchorBounds.height < windowSize.height / 2
+        room = (if (besideAButton) maxOf(windowSize.height - anchorBounds.bottom, anchorBounds.top) else windowSize.height) - 2 * gap
         val fitsRight = anchorBounds.left + popupContentSize.width <= windowSize.width - gap
         val x = when {
             centred -> anchorBounds.center.x - popupContentSize.width / 2
