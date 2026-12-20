@@ -18,6 +18,17 @@ async fn fast_server() -> Server {
     Server::start_with(|config| config.scheduler_tick = Duration::from_millis(50)).await
 }
 
+async fn fast_server_for(github_api_url: &str) -> Server {
+    let github_api_url = github_api_url.to_string();
+
+    Server::start_with(move |config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.forge_watch_interval = Duration::from_millis(50);
+        config.github_api_url = github_api_url;
+    })
+    .await
+}
+
 async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
     allow_any_model_on(server, link).await;
     let assistant = create(&server.user, json!({"name": "Patch scout", "instructions": "Prepare patches."})).await;
@@ -214,4 +225,175 @@ async fn a_duty_stops_starting_rounds_once_the_days_tokens_reach_its_cap() {
     let waiting = duty_reaches(&server, &agent, "waiting_for_quota").await;
     assert_eq!(waiting["reason"], "1,200 tokens used today, over this duty's daily cap of 1,000.");
     assert_eq!(duty_of(&server, &agent).await["tokens_today"], json!(1200));
+}
+
+#[derive(Default)]
+struct FakeRepository {
+    head: std::sync::Mutex<String>,
+    runs: std::sync::Mutex<Vec<Value>>,
+}
+
+type Repository = std::sync::Arc<FakeRepository>;
+
+async fn serve_repository(repository: &Repository) -> String {
+    async fn project() -> axum::Json<Value> {
+        axum::Json(json!({"default_branch": "main"}))
+    }
+
+    async fn head(axum::extract::State(fake): axum::extract::State<Repository>) -> axum::Json<Value> {
+        axum::Json(json!({"sha": fake.head.lock().unwrap().clone()}))
+    }
+
+    async fn runs(axum::extract::State(fake): axum::extract::State<Repository>) -> axum::Json<Value> {
+        axum::Json(json!({"workflow_runs": fake.runs.lock().unwrap().clone()}))
+    }
+
+    let api = axum::Router::new()
+        .route("/user", axum::routing::get(|| async { axum::Json(json!({"login": "samexample"})) }))
+        .route("/user/orgs", axum::routing::get(|| async { axum::Json(json!([])) }))
+        .route("/repos/{owner}/{name}", axum::routing::get(project))
+        .route("/repos/{owner}/{name}/commits/{reference}", axum::routing::get(head))
+        .route("/repos/{owner}/{name}/actions/runs", axum::routing::get(runs))
+        .with_state(repository.clone());
+
+    common::serve(axum::Router::new().nest("/api/v3", api)).await
+}
+
+fn ci_run(id: i64, sha: &str, conclusion: &str) -> Value {
+    json!({"id": id, "name": "CI", "head_branch": "main", "head_sha": sha, "status": "completed", "conclusion": conclusion, "html_url": format!("https://github.example.com/acme/harbour/actions/runs/{id}")})
+}
+
+async fn project_on(server: &Server, link: &NodeLink, name: &str, forge: Option<Uuid>) -> Uuid {
+    let owner = sqlx::query_scalar::<_, Uuid>("select id from users limit 1").fetch_one(&server.pool).await.unwrap();
+    let repository = forge.map(|_| format!("acme/{name}"));
+
+    sqlx::query_scalar::<_, Uuid>("insert into projects (owner, node_id, name, path, forge_id, repository) values ($1, $2, $3, $4, $5, $6) returning id")
+        .bind(owner)
+        .bind(link.id)
+        .bind(name)
+        .bind(format!("/work/{name}"))
+        .bind(forge)
+        .bind(repository)
+        .fetch_one(&server.pool)
+        .await
+        .unwrap()
+}
+
+async fn connect_github(server: &Server, base_url: &str) -> Uuid {
+    let (status, forge) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": "github", "base_url": base_url, "token": "ghp_0123456789abcdefghijklmnopqrstuvwxyz", "add_mcp": false}))).await;
+    assert_eq!(status, 201, "{forge}");
+
+    forge["id"].as_str().unwrap().parse().unwrap()
+}
+
+async fn asleep_after_first_round(server: &Server, link: &mut NodeLink, agent: &TeamAgent, duty: Value) {
+    put_duty(server, agent, duty).await;
+    expect_round(link, agent.conversation).await;
+    end_turn(server, link, agent.conversation, "end_turn").await;
+    duty_reaches(server, agent, "sleeping").await;
+}
+
+async fn open_group_issue(server: &Server, agent: &TeamAgent, project: Uuid, title: &str) -> Value {
+    let (status, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": "harbour-team"}))).await;
+    assert_eq!(status, 201, "{group}");
+    sqlx::query("update assistants set group_id = $1::uuid where id = $2::uuid").bind(group["id"].as_str().unwrap()).bind(&agent.id).execute(&server.pool).await.unwrap();
+
+    let (status, issue) = server.user.json(server.user.post("/api/v1/group-issues").json(&json!({"group_id": group["id"], "title": title, "body": "Steps to reproduce.", "project_id": project}))).await;
+    assert_eq!(status, 201, "{issue}");
+
+    issue
+}
+
+#[tokio::test]
+async fn an_issue_opened_on_one_of_its_projects_wakes_a_sleeping_duty_with_the_issue_named() {
+    let server = fast_server().await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["issue"]})).await;
+
+    open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("Uploads stall on a flaky connection"), "{round}");
+}
+
+#[tokio::test]
+async fn a_duty_that_does_not_wake_on_issues_sleeps_through_one() {
+    let server = fast_server().await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["push"]})).await;
+
+    open_group_issue(&server, &agent, harbour, "Uploads stall on a flaky connection").await;
+    let prompted = tokio::time::timeout(Duration::from_millis(500), next_prompt(&mut link, agent.conversation)).await;
+
+    assert!(prompted.is_err(), "{prompted:?}");
+    assert_eq!(duty_of(&server, &agent).await["state"], "sleeping");
+}
+
+#[tokio::test]
+async fn a_comment_during_a_round_starts_the_next_round_as_soon_as_that_one_ends() {
+    let server = fast_server().await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let harbour = project_on(&server, &link, "harbour", None).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["issue"]})).await;
+    let issue = open_group_issue(&server, &agent, harbour, "Dark mode loses focus ring").await;
+    expect_round(&mut link, agent.conversation).await;
+
+    let (status, comment) = server.user.json(server.user.post(&format!("/api/v1/group-issues/{}/comments", issue["id"].as_str().unwrap())).json(&json!({"body": "It happens in Firefox too."}))).await;
+    assert_eq!(status, 201, "{comment}");
+    end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+
+    let round = common::eventually("the next round to start", || async {
+        server.events(agent.conversation).await.into_iter().filter(|event| event["kind"] == "user_message").filter_map(|event| event["payload"]["text"].as_str().map(String::from)).find(|text| text.contains("commented on issue"))
+    })
+    .await;
+    assert!(round.contains(DUTY) && round.contains("Dark mode loses focus ring"), "{round}");
+}
+
+#[tokio::test]
+async fn a_push_to_main_wakes_the_duty_with_the_new_head() {
+    let repository = Repository::default();
+    *repository.head.lock().unwrap() = "1111111aaaa".into();
+    let github = serve_repository(&repository).await;
+    let server = fast_server_for(&github).await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let forge = connect_github(&server, &github).await;
+    let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["push"]})).await;
+    common::eventually("main's head to be seen", || async { sqlx::query_scalar::<_, Option<String>>("select head from duty_forge_marks").fetch_optional(&server.pool).await.unwrap().flatten() }).await;
+
+    *repository.head.lock().unwrap() = "2222222bbbb".into();
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("acme/harbour") && round.contains("2222222"), "{round}");
+}
+
+#[tokio::test]
+async fn a_failed_ci_run_on_main_wakes_the_duty_once() {
+    let repository = Repository::default();
+    *repository.head.lock().unwrap() = "1111111aaaa".into();
+    *repository.runs.lock().unwrap() = vec![ci_run(7, "1111111aaaa", "success")];
+    let github = serve_repository(&repository).await;
+    let server = fast_server_for(&github).await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let forge = connect_github(&server, &github).await;
+    let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["ci_failure"]})).await;
+    common::eventually("main's runs to be seen", || async { sqlx::query_scalar::<_, Option<String>>("select head from duty_forge_marks").fetch_optional(&server.pool).await.unwrap().flatten() }).await;
+
+    *repository.runs.lock().unwrap() = vec![ci_run(8, "1111111aaaa", "failure"), ci_run(7, "1111111aaaa", "success")];
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+    duty_reaches(&server, &agent, "sleeping").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert!(round.contains("CI") && round.contains("actions/runs/8"), "{round}");
+    assert_eq!(duty_of(&server, &agent).await["state"], "sleeping");
 }

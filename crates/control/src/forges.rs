@@ -538,6 +538,16 @@ impl ForgeApi {
         Ok(project["default_branch"].as_str().unwrap_or("main").to_string())
     }
 
+    pub async fn branch_head(&self, http: &reqwest::Client, repository: &str, branch: &str) -> Result<String, ForgeError> {
+        let head = match self.kind {
+            ForgeKind::Github => self.fetch(http, &format!("/repos/{repository}/commits/{}", encode_path(branch))).await?["sha"].clone(),
+            ForgeKind::Gitlab => self.fetch(http, &format!("/projects/{}/repository/branches/{}", encode_path(repository), encode_path(branch))).await?["commit"]["id"].clone(),
+            ForgeKind::Forgejo => self.fetch(http, &format!("/repos/{repository}/branches/{}", encode_path(branch))).await?["commit"]["id"].clone(),
+        };
+
+        head.as_str().map(str::to_string).ok_or(ForgeError::Failed(200))
+    }
+
     pub async fn tree(&self, http: &reqwest::Client, repository: &str, branch: &str) -> Result<Vec<TreeEntry>, ForgeError> {
         let found = match self.kind {
             ForgeKind::Github | ForgeKind::Forgejo => match self.fetch(http, &format!("/repos/{repository}/git/trees/{}?recursive=1", encode_path(branch))).await {

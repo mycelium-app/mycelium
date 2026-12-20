@@ -12,9 +12,21 @@ create table duties (
     weekly_limit double precision not null default 70 check (weekly_limit between 0 and 100),
     daily_token_cap bigint not null default 3000000 check (daily_token_cap > 0),
     wake_on text[] not null default '{}',
+    project_ids uuid[] not null default '{}',
+    wake_detail text,
+    pending_wake text,
     round_started_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
 );
 
 create index duties_due on duties (sleep_until) where state in ('sleeping', 'waiting_for_quota');
+
+create table duty_forge_marks (
+    forge_id uuid not null references forges(id) on delete cascade,
+    repository text not null,
+    head text,
+    failed_run text,
+    checked_at timestamptz not null default now(),
+    primary key (forge_id, repository)
+);

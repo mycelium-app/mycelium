@@ -367,7 +367,7 @@ pub async fn comment(state: &AppState, owner: Uuid, issue: &IssueRow, actor: &Ac
     }
 
     if let Some(who) = actor.announced_as() {
-        notify_assistants(state, owner, issue.group_id, format!("{who} commented on issue #{} \"{}\". Read it with read_issue and reply with comment_on_issue if it is for you.", issue.number, issue.title));
+        notify_assistants(state, owner, issue.group_id, issue.project_id, format!("{who} commented on issue #{} \"{}\". Read it with read_issue and reply with comment_on_issue if it is for you.", issue.number, issue.title));
     }
 
     Ok(entry)
@@ -669,7 +669,7 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
     if let Some(opener) = actor.announced_as() {
         let group_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(group_id).fetch_one(&state.pool).await?;
 
-        notify_assistants(state, owner, group_id, format!("{opener} opened issue #{} \"{}\" in {group_name}. Read it with read_issue, and pick it up if it is yours.", opened.number, opened.title));
+        notify_assistants(state, owner, group_id, opened.project_id, format!("{opener} opened issue #{} \"{}\" in {group_name}. Read it with read_issue, and pick it up if it is yours.", opened.number, opened.title));
 
         if let Some(conversation_id) = request.owner_conversation_id {
             crate::watches::tell(state, owner, conversation_id, format!("{opener} opened issue #{} \"{}\" in {group_name} and made you its owner. Read it with read_issue, and pick it up.", opened.number, opened.title)).await?;
@@ -679,11 +679,17 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
     Ok(opened)
 }
 
-fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, text: String) {
+fn notify_assistants(state: &AppState, owner: Uuid, group_id: Uuid, project_id: Option<Uuid>, text: String) {
     let state = state.clone();
 
     tokio::spawn(async move {
-        let assistants = sqlx::query_scalar::<_, Uuid>("select id from assistants where owner = $1 and group_id = $2 and archived_at is null order by created_at").bind(owner).bind(group_id).fetch_all(&state.pool).await;
+        if let Some(project_id) = project_id
+            && let Err(error) = crate::duties::wake_for(&state, owner, &[project_id], "issue", &text).await
+        {
+            tracing::warn!("could not wake the duties for an issue: {}", error.into_cause());
+        }
+
+        let assistants = sqlx::query_scalar::<_, Uuid>("select id from assistants a where owner = $1 and group_id = $2 and archived_at is null and not exists (select 1 from duties d where d.assistant_id = a.id) order by created_at").bind(owner).bind(group_id).fetch_all(&state.pool).await;
 
         for assistant in assistants.unwrap_or_default() {
             let request = PromptRequest { text: text.clone(), origin: Some(crate::watches::EVENT_ORIGIN.to_string()), ..Default::default() };
