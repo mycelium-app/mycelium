@@ -130,6 +130,7 @@ mod revalidation;
 mod wellness;
 mod web;
 mod worktrees;
+mod standby;
 mod working_copies;
 mod workflows;
 mod lastfm;

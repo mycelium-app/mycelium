@@ -293,20 +293,51 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 const MOST_RESTORED_OFFSET: i64 = 4 * 1024 * 1024 * 1024;
 
 pub fn restore(home: &Path, roots: &[PathBuf], path: &str, offset: i64, data: &str) -> Result<()> {
+    if !(0..=MOST_RESTORED_OFFSET).contains(&offset) {
+        bail!("{path} is not a place this node keeps transcripts.");
+    }
+
+    let bytes = STANDARD.decode(data).map_err(|_| anyhow!("A transcript chunk was not valid base64."))?;
+    let full = destination(home, roots, path)?;
+
+    write_at(&full, offset as u64, &bytes).map_err(|cause| anyhow!("Could not write {path}: {cause}."))
+}
+
+pub fn keep_standby(file: &Path, offset: i64, data: &str) -> Result<()> {
+    if !(0..=MOST_RESTORED_OFFSET).contains(&offset) {
+        bail!("A ready copy cannot start at {offset}.");
+    }
+
+    let bytes = STANDARD.decode(data).map_err(|_| anyhow!("A ready copy chunk was not valid base64."))?;
+
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+
+    write_at(file, offset as u64, &bytes).map_err(|cause| anyhow!("Could not keep the ready copy {}: {cause}.", file.display()))
+}
+
+pub fn use_standby(home: &Path, roots: &[PathBuf], path: &str, standby: &Path) -> Result<()> {
+    let bytes = std::fs::read(standby).map_err(|cause| anyhow!("The ready copy {} could not be read: {cause}.", standby.display()))?;
+    let full = destination(home, roots, path)?;
+    write_at(&full, 0, &bytes).map_err(|cause| anyhow!("Could not write {path}: {cause}."))?;
+    let _ = std::fs::remove_file(standby);
+
+    Ok(())
+}
+
+fn destination(home: &Path, roots: &[PathBuf], path: &str) -> Result<PathBuf> {
     let relative = Path::new(path);
     let plain = relative.components().all(|component| matches!(component, std::path::Component::Normal(_)));
     let full = home.join(relative);
     let root = roots.iter().find(|root| full.starts_with(root));
     let in_a_transcript_folder = root.is_some() && (path.ends_with(".jsonl") || (relative.file_name().is_some_and(|name| name == "meta.json") && full.with_file_name("messages.jsonl").exists()));
 
-    if !plain || !in_a_transcript_folder || !(0..=MOST_RESTORED_OFFSET).contains(&offset) {
+    if !plain || !in_a_transcript_folder {
         bail!("{path} is not a place this node keeps transcripts.");
     }
 
-    let bytes = STANDARD.decode(data).map_err(|_| anyhow!("A transcript chunk was not valid base64."))?;
-    let write = || -> std::io::Result<()> {
-        use std::io::Write;
-
+    let prepare = || -> std::io::Result<()> {
         let root = root.ok_or_else(|| std::io::Error::other("The transcript folder is not configured."))?;
         std::fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
@@ -321,14 +352,25 @@ pub fn restore(home: &Path, roots: &[PathBuf], path: &str, offset: i64, data: &s
             return Err(std::io::Error::other("The transcript path is outside its configured folder."));
         }
 
-        std::fs::create_dir_all(parent)?;
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&full)?;
-        file.set_len(offset as u64)?;
-        file.seek(SeekFrom::Start(offset as u64))?;
-        file.write_all(&bytes)
+        std::fs::create_dir_all(parent)
     };
+    prepare().map_err(|cause| anyhow!("Could not write {path}: {cause}."))?;
 
-    write().map_err(|cause| anyhow!("Could not write {path}: {cause}."))
+    Ok(full)
+}
+
+fn write_at(full: &Path, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(full)?;
+
+    if file.metadata()?.len() < offset {
+        return Err(std::io::Error::other(format!("it holds fewer than the {offset} bytes this part follows")));
+    }
+
+    file.set_len(offset)?;
+    file.seek(SeekFrom::Start(offset))?;
+    file.write_all(bytes)
 }
 
 fn workflow_journal(root: &Path, path: &Path) -> Option<WorkflowJournal> {
@@ -783,6 +825,24 @@ mod tests {
 
         restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("new\n")).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn a_ready_copy_grows_in_order_and_becomes_the_transcript_where_it_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join(".claude/projects")];
+        let standby = dir.path().join("state/standby/conversation");
+        let path = ".claude/projects/-b-app/abc.jsonl";
+
+        keep_standby(&standby, 0, &STANDARD.encode("one\n")).unwrap();
+        assert!(keep_standby(&standby, 9, &STANDARD.encode("lost\n")).is_err(), "a part that does not follow what the copy holds is refused");
+        keep_standby(&standby, 4, &STANDARD.encode("two\n")).unwrap();
+        use_standby(dir.path(), &roots, path, &standby).unwrap();
+        restore(dir.path(), &roots, path, 8, &STANDARD.encode("three\n")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\nthree\n");
+        assert!(!standby.exists());
+        assert!(use_standby(dir.path(), &roots, "../outside.jsonl", &standby).is_err());
     }
 
     #[test]

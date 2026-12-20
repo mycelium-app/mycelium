@@ -28,7 +28,6 @@ const RESOURCES_WAIT: Duration = Duration::from_secs(3);
 const TRANSCRIPT_WAIT: Duration = Duration::from_secs(20);
 const SESSION_START_WAIT: Duration = Duration::from_secs(90);
 const POLL: Duration = Duration::from_millis(100);
-const TRANSCRIPT_CHUNK_BYTES: usize = 192 * 1024;
 const WATCH_SECONDS: u32 = 10;
 const ASSISTANT_MOVE_SINCE: (u64, u64, u64) = (0, 31, 0);
 
@@ -540,21 +539,15 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
         _ => path.to_string(),
     };
     let engine = base64::engine::general_purpose::STANDARD;
-    let mut offset = 0usize;
+    let kept = crate::standby::take(state, source.id, target_node_id, session_id).await.map_err(|error| error.message().to_string())?.filter(|kept| *kept as usize <= content.len());
+    let from = match kept {
+        Some(kept) if state.hub.send(target_node_id, ControlToNode::UseStandby { conversation_id: source.id, path: target_path.clone() }) => kept as usize,
+        _ => 0,
+    };
+    let rest_sent = (kept.is_some() && from == content.len()) || crate::standby::send_chunks(state, target_node_id, &content, from, |offset, data| ControlToNode::RestoreTranscript { path: target_path.clone(), offset, data });
 
-    loop {
-        let end = (offset + TRANSCRIPT_CHUNK_BYTES).min(content.len());
-        let sent = state.hub.send(target_node_id, ControlToNode::RestoreTranscript { path: target_path.clone(), offset: offset as i64, data: engine.encode(&content[offset..end]) });
-
-        if !sent {
-            return Err("The other node went offline while the transcript was being copied.".to_string());
-        }
-
-        offset = end;
-
-        if offset >= content.len() {
-            break;
-        }
+    if !rest_sent {
+        return Err("The other node went offline while the transcript was being copied.".to_string());
     }
 
     let Some(meta) = saved["meta"].as_str() else {

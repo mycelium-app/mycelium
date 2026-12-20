@@ -736,6 +736,15 @@ pub enum ControlToNode {
         offset: i64,
         data: String,
     },
+    KeepStandby {
+        conversation_id: Uuid,
+        offset: i64,
+        data: String,
+    },
+    UseStandby {
+        conversation_id: Uuid,
+        path: String,
+    },
     ContinueSequence {
         conversation_id: Uuid,
         after: i64,

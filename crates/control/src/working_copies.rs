@@ -36,10 +36,10 @@ pub async fn load(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<W
 
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     find_owned(&state.pool, id, user.id).await?;
-    let copy = load(&state, id).await?;
+    let Some(copy) = load(&state, id).await? else {
+        return Ok(Json(Value::Null));
+    };
+    let ready = crate::standby::ready(&state, id, copy.copy["transcript"]["bytes"].as_i64().unwrap_or(0)).await?;
 
-    Ok(Json(match copy {
-        Some(copy) => json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at}),
-        None => Value::Null,
-    }))
+    Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready})))
 }

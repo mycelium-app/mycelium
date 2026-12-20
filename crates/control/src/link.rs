@@ -516,7 +516,12 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             Ok(())
         }
         NodeToControl::Transcript { path, offset, data, size } => store_transcript(state, node_id, path, offset, data, size).await,
-        NodeToControl::WorkingCopy { conversation_id, copy } => crate::working_copies::store(state, node_id, conversation_id, copy).await,
+        NodeToControl::WorkingCopy { conversation_id, copy } => {
+            crate::working_copies::store(state, node_id, conversation_id, copy).await?;
+            tokio::spawn(crate::standby::spread(state.clone(), conversation_id));
+
+            Ok(())
+        }
         NodeToControl::Resources { sample } => {
             state.hub.record_resources(node_id, sample.clone());
             state.publish(None, StreamMessage::NodeResources { node_id, sample });

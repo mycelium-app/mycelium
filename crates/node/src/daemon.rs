@@ -754,6 +754,18 @@ impl Daemon {
                     tracing::warn!("could not restore a transcript: {error}");
                 }
             }
+            ControlToNode::KeepStandby { conversation_id, offset, data } => {
+                if let Err(error) = crate::transcripts::keep_standby(&self.standby_file(conversation_id), offset, &data) {
+                    tracing::warn!(conversation = %conversation_id, "could not keep a ready copy: {error}");
+                }
+            }
+            ControlToNode::UseStandby { conversation_id, path } => {
+                let roots = crate::agents::transcript_roots(&self.options.home, &accounts_dir(&self.config.state_dir), &self.options.transcript_roots);
+
+                if let Err(error) = crate::transcripts::use_standby(&self.options.home, &roots, &path, &self.standby_file(conversation_id)) {
+                    tracing::warn!(conversation = %conversation_id, "could not use the ready copy: {error}");
+                }
+            }
             ControlToNode::ContinueSequence { conversation_id, after } => crate::session::continue_sequence(&self.session_dir(conversation_id), after),
             ControlToNode::ListFiles { request_id, cwd, query } => {
                 let out = self.out.clone();
@@ -1043,6 +1055,10 @@ impl Daemon {
 
     fn session_dir(&self, conversation_id: Uuid) -> PathBuf {
         self.config.sessions_dir().join(conversation_id.to_string())
+    }
+
+    fn standby_file(&self, conversation_id: Uuid) -> PathBuf {
+        self.config.state_dir.join("standby").join(conversation_id.to_string())
     }
 
     fn conversations_with_unsent_failures(&self) -> HashSet<Uuid> {

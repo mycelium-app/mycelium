@@ -755,6 +755,10 @@ async fn a_conversation_whose_node_went_offline_moves_from_its_last_working_copy
     let mut moving = start(true, false).await;
     mirror_transcript(&mut moving).await;
     moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    match next_command(&mut moving.target).await {
+        ControlToNode::KeepStandby { data, .. } => assert_eq!(data, base64::engine::general_purpose::STANDARD.encode("one\ntwo\nxyz")),
+        other => panic!("expected the ready copy, got {other:?}"),
+    }
     let Moving { server, source, mut target, conversation, .. } = moving;
     let user = server.user.clone();
     eventually("the working copy", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
@@ -777,8 +781,8 @@ async fn a_conversation_whose_node_went_offline_moves_from_its_last_working_copy
         other => panic!("expected apply, got {other:?}"),
     }
     match next_command(&mut target).await {
-        ControlToNode::RestoreTranscript { path, data, .. } => assert_eq!((path.as_str(), data), (".claude/projects/-b-acme-org-app/acp-1.jsonl", engine.encode("one\ntwo\nxyz"))),
-        other => panic!("expected the transcript, got {other:?}"),
+        ControlToNode::UseStandby { path, .. } => assert_eq!(path, ".claude/projects/-b-acme-org-app/acp-1.jsonl"),
+        other => panic!("expected the ready copy to be used, got {other:?}"),
     }
     assert!(matches!(next_command(&mut target).await, ControlToNode::ContinueSequence { .. }));
     match next_command(&mut target).await {
@@ -808,6 +812,42 @@ async fn a_conversation_whose_node_went_offline_without_a_working_copy_cannot_mo
     let (status, refused) = user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
 
     assert_eq!((status, refused["error"].clone()), (409, json!("no_working_copy")), "{refused}");
+}
+
+#[tokio::test]
+async fn a_node_holding_the_project_keeps_a_ready_copy_and_a_move_there_sends_only_what_it_lacks() {
+    let mut moving = start(true, false).await;
+    let engine = base64::engine::general_purpose::STANDARD;
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+
+    match next_command(&mut moving.target).await {
+        ControlToNode::KeepStandby { conversation_id, offset, data } => assert_eq!((conversation_id, offset, data), (moving.conversation, 0, engine.encode("one\ntwo\nxyz"))),
+        other => panic!("expected a ready copy, got {other:?}"),
+    }
+    let user = moving.server.user.clone();
+    let path = format!("/api/v1/conversations/{}/working-copy", moving.conversation);
+    let ready = eventually("the ready copy", || async { user.json(user.get(&path)).await.1["ready"].as_array().filter(|ready| !ready.is_empty()).cloned() }).await;
+    assert_eq!(ready.iter().map(|node| node["node_id"].clone()).collect::<Vec<_>>(), vec![json!(moving.target.id)]);
+
+    moving.source.send(NodeToControl::Transcript { path: TRANSCRIPT.into(), offset: 11, data: engine.encode("\nfour"), size: None }).await;
+    let mut grown = snapshot();
+    grown["transcript"]["bytes"] = json!(16);
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: grown.clone() }).await;
+    match next_command(&mut moving.target).await {
+        ControlToNode::KeepStandby { offset, data, .. } => assert_eq!((offset, data), (11, engine.encode("\nfour"))),
+        other => panic!("expected the rest of the ready copy, got {other:?}"),
+    }
+
+    request_move(&moving, false).await;
+    answer_next(&mut moving.source, Ok(grown)).await;
+    answer_next(&mut moving.target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
+
+    match next_command(&mut moving.target).await {
+        ControlToNode::UseStandby { conversation_id, path } => assert_eq!((conversation_id, path.as_str()), (moving.conversation, ".claude/projects/-b-acme-org-app/acp-1.jsonl")),
+        other => panic!("expected the ready copy to be used, got {other:?}"),
+    }
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::ContinueSequence { .. }));
 }
 
 #[tokio::test]
