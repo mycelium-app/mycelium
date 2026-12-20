@@ -189,7 +189,7 @@ private fun utcDay(epochDay: Long): UtcDay {
     return UtcDay(yearOfEra + era * 400 + if (month <= 2) 1 else 0, month, day)
 }
 
-fun utcStamp(iso: String, now: Instant = Clock.System.now(), withSeconds: Boolean = false): String {
+fun utcStamp(iso: String, now: Instant = Clock.System.now(), withSeconds: Boolean = false, dateOnEarlierDays: Boolean = false): String {
     val at = instantOrNull(iso) ?: return iso
     val seconds = at.epochSeconds
     val day = utcDay(seconds.floorDiv(86_400L))
@@ -200,6 +200,8 @@ fun utcStamp(iso: String, now: Instant = Clock.System.now(), withSeconds: Boolea
 
     return when {
         day == today -> clock
+        dateOnEarlierDays && day.year == today.year -> date
+        dateOnEarlierDays -> "$date ${day.year}"
         day.year == today.year -> "$date $clock"
         else -> "$date ${day.year} UTC"
     }

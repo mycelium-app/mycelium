@@ -1110,7 +1110,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
     val shownTitle = projectName?.let { "$it ${row.title}" } ?: row.title
     val pullRequestText = conversationPullRequestText(row.pullRequestLabel, row.pullRequestState)
     val place = when {
-        offlineCopy != null -> "offline · ${offlineCopy.takenAt?.let { utcStamp(it) } ?: "never synced"}"
+        offlineCopy != null -> "offline · ${offlineCopy.takenAt?.let { utcStamp(it, dateOnEarlierDays = true) } ?: "never synced"}"
         else -> listOfNotNull(row.branch, pullRequestText).joinToString("  ").takeUnless { it == "main" }.orEmpty()
     }
     val poppedOut = platform?.let { row.id in it.chatWindows.collectAsState().value } == true

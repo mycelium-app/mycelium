@@ -148,9 +148,9 @@ class HandOverTest {
         rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
         waitForText("Settled (1)")
         rule.onNodeWithContentDescription("Settled, 1 conversations, collapsed").performClick()
-        waitForText("offline · 22 Oct 13:02 UTC")
+        waitForText("offline · 22 Oct")
 
-        rule.onNodeWithText("offline · 22 Oct 13:02 UTC").performMouseInput { rightClick() }
+        rule.onNodeWithText("offline · 22 Oct").performMouseInput { rightClick() }
 
         rule.onNodeWithText("Ready now").assertIsDisplayed()
         rule.onNodeWithText("About 2 s").assertIsDisplayed()
@@ -347,14 +347,21 @@ class HandOverRenderTest {
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Settled (1)").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithContentDescription("Settled, 1 conversations, collapsed").performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("offline · 22 Oct 13:02 UTC").fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithText("offline · 22 Oct 13:02 UTC").performMouseInput { rightClick() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("offline · 22 Oct").fetchSemanticsNodes().isNotEmpty() }
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText("offline · 22 Oct", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertFalse((0 until layouts.single().lineCount).any(layouts.single()::isLineEllipsized), "the offline line is cut off")
+        onNodeWithText("offline · 22 Oct").performMouseInput { rightClick() }
         save("row-menu-$width")
     }
 
     private fun renderNodePage(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {
         val store = store("[]", OfflineNodes)
-        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { val state by store.state.collectAsState(); NodePage(store, state, "n1", HandOverPlatform, onBack = {}, onOpenConversation = {}) } } }
+        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Settings) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Accounts and nodes").fetchSemanticsNodes().isNotEmpty() }
+        onAllNodesWithText("Accounts and nodes")[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Open willow").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Open willow").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Never synced").fetchSemanticsNodes().isNotEmpty() }
         save("node-page-$width")
     }
