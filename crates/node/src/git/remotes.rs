@@ -8,6 +8,21 @@ pub(super) fn configured(repository: &Path) -> Vec<String> {
     String::from_utf8_lossy(&listed).lines().filter_map(|line| line.split_once(' ').map(|(_, url)| url.trim().to_string())).collect()
 }
 
+pub fn credentials_in_urls(repository: &Path) -> bool {
+    let listed = git(repository, &["config", "--get-regexp", r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$"], &[1]).unwrap_or_default();
+
+    String::from_utf8_lossy(&listed).lines().any(|line| {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        let base = key.strip_prefix("url.").and_then(|rest| rest.rsplit_once('.')).map(|(base, _)| base);
+
+        [Some(value), base].into_iter().flatten().any(carries_credentials)
+    })
+}
+
+fn carries_credentials(url: &str) -> bool {
+    reqwest::Url::parse(url.trim()).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && (!parsed.username().is_empty() || parsed.password().is_some()))
+}
+
 pub(super) fn resolved(repository: &Path, remotes: &[String]) -> Vec<String> {
     let listed = git(repository, &["config", "--get-regexp", r"^url\..*\.insteadof$"], &[1]).unwrap_or_default();
     let rewrites = rewrites(&String::from_utf8_lossy(&listed));
@@ -99,6 +114,24 @@ fn resolve_alias(url: &str, ssh_config: Option<&Path>) -> String {
 mod tests {
     use super::*;
     use crate::git::test_support::init;
+
+    #[test]
+    fn a_token_in_any_remote_or_rewritten_url_counts_as_credentials_and_an_ssh_user_does_not() {
+        let with = |key: &str, value: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            init(dir.path());
+            git(dir.path(), &["config", key, value], &[]).unwrap();
+
+            credentials_in_urls(dir.path())
+        };
+
+        assert!(with("remote.origin.url", "https://oauth2:glpat-0123456789@git.example.com/acme/harbour.git"));
+        assert!(with("remote.origin.url", "https://ghp_0123456789@github.example.com/acme/harbour.git"));
+        assert!(with("remote.origin.pushurl", "https://sam:0123456789@git.example.com/acme/harbour.git"));
+        assert!(with("url.https://sam:0123456789@git.example.com/.insteadOf", "https://git.example.com/"));
+        assert!(!with("remote.origin.url", "git@git.example.com:acme/harbour.git"));
+        assert!(!with("remote.origin.url", "https://git.example.com/acme/harbour.git"));
+    }
 
     fn ssh_config(dir: &Path) -> std::path::PathBuf {
         let file = dir.join("ssh_config");

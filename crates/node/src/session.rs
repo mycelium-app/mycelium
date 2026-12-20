@@ -47,6 +47,7 @@ pub struct Launch {
     pub fork: bool,
     pub model: Option<String>,
     pub first_note: Option<String>,
+    pub sandbox: Option<mycelium_keeper::sandbox::Rules>,
 }
 
 pub struct SessionSpec {
@@ -833,6 +834,10 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
         command.arg("--relay");
     }
 
+    if let Some(rules) = &launch.sandbox {
+        command.arg("--sandbox").arg(serde_json::to_string(rules)?);
+    }
+
     command
         .arg("--")
         .args(&launch.agent_command)
@@ -883,7 +888,7 @@ mod tests {
         std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None }
+        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None }
     }
 
     #[cfg(unix)]
@@ -927,7 +932,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_directory_too_deep_for_a_unix_socket_is_refused_with_the_fix() {
         let dir = PathBuf::from("/tmp").join("d".repeat(120));
-        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None };
+        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None };
 
         let error = launch_keeper(&dir, &launch).await.unwrap_err().to_string();
 

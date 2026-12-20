@@ -8,6 +8,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const DUTY: &str = "Prepare patches for open issues";
+const SANDBOXING_NODE: &str = "0.34.170";
 
 struct TeamAgent {
     id: String,
@@ -124,7 +125,7 @@ async fn report_windows(link: &mut NodeLink, five_hour: f64, weekly: f64) {
 #[tokio::test]
 async fn a_duty_starts_a_round_then_sleeps_until_its_timer_and_wakes_for_the_next_round() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
 
     let duty = put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
@@ -148,7 +149,7 @@ async fn a_duty_starts_a_round_then_sleeps_until_its_timer_and_wakes_for_the_nex
 #[tokio::test]
 async fn interrupting_a_round_ends_only_that_round_and_the_duty_sleeps_until_the_next() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
     expect_round(&mut link, agent.conversation).await;
@@ -165,7 +166,7 @@ async fn interrupting_a_round_ends_only_that_round_and_the_duty_sleeps_until_the
 #[tokio::test]
 async fn pausing_lets_the_current_round_finish_and_then_starts_no_more() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     put_duty(&server, &agent, json!({"text": DUTY})).await;
     expect_round(&mut link, agent.conversation).await;
@@ -186,7 +187,7 @@ async fn pausing_lets_the_current_round_finish_and_then_starts_no_more() {
 #[tokio::test]
 async fn run_now_starts_a_round_while_the_duty_sleeps_but_not_while_one_is_running() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
     expect_round(&mut link, agent.conversation).await;
@@ -206,7 +207,7 @@ async fn run_now_starts_a_round_while_the_duty_sleeps_but_not_while_one_is_runni
 #[tokio::test]
 async fn a_duty_waits_for_spare_quota_while_the_five_hour_window_is_over_its_limit() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     report_windows(&mut link, 62.0, 10.0).await;
 
@@ -223,7 +224,7 @@ async fn a_duty_waits_for_spare_quota_while_the_five_hour_window_is_over_its_lim
 #[tokio::test]
 async fn a_duty_waits_for_spare_quota_while_the_weekly_window_is_over_its_limit() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     report_windows(&mut link, 10.0, 71.0).await;
 
@@ -236,7 +237,7 @@ async fn a_duty_waits_for_spare_quota_while_the_weekly_window_is_over_its_limit(
 #[tokio::test]
 async fn a_duty_stops_starting_rounds_once_the_days_tokens_reach_its_cap() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     sqlx::query("insert into usage_turns (conversation_id, owner, node_id, agent, day, input_tokens) select id, owner, node_id, agent, (now() at time zone 'utc')::date, 1200 from conversations where id = $1").bind(agent.conversation).execute(&server.pool).await.unwrap();
 
@@ -376,7 +377,7 @@ async fn open_group_issue(server: &Server, agent: &TeamAgent, project: Uuid, tit
 #[tokio::test]
 async fn an_issue_opened_on_one_of_its_projects_wakes_a_sleeping_duty_with_the_issue_named() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let harbour = project_on(&server, &link, "harbour", None).await;
     asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["issue"]})).await;
@@ -390,7 +391,7 @@ async fn an_issue_opened_on_one_of_its_projects_wakes_a_sleeping_duty_with_the_i
 #[tokio::test]
 async fn a_duty_that_does_not_wake_on_issues_sleeps_through_one() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let harbour = project_on(&server, &link, "harbour", None).await;
     asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["push"]})).await;
@@ -405,7 +406,7 @@ async fn a_duty_that_does_not_wake_on_issues_sleeps_through_one() {
 #[tokio::test]
 async fn a_comment_during_a_round_starts_the_next_round_as_soon_as_that_one_ends() {
     let server = fast_server().await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let harbour = project_on(&server, &link, "harbour", None).await;
     asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["issue"]})).await;
@@ -429,7 +430,7 @@ async fn a_push_to_main_wakes_the_duty_with_the_new_head() {
     *repository.head.lock().unwrap() = "1111111aaaa".into();
     let github = serve_repository(&repository).await;
     let server = fast_server_for(&github).await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let forge = connect_github(&server, &github).await;
     let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
@@ -449,7 +450,7 @@ async fn a_failed_ci_run_on_main_wakes_the_duty_once() {
     *repository.runs.lock().unwrap() = vec![ci_run(7, "1111111aaaa", "success")];
     let github = serve_repository(&repository).await;
     let server = fast_server_for(&github).await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let forge = connect_github(&server, &github).await;
     let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
@@ -474,7 +475,7 @@ async fn a_new_issue_or_comment_on_a_project_repository_wakes_the_duty_with_the_
     *repository.issues.lock().unwrap() = vec![forge_issue(195, "Crash when a webhook has no body", "2026-12-18T10:00:00Z")];
     let github = serve_repository(&repository).await;
     let server = fast_server_for(&github).await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let forge = connect_github(&server, &github).await;
     let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
@@ -501,7 +502,7 @@ async fn duty_watching_manifests(repository: &Repository, files: &[(&str, String
     let github = serve_repository(repository).await;
     let registry = serve_registry(repository).await;
     let server = fast_server_with_registry(&github, &registry).await;
-    let mut link = server.online_node("laptop").await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     let forge = connect_github(&server, &github).await;
     let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
@@ -592,7 +593,7 @@ async fn call_integration(server: &Server, agent: &TeamAgent, tool: &str) -> Val
 #[tokio::test]
 async fn a_team_agent_cannot_comment_on_a_forge_or_open_a_merge_request() {
     let server = fast_server().await;
-    let mut link = server.online_node("atlas").await;
+    let mut link = server.online_node_as("atlas", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     forge_tool_server(&server, &agent).await;
     put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
@@ -610,7 +611,7 @@ async fn a_team_agent_cannot_comment_on_a_forge_or_open_a_merge_request() {
 #[tokio::test]
 async fn an_assistant_without_a_duty_can_still_ask_to_open_a_merge_request() {
     let server = fast_server().await;
-    let mut link = server.online_node("atlas").await;
+    let mut link = server.online_node_as("atlas", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
     forge_tool_server(&server, &agent).await;
 
@@ -629,7 +630,7 @@ async fn next_secrets(link: &mut NodeLink, conversation: Uuid) -> Vec<(String, S
 #[tokio::test]
 async fn a_team_agent_session_runs_without_ssh_or_git_credentials_until_its_duty_is_removed() {
     let server = fast_server().await;
-    let mut link = server.online_node("atlas").await;
+    let mut link = server.online_node_as("atlas", SANDBOXING_NODE).await;
     let agent = team_agent(&server, &mut link).await;
 
     put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
@@ -685,4 +686,52 @@ async fn a_team_agents_push_is_refused_on_a_node_too_old_to_check_the_branch() {
     let (status, body) = push_from(&server, agent.conversation).await.await.unwrap();
 
     assert_eq!((status, body["error"].as_str()), (409, Some("node_outdated")), "{body}");
+}
+
+async fn next_start(link: &mut NodeLink, conversation: Uuid) -> bool {
+    next_matching(link, |message| match message {
+        ControlToNode::StartSession { conversation_id, sandboxed, .. } if *conversation_id == conversation => Some(*sandboxed),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_team_agents_session_restarts_in_the_sandbox_and_leaves_it_when_its_duty_is_removed() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+    assert!(next_start(&mut link, agent.conversation).await);
+    link.start_session(agent.conversation, "acp-2").await;
+    expect_round(&mut link, agent.conversation).await;
+    end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+
+    let (status, _) = server.user.json(server.user.delete(&format!("/api/v1/assistants/{}/duty", agent.id))).await;
+    assert_eq!(status, 204);
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/assistants/{}/prompt", agent.id)).json(&json!({"text": "Anything new?"}))).await;
+    assert_eq!(status, 200, "{body}");
+
+    assert!(!next_start(&mut link, agent.conversation).await);
+}
+
+async fn duty_refused_on(version: &str, os: &str) -> String {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", version).await;
+    let agent = team_agent(&server, &mut link).await;
+    sqlx::query("update nodes set os = $2 where id = $1").bind(link.id).bind(os).execute(&server.pool).await.unwrap();
+
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+
+    common::eventually("the round to be refused", || async { duty_of(&server, &agent).await["reason"].as_str().map(String::from) }).await
+}
+
+#[tokio::test]
+async fn a_team_agent_is_not_started_unsandboxed_on_windows_or_on_a_node_too_old_to_sandbox_it() {
+    let windows = duty_refused_on(SANDBOXING_NODE, "windows").await;
+    assert!(windows.contains("runs Windows, where Mycelium cannot yet sandbox a team agent"), "{windows}");
+
+    let outdated = duty_refused_on("0.34.169", "linux").await;
+    assert!(outdated.contains("needs Mycelium v0.34.170 or newer to sandbox a team agent"), "{outdated}");
 }

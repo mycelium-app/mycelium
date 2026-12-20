@@ -602,6 +602,8 @@ pub enum ControlToNode {
         tool_fingerprints: Option<ToolFingerprints>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<AgentProvider>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sandboxed: bool,
     },
     SyncSettings {
         conversation_id: Uuid,

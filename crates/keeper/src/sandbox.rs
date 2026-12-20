@@ -25,6 +25,10 @@ pub fn visible_roots(dir: &Path, hidden: &[PathBuf]) -> Vec<PathBuf> {
     entries.flatten().flat_map(|entry| visible_roots(&entry.path(), hidden)).collect()
 }
 
+pub fn granted(paths: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
+    paths.iter().flat_map(|path| if hidden.iter().any(|private| path.starts_with(private)) { vec![path.clone()] } else { visible_roots(path, hidden) }).collect()
+}
+
 #[cfg(target_os = "linux")]
 pub fn exec(rules: &Rules, command: &[String]) -> Result<std::convert::Infallible> {
     use std::os::unix::process::CommandExt;
@@ -45,8 +49,8 @@ fn restrict(rules: &Rules) -> Result<()> {
 
     let abi = ABI::V5;
     let mut ruleset = Ruleset::default().handle_access(AccessFs::from_all(abi))?.create()?;
-    let read = visible_roots(Path::new("/"), &rules.hidden).into_iter().chain(rules.readable.iter().cloned()).map(|path| (path, AccessFs::from_read(abi)));
-    let write = rules.writable.iter().cloned().map(|path| (path, AccessFs::from_all(abi)));
+    let read = visible_roots(Path::new("/"), &rules.hidden).into_iter().chain(granted(&rules.readable, &rules.hidden)).map(|path| (path, AccessFs::from_read(abi)));
+    let write = granted(&rules.writable, &rules.hidden).into_iter().map(|path| (path, AccessFs::from_all(abi)));
 
     for (path, access) in read.chain(write) {
         let Ok(found) = PathFd::new(&path) else {
@@ -84,7 +88,7 @@ pub fn exec(_rules: &Rules, _command: &[String]) -> Result<std::convert::Infalli
 
 #[cfg(test)]
 mod tests {
-    use super::visible_roots;
+    use super::{granted, visible_roots};
     use std::path::PathBuf;
 
     #[test]
@@ -102,5 +106,19 @@ mod tests {
         assert_eq!(visible_roots(&home.path().join("projects"), &hidden), vec![home.path().join("projects")]);
         assert!(visible_roots(&home.path().join(".ssh"), &hidden).is_empty());
         assert!(visible_roots(&PathBuf::from("/nonexistent-mycelium"), &[PathBuf::from("/nonexistent-mycelium/a")]).is_empty());
+    }
+
+    #[test]
+    fn a_granted_folder_never_covers_a_hidden_one_and_an_exception_inside_one_stays_granted() {
+        let root = tempfile::tempdir().unwrap();
+        for folder in ["home/.ssh", "home/projects", "state/accounts/one", "state/accounts/two"] {
+            std::fs::create_dir_all(root.path().join(folder)).unwrap();
+        }
+
+        let hidden = [root.path().join("home/.ssh"), root.path().join("state")];
+        let mut writable = granted(&[root.path().to_path_buf(), root.path().join("state/accounts/one")], &hidden);
+        writable.sort();
+
+        assert_eq!(writable, ["home/projects", "state/accounts/one"].map(|folder| root.path().join(folder)).to_vec());
     }
 }

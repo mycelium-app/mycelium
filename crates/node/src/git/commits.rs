@@ -82,6 +82,10 @@ pub(super) fn limit_push(cwd: &Path, prefix: &str) -> Result<()> {
         }
     }
 
+    if super::credentials_in_urls(cwd) {
+        bail!("Team agents never push to a remote whose URL holds a token or password. Remove it from the URL, then push again.");
+    }
+
     let push_default = git(cwd, &["config", "--get", "push.default"], &[1]).map(|value| String::from_utf8_lossy(&value).trim().to_string()).unwrap_or_default();
 
     if push_default == "matching" {
@@ -330,6 +334,19 @@ mod tests {
         run(dir.path(), limited(GitCommand::Push { force: false })).unwrap();
 
         assert_eq!(pushed_branches(origin.path()).trim(), "scout/208-focus-ring");
+    }
+
+    #[test]
+    fn a_limited_push_refuses_a_remote_whose_url_holds_a_token() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        git(dir.path(), &["switch", "-q", "-c", "scout/208-focus-ring"], &[]).unwrap();
+        git(dir.path(), &["remote", "add", "origin", "https://git.example.com/acme/harbour.git"], &[]).unwrap();
+        git(dir.path(), &["remote", "set-url", "--push", "origin", "https://oauth2:glpat-0123456789@git.example.com/acme/harbour.git"], &[]).unwrap();
+
+        let refused = run(dir.path(), limited(GitCommand::Push { force: false })).unwrap_err().to_string();
+        assert!(refused.contains("holds a token or password") && !refused.contains("glpat"), "{refused}");
     }
 
     #[test]

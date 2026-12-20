@@ -657,7 +657,7 @@ impl Daemon {
                     session.ack(seq);
                 }
             }
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed),
             ControlToNode::SyncSettings { conversation_id, sync } => {
                 if let Ok(mut settings) = self.sync_settings.lock() {
                     settings.insert(conversation_id, sync);
@@ -1328,7 +1328,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>, sandboxed: bool) {
         if let Ok(mut refused) = self.refused_starts.lock() {
             refused.remove(&conversation_id);
         }
@@ -1378,14 +1378,14 @@ impl Daemon {
         let pod_folder: Option<PathBuf> = None;
         let uses_pods = pod_folder.is_some();
         let mut first_note = None;
-        let (env, folder, requested_account) = if let Some(folder) = pod_folder {
+        let (env, folder, requested_account, sandbox) = if let Some(folder) = pod_folder {
             let mut env = agent_env(agent);
 
             if let (AgentId::Codex, Some(text)) = (agent, &instructions) {
                 env = with_developer_instructions(env, text);
             }
 
-            (env, folder, account)
+            (env, folder, account, None)
         } else {
             let Some(program) = agent_command.first().and_then(|program| resolve_program(program)) else {
                 self.refuse(conversation_id, format!("{} is not installed on this node.", agent.as_str()));
@@ -1443,6 +1443,8 @@ impl Daemon {
                 chosen = Some((label, found));
             }
 
+            let account_dir = chosen.as_ref().map_or_else(|| crate::agents::account_homes(&self.options.home, &accounts, agent).remove(0).dir, |(_, found)| found.dir.clone());
+
             if let Some(session_id) = &resume {
                 let (label, home) = match chosen {
                     Some((label, found)) => (label, found),
@@ -1496,7 +1498,17 @@ impl Daemon {
             }
 
             agent_command = [crate::direnv::exec_prefix(&folder), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
-            (env, folder, requested_account)
+            if sandboxed && crate::git::credentials_in_urls(&folder) {
+                self.refuse(conversation_id, "A team agent does not start in a folder whose git remote URL holds a token or password. Remove it from the URL, then try again.".into());
+
+                return;
+            }
+
+            let session_dir = self.session_dir(conversation_id);
+            let places = crate::sandbox::Places { home: &self.options.home, state_dir: &self.config.state_dir, config_file: &config_path(), workspace: &folder, session_dir: &session_dir, account_dir: &account_dir };
+            let sandbox = sandboxed.then(|| crate::sandbox::rules(&places));
+
+            (env, folder, requested_account, sandbox)
         };
 
         let mcp_in_claude_options = agent == AgentId::Claude && !uses_pods;
@@ -1535,6 +1547,7 @@ impl Daemon {
             fork,
             model,
             first_note,
+            sandbox,
         };
         let spec = SessionSpec { conversation_id, dir: self.session_dir(conversation_id), launch: Some(launch), #[cfg(unix)] pods: self.pods.clone() };
         let handle = spawn_session(spec, self.out.clone());

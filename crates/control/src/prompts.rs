@@ -155,7 +155,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     let starts_session = restarts_at_once || (runs_outdated && !agents_work && runs_command != Some(true));
     let reloads = starts_session && has_session && (runs_outdated || state.hub.provider_stale(conversation_id));
     let session = match starts_session {
-        true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?)),
+        true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?, crate::duties::sandboxed(state, conversation_id, node_id).await?)),
         false => None,
     };
 
@@ -205,7 +205,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         .await?;
     tx.commit().await?;
 
-    if let Some((instructions, env, agent)) = session {
+    if let Some((instructions, env, agent, sandboxed)) = session {
         let LockedTurn { cwd, acp_session_id, account, model, .. } = locked;
 
         if let Err(error) = state.add_session(node_id, conversation_id).await {
@@ -217,7 +217,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
         let provider = crate::opencode::provider_for(state, conversation_id, agent, account.as_deref()).await?;
         state.hub.provider_fresh(conversation_id);
-        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider });
+        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider, sandboxed });
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
@@ -564,10 +564,11 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     state.add_session(row.node_id, id).await?;
     let instructions = instructions::session_layer(state, id).await?;
     let env = crate::assistants::secret_env(state, id).await?;
+    let sandboxed = crate::duties::sandboxed(state, id, row.node_id).await?;
     let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, row.node_id, id).await?;
     let agent: AgentId = parse_enum(&row.agent)?;
     let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
-    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider });
+    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 

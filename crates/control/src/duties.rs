@@ -228,6 +228,28 @@ pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResu
     Ok(locked_down_vars().into_iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
 }
 
+pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -> ApiResult<bool> {
+    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+
+    if !team_agent {
+        return Ok(false);
+    }
+
+    let (name, version, os) = sqlx::query_as::<_, (String, String, String)>("select name, version, os from nodes where id = $1").bind(node_id).fetch_one(&state.pool).await?;
+
+    if os == "windows" {
+        return Err(ApiError::conflict("sandbox_unavailable", format!("{name} runs Windows, where Mycelium cannot yet sandbox a team agent, so its session was not started. Run this team agent on a Linux or macOS node.")));
+    }
+
+    if !crate::nodes::node_has(&version, crate::nodes::TEAM_SANDBOX_SINCE) {
+        let (major, minor, patch) = crate::nodes::TEAM_SANDBOX_SINCE;
+
+        return Err(ApiError::conflict("node_outdated", format!("{name} needs Mycelium v{major}.{minor}.{patch} or newer to sandbox a team agent, so its session was not started. Update the node, then try again.")));
+    }
+
+    Ok(true)
+}
+
 pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
     let prefix = sqlx::query_scalar::<_, String>("select d.branch_prefix from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
@@ -640,6 +662,12 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
             .await?;
 
         return Ok(());
+    }
+
+    let session = sqlx::query_as::<_, (Uuid, Uuid)>("select c.id, c.node_id from assistants a join conversations c on c.id = a.conversation_id where a.id = $1 and c.agent <> $2").bind(assistant_id).bind(CHAT_AGENT).fetch_optional(&state.pool).await?;
+
+    if let Some((conversation_id, node_id)) = session {
+        sandboxed(state, conversation_id, node_id).await?;
     }
 
     sqlx::query("update duties set reason = null, wake_detail = null where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;

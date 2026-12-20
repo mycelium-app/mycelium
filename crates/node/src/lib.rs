@@ -30,6 +30,7 @@ pub mod pod;
 pub mod resources;
 #[cfg(unix)]
 pub mod rfb;
+pub mod sandbox;
 pub mod secrets_file;
 pub mod service;
 pub mod session;
