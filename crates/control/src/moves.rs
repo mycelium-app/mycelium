@@ -409,8 +409,14 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
 
             let snapshot = match &route.working_copy {
                 Some(copy) => copy.copy.clone(),
-                None => relay(state, source.node_id, source.cwd.clone(), GitCommand::Snapshot { session_id: source.acp_session_id.clone() }).await.map_err(|error| reason(error.message()))?,
+                None => relay(state, source.node_id, source.cwd.clone(), GitCommand::Snapshot { session_id: source.acp_session_id.clone(), sync: source_project.sync_settings() }).await.map_err(|error| reason(error.message()))?,
             };
+
+            if let Some(paused) = snapshot.get("paused") {
+                let megabytes = |field: &str| paused[field].as_u64().unwrap_or(0).div_ceil(1024 * 1024);
+
+                return Err(reason(&format!("The unsaved work is {} MB, over this project's sync limit of {} MB. Commit and push it to the forge, then move again.", megabytes("bytes"), megabytes("limit"))));
+            }
 
             let forge = forges::find_owned(state, forge_id, owner).await.map_err(|error| reason(error.message()))?;
             let target_checkout = match route.target_checkout.clone() {

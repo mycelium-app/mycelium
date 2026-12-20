@@ -1,8 +1,8 @@
 use super::repository::credential_env;
-use super::{MOST_MOVE_BYTES, MOST_NAMED_IGNORED_FILES, git, git_with_env};
+use super::{LARGEST_NAMED_FILES, MOST_NAMED_IGNORED_FILES, git, git_with_env};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
-use mycelium_proto::link::GitCredentials;
+use mycelium_proto::link::{GitCredentials, SyncSettings};
 use serde_json::{Value, json};
 use std::path::Path;
 use uuid::Uuid;
@@ -19,7 +19,7 @@ fn branch_and_head(cwd: &Path) -> Result<(String, String)> {
     Ok((branch, String::from_utf8_lossy(&head).trim().to_string()))
 }
 
-pub(super) fn working_tree_changes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
+pub(super) fn working_tree_changes(cwd: &Path, args: &[&str], left_out: &[String]) -> Result<Vec<u8>> {
     let real_index = String::from_utf8_lossy(&git(cwd, &["rev-parse", "--path-format=absolute", "--git-path", "index"], &[])?).trim().to_string();
     let scratch = std::env::temp_dir().join(format!("mycelium-index-{}", Uuid::new_v4()));
     let env = [("GIT_INDEX_FILE".to_string(), scratch.to_string_lossy().into_owned())];
@@ -37,7 +37,13 @@ pub(super) fn working_tree_changes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>>
     let mut diff = vec!["diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv"];
     diff.extend_from_slice(args);
     diff.push("HEAD");
-    let changes = prepared.and_then(|_| git_with_env(cwd, &["add", "-A"], &[], &env)).and_then(|_| git_with_env(cwd, &diff, &[], &env));
+    let excluded: Vec<String> = left_out.iter().map(|pattern| pattern.trim()).filter(|pattern| !pattern.is_empty()).map(|pattern| match pattern.ends_with('/') {
+        true => format!(":(exclude,glob){pattern}**"),
+        false => format!(":(exclude,glob){pattern}"),
+    }).collect();
+    let mut add = vec!["add", "-A", "--", "."];
+    add.extend(excluded.iter().map(String::as_str));
+    let changes = prepared.and_then(|_| git_with_env(cwd, &add, &[], &env)).and_then(|_| git_with_env(cwd, &diff, &[], &env));
     let _ = std::fs::remove_file(&scratch);
 
     changes
@@ -45,7 +51,7 @@ pub(super) fn working_tree_changes(cwd: &Path, args: &[&str]) -> Result<Vec<u8>>
 
 pub(super) fn move_plan(cwd: &Path) -> Result<Value> {
     let (branch, head) = branch_and_head(cwd)?;
-    let names = working_tree_changes(cwd, &["--name-only", "-z"])?;
+    let names = working_tree_changes(cwd, &["--name-only", "-z"], &[])?;
     let changed_files = names.split(|byte| *byte == 0).filter(|name| !name.is_empty()).count();
 
     Ok(json!({"branch": branch, "head": head, "changed_files": changed_files}))
@@ -89,9 +95,9 @@ pub fn set_aside(cwd: &Path, branch: &str) -> Result<Option<u64>> {
     Ok(Some(changed_files))
 }
 
-pub(super) fn snapshot(cwd: &Path) -> Result<Value> {
+pub(super) fn snapshot(cwd: &Path, sync: &SyncSettings) -> Result<Value> {
     let (branch, head) = branch_and_head(cwd)?;
-    let patch = working_tree_changes(cwd, &["--binary", "--full-index"])?;
+    let patch = working_tree_changes(cwd, &["--binary", "--full-index"], &sync.left_out)?;
     let changed_files = patch.split(|byte| *byte == b'\n').filter(|line| line.starts_with(b"diff --git ")).count();
     let branch_ref = format!("refs/heads/{branch}");
     let unpushed = String::from_utf8_lossy(&git(cwd, &["rev-list", "--count", &branch_ref, "--not", "--remotes"], &[])?).trim().to_string();
@@ -108,8 +114,17 @@ pub(super) fn snapshot(cwd: &Path) -> Result<Value> {
 
     let size = patch.len() + bundle.as_ref().map_or(0, Vec::len);
 
-    if size > MOST_MOVE_BYTES {
-        bail!("The unsaved work is {} MB, which is more than a move carries ({} MB). Commit and push it to the forge, then move again.", size.div_ceil(1024 * 1024), MOST_MOVE_BYTES / (1024 * 1024));
+    if size as u64 > sync.limit_bytes {
+        let names = working_tree_changes(cwd, &["--name-only", "-z"], &sync.left_out)?;
+        let mut largest: Vec<(String, u64)> = names.split(|byte| *byte == 0).filter(|name| !name.is_empty()).map(|name| String::from_utf8_lossy(name).into_owned()).map(|name| {
+            let bytes = std::fs::metadata(cwd.join(&name)).map_or(0, |metadata| metadata.len());
+
+            (name, bytes)
+        }).collect();
+        largest.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let largest: Vec<Value> = largest.into_iter().take(LARGEST_NAMED_FILES).map(|(path, bytes)| json!({"path": path, "bytes": bytes})).collect();
+
+        return Ok(json!({"branch": branch, "head": head, "paused": {"bytes": size, "limit": sync.limit_bytes, "largest": largest}}));
     }
 
     let ignored = git(cwd, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], &[])?;
@@ -224,7 +239,7 @@ mod tests {
     use super::*;
     use crate::git::run;
     use crate::git::test_support::*;
-    use mycelium_proto::link::GitCommand;
+    use mycelium_proto::link::{GitCommand, SyncSettings};
 
     fn moved(snapshot: &Value) -> GitCommand {
         GitCommand::Apply {
@@ -284,7 +299,7 @@ mod tests {
         write(&dir, ".env", "TOKEN=placeholder\n");
         write(&dir, "build/out.txt", "output\n");
 
-        let snapshot = run(dir.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(dir.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
 
         assert_eq!(snapshot["ignored_files"], json!([".env"]));
     }
@@ -302,7 +317,7 @@ mod tests {
         write(&source, "deep/new.txt", "untracked\n");
         std::fs::write(source.path().join("blob.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
 
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
         let applied = run(target.path(), moved(&snapshot)).unwrap();
 
         assert_eq!((snapshot["branch"].as_str(), snapshot["changed_files"].as_u64(), applied["applied_files"].as_u64()), (Some("main"), Some(4), Some(4)));
@@ -331,7 +346,7 @@ mod tests {
         run(dir.path(), GitCommand::Stage { paths: vec!["a.txt".into()] }).unwrap();
         let before = run(dir.path(), GitCommand::Status).unwrap();
 
-        run(dir.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        run(dir.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
 
         assert_eq!(run(dir.path(), GitCommand::Status).unwrap(), before);
         assert_eq!(std::fs::read_to_string(dir.path().join("fresh.txt")).unwrap(), "new\n");
@@ -347,7 +362,7 @@ mod tests {
         commit_all(&source, "unpushed");
         write(&source, "a.txt", "dirty\n");
 
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
         run(target.path(), moved(&snapshot)).unwrap();
 
         assert!(snapshot["bundle"].is_string());
@@ -366,7 +381,7 @@ mod tests {
         commit_all(&source, "pushed");
         git(source.path(), &["push", "origin", "HEAD"], &[]).unwrap();
 
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
         run(target.path(), moved(&snapshot)).unwrap();
 
         assert!(snapshot["bundle"].is_null());
@@ -381,7 +396,7 @@ mod tests {
         write(&source, "a.txt", "moved\n");
         write(&target, "a.txt", "mine\n");
 
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
         let error = run(target.path(), moved(&snapshot)).unwrap_err().to_string();
 
         assert!(error.contains("uncommitted changes"), "{error}");
@@ -409,7 +424,7 @@ mod tests {
         commit_all(source, "unpushed");
         write(source, "a.txt", "changed\n");
         write(source, "deep/new.txt", "untracked\n");
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
 
         run(target.path(), moved(&snapshot)).unwrap()
     }
@@ -477,7 +492,7 @@ mod tests {
         write(&target, "theirs.txt", "target only\n");
         commit_all(&target, "target work");
 
-        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+        let snapshot = run(source.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings::default() }).unwrap();
         let error = run(target.path(), moved(&snapshot)).unwrap_err().to_string();
 
         assert!(error.contains("has commits the other node does not"), "{error}");
@@ -522,15 +537,38 @@ mod tests {
     }
 
     #[test]
-    fn work_over_the_limit_is_refused_with_the_way_to_move_it() {
+    fn a_copy_over_the_projects_limit_pauses_and_names_its_largest_files() {
         let dir = repository();
         write(&dir, "a.txt", "one\n");
         commit_all(&dir, "first");
-        write(&dir, "big.txt", &"line of text\n".repeat(700_000));
+        write(&dir, "fixtures/dump.sqlite", &"x".repeat(5_000));
+        write(&dir, "vendor/pdfium.tar", &"y".repeat(2_000));
+        write(&dir, "notes.txt", "small\n");
 
-        let error = run(dir.path(), GitCommand::Snapshot { session_id: None }).unwrap_err().to_string();
+        let snapshot = run(dir.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings { limit_bytes: 4_000, left_out: Vec::new() } }).unwrap();
+        let paused = &snapshot["paused"];
 
-        assert!(error.contains("Commit and push it to the forge"), "{error}");
+        assert!(snapshot["patch"].is_null(), "{snapshot}");
+        assert_eq!((paused["limit"].as_u64(), &paused["largest"]), (Some(4_000), &json!([{"path": "fixtures/dump.sqlite", "bytes": 5_000}, {"path": "vendor/pdfium.tar", "bytes": 2_000}])));
+        assert!(paused["bytes"].as_u64().unwrap() > 4_000, "{paused}");
+    }
+
+    #[test]
+    fn a_copy_leaves_out_the_projects_left_out_paths() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\n");
+        write(&dir, "fixtures/seed.sqlite", "tracked\n");
+        commit_all(&dir, "first");
+        write(&dir, "fixtures/seed.sqlite", "changed\n");
+        write(&dir, "fixtures/dump.sqlite", "untracked\n");
+        write(&dir, "vendor/lib.c", "untracked\n");
+        write(&dir, "src/main.rs", "kept\n");
+
+        let snapshot = run(dir.path(), GitCommand::Snapshot { session_id: None, sync: SyncSettings { limit_bytes: 1_000_000, left_out: vec!["fixtures/*.sqlite".into(), "vendor/".into()] } }).unwrap();
+        let patch = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(snapshot["patch"].as_str().unwrap()).unwrap()).unwrap();
+
+        assert_eq!(snapshot["changed_files"].as_u64(), Some(1), "{patch}");
+        assert!(patch.contains("src/main.rs") && !patch.contains("sqlite") && !patch.contains("vendor"), "{patch}");
     }
 
     #[test]

@@ -22,9 +22,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import mycelium.api.DefaultSyncLimitBytes
 import mycelium.api.NodeSummary
 import mycelium.api.Project
 import mycelium.api.ProjectCheckout
+import mycelium.api.SyncMegabyteBytes
 import mycelium.state.AppState
 import mycelium.state.ColumnAlign
 import mycelium.state.Store
@@ -46,6 +48,8 @@ fun ProjectPage(store: Store, state: AppState, projectId: String, onBack: () -> 
     var changingIcon by remember { mutableStateOf(false) }
     var changingGroup by remember { mutableStateOf(false) }
     var editingTestCommand by remember { mutableStateOf(false) }
+    var editingSyncLimit by remember { mutableStateOf(false) }
+    var editingLeftOut by remember { mutableStateOf(false) }
     var confirmingRemove by remember { mutableStateOf(false) }
     val failures = rememberAction()
 
@@ -236,6 +240,13 @@ fun ProjectPage(store: Store, state: AppState, projectId: String, onBack: () -> 
                         val testCommand = project.testCommand
 
                         SettingLine("Test command", { if (testCommand.isNullOrBlank()) Label("None", color = colors.textMuted) else Label(testCommand, style = Tokens.Type.Code) }, if (testCommand.isNullOrBlank()) "Set" else "Edit", "Edit test command of ${project.name}") { editingTestCommand = true }
+                        Hairline()
+                        SettingLine("Sync size limit", { Label("${project.syncLimitBytes / SyncMegabyteBytes} MB per conversation") }, "Change", "Change sync size limit of ${project.name}") { editingSyncLimit = true }
+                        Hairline()
+
+                        val leftOut = project.syncLeftOut
+
+                        SettingLine("Left out of the copy", { if (leftOut.isEmpty()) Label("None", color = colors.textMuted) else Label(leftOut.joinToString(", "), style = Tokens.Type.Code) }, if (leftOut.isEmpty()) "Set" else "Edit", "Edit what is left out of the copy of ${project.name}") { editingLeftOut = true }
                     }
                 }
             }
@@ -256,6 +267,14 @@ fun ProjectPage(store: Store, state: AppState, projectId: String, onBack: () -> 
 
     if (editingTestCommand && project != null) {
         TestCommandDialog(store, project, onDismiss = { editingTestCommand = false })
+    }
+
+    if (editingSyncLimit && project != null) {
+        SyncLimitDialog(store, project, onDismiss = { editingSyncLimit = false })
+    }
+
+    if (editingLeftOut && project != null) {
+        LeftOutDialog(store, project, onDismiss = { editingLeftOut = false })
     }
 }
 
@@ -354,6 +373,72 @@ private fun TestCommandDialog(store: Store, project: Project, onDismiss: () -> U
     Dialog(onDismiss) {
         Label("Test command for ${project.name}", Modifier.semantics { heading() }, Tokens.Type.Title)
         TextInput(command, { command = it }, label = "Test command", placeholder = "make test", mono = true, onSubmit = ::save)
+
+        action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
+
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            MyButton(onDismiss, text = "Cancel", muted = true)
+            MyButton(::save, text = "Save", variant = ButtonVariant.Outline)
+        }
+    }
+}
+
+@Composable
+private fun SyncLimitDialog(store: Store, project: Project, onDismiss: () -> Unit) {
+    var megabytes by remember { mutableStateOf((project.syncLimitBytes / SyncMegabyteBytes).toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val action = rememberAction()
+
+    fun save() {
+        if (action.running) {
+            return
+        }
+
+        val chosen = megabytes.trim().toLongOrNull()?.takeIf { it in 1..DefaultSyncLimitBytes / SyncMegabyteBytes }
+
+        if (chosen == null) {
+            error = "Enter a sync size limit from 1 to 64 MB"
+            return
+        }
+
+        action {
+            store.setProjectSync(project.id, limitBytes = chosen * SyncMegabyteBytes)
+            onDismiss()
+        }
+    }
+
+    Dialog(onDismiss) {
+        Label("Sync size limit for ${project.name}", Modifier.semantics { heading() }, Tokens.Type.Title)
+        TextInput(megabytes, { megabytes = it; error = null }, label = "Megabytes per conversation", placeholder = "64", error = error, onSubmit = ::save, hint = "Sync pauses for a conversation whose copy grows past this.")
+
+        action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
+
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            MyButton(onDismiss, text = "Cancel", muted = true)
+            MyButton(::save, text = "Save", variant = ButtonVariant.Outline)
+        }
+    }
+}
+
+@Composable
+private fun LeftOutDialog(store: Store, project: Project, onDismiss: () -> Unit) {
+    var patterns by remember { mutableStateOf(project.syncLeftOut.joinToString(", ")) }
+    val action = rememberAction()
+
+    fun save() {
+        if (action.running) {
+            return
+        }
+
+        action {
+            store.setProjectSync(project.id, leftOut = patterns.split(',').map(String::trim).filter(String::isNotEmpty))
+            onDismiss()
+        }
+    }
+
+    Dialog(onDismiss) {
+        Label("Left out of the copy of ${project.name}", Modifier.semantics { heading() }, Tokens.Type.Title)
+        TextInput(patterns, { patterns = it }, label = "Paths", placeholder = "fixtures/*.sqlite, vendor/", mono = true, onSubmit = ::save, hint = "Separate paths with commas. Ignored files are never copied.")
 
         action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
 

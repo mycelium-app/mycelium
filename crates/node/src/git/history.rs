@@ -258,7 +258,7 @@ pub(super) fn scope_diff(cwd: &Path, scope: &str, revision: Option<&str>) -> Res
 
     let diff = ["diff", "--no-color", "--no-renames", "--no-ext-diff"];
     let output = match scope {
-        "uncommitted" => working_tree_changes(cwd, &["--no-color"])?,
+        "uncommitted" => working_tree_changes(cwd, &["--no-color"], &[])?,
         "staged" => git(cwd, &[&diff[..], &["--cached", "--"]].concat(), &[])?,
         "last_commit" => git(cwd, &["show", "--format=", "--no-color", "--no-renames", "--patch", "HEAD", "--"], &[])?,
         "commit" => git(cwd, &["show", "--format=", "--no-color", "--no-renames", "--patch", revision.unwrap_or("HEAD"), "--"], &[])?,

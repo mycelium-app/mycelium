@@ -12,18 +12,19 @@ use axum::extract::{Path, State};
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use mycelium_proto::api::{CheckoutProjectRequest, CreateProjectRequest, CreatedProject, PatchProjectRequest, Project, ProjectCheckout};
-use mycelium_proto::link::GitCommand;
+use mycelium_proto::link::{ControlToNode, GitCommand, SyncSettings};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::Value;
 use uuid::Uuid;
 
-pub const PROJECT_COLUMNS: &str = "id, (select node_id from project_checkouts where project_id = projects.id order by created_at, id limit 1) as node_id, name, (select path from project_checkouts where project_id = projects.id order by created_at, id limit 1) as path, forge_id, repository, group_id, icon, avatar_sha256, test_command, archived_at, created_at";
+pub const PROJECT_COLUMNS: &str = "id, (select node_id from project_checkouts where project_id = projects.id order by created_at, id limit 1) as node_id, name, (select path from project_checkouts where project_id = projects.id order by created_at, id limit 1) as path, forge_id, repository, group_id, icon, avatar_sha256, test_command, sync_limit_bytes, sync_left_out, archived_at, created_at";
 pub const CHECKOUT_COLUMNS: &str = "id, project_id, node_id, path, created_at";
 pub const MAX_AVATAR_BYTES: usize = 256 * 1024;
 const MAX_ICON_CHARACTERS: usize = 40;
 const AVATAR_MEDIA_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 const PROJECTS_FOLDER: &str = "projects";
 const FOLDER_OCCUPIED: &str = "already exists and is not empty";
+const MIN_SYNC_LIMIT_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, sqlx::FromRow)]
 pub struct ProjectRow {
@@ -37,6 +38,8 @@ pub struct ProjectRow {
     pub icon: Option<String>,
     pub avatar_sha256: Option<String>,
     pub test_command: Option<String>,
+    pub sync_limit_bytes: i64,
+    pub sync_left_out: Vec<String>,
     pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[sqlx(skip)]
@@ -62,7 +65,11 @@ impl ProjectRow {
     pub fn to_proto(self) -> Project {
         let checkouts = self.checkouts.into_iter().map(CheckoutRow::to_proto).collect();
 
-        Project { id: self.id, node_id: self.node_id, name: self.name, path: self.path, forge_id: self.forge_id, repository: self.repository, group_id: self.group_id, icon: self.icon, avatar_sha256: self.avatar_sha256, test_command: self.test_command, checkouts, archived_at: self.archived_at, created_at: self.created_at }
+        Project { id: self.id, node_id: self.node_id, name: self.name, path: self.path, forge_id: self.forge_id, repository: self.repository, group_id: self.group_id, icon: self.icon, avatar_sha256: self.avatar_sha256, test_command: self.test_command, sync_limit_bytes: self.sync_limit_bytes as u64, sync_left_out: self.sync_left_out, checkouts, archived_at: self.archived_at, created_at: self.created_at }
+    }
+
+    pub fn sync_settings(&self) -> SyncSettings {
+        SyncSettings { limit_bytes: self.sync_limit_bytes as u64, left_out: self.sync_left_out.clone() }
     }
 
     pub fn checkout_on(&self, node_id: Uuid) -> Option<&CheckoutRow> {
@@ -449,6 +456,17 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         return Err(ApiError::bad_request("icon_invalid", "Choose an icon from the list."));
     }
 
+    let changes_sync = request.sync_limit_bytes.is_some() || request.sync_left_out.is_some();
+    let left_out: Option<Vec<String>> = request.sync_left_out.as_ref().map(|patterns| patterns.iter().map(|pattern| pattern.trim().to_string()).filter(|pattern| !pattern.is_empty()).collect());
+
+    if request.sync_limit_bytes.is_some_and(|limit| !(MIN_SYNC_LIMIT_BYTES..=mycelium_proto::link::DEFAULT_SYNC_LIMIT_BYTES).contains(&limit)) {
+        return Err(ApiError::bad_request("sync_limit_invalid", "Enter a sync size limit from 1 to 64 MB."));
+    }
+
+    if left_out.as_ref().is_some_and(|patterns| patterns.iter().any(|pattern| pattern.starts_with(':') || pattern.starts_with('/') || pattern.split('/').any(|part| part == ".."))) {
+        return Err(ApiError::bad_request("sync_left_out_invalid", "Enter paths inside the project, such as fixtures/*.sqlite or vendor/."));
+    }
+
     let row = if let Some(archived) = request.archived {
         sqlx::query_as::<_, ProjectRow>(sqlx::AssertSqlSafe(format!("update projects set archived_at = case when $3 then coalesce(archived_at, now()) end where id = $1 and owner = $2 returning {PROJECT_COLUMNS}")))
             .bind(id)
@@ -461,6 +479,14 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
             .bind(id)
             .bind(user.id)
             .bind(test_command)
+            .fetch_optional(&state.pool)
+            .await?
+    } else if changes_sync {
+        sqlx::query_as::<_, ProjectRow>(sqlx::AssertSqlSafe(format!("update projects set sync_limit_bytes = coalesce($3, sync_limit_bytes), sync_left_out = coalesce($4, sync_left_out) where id = $1 and owner = $2 returning {PROJECT_COLUMNS}")))
+            .bind(id)
+            .bind(user.id)
+            .bind(request.sync_limit_bytes.map(|limit| limit as i64))
+            .bind(left_out)
             .fetch_optional(&state.pool)
             .await?
     } else if changes_icon {
@@ -482,6 +508,15 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     let Some(row) = row else {
         return Err(ApiError::not_found("That project"));
     };
+
+    if changes_sync {
+        let sync = row.sync_settings();
+        let running = sqlx::query_as::<_, (Uuid, Uuid)>("select id, node_id from conversations where project_id = $1 and archived_at is null and acp_session_id is not null").bind(id).fetch_all(&state.pool).await?;
+
+        for (conversation_id, node_id) in running {
+            state.hub.send(node_id, ControlToNode::SyncSettings { conversation_id, sync: sync.clone() });
+        }
+    }
 
     publish_project(&state, user.id, id).await?;
     let row = with_checkouts(&state, vec![row]).await?.remove(0);

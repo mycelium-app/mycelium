@@ -983,6 +983,7 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
     state.hub.forget_session_start(conversation_id);
     state.publish(Some(updated.owner), StreamMessage::Conversation(updated.to_proto()?));
     crate::conversations::spawn_branch_refresh(state, conversation_id);
+    crate::working_copies::send_sync_settings(state, node_id, conversation_id).await?;
 
     if let Some(chosen) = before.model.as_deref() && updated.model.as_deref() != Some(chosen) && let Err(error) = crate::prompts::apply_model(state, updated.owner, conversation_id, Some(chosen), None).await {
         let cause = error.into_cause();

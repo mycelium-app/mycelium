@@ -6,7 +6,8 @@ use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, Enviro
 use crate::conversation::{AgentId, AgentInfo, LoginInfo, SessionPosition};
 
 pub const REPLACED_CLOSE_CODE: u16 = 4000;
-pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
+pub const DEFAULT_SYNC_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 pub const INSTALLING_NOTICE: &str = "installing";
 pub const NODE_AT_SESSION_LIMIT: &str = "This node is already running";
 
@@ -389,6 +390,19 @@ pub struct ResourceSample {
     pub docker: Option<DockerUsage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncSettings {
+    pub limit_bytes: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        SyncSettings { limit_bytes: DEFAULT_SYNC_LIMIT_BYTES, left_out: Vec::new() }
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct GitCredentials {
     pub username: String,
@@ -492,6 +506,8 @@ pub enum GitCommand {
     Snapshot {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
+        #[serde(default)]
+        sync: SyncSettings,
     },
     Folder {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +586,10 @@ pub enum ControlToNode {
         tool_fingerprints: Option<ToolFingerprints>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<AgentProvider>,
+    },
+    SyncSettings {
+        conversation_id: Uuid,
+        sync: SyncSettings,
     },
     SecretsChanged {
         conversation_id: Uuid,

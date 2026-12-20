@@ -38,3 +38,12 @@ create table handovers (
 create index handovers_moved_at on handovers (moved_at);
 
 alter table conversations add column hand_over_by_itself boolean not null default false;
+
+create table sync_pauses (
+    conversation_id uuid primary key references conversations(id) on delete cascade,
+    node_id uuid not null references nodes(id) on delete cascade,
+    paused jsonb not null,
+    paused_at timestamptz not null default now()
+);
+
+alter table projects add column sync_limit_bytes bigint not null default 67108864, add column sync_left_out text[] not null default '{}';

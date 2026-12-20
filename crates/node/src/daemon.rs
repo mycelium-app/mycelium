@@ -114,6 +114,7 @@ pub struct Daemon {
     out: mpsc::UnboundedSender<NodeToControl>,
     working_copy_marks: Mutex<HashMap<Uuid, String>>,
     sessions: Mutex<HashMap<Uuid, SessionHandle>>,
+    sync_settings: Mutex<HashMap<Uuid, mycelium_proto::link::SyncSettings>>,
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
     waiting_for_install: Mutex<HashMap<Uuid, Vec<ControlToNode>>>,
@@ -307,6 +308,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         watcher: Watcher::new(out.clone(), PathBuf::from("/proc"), watched_disks(&config.projects_root), RESOURCE_INTERVAL),
         transcripts: Mutex::new(transcripts),
         sessions: Mutex::new(HashMap::new()),
+        sync_settings: Mutex::new(HashMap::new()),
         working_copy_marks: Mutex::default(),
         launched_secrets: Mutex::new(HashMap::new()),
         refused_starts: Mutex::new(std::collections::HashSet::new()),
@@ -656,6 +658,11 @@ impl Daemon {
                 }
             }
             ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider),
+            ControlToNode::SyncSettings { conversation_id, sync } => {
+                if let Ok(mut settings) = self.sync_settings.lock() {
+                    settings.insert(conversation_id, sync);
+                }
+            }
             ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
@@ -822,7 +829,7 @@ impl Daemon {
 
                 tokio::task::spawn_blocking(move || {
                     let session_id = match &command {
-                        mycelium_proto::link::GitCommand::Snapshot { session_id } | mycelium_proto::link::GitCommand::Folder { session_id } => session_id.clone(),
+                        mycelium_proto::link::GitCommand::Snapshot { session_id, .. } | mycelium_proto::link::GitCommand::Folder { session_id } => session_id.clone(),
                         _ => None,
                     };
                     let reads_file = matches!(command, mycelium_proto::link::GitCommand::ReadFile { .. });
@@ -974,6 +981,7 @@ impl Daemon {
         let Some(((cwd, session_id), agent)) = found else {
             return;
         };
+        let sync = self.sync_settings.lock().ok().and_then(|settings| settings.get(&conversation_id).cloned()).unwrap_or_default();
         let opencode_export = session_id.as_deref().filter(|_| agent == Some(AgentId::Opencode)).and_then(|session_id| {
             let program = (self.options.agent_commands)(AgentId::Opencode).first().and_then(|program| resolve_program(program))?;
 
@@ -990,7 +998,7 @@ impl Daemon {
                 tracing::debug!(conversation = %conversation_id, "kept no copy of the OpenCode session: {error:#}");
             }
 
-            match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone() }) {
+            match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone(), sync }) {
                 Ok(mut copy) => {
                     if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
                         copy["transcript"] = transcript;
@@ -1327,6 +1335,10 @@ impl Daemon {
             }
 
             handle.close();
+        }
+
+        if let Ok(mut settings) = self.sync_settings.lock() {
+            settings.remove(&conversation_id);
         }
 
         let running = existing.iter().filter(|(_, handle)| handle.running()).count();

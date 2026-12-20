@@ -741,6 +741,9 @@ class MyceliumApi(
     suspend fun setProjectTestCommand(projectId: String, testCommand: String): Project =
         call("/projects/$projectId") { client.patch(it) { authorise(); json(PatchProjectRequest(testCommand = testCommand)) } }.body()
 
+    suspend fun setProjectSync(projectId: String, limitBytes: Long? = null, leftOut: List<String>? = null): Project =
+        call("/projects/$projectId") { client.patch(it) { authorise(); json(PatchProjectRequest(syncLimitBytes = limitBytes, syncLeftOut = leftOut)) } }.body()
+
     suspend fun archiveProject(projectId: String, archived: Boolean): Project =
         call("/projects/$projectId") { client.patch(it) { authorise(); json(PatchProjectRequest(archived = archived)) } }.body()
 

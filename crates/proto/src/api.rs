@@ -1334,9 +1334,17 @@ pub struct Project {
     pub test_command: Option<String>,
     #[serde(default)]
     pub checkouts: Vec<ProjectCheckout>,
+    #[serde(default = "default_sync_limit_bytes")]
+    pub sync_limit_bytes: u64,
+    #[serde(default)]
+    pub sync_left_out: Vec<String>,
     #[serde(default)]
     pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+fn default_sync_limit_bytes() -> u64 {
+    crate::link::DEFAULT_SYNC_LIMIT_BYTES
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1359,6 +1367,10 @@ pub struct PatchProjectRequest {
     pub test_command: Option<String>,
     #[serde(default)]
     pub archived: Option<bool>,
+    #[serde(default)]
+    pub sync_limit_bytes: Option<u64>,
+    #[serde(default)]
+    pub sync_left_out: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

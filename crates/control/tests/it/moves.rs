@@ -4,7 +4,7 @@ use axum::routing::get;
 use base64::Engine;
 use crate::common::{NodeLink, Server, eventually, next_matching, serve};
 use crate::continue_elsewhere;
-use mycelium_proto::link::{ControlToNode, FolderFile, GitCommand, ListeningPort, NodeToControl, ProcessUsage, ResourceSample};
+use mycelium_proto::link::{ControlToNode, FolderFile, GitCommand, ListeningPort, NodeToControl, ProcessUsage, ResourceSample, SyncSettings};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -398,7 +398,7 @@ async fn an_idle_conversation_moves_with_its_branch_unsaved_work_and_transcript_
     assert_eq!((status, accepted["state"].clone()), (202, json!("moving")), "{accepted}");
 
     let (cwd, command) = answer_next(&mut moving.source, Ok(snapshot())).await;
-    assert_eq!((cwd.as_str(), command), (SOURCE_PATH, GitCommand::Snapshot { session_id: Some(SESSION.into()) }));
+    assert_eq!((cwd.as_str(), command), (SOURCE_PATH, GitCommand::Snapshot { session_id: Some(SESSION.into()), sync: SyncSettings::default() }));
 
     let (cwd, command) = answer_next(&mut moving.target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
     let engine = base64::engine::general_purpose::STANDARD;
@@ -966,4 +966,81 @@ async fn a_vibe_conversation_moves_with_its_session_folder_pointed_at_the_new_fo
         }
         other => panic!("expected the session details, got {other:?}"),
     }
+}
+
+async fn next_sync_settings(link: &mut NodeLink, conversation: Uuid) -> SyncSettings {
+    loop {
+        if let ControlToNode::SyncSettings { conversation_id, sync } = next_command(link).await
+            && conversation_id == conversation
+        {
+            return sync;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_projects_sync_settings_reach_its_running_conversations_and_new_sessions() {
+    let mut moving = start(true, false).await;
+    let project = moving.server.conversation(moving.conversation).await["project_id"].clone();
+    let user = moving.server.user.clone();
+    let path = format!("/api/v1/projects/{}", project.as_str().unwrap());
+    let wanted = SyncSettings { limit_bytes: 2 * 1024 * 1024, left_out: vec!["fixtures/*.sqlite".into(), "vendor/".into()] };
+
+    let (status, patched) = user.json(user.patch(&path).json(&json!({"sync_limit_bytes": wanted.limit_bytes, "sync_left_out": [" fixtures/*.sqlite ", "", "vendor/"]}))).await;
+
+    assert_eq!((status, patched["sync_limit_bytes"].clone(), patched["sync_left_out"].clone()), (200, json!(wanted.limit_bytes), json!(wanted.left_out)), "{patched}");
+    assert_eq!(next_sync_settings(&mut moving.source, moving.conversation).await, wanted);
+
+    let (status, started) = user.json(user.post("/api/v1/conversations").json(&json!({"node_id": moving.source.id, "agent": "claude", "project_id": project, "prompt": "again"}))).await;
+    assert_eq!(status, 201, "{started}");
+    let second: Uuid = started["id"].as_str().unwrap().parse().unwrap();
+    moving.source.start_session(second, "acp-2").await;
+
+    assert_eq!(next_sync_settings(&mut moving.source, second).await, wanted);
+}
+
+#[tokio::test]
+async fn a_sync_limit_outside_1_to_64_mb_or_a_path_outside_the_project_is_refused() {
+    let moving = start(true, false).await;
+    let project = moving.server.conversation(moving.conversation).await["project_id"].clone();
+    let user = moving.server.user.clone();
+    let path = format!("/api/v1/projects/{}", project.as_str().unwrap());
+
+    for (body, error) in [(json!({"sync_limit_bytes": 1024}), "sync_limit_invalid"), (json!({"sync_limit_bytes": 65 * 1024 * 1024}), "sync_limit_invalid"), (json!({"sync_left_out": ["../secrets"]}), "sync_left_out_invalid"), (json!({"sync_left_out": [":(top)x"]}), "sync_left_out_invalid")] {
+        let (status, refused) = user.json(user.patch(&path).json(&body)).await;
+
+        assert_eq!((status, refused["error"].clone()), (400, json!(error)), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_over_the_limit_pauses_sync_and_keeps_the_last_copy_until_one_fits_again() {
+    let mut moving = start(true, false).await;
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    let user = moving.server.user.clone();
+    let path = format!("/api/v1/conversations/{}/working-copy", moving.conversation);
+    eventually("the working copy", || async { (user.json(user.get(&path)).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
+    let largest = json!([{"path": "fixtures/dump.sqlite", "bytes": 54_525_952}, {"path": "vendor/pdfium.tar", "bytes": 14_680_064}]);
+
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: json!({"branch": "feature/moves", "head": "abc", "paused": {"bytes": 74_448_896, "limit": 67_108_864, "largest": largest}}) }).await;
+    let paused = eventually("the pause", || async { user.json(user.get(&path)).await.1.as_object().filter(|copy| copy["paused"].is_object()).cloned() }).await;
+
+    assert_eq!((paused["branch"].clone(), paused["paused"]["bytes"].clone(), paused["paused"]["limit"].clone(), paused["paused"]["largest"].clone(), paused["paused"]["at"].is_string()), (json!("feature/moves"), json!(74_448_896), json!(67_108_864), largest, true));
+
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    eventually("the pause to clear", || async { user.json(user.get(&path)).await.1["paused"].is_null().then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_move_whose_unsaved_work_is_over_the_projects_limit_fails_with_the_way_to_move_it() {
+    let mut moving = start(true, false).await;
+    mirror_transcript(&mut moving).await;
+    request_move(&moving, false).await;
+
+    answer_next(&mut moving.source, Ok(json!({"branch": "feature/moves", "head": "abc", "paused": {"bytes": 74_448_896, "limit": 67_108_864, "largest": []}}))).await;
+    let failed = progress(&moving, "failed").await;
+    let message = failed["message"].as_str().unwrap();
+
+    assert!(message.contains("71 MB, over this project's sync limit of 64 MB") && message.contains("Commit and push it to the forge"), "{message}");
 }

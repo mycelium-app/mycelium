@@ -25,6 +25,7 @@ use std::process::{Command, Stdio};
 
 const MOST_DIFF_BYTES: usize = 200 * 1024;
 const MOST_MOVE_BYTES: usize = 8 * 1024 * 1024;
+const LARGEST_NAMED_FILES: usize = 2;
 const MOST_NAMED_IGNORED_FILES: usize = 20;
 const CREDENTIALED_GIT_CONFIG: [&str; 8] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "http.proxy=", "-c", "http.sslVerify=true"];
 
@@ -77,7 +78,7 @@ pub fn run(cwd: &Path, command: GitCommand) -> Result<Value> {
         GitCommand::TownSync => run_town(cwd, &["sync", "--stack"]),
         GitCommand::TownPropose => run_town(cwd, &["propose"]),
         GitCommand::MovePlan => move_plan(cwd),
-        GitCommand::Snapshot { .. } => snapshot(cwd),
+        GitCommand::Snapshot { sync, .. } => snapshot(cwd, &sync),
         GitCommand::Folder { .. } => Ok(serde_json::json!({"path": cwd.display().to_string()})),
         GitCommand::Apply { branch, head, patch, bundle, credentials, approved_urls } => apply(cwd, &branch, &head, &patch, bundle.as_deref(), credentials.as_ref(), &approved_urls),
         GitCommand::Undo { branch, previous, branch_before } => undo(cwd, &branch, &previous, branch_before.as_deref()),

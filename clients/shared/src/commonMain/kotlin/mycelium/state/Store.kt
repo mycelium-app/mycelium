@@ -1179,6 +1179,8 @@ class Store(
 
     suspend fun setProjectTestCommand(projectId: String, testCommand: String): Project = keepProject(api.setProjectTestCommand(projectId, testCommand))
 
+    suspend fun setProjectSync(projectId: String, limitBytes: Long? = null, leftOut: List<String>? = null): Project = keepProject(api.setProjectSync(projectId, limitBytes, leftOut))
+
     suspend fun archiveProject(projectId: String, archived: Boolean): Project = keepProject(api.archiveProject(projectId, archived))
 
     suspend fun removeProject(projectId: String) {

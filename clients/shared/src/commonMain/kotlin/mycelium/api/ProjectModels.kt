@@ -3,6 +3,9 @@ package mycelium.api
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+const val SyncMegabyteBytes = 1024L * 1024
+const val DefaultSyncLimitBytes = 64 * SyncMegabyteBytes
+
 @Serializable
 data class DirectoryEntry(val name: String, val path: String, val repository: Boolean = false)
 
@@ -37,6 +40,8 @@ data class Project(
     val icon: String? = null,
     @SerialName("avatar_sha256") val avatarSha256: String? = null,
     @SerialName("test_command") val testCommand: String? = null,
+    @SerialName("sync_limit_bytes") val syncLimitBytes: Long = DefaultSyncLimitBytes,
+    @SerialName("sync_left_out") val syncLeftOut: List<String> = emptyList(),
     val checkouts: List<ProjectCheckout> = emptyList(),
     @SerialName("archived_at") val archivedAt: String? = null,
 ) {
@@ -50,6 +55,8 @@ data class PatchProjectRequest(
     @SerialName("clear_icon") val clearIcon: Boolean = false,
     @SerialName("test_command") val testCommand: String? = null,
     val archived: Boolean? = null,
+    @SerialName("sync_limit_bytes") val syncLimitBytes: Long? = null,
+    @SerialName("sync_left_out") val syncLeftOut: List<String>? = null,
 )
 
 @Serializable
