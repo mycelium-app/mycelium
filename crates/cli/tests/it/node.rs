@@ -37,11 +37,14 @@ impl Connection {
     }
 
     async fn next_matching(&mut self, wanted: impl Fn(&NodeToControl) -> bool) -> NodeToControl {
+        let mut passed_over = Vec::new();
         loop {
-            let message = self.next().await;
+            let message = tokio::time::timeout(WAIT, self.incoming.recv()).await.unwrap_or_else(|_| panic!("the node went quiet after these messages: {passed_over:#?}")).expect("the node disconnected");
             if wanted(&message) {
                 return message;
             }
+
+            passed_over.push(format!("{message:?}").chars().take(160).collect::<String>());
         }
     }
 
@@ -49,7 +52,7 @@ impl Connection {
         let deadline = tokio::time::Instant::now() + QUIET;
         loop {
             let message = tokio::time::timeout_at(deadline, self.incoming.recv()).await.ok().flatten()?;
-            if !matches!(message, NodeToControl::EnvironmentCapability { .. }) {
+            if !matches!(message, NodeToControl::EnvironmentCapability { .. } | NodeToControl::WorkingCopy { .. }) {
                 return Some(message);
             }
         }
