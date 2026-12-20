@@ -81,15 +81,72 @@ fn refuse_unix_sockets() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+pub fn seatbelt_profile(rules: &Rules) -> String {
+    let inside_hidden = |path: &&PathBuf| rules.hidden.iter().any(|private| path.starts_with(private));
+    let unhidden: Vec<&PathBuf> = rules.readable.iter().chain(rules.writable.iter().filter(inside_hidden)).collect();
+    let hidden_writable: Vec<&PathBuf> = rules.writable.iter().filter(inside_hidden).collect();
+
+    [
+        "(version 1)\n(allow default)\n".to_string(),
+        seatbelt_rule("deny file-read*", rules.hidden.iter()),
+        seatbelt_rule("allow file-read*", unhidden.into_iter()),
+        "(deny file-write*)\n".to_string(),
+        seatbelt_rule("allow file-write*", rules.writable.iter()),
+        seatbelt_rule("deny file-write*", rules.hidden.iter()),
+        seatbelt_rule("allow file-write*", hidden_writable.into_iter()),
+        "(deny network-outbound (remote unix-socket))\n(deny network-bind (local unix-socket))\n".to_string(),
+    ]
+    .concat()
+}
+
+fn seatbelt_rule<'a>(action: &str, paths: impl Iterator<Item = &'a PathBuf>) -> String {
+    let paths: Vec<String> = paths.map(|path| format!(" (subpath \"{}\")", path.display().to_string().replace('\\', "\\\\").replace('"', "\\\""))).collect();
+
+    if paths.is_empty() { String::new() } else { format!("({action}{})\n", paths.concat()) }
+}
+
+#[cfg(target_os = "macos")]
+pub fn exec(rules: &Rules, command: &[String]) -> Result<std::convert::Infallible> {
+    use std::os::unix::process::CommandExt;
+
+    if command.is_empty() {
+        bail!("Give the agent command after --.");
+    }
+
+    let error = std::process::Command::new("/usr/bin/sandbox-exec").arg("-p").arg(seatbelt_profile(rules)).args(command).exec();
+
+    Err(error).context("start /usr/bin/sandbox-exec")
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn exec(_rules: &Rules, _command: &[String]) -> Result<std::convert::Infallible> {
     bail!("This node cannot sandbox a team agent yet.");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{granted, visible_roots};
+    use super::{Rules, granted, seatbelt_profile, visible_roots};
     use std::path::PathBuf;
+
+    #[test]
+    fn the_macos_profile_hides_private_paths_after_allowing_and_reopens_only_the_exceptions_inside_them() {
+        let rules = Rules {
+            hidden: vec![PathBuf::from("/Users/sam/.ssh"), PathBuf::from("/Users/sam/.claude")],
+            readable: vec![PathBuf::from("/Users/sam/Library/mycelium/tools")],
+            writable: vec![PathBuf::from("/Users/sam/projects/harbour \"main\""), PathBuf::from("/Users/sam/.claude/account-1")],
+        };
+        let profile = seatbelt_profile(&rules);
+        let lines: Vec<&str> = profile.lines().collect();
+
+        assert_eq!(lines[..2], ["(version 1)", "(allow default)"]);
+        assert_eq!(lines[2], "(deny file-read* (subpath \"/Users/sam/.ssh\") (subpath \"/Users/sam/.claude\"))");
+        assert_eq!(lines[3], "(allow file-read* (subpath \"/Users/sam/Library/mycelium/tools\") (subpath \"/Users/sam/.claude/account-1\"))");
+        assert_eq!(lines[4], "(deny file-write*)");
+        assert_eq!(lines[5], "(allow file-write* (subpath \"/Users/sam/projects/harbour \\\"main\\\"\") (subpath \"/Users/sam/.claude/account-1\"))");
+        assert_eq!(lines[6], "(deny file-write* (subpath \"/Users/sam/.ssh\") (subpath \"/Users/sam/.claude\"))");
+        assert_eq!(lines[7], "(allow file-write* (subpath \"/Users/sam/.claude/account-1\"))");
+        assert!(profile.ends_with("(deny network-outbound (remote unix-socket))\n(deny network-bind (local unix-socket))\n"), "{profile}");
+    }
 
     #[test]
     fn visible_roots_leave_out_hidden_folders_and_keep_their_siblings() {
