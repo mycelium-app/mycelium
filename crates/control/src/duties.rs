@@ -22,7 +22,7 @@ pub const DUTY_ORIGIN: &str = "duty";
 const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, wake_detail";
+const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail";
 
 #[derive(sqlx::FromRow)]
 struct Duty {
@@ -39,6 +39,7 @@ struct Duty {
     daily_token_cap: i64,
     wake_on: Vec<String>,
     project_ids: Vec<Uuid>,
+    branch_prefix: String,
     wake_detail: Option<String>,
 }
 
@@ -52,6 +53,7 @@ pub struct PutDutyRequest {
     daily_token_cap: Option<i64>,
     wake_on: Option<Vec<String>>,
     project_ids: Option<Vec<Uuid>>,
+    branch_prefix: Option<String>,
 }
 
 async fn load(state: &AppState, assistant_id: Uuid) -> ApiResult<Option<Duty>> {
@@ -92,6 +94,7 @@ async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
         "daily_token_cap": duty.daily_token_cap,
         "wake_on": duty.wake_on,
         "project_ids": duty.project_ids,
+        "branch_prefix": duty.branch_prefix,
         "tokens_today": tokens_today(state, assistant_id).await?,
     }))
 }
@@ -103,7 +106,7 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 }
 
 pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PutDutyRequest>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    let assistant = assistants::find_owned(&state, id, user.id).await?;
     let text = request.text.trim();
 
     if text.is_empty() {
@@ -122,13 +125,28 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         }
     }
 
+    let named = request.role.as_deref().unwrap_or(&assistant.name);
+    let branch_prefix = match request.branch_prefix.as_deref().map(str::trim) {
+        Some(chosen) => {
+            let chosen = format!("{}/", chosen.trim_end_matches('/'));
+
+            if !is_branch_prefix(&chosen) {
+                return Err(ApiError::bad_request("branch_prefix_invalid", "Enter a branch prefix of lower-case letters, digits, dots, dashes and underscores, such as scout/."));
+            }
+
+            Some(chosen)
+        }
+        None => None,
+    };
+    let default_prefix = format!("{}/", named.split_whitespace().last().map(slug).filter(|word| !word.is_empty()).unwrap_or_else(|| "team".to_string()));
+
     sqlx::query(
-        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids)
-         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'))
+        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix)
+         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11))
          on conflict (assistant_id) do update set text = excluded.text, role = excluded.role,
              wake_every_seconds = coalesce($4, duties.wake_every_seconds), five_hour_limit = coalesce($5, duties.five_hour_limit),
              weekly_limit = coalesce($6, duties.weekly_limit), daily_token_cap = coalesce($7, duties.daily_token_cap),
-             wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), updated_at = now()",
+             wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix), updated_at = now()",
     )
     .bind(id)
     .bind(text)
@@ -139,6 +157,8 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.daily_token_cap)
     .bind(request.wake_on)
     .bind(request.project_ids)
+    .bind(branch_prefix)
+    .bind(default_prefix)
     .execute(&state.pool)
     .await?;
     assistants::push_secrets(&state, id).await?;
@@ -206,6 +226,26 @@ pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResu
     }
 
     Ok(locked_down_vars().into_iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
+}
+
+pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
+    let prefix = sqlx::query_scalar::<_, String>("select d.branch_prefix from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+    Ok(prefix)
+}
+
+fn is_branch_prefix(prefix: &str) -> bool {
+    let Some(name) = prefix.strip_suffix('/') else {
+        return false;
+    };
+
+    name.starts_with(|first: char| first.is_ascii_lowercase() || first.is_ascii_digit()) && name.chars().all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || matches!(letter, '.' | '_' | '-'))
+}
+
+fn slug(word: &str) -> String {
+    let kept: String = word.to_lowercase().chars().filter(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || *letter == '-').collect();
+
+    kept.trim_matches('-').to_string()
 }
 
 fn locked_down_vars() -> [(&'static str, &'static str); 14] {

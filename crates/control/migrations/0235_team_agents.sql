@@ -13,6 +13,7 @@ create table duties (
     daily_token_cap bigint not null default 3000000 check (daily_token_cap > 0),
     wake_on text[] not null default '{}',
     project_ids uuid[] not null default '{}',
+    branch_prefix text not null check (branch_prefix ~ '^[a-z0-9][a-z0-9._-]*/$'),
     wake_detail text,
     pending_wake text,
     round_started_at timestamptz,

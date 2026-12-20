@@ -2,7 +2,7 @@ use crate::assistants::create;
 use crate::common::{self, NodeLink, Server, next_matching};
 use crate::continue_elsewhere::allow_any_model_on;
 use mycelium_proto::conversation::{AgentId, LoginInfo, LoginState, UsageWindow};
-use mycelium_proto::link::{ControlToNode, NodeToControl};
+use mycelium_proto::link::{ControlToNode, GitCommand, NodeToControl};
 use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
@@ -643,4 +643,46 @@ async fn a_team_agent_session_runs_without_ssh_or_git_credentials_until_its_duty
     assert_eq!(status, 204);
     let released = next_secrets(&mut link, agent.conversation).await;
     assert!(value(&released, "GIT_SSH_COMMAND").is_none(), "{released:?}");
+}
+
+async fn push_from(server: &Server, conversation: Uuid) -> tokio::task::JoinHandle<(u16, Value)> {
+    let user = server.user.clone();
+
+    tokio::spawn(async move { user.json(user.post(&format!("/api/v1/conversations/{conversation}/git/push")).json(&json!({}))).await })
+}
+
+#[tokio::test]
+async fn mycelium_pushes_a_team_agents_folder_only_through_the_check_for_its_own_branch_prefix() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", "0.34.170").await;
+    let agent = team_agent(&server, &mut link).await;
+
+    let refused = server.user.json(server.user.put(&format!("/api/v1/assistants/{}/duty", agent.id)).json(&json!({"text": DUTY, "branch_prefix": "Main Line/"}))).await;
+    assert_eq!((refused.0, refused.1["error"].as_str()), (400, Some("branch_prefix_invalid")), "{}", refused.1);
+
+    let duty = put_duty(&server, &agent, json!({"text": DUTY, "role": "Patch scout", "wake_every_seconds": 3600})).await;
+    assert_eq!(duty["branch_prefix"], "scout/");
+
+    let pushing = push_from(&server, agent.conversation).await;
+    let command = next_matching(&mut link, |message| match message {
+        ControlToNode::Git { request_id, command, .. } => Some((*request_id, command.clone())),
+        _ => None,
+    })
+    .await;
+    link.send(NodeToControl::GitResult { request_id: command.0, ok: true, output: json!({}), error: None }).await;
+
+    assert_eq!(command.1, GitCommand::LimitedPush { branch_prefix: "scout/".into(), command: Box::new(GitCommand::Push { force: false }) });
+    assert_eq!(pushing.await.unwrap().0, 200);
+}
+
+#[tokio::test]
+async fn a_team_agents_push_is_refused_on_a_node_too_old_to_check_the_branch() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", "0.34.169").await;
+    let agent = team_agent(&server, &mut link).await;
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+
+    let (status, body) = push_from(&server, agent.conversation).await.await.unwrap();
+
+    assert_eq!((status, body["error"].as_str()), (409, Some("node_outdated")), "{body}");
 }

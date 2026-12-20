@@ -104,6 +104,7 @@ pub struct PushRequest {
 
 const CREATE_DIRECTORY_SINCE: (u64, u64, u64) = (0, 20, 0);
 const EXISTING_WORKTREES_SINCE: (u64, u64, u64) = (0, 34, 13);
+const LIMITED_PUSH_SINCE: (u64, u64, u64) = (0, 34, 170);
 
 fn node_outdated(name: &str, since: (u64, u64, u64), doing: &str) -> ApiError {
     ApiError::conflict("node_outdated", format!("{name} needs Mycelium v{}.{}.{} or newer to {doing}. Update the node, then try again.", since.0, since.1, since.2))
@@ -112,7 +113,7 @@ fn node_outdated(name: &str, since: (u64, u64, u64), doing: &str) -> ApiError {
 pub async fn relay(state: &AppState, node_id: Uuid, cwd: String, command: GitCommand) -> ApiResult<Value> {
     let timeout = match command {
         GitCommand::RunTests { timeout_secs, .. } => Duration::from_secs(u64::from(timeout_secs) + 30),
-        GitCommand::Remote { .. } | GitCommand::Fetch | GitCommand::Pull { .. } | GitCommand::Push { .. } | GitCommand::Snapshot { .. } | GitCommand::Apply { .. } | GitCommand::Undo { .. } | GitCommand::KeepLeftBehind { .. } | GitCommand::ApplyLeftBehind { .. } => FETCH_TIMEOUT,
+        GitCommand::Remote { .. } | GitCommand::Fetch | GitCommand::Pull { .. } | GitCommand::Push { .. } | GitCommand::LimitedPush { .. } | GitCommand::Snapshot { .. } | GitCommand::Apply { .. } | GitCommand::Undo { .. } | GitCommand::KeepLeftBehind { .. } | GitCommand::ApplyLeftBehind { .. } => FETCH_TIMEOUT,
         GitCommand::TownSync | GitCommand::TownPropose => TOWN_TIMEOUT,
         GitCommand::Clone { .. } => CLONE_TIMEOUT,
         _ => state.config.git_timeout,
@@ -125,6 +126,7 @@ pub async fn relay(state: &AppState, node_id: Uuid, cwd: String, command: GitCom
     let needs_recent_node = match command {
         GitCommand::CreateDirectory { .. } => Some((CREATE_DIRECTORY_SINCE, "create folders")),
         GitCommand::ExistingWorktrees => Some((EXISTING_WORKTREES_SINCE, "list existing worktrees")),
+        GitCommand::LimitedPush { .. } => Some((LIMITED_PUSH_SINCE, "push a team agent's branch")),
         _ => None,
     };
 
@@ -322,6 +324,12 @@ async fn run_remote(state: &AppState, user: &AuthUser, id: Uuid, action: &str, f
         GitCommand::Fetch
     } else {
         GitCommand::Push { force }
+    };
+
+    let branch_prefix = if action == "push" { crate::duties::branch_prefix(state, id).await? } else { None };
+    let command = match branch_prefix {
+        Some(branch_prefix) => GitCommand::LimitedPush { branch_prefix, command: Box::new(command) },
+        None => command,
     };
 
     let relayed = relay(state, row.node_id, row.cwd, command).await;

@@ -10,7 +10,7 @@ pub(crate) mod test_support;
 
 use crate::changes;
 use anyhow::{Result, anyhow, bail};
-use commits::{changed, commit, push, remote, undo_last_commit};
+use commits::{changed, commit, limit_push, push, remote, undo_last_commit};
 use folder::{create_directory, directories, edit_file, read_file, write_file};
 use history::{branches, diff, graph, head, log, scope_diff, show, status, switch};
 use moves::{apply, apply_left_behind, keep_left_behind, move_plan, snapshot, undo};
@@ -74,6 +74,11 @@ pub fn run(cwd: &Path, command: GitCommand) -> Result<Value> {
         GitCommand::Fetch => changed(cwd, &["fetch"], &[]),
         GitCommand::Pull { rebase } => changed(cwd, if rebase { &["pull", "--rebase"] } else { &["pull"] }, &[]),
         GitCommand::Push { force } => push(cwd, force),
+        GitCommand::LimitedPush { branch_prefix, command } => {
+            limit_push(cwd, &branch_prefix)?;
+
+            run(cwd, *command)
+        }
         GitCommand::UndoLastCommit => undo_last_commit(cwd),
         GitCommand::TownSync => run_town(cwd, &["sync", "--stack"]),
         GitCommand::TownPropose => run_town(cwd, &["propose"]),

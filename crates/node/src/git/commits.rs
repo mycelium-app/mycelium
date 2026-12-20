@@ -57,6 +57,40 @@ pub(super) fn push(cwd: &Path, force: bool) -> Result<Value> {
     changed(cwd, &args, &[])
 }
 
+pub(super) fn limit_push(cwd: &Path, prefix: &str) -> Result<()> {
+    let Ok(branch) = git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"], &[]) else {
+        bail!("Team agents push only branches starting with {prefix}, and this folder is not on a branch.");
+    };
+    let branch = String::from_utf8_lossy(&branch).trim().to_string();
+
+    if prefix.is_empty() || !branch.starts_with(prefix) {
+        bail!("Team agents push only branches starting with {prefix}, and this folder is on {branch}.");
+    }
+
+    let default = git(cwd, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], &[1]).map(|name| String::from_utf8_lossy(&name).trim().to_string()).unwrap_or_default();
+
+    if default.strip_prefix("origin/") == Some(branch.as_str()) {
+        bail!("Team agents never push a default branch, and {branch} is the default branch of origin.");
+    }
+
+    if let Ok(upstream) = git(cwd, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], &[]) {
+        let upstream = String::from_utf8_lossy(&upstream).trim().to_string();
+        let tracked = upstream.split_once('/').map_or(upstream.as_str(), |(_, name)| name);
+
+        if !tracked.starts_with(prefix) {
+            bail!("Team agents push only branches starting with {prefix}, and {branch} tracks {upstream}.");
+        }
+    }
+
+    let push_default = git(cwd, &["config", "--get", "push.default"], &[1]).map(|value| String::from_utf8_lossy(&value).trim().to_string()).unwrap_or_default();
+
+    if push_default == "matching" {
+        bail!("Team agents push only their own branch, and push.default is matching, which pushes every branch. Set push.default to simple, then push again.");
+    }
+
+    Ok(())
+}
+
 pub(super) fn undo_last_commit(cwd: &Path) -> Result<Value> {
     let message = String::from_utf8_lossy(&git(cwd, &["log", "-1", "--format=%B"], &[])?).trim_end().to_string();
     git(cwd, &["reset", "--soft", "HEAD~1"], &[])?;
@@ -267,6 +301,72 @@ mod tests {
 
         let pushed = String::from_utf8(git(origin.path(), &["log", "-1", "--format=%s", "main"], &[]).unwrap()).unwrap();
         assert_eq!(pushed.trim(), "second, rewritten");
+    }
+
+    fn limited(command: GitCommand) -> GitCommand {
+        GitCommand::LimitedPush { branch_prefix: "scout/".into(), command: Box::new(command) }
+    }
+
+    fn pushed_branches(origin: &Path) -> String {
+        String::from_utf8(git(origin, &["branch", "--format=%(refname:short)"], &[]).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_limited_push_publishes_a_branch_with_the_agents_prefix_and_refuses_every_other_branch() {
+        let origin = tempfile::tempdir().unwrap();
+        git(origin.path(), &["init", "--bare", "-b", "main"], &[]).unwrap();
+        let dir = repository();
+        git(dir.path(), &["remote", "add", "origin", origin.path().to_str().unwrap()], &[]).unwrap();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+
+        let on_main = run(dir.path(), limited(GitCommand::Push { force: false })).unwrap_err().to_string();
+        assert!(on_main.contains("only branches starting with scout/") && on_main.contains("on main"), "{on_main}");
+
+        git(dir.path(), &["switch", "-q", "-c", "gardener/upgrade"], &[]).unwrap();
+        assert!(run(dir.path(), limited(GitCommand::Push { force: false })).is_err());
+
+        git(dir.path(), &["switch", "-q", "-c", "scout/208-focus-ring"], &[]).unwrap();
+        run(dir.path(), limited(GitCommand::Push { force: false })).unwrap();
+
+        assert_eq!(pushed_branches(origin.path()).trim(), "scout/208-focus-ring");
+    }
+
+    #[test]
+    fn a_limited_push_refuses_a_prefixed_branch_that_tracks_main_or_pushes_every_matching_branch() {
+        let origin = tempfile::tempdir().unwrap();
+        git(origin.path(), &["init", "--bare", "-b", "main"], &[]).unwrap();
+        let dir = repository();
+        git(dir.path(), &["remote", "add", "origin", origin.path().to_str().unwrap()], &[]).unwrap();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        run(dir.path(), GitCommand::Push { force: false }).unwrap();
+        git(dir.path(), &["switch", "-q", "-c", "scout/208-focus-ring", "--track", "origin/main"], &[]).unwrap();
+        write(&dir, "a.txt", "two\n");
+        commit_all(&dir, "second");
+
+        let tracking = run(dir.path(), limited(GitCommand::Push { force: false })).unwrap_err().to_string();
+        assert!(tracking.contains("tracks origin/main"), "{tracking}");
+
+        git(dir.path(), &["branch", "--unset-upstream"], &[]).unwrap();
+        git(dir.path(), &["config", "push.default", "matching"], &[]).unwrap();
+        let matching = run(dir.path(), limited(GitCommand::Push { force: false })).unwrap_err().to_string();
+        assert!(matching.contains("push.default is matching"), "{matching}");
+
+        let main = String::from_utf8(git(origin.path(), &["log", "-1", "--format=%s", "main"], &[]).unwrap()).unwrap();
+        assert_eq!(main.trim(), "first");
+    }
+
+    #[test]
+    fn a_limited_push_refuses_a_detached_head() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        git(dir.path(), &["switch", "-q", "--detach"], &[]).unwrap();
+
+        let error = run(dir.path(), limited(GitCommand::Push { force: false })).unwrap_err().to_string();
+
+        assert!(error.contains("not on a branch"), "{error}");
     }
 
     #[test]

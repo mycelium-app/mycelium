@@ -485,6 +485,10 @@ pub enum GitCommand {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force: bool,
     },
+    LimitedPush {
+        branch_prefix: String,
+        command: Box<GitCommand>,
+    },
     UndoLastCommit,
     TownSync,
     TownPropose,
