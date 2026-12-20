@@ -17,7 +17,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use mycelium_proto::api::{MovePlan, MoveProgress, MoveRequest, MoveState};
-use mycelium_proto::conversation::AgentId;
+use mycelium_proto::conversation::{AgentId, EventKind};
 use mycelium_proto::link::{ControlToNode, GitCommand, ResourceSample};
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
@@ -300,6 +300,71 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
     if let Err(error) = pump(&state, conversation_id, false).await {
         let cause = error.into_cause();
         tracing::warn!("conversation {conversation_id} could not continue after a move: {}", cause);
+    }
+}
+
+pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
+    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, chrono::DateTime<chrono::Utc>)>(
+        "select c.id, c.owner, s.node_id, w.taken_at from conversations c
+         join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
+         join standby_copies s on s.conversation_id = c.id and s.bytes >= coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0)
+         where c.node_id = $1 and c.hand_over_by_itself and c.archived_at is null
+         order by c.id, s.taken_at desc",
+    )
+    .bind(node_id)
+    .fetch_all(&state.pool)
+    .await;
+    let candidates = match candidates {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            tracing::warn!("could not find the conversations to hand over from node {node_id}: {error}");
+
+            return;
+        }
+    };
+    let mut handed = std::collections::HashSet::new();
+
+    for (conversation_id, owner, target, copied_at) in candidates {
+        if handed.contains(&conversation_id) || !state.hub.is_online(target) {
+            continue;
+        }
+
+        handed.insert(conversation_id);
+        let progress = MoveProgress { conversation_id, node_id: target, fork: false, state: MoveState::Moving, message: None, result_id: None, ready_ms: None, running_ms: None };
+
+        if !state.hub.begin_move(progress.clone()) {
+            continue;
+        }
+
+        state.publish(Some(owner), StreamMessage::Move(progress.clone()));
+        tokio::spawn(hand_over(state.clone(), owner, node_id, copied_at, progress));
+    }
+}
+
+async fn hand_over(state: AppState, owner: Uuid, from_node_id: Uuid, copied_at: chrono::DateTime<chrono::Utc>, progress: MoveProgress) {
+    let conversation_id = progress.conversation_id;
+    let to_node_id = progress.node_id;
+    carry_out(state.clone(), owner, conversation_id, progress).await;
+
+    if !state.hub.move_of(conversation_id).is_some_and(|done| done.state == MoveState::Done) {
+        return;
+    }
+
+    let marked = async {
+        let names = sqlx::query_as::<_, (Uuid, String)>("select id, name from nodes where id = any($1)").bind(vec![from_node_id, to_node_id]).fetch_all(&state.pool).await?;
+        let name_of = |id: Uuid| names.iter().find(|(node_id, _)| *node_id == id).map(|(_, name)| name.clone());
+        let payload = serde_json::json!({"reason": "offline", "from_node_id": from_node_id, "from_node_name": name_of(from_node_id), "to_node_id": to_node_id, "to_node_name": name_of(to_node_id), "copied_at": copied_at});
+        let mut tx = state.pool.begin().await?;
+        let event = crate::store::append_event(&mut tx, conversation_id, EventKind::HandedOver, &payload, None).await?;
+        tx.commit().await?;
+
+        Ok::<_, sqlx::Error>(event)
+    };
+
+    match marked.await {
+        Ok(Some(event)) => state.publish(Some(owner), StreamMessage::Event(event)),
+        Ok(None) => {}
+        Err(error) => tracing::warn!("could not mark conversation {conversation_id} as handed over: {error}"),
     }
 }
 

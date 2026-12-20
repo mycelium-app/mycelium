@@ -89,6 +89,7 @@ fn conversation() -> Conversation {
         pull_request_number: None,
         assistant_id: None,
         teach_me: false,
+        hand_over_by_itself: false,
         routing: None,
         scratch: false,
         unread: false,

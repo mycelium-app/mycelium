@@ -96,6 +96,7 @@ pub enum EventKind {
     GoalReport,
     Environment,
     SessionNotice,
+    HandedOver,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -238,6 +239,8 @@ pub struct Conversation {
     pub assistant_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub teach_me: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hand_over_by_itself: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<Routing>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

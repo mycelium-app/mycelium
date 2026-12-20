@@ -661,6 +661,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
              pinned_at = case when $9::bool is null then pinned_at when $9 then coalesce(pinned_at, now()) else null end,
              project_id = case when $10 then null else coalesce($11, project_id) end,
              teach_me = coalesce($12, teach_me),
+             hand_over_by_itself = coalesce($17, hand_over_by_itself),
              snoozed_until = case when $13 then null else coalesce($14, snoozed_until) end,
              managed_by = case when $15 then null else managed_by end,
              flagged_at = case when $15 or $16 then null else flagged_at end,
@@ -689,6 +690,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(request.snoozed_until)
     .bind(request.take_over == Some(true))
     .bind(request.clear_flag == Some(true))
+    .bind(request.hand_over_by_itself)
     .fetch_one(&mut *tx)
     .await?;
     let teach_change = match request.teach_me {

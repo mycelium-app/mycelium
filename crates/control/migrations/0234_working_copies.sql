@@ -36,3 +36,5 @@ create table handovers (
 );
 
 create index handovers_moved_at on handovers (moved_at);
+
+alter table conversations add column hand_over_by_itself boolean not null default false;

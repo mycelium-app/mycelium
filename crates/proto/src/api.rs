@@ -344,6 +344,8 @@ pub struct PatchConversationRequest {
     pub clear_project: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub teach_me: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_over_by_itself: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

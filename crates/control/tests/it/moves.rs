@@ -891,6 +891,54 @@ async fn a_node_that_comes_back_after_its_conversation_moved_is_told_to_set_its_
 }
 
 #[tokio::test]
+async fn a_conversation_set_to_hand_over_by_itself_moves_to_the_freshest_ready_copy_when_its_node_goes_offline() {
+    let mut moving = start(true, false).await;
+    let user = moving.server.user.clone();
+    let conversation = moving.conversation;
+    let (status, patched) = user.json(user.patch(&format!("/api/v1/conversations/{conversation}")).json(&json!({"hand_over_by_itself": true}))).await;
+    assert_eq!((status, patched["hand_over_by_itself"].clone()), (200, json!(true)), "{patched}");
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: conversation, copy: snapshot() }).await;
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::KeepStandby { .. }));
+    eventually("the ready copy", || async { user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["ready"].as_array().filter(|ready| !ready.is_empty()).cloned() }).await;
+    let Moving { server, source, mut target, .. } = moving;
+
+    drop(source);
+    let (_, command) = answer_next(&mut target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
+    assert!(matches!(command, GitCommand::Apply { .. }), "{command:?}");
+    next_matching(&mut target, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    target.start_session(conversation, SESSION).await;
+    let marker = eventually("the marker in the thread", || async { server.events(conversation).await.into_iter().find(|event| event["kind"] == json!("handed_over")) }).await;
+
+    assert_eq!(server.conversation(conversation).await["node_id"], json!(target.id));
+    assert_eq!((marker["payload"]["from_node_name"].clone(), marker["payload"]["to_node_name"].clone(), marker["payload"]["reason"].clone()), (json!("laptop"), json!("build"), json!("offline")), "{marker}");
+}
+
+#[tokio::test]
+async fn a_conversation_left_to_the_person_stays_on_its_offline_node() {
+    let mut moving = start(true, false).await;
+    let conversation = moving.conversation;
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: conversation, copy: snapshot() }).await;
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::KeepStandby { .. }));
+    let Moving { server, source, .. } = moving;
+    let source_id = source.id;
+    let user = server.user.clone();
+
+    drop(source);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        (nodes.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(())
+    })
+    .await;
+    let (_, moving_now) = user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await;
+
+    assert_eq!(moving_now, Value::Null);
+    assert_eq!(server.conversation(conversation).await["node_id"], json!(source_id));
+}
+
+#[tokio::test]
 async fn a_vibe_conversation_moves_with_its_session_folder_pointed_at_the_new_folder() {
     let mut moving = start_as("vibe", true, false).await;
     let engine = base64::engine::general_purpose::STANDARD;
