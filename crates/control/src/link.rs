@@ -1554,6 +1554,11 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
         tracing::warn!("goal handling after a turn failed for {conversation_id}: {}", cause);
     }
 
+    if let Err(error) = crate::duties::round_ended(state, conversation_id).await {
+        let cause = error.into_cause();
+        tracing::warn!("ending the duty round after a turn failed for {conversation_id}: {}", cause);
+    }
+
     if let Err(error) = crate::todos::turn_ended(state, conversation_id, &stop_reason).await {
         let cause = error.into_cause();
         tracing::warn!("could not ask {conversation_id} to update its to-do list: {}", cause);

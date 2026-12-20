@@ -100,6 +100,7 @@ mod token_exchange;
 mod workflows;
 mod stoat;
 mod tandoor;
+mod team;
 mod remote_images;
 mod web_search;
 mod todos;

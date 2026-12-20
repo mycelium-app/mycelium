@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 const PAUSED_BY_STOP: &str = "Paused because you stopped the turn. Resume to let the agent carry on.";
 const AGENT_STOPPED: &str = "The agent stopped before the turn ended, so the goal was stopped.";
-const FIVE_HOUR_WINDOW: &str = "five_hour";
-const WEEKLY_WINDOW: &str = "seven_day";
+pub(crate) const FIVE_HOUR_WINDOW: &str = "five_hour";
+pub(crate) const WEEKLY_WINDOW: &str = "seven_day";
 pub const GOAL_ORIGIN: &str = "goal";
 const SEND_AGAIN_UNNEEDED: &str = "The goal reached the agent, so there is nothing to send again.";
 const OVER_BUDGET: &str = "The goal is not met and the token budget is used up. Set the goal again with a larger budget to carry on.";

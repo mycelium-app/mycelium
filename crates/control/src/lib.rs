@@ -58,6 +58,7 @@ mod inbox_feed;
 mod instruction_proposals;
 mod idempotency;
 mod instructions;
+mod duties;
 mod email;
 mod environments;
 mod exercises;
@@ -368,6 +369,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(activity_sweep::sweep_regularly(state.clone()));
     tokio::spawn(error_reporting::recheck_regularly(state.clone()));
     tokio::spawn(goals::nudge_regularly(state.clone()));
+    tokio::spawn(duties::run_regularly(state.clone()));
     tokio::spawn(conversations::wake_regularly(state.clone()));
     tokio::spawn(watches::deliver_regularly(state.clone()));
     tokio::spawn(forge_sync::sync_regularly(state.clone()));
@@ -644,6 +646,10 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/assistants/{id}/action-proposals/{proposal_id}/approve", post(assistant_actions::approve))
         .route("/api/v1/assistants/{id}/action-proposals/{proposal_id}/decline", post(assistant_actions::decline))
         .route("/api/v1/assistants/{id}/prompt", post(assistants::prompt))
+        .route("/api/v1/assistants/{id}/duty", get(duties::get).put(duties::put).delete(duties::delete))
+        .route("/api/v1/assistants/{id}/duty/run", post(duties::run))
+        .route("/api/v1/assistants/{id}/duty/pause", post(duties::pause))
+        .route("/api/v1/assistants/{id}/duty/resume", post(duties::resume))
         .route("/api/v1/assistants/{id}/clear", post(assistants::clear))
         .route("/api/v1/assistants/{id}/files", get(assistants::list_files))
         .route("/api/v1/assistants/{id}/backup", put(assistant_backup::set).delete(assistant_backup::clear))

@@ -777,6 +777,8 @@ async fn finish(state: &AppState, owner: Uuid, id: Uuid, stop_reason: &str, usag
 
     state.publish(Some(owner), StreamMessage::Conversation(review.to_proto()?));
 
+    crate::duties::round_ended(state, id).await?;
+
     if crate::assistants::chat_turn_ended(state, owner, id, stop_reason).await {
         return Ok(());
     }
