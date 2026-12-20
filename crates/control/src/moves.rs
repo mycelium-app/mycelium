@@ -4,6 +4,7 @@ use crate::conversations::require_signed_in_account;
 use crate::error::{ApiError, ApiResult};
 use crate::forges;
 use crate::git::relay;
+use crate::handovers::Handover;
 use crate::instructions;
 use crate::nodes::{node_has, node_offline};
 use crate::projects::{self, CHECKOUT_COLUMNS, CheckoutRow, PROJECT_COLUMNS, ProjectRow};
@@ -222,7 +223,7 @@ pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     let route = route(&state, user.id, id, request.node_id).await?;
     let busy = route.working_copy.is_none() && !between_turns(&state, id, &route.source.status).await?;
     let state_now = if busy { MoveState::Waiting } else { MoveState::Moving };
-    let progress = MoveProgress { conversation_id: id, node_id: request.node_id, fork: request.fork, state: state_now, message: None, result_id: None };
+    let progress = MoveProgress { conversation_id: id, node_id: request.node_id, fork: request.fork, state: state_now, message: None, result_id: None, ready_ms: None, running_ms: None };
 
     if !state.hub.begin_move(progress.clone()) {
         return Err(ApiError::conflict("move_in_progress", "This conversation is already moving or waiting to move. Cancel that first to choose another node."));
@@ -284,7 +285,13 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
     let outcome = transfer(&state, owner, conversation_id, &progress).await;
 
     let finished = match outcome {
-        Ok(result_id) => MoveProgress { state: MoveState::Done, result_id: Some(result_id), ..progress },
+        Ok(handover) => {
+            if let Err(error) = crate::handovers::record(&state, conversation_id, progress.node_id, &handover).await {
+                tracing::warn!("could not record how long moving conversation {conversation_id} took: {}", error.into_cause());
+            }
+
+            MoveProgress { state: MoveState::Done, result_id: Some(handover.result_id), ready_ms: Some(handover.ready_ms), running_ms: Some(handover.running_ms), ..progress }
+        }
         Err(reason) => MoveProgress { state: MoveState::Failed, message: Some(reason), ..progress },
     };
 
@@ -296,7 +303,8 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
     }
 }
 
-async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress: &MoveProgress) -> Result<Uuid, String> {
+async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress: &MoveProgress) -> Result<Handover, String> {
+    let began = Instant::now();
     let route = route(state, owner, conversation_id, progress.node_id).await.map_err(|error| error.message().to_string())?;
     let source_name = route.source_node_name.clone();
     let retry = format!("Nothing has changed: the conversation is still on {source_name}. Choose Move to try again.");
@@ -374,9 +382,11 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
         let reason = |text: &str| text.to_string();
 
 
-        if let Some(session_id) = &source.acp_session_id {
-            copy_transcript(state, source, target_node_id, session_id, &snapshot["transcript"], &transcript_cwd, route.working_copy.is_some()).await.map_err(|text| reason(&text))?;
-        }
+        let from_ready_copy = match &source.acp_session_id {
+            Some(session_id) => copy_transcript(state, source, target_node_id, session_id, &snapshot["transcript"], &transcript_cwd, route.working_copy.is_some()).await.map_err(|text| reason(&text))?,
+            None => false,
+        };
+        let handover = |result_id: Uuid, ready_ms: u64| Handover { result_id, from_node_id: source.node_id, from_offline_node: route.working_copy.is_some(), from_ready_copy, ready_ms, running_ms: began.elapsed().as_millis() as u64 };
 
         let agent: AgentId = parse_enum(&source.agent).map_err(|error| reason(error.message()))?;
         let last_event = sqlx::query_scalar::<_, i64>("select coalesce(max(id), 0) from events where conversation_id = $1").bind(conversation_id).fetch_one(&state.pool).await.map_err(|error| reason(ApiError::from(error).message()))?;
@@ -410,13 +420,14 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
 
             let provider = crate::opencode::provider_for(state, forked.id, agent, source.account.as_deref()).await.map_err(|error| reason(error.message()))?;
             state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id: forked.id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: natively, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider });
+            let ready_ms = began.elapsed().as_millis() as u64;
 
             match wait_for_session(state, target_node_id, forked.id, &target_name).await {
                 Ok(()) => {
                     let shown = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set archived_at = null where id = $1 returning {CONVERSATION_COLUMNS}"))).bind(forked.id).fetch_one(&state.pool).await.map_err(|error| reason(ApiError::from(error).message()))?;
                     state.publish(Some(owner), StreamMessage::Conversation(shown.to_proto().map_err(|error| reason(error.message()))?));
 
-                    Ok(forked.id)
+                    Ok(handover(forked.id, ready_ms))
                 }
                 Err(text) => {
                     state.hub.send(target_node_id, ControlToNode::CloseSession { conversation_id: forked.id });
@@ -436,13 +447,14 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, target_node_id, conversation_id).await.map_err(|error| reason(error.message()))?;
             let provider = crate::opencode::provider_for(state, conversation_id, agent, source.account.as_deref()).await.map_err(|error| reason(error.message()))?;
             state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: false, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider });
+            let ready_ms = began.elapsed().as_millis() as u64;
 
             match wait_for_session(state, target_node_id, conversation_id, &target_name).await {
                 Ok(()) => {
                     state.hub.send(source.node_id, ControlToNode::CloseSession { conversation_id });
                     let _ = state.remove_session(source.node_id, conversation_id).await;
 
-                    Ok(conversation_id)
+                    Ok(handover(conversation_id, ready_ms))
                 }
                 Err(text) => {
                     state.hub.send(target_node_id, ControlToNode::CloseSession { conversation_id });
@@ -498,7 +510,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
     }
 }
 
-async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node_id: Uuid, session_id: &str, saved: &serde_json::Value, target_cwd: &str, source_offline: bool) -> Result<(), String> {
+async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node_id: Uuid, session_id: &str, saved: &serde_json::Value, target_cwd: &str, source_offline: bool) -> Result<bool, String> {
     let (Some(path), Some(bytes)) = (saved["path"].as_str(), saved["bytes"].as_i64()) else {
         return Err(format!("The agent's session {session_id} was not found on its node, so it cannot resume elsewhere."));
     };
@@ -551,7 +563,7 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
     }
 
     let Some(meta) = saved["meta"].as_str() else {
-        return Ok(());
+        return Ok(from > 0);
     };
     let mut meta: serde_json::Value = engine.decode(meta).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).ok_or_else(|| "The agent's session details could not be read, so it cannot resume elsewhere.".to_string())?;
     meta["environment"]["working_directory"] = serde_json::json!(target_cwd);
@@ -561,7 +573,7 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
     };
 
     match state.hub.send(target_node_id, ControlToNode::RestoreTranscript { path: meta_path, offset: 0, data: engine.encode(meta.to_string()) }) {
-        true => Ok(()),
+        true => Ok(from > 0),
         false => Err("The other node went offline while the transcript was being copied.".to_string()),
     }
 }

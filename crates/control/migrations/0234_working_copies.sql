@@ -22,3 +22,17 @@ create table left_behind (
     left_at timestamptz not null default now(),
     primary key (conversation_id, branch)
 );
+
+create table handovers (
+    id bigserial primary key,
+    conversation_id uuid not null references conversations(id) on delete cascade,
+    from_node_id uuid not null,
+    to_node_id uuid not null,
+    from_offline_node boolean not null,
+    from_ready_copy boolean not null,
+    ready_ms integer not null,
+    running_ms integer not null,
+    moved_at timestamptz not null default now()
+);
+
+create index handovers_moved_at on handovers (moved_at);

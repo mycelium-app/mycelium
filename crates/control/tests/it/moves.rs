@@ -790,9 +790,12 @@ async fn a_conversation_whose_node_went_offline_moves_from_its_last_working_copy
         other => panic!("expected start_session, got {other:?}"),
     }
     target.start_session(conversation, SESSION).await;
-    eventually("the move to finish", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await.1["state"] == json!("done")).then_some(()) }).await;
+    let done = eventually("the move to finish", || async { user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await.1.as_object().filter(|progress| progress["state"] == json!("done")).cloned() }).await;
+    let (_, timings) = user.json(user.get("/api/v1/handovers/timings")).await;
 
     assert_eq!(server.conversation(conversation).await["node_id"], json!(target.id));
+    assert!(done["ready_ms"].as_u64().unwrap() <= done["running_ms"].as_u64().unwrap(), "{done:?}");
+    assert_eq!((timings["count"].clone(), timings["from_ready_copies"].clone(), timings["ready_p90_ms"].is_number(), timings["running_p90_ms"].is_number()), (json!(1), json!(1), true, true), "{timings}");
 }
 
 #[tokio::test]
