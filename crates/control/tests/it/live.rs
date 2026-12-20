@@ -249,6 +249,7 @@ const SILENT_ROUTES: &[&str] = &[
     "POST /api/v1/assistants/{id}/duty/run",
     "POST /api/v1/assistants/{id}/duty/pause",
     "POST /api/v1/assistants/{id}/duty/resume",
+    "POST /api/v1/assistants/{id}/duty/results/{issue_id}/pick-up",
     "PUT /api/v1/assistants/{id}/files/{*path}",
     "DELETE /api/v1/assistants/{id}/files/{*path}",
     "PUT /api/v1/assistants/{id}/backup",

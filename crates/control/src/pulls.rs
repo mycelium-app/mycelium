@@ -98,11 +98,7 @@ pub async fn start_workspace(State(state): State<AppState>, user: AuthUser, Path
     let api = forge_of(&state, user.id, forge_id).await?;
     let pull_request = found(&api, &state, repository, number).await?;
     let checkout = project.oldest_checkout()?;
-    let existing = sqlx::query_scalar::<_, String>("select path from worktrees where checkout_id = $1 and branch = $2").bind(checkout.id).bind(&pull_request.source_branch).fetch_optional(&state.pool).await?;
-    let cwd = match existing {
-        Some(path) => path,
-        None => worktrees::create_from_remote_branch(&state, checkout, &pull_request.source_branch).await?.path,
-    };
+    let cwd = worktrees::for_remote_branch(&state, checkout, &pull_request.source_branch).await?;
 
     let body = pull_request.body.trim();
     let details = if body.is_empty() { String::new() } else { format!("\n\n{body}") };

@@ -45,6 +45,15 @@ pub async fn create_from_remote_branch(state: &AppState, checkout: &CheckoutRow,
     record(state, checkout, branch, answer["path"].as_str().unwrap_or_default(), None).await
 }
 
+pub async fn for_remote_branch(state: &AppState, checkout: &CheckoutRow, branch: &str) -> ApiResult<String> {
+    let existing = sqlx::query_scalar::<_, String>("select path from worktrees where checkout_id = $1 and branch = $2").bind(checkout.id).bind(branch).fetch_optional(&state.pool).await?;
+
+    match existing {
+        Some(path) => Ok(path),
+        None => Ok(create_from_remote_branch(state, checkout, branch).await?.path),
+    }
+}
+
 async fn record(state: &AppState, checkout: &CheckoutRow, branch: &str, path: &str, issue_number: Option<i64>) -> ApiResult<WorktreeRow> {
     let row = sqlx::query_as::<_, WorktreeRow>(sqlx::AssertSqlSafe(format!(
         "insert into worktrees (project_id, checkout_id, branch, path, issue_number) values ($1, $2, $3, $4, $5)

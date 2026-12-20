@@ -807,3 +807,58 @@ async fn only_a_team_agent_can_submit_a_result() {
 
     assert!(refused["isError"] == json!(true) && tool_text(&refused).contains("Only a team agent submits results"), "{refused}");
 }
+
+async fn submitted(server: &Server, link: &mut NodeLink, branch: Option<&str>) -> (TeamAgent, Value) {
+    let agent = team_agent(server, link).await;
+    let harbour = project_on(server, link, "harbour", None).await;
+    asleep_after_first_round(server, link, &agent, json!({"text": DUTY, "project_ids": [harbour]})).await;
+    let issue = open_group_issue(server, &agent, harbour, "Uploads stall on a flaky connection").await;
+    let mut arguments = json!({"number": issue["number"], "summary": "Tests pass, 3 files, +84 -12", "write_up": "## Change\nRetry with backoff in the upload queue.\n\n## Tests\n41 of 41 upload tests pass."});
+
+    if let Some(branch) = branch {
+        arguments["branch"] = json!(branch);
+    }
+
+    let result = common::call_tool(server, &agent.token, agent.conversation, "submit_result", arguments).await;
+    assert!(result["isError"] != json!(true), "{result}");
+
+    (agent, issue)
+}
+
+#[tokio::test]
+async fn picking_up_a_result_opens_a_workspace_on_its_branch_with_the_write_up_as_the_first_message() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let (agent, issue) = submitted(&server, &mut link, Some("scout/212-upload-retry")).await;
+    let user = server.user.clone();
+    let path = format!("/api/v1/assistants/{}/duty/results/{}/pick-up", agent.id, issue["id"].as_str().unwrap());
+    let picking = tokio::spawn(async move { user.json(user.post(&path).json(&json!({"agent": "claude"}))).await });
+
+    let (request_id, cwd, command) = next_matching(&mut link, |message| match message {
+        ControlToNode::Git { request_id, cwd, command } => Some((*request_id, cwd.clone(), command.clone())),
+        _ => None,
+    })
+    .await;
+    assert_eq!((cwd.as_str(), command), ("/work/harbour", GitCommand::AddRemoteWorktree { branch: "scout/212-upload-retry".into() }));
+    link.send(NodeToControl::GitResult { request_id, ok: true, output: json!({"path": "/work/harbour-worktrees/scout-212-upload-retry"}), error: None }).await;
+
+    let (status, conversation) = picking.await.unwrap();
+    assert_eq!(status, 201, "{conversation}");
+    assert_eq!((conversation["cwd"].clone(), conversation["title"].clone()), (json!("/work/harbour-worktrees/scout-212-upload-retry"), json!(format!("#{} Uploads stall on a flaky connection", issue["number"]))));
+
+    let picked: Uuid = conversation["id"].as_str().unwrap().parse().unwrap();
+    link.start_session(picked, "acp-2").await;
+    let prompt = next_prompt(&mut link, picked).await;
+    assert!(prompt.contains("Patch scout prepared scout/212-upload-retry") && prompt.contains("41 of 41 upload tests pass"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_write_up_without_a_branch_cannot_be_picked_up() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let (agent, issue) = submitted(&server, &mut link, None).await;
+
+    let (status, refused) = server.user.json(server.user.post(&format!("/api/v1/assistants/{}/duty/results/{}/pick-up", agent.id, issue["id"].as_str().unwrap())).json(&json!({"agent": "claude"}))).await;
+
+    assert_eq!((status, refused["error"].clone()), (409, json!("result_without_branch")), "{refused}");
+}

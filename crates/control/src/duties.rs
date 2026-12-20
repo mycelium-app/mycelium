@@ -4,16 +4,20 @@ use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
 use crate::chat_tool_servers::ServerRow;
 use crate::chats::CHAT_AGENT;
+use crate::conversations;
 use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
 use crate::goals::{FIVE_HOUR_WINDOW, WEEKLY_WINDOW};
+use crate::projects;
 use crate::state::AppState;
 use crate::store::parse_enum;
+use crate::worktrees;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use mycelium_proto::api::{PromptRequest, ToolKind};
+use mycelium_proto::api::{CreateConversationRequest, PromptRequest, StartWorkspaceRequest, ToolKind};
+use mycelium_proto::conversation::Conversation;
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -294,6 +298,36 @@ pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Pa
             .map(|(issue_id, number, title, project, branch, state, summary, write_up_entry_id, updated_at)| json!({"issue_id": issue_id, "number": number, "title": title, "project": project, "branch": branch, "state": state, "summary": summary, "write_up_entry_id": write_up_entry_id, "updated_at": updated_at}))
             .collect(),
     )))
+}
+
+pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, issue_id)): Path<(Uuid, Uuid)>, Json(request): Json<StartWorkspaceRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
+    let assistant = assistants::find_owned(&state, id, user.id).await?;
+    let found = sqlx::query_as::<_, (i32, String, Option<Uuid>, Option<String>, Option<String>)>(
+        "select i.number, i.title, i.project_id, r.branch, e.body from duty_results r join group_issues i on i.id = r.issue_id left join group_issue_entries e on e.id = r.write_up_entry_id where r.assistant_id = $1 and r.issue_id = $2",
+    )
+    .bind(id)
+    .bind(issue_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((number, title, project_id, branch, write_up)) = found else {
+        return Err(ApiError::not_found("That result"));
+    };
+    let Some(branch) = branch else {
+        return Err(ApiError::conflict("result_without_branch", "This result is a write-up without a change, so there is no branch to pick up. Read the write-up on the issue."));
+    };
+    let Some(project_id) = project_id else {
+        return Err(ApiError::conflict("issue_without_project", "This issue has no project, so there is no checkout to open the branch in. Set the issue's project, then pick it up again."));
+    };
+
+    let project = projects::find_owned(&state, project_id, user.id).await?;
+    let checkout = project.oldest_checkout()?;
+    let cwd = worktrees::for_remote_branch(&state, checkout, &branch).await?;
+    let write_up = write_up.map(|text| format!("\n\n{}", text.trim())).unwrap_or_default();
+    let prompt = format!("Pick up #{number} {title}: {} prepared {branch}.{write_up}", assistant.name);
+    let start = CreateConversationRequest { mode: None, config: None, account: None, node_id: checkout.node_id, agent: request.agent, cwd, project_id: None, branch: None, worktree_path: None, title: Some(format!("#{number} {title}")), prompt: Some(prompt), parent_id: None, side_kind: None, model: None, routing: None, client_id: None };
+    let conversation = conversations::start(&state, user.id, start).await?;
+
+    Ok((StatusCode::CREATED, Json(conversation)))
 }
 
 pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
