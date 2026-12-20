@@ -17,7 +17,7 @@ use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantFile, AssistantSecret, AssistantSecretState, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
+use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantDuty, AssistantFile, AssistantSecret, AssistantSecretState, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
 use mycelium_proto::conversation::{AgentId, Conversation};
 use mycelium_proto::link::{ControlToNode, FolderFile};
 use mycelium_proto::stream::StreamMessage;
@@ -41,7 +41,11 @@ const ASSISTANT_COLUMNS: &str = "a.id, a.name, a.description, a.group_id, a.buil
     (select max(updated_at) from conversations where assistant_id = a.id) as last_active_at,
     (select count(*) from conversations where assistant_id = a.id) as session_count,
     (select string_agg(s.cron, '|' order by s.next_run_at) from schedules s where s.assistant_id = a.id and not s.proposed and not s.paused) as wake_cron,
-    (select substring(content from 1 for $3) from assistant_files f where f.assistant_id = a.id and f.path = 'AGENTS.md') as instructions_preview";
+    (select substring(content from 1 for $3) from assistant_files f where f.assistant_id = a.id and f.path = 'AGENTS.md') as instructions_preview,
+    (select state from duties where assistant_id = a.id) as duty_state,
+    (select paused from duties where assistant_id = a.id) as duty_paused,
+    (select sleep_until from duties where assistant_id = a.id) as duty_sleep_until,
+    (select entry->>'content' from (select payload from events where conversation_id = a.conversation_id and kind = 'acp_update' and payload->'update'->>'sessionUpdate' = 'plan' order by seq desc limit 1) p, jsonb_array_elements(p.payload->'update'->'entries') entry where entry->>'status' = 'in_progress' limit 1) as duty_activity";
 
 #[derive(sqlx::FromRow)]
 struct AssistantRow {
@@ -64,6 +68,10 @@ struct AssistantRow {
     session_count: i64,
     wake_cron: Option<String>,
     instructions_preview: Option<Vec<u8>>,
+    duty_state: Option<String>,
+    duty_paused: Option<bool>,
+    duty_sleep_until: Option<chrono::DateTime<chrono::Utc>>,
+    duty_activity: Option<String>,
 }
 
 impl AssistantRow {
@@ -75,6 +83,7 @@ impl AssistantRow {
             preview.lines().map(|line| line.trim_start_matches('#').trim()).find(|line| !line.is_empty()).map(str::to_string)
         };
         let description = described.or_else(first_line);
+        let duty = self.duty_state.map(|state| AssistantDuty { activity: self.duty_activity.filter(|_| state == "working"), state, paused: self.duty_paused.unwrap_or_default(), sleep_until: self.duty_sleep_until });
         let state = match self.current_status.as_deref() {
             Some("working") => AssistantState::Working,
             Some("input") => AssistantState::Input,
@@ -101,6 +110,7 @@ impl AssistantRow {
             colour: self.colour,
             avatar_sha256: self.avatar_sha256,
             enforce_todos: self.enforce_todos,
+            duty,
             created_at: self.created_at,
         }
     }

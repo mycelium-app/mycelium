@@ -400,11 +400,18 @@ pub async fn forge_write_refusal(state: &AppState, conversation_id: Option<Uuid>
     Ok(team_agent.then(|| format!("Team agents only prepare work, so {} refused {tool}: they never comment on a forge, open pull or merge requests, or change a repository through it. Push your branch through Mycelium and put the write-up on the Mycelium issue instead.", server.name)))
 }
 
+pub async fn plan_changed(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
+    let assistant_ids = sqlx::query_scalar::<_, Uuid>("select d.assistant_id from duties d join assistants a on a.id = d.assistant_id where a.conversation_id = $1").bind(conversation_id).fetch_all(&state.pool).await?;
+
+    changed(state, &assistant_ids).await
+}
+
 async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
     let owners = sqlx::query_as::<_, (Uuid, Uuid)>("select id, owner from assistants where id = any($1)").bind(assistant_ids).fetch_all(&state.pool).await?;
 
     for (assistant_id, owner) in owners {
         state.publish(Some(owner), StreamMessage::DutyChanged { assistant_id });
+        crate::assistants::publish(state, owner, assistant_id).await?;
     }
 
     Ok(())
@@ -528,7 +535,7 @@ async fn post_digests(state: &AppState) -> ApiResult<()> {
         }
 
         let message = format!("{name} since its last digest: {}.", parts.join(", "));
-        crate::inbox_feed::post_from_agent(state, owner, conversation_id, &json!({"message": message})).await?.map_err(|problem| ApiError::internal(problem))?;
+        crate::inbox_feed::post_from_agent(state, owner, conversation_id, &json!({"message": message})).await?.map_err(ApiError::internal)?;
         sqlx::query("update duties set digest_posted_at = now() where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
     }
 

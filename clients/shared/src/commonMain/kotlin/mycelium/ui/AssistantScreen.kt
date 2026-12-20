@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +41,7 @@ import mycelium.state.ThreadBuilder
 import mycelium.state.ThreadItem
 
 @Composable
-fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: () -> Unit, onManageActions: () -> Unit = onOpenSettings, onBack: () -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}) {
+fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: () -> Unit, onManageActions: () -> Unit = onOpenSettings, onBack: () -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}, onOpenIssue: (String) -> Unit = {}) {
     val assistant = state.assistants[id]
 
     LaunchedEffect(id) {
@@ -63,10 +64,18 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
     val conversationId = assistant.conversationId
     val title: @Composable RowScope.() -> Unit = { AssistantTitle(state, assistant, onBack) }
     val menu: @Composable (() -> Unit) -> Unit = { close -> AssistantMenuItems(store, state, assistant, close, onOpenSettings) }
-    val notices: @Composable () -> Unit = { AssistantNotices(store, state, assistant, earlier) }
+    val notices: @Composable () -> Unit = {
+        if (assistant.duty != null) {
+            DutyPanel(store, state, assistant, onOpenConversation, onOpenIssue)
+        }
+
+        AssistantNotices(store, state, assistant, earlier)
+    }
 
     if (conversationId != null) {
-        ConversationScreen(store, state, conversationId, onArchived = {}, onOpenConversation = onOpenConversation, onOpenArtefact = onOpenArtefact, header = HeaderSlots(title, menu, notices), onManageActions = onManageActions)
+        CompositionLocalProvider(LocalComposerPlaceholder provides if (assistant.duty != null) "Message ${assistant.name} to steer its duty" else LocalComposerPlaceholder.current) {
+            ConversationScreen(store, state, conversationId, onArchived = {}, onOpenConversation = onOpenConversation, onOpenArtefact = onOpenArtefact, header = HeaderSlots(title, menu, notices), onManageActions = onManageActions)
+        }
     } else {
         val place = remember(id) { FirstMessagePlace() }
 
@@ -91,6 +100,7 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
 @Composable
 private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBack: () -> Unit) {
     val groupName = assistant.groupId?.let { state.groups[it]?.name }
+    val subtitle = if (assistant.duty != null) teamSubtitle(state, state.duties[assistant.id]) ?: "Team" else groupName
 
     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
         if (LocalOpenList.current != null) {
@@ -99,7 +109,7 @@ private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBac
 
         AssistantAvatar(assistant)
         Label(assistant.name, Modifier.weight(1f, fill = false).semantics { heading() }, Tokens.Type.Title, maxLines = 1)
-        groupName?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
+        subtitle?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
     }
 }
 

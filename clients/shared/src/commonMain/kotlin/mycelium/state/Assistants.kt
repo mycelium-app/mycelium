@@ -3,7 +3,10 @@ package mycelium.state
 import mycelium.api.ActionInput
 import mycelium.api.Assistant
 import mycelium.api.AssistantAction
+import mycelium.api.AssistantDuty
 import mycelium.api.Group
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 const val AllStates = "all"
 const val ArchivedState = "archived"
@@ -18,9 +21,23 @@ private fun mostRecent(assistant: Assistant): String = assistant.lastActiveAt ?:
 
 fun sidebarAssistants(assistants: Collection<Assistant>, groupFilter: String): List<Assistant> =
     assistants
-        .filter { it.archivedAt == null && inGroup(it.groupId, groupFilter) }
+        .filter { it.archivedAt == null && inGroup(it.groupId, groupFilter) && it.duty == null }
         .sortedWith(compareByDescending<Assistant> { it.pinnedAt != null }.thenByDescending { it.state != "idle" }.thenByDescending(::mostRecent))
         .take(SidebarAssistantLimit)
+
+fun sidebarTeamAgents(assistants: Collection<Assistant>, groupFilter: String): List<Assistant> =
+    assistants
+        .filter { it.archivedAt == null && inGroup(it.groupId, groupFilter) && it.duty != null }
+        .sortedWith(compareByDescending<Assistant> { it.pinnedAt != null }.thenBy { it.name.lowercase() })
+        .take(SidebarAssistantLimit)
+
+fun dutyLine(duty: AssistantDuty, now: Instant = Clock.System.now()): String = when {
+    duty.state == "working" -> duty.activity ?: "Working on a round"
+    duty.paused -> "Paused"
+    duty.state == "waiting_for_quota" -> "Waiting for spare quota"
+    duty.sleepUntil != null -> "Sleeping until ${utcStamp(duty.sleepUntil, now)}"
+    else -> "Sleeping"
+}
 
 fun assistantStateName(state: String): String = when (state) {
     "working" -> "Working"

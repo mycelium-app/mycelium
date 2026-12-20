@@ -1252,6 +1252,10 @@ impl EventQueue {
         let active = if stored.iter().any(|(_, update)| is_agent_activity(update)) { note_agent_activity(&mut tx, conversation_id).await? } else { None };
         tx.commit().await?;
 
+        if stored.iter().any(|(_, update)| update["update"]["sessionUpdate"] == "plan") {
+            crate::duties::plan_changed(state, conversation_id).await?;
+        }
+
         for (_, update) in &stored {
             if let Err(cause) = crate::skills::count_agent(&state.pool, row.owner, conversation_id, &row.cwd, update, chrono::Utc::now().date_naive()).await {
                 tracing::warn!("counting skill lines for {conversation_id} failed: {cause:?}");

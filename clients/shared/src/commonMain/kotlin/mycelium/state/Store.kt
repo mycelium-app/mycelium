@@ -368,6 +368,10 @@ class Store(
             act { refreshAssistantActions(message.assistantId) }
         }
 
+        if (message is StreamMessage.DutyChanged) {
+            act { refreshDuty(message.assistantId) }
+        }
+
         if (message is StreamMessage.ScreenOpened) {
             mutableScreenRequests.tryEmit(message.route)
         }
@@ -728,6 +732,23 @@ class Store(
         val actions = orNull { api.assistantActions(assistantId) } ?: return
 
         mutableState.update { it.copy(assistantActions = it.assistantActions + (assistantId to actions)) }
+    }
+
+    suspend fun refreshDuty(assistantId: String) {
+        val duty = orNull { api.duty(assistantId) }
+        val results = orNull { api.dutyResults(assistantId) }.orEmpty()
+
+        mutableState.update { state ->
+            val duties = if (duty == null) state.duties - assistantId else state.duties + (assistantId to duty)
+
+            state.copy(duties = duties, dutyResults = state.dutyResults + (assistantId to results))
+        }
+    }
+
+    suspend fun setDuty(assistantId: String, change: suspend () -> mycelium.api.Duty) {
+        val duty = change()
+
+        mutableState.update { it.copy(duties = it.duties + (assistantId to duty)) }
     }
 
     suspend fun refreshActionProposals(assistantId: String) {

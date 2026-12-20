@@ -396,20 +396,6 @@ class HandOverRenderTest {
 
     private fun ComposeUiTest.menuTextIsWhole() = textIsWhole(listOf("willow is offline", "Since ", "Hand over to", "build-01", "Ready now, with the copy from", "atlas", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "When its node goes offline"))
 
-    private fun ComposeUiTest.textIsWhole(texts: List<String>) {
-        for (text in texts) {
-            for (node in onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes()) {
-                val layouts = mutableListOf<TextLayoutResult>()
-                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-
-                val layout = layouts.single()
-                val wider = !layout.layoutInput.softWrap && layout.multiParagraph.intrinsics.maxIntrinsicWidth > layout.size.width + 1
-
-                assertFalse(wider || layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized), "\"${layout.layoutInput.text}\" is cut off")
-            }
-        }
-    }
-
     @Test
     fun everyLineOfTheHandOverMenuIsWholeAtDesktopWidth() = render(1280, RunningTest, OfflineNodes, opensMenu = true, "menu", check = { menuTextIsWhole() })
 

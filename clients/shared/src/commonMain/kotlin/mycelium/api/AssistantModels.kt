@@ -33,6 +33,7 @@ data class Assistant(
     val colour: String? = null,
     @SerialName("enforce_todos") val enforceTodos: Boolean = false,
     @SerialName("avatar_sha256") val avatarSha256: String? = null,
+    val duty: AssistantDuty? = null,
     @SerialName("created_at") val createdAt: String,
 )
 
@@ -187,3 +188,79 @@ data class MentionPlace(val id: String, val name: String, @SerialName("server_id
 
 @Serializable
 data class MentionPerson(val id: String, val name: String)
+
+@Serializable
+data class AssistantDuty(
+    val state: String,
+    val paused: Boolean = false,
+    @SerialName("sleep_until") val sleepUntil: String? = null,
+    val activity: String? = null,
+)
+
+@Serializable
+data class Duty(
+    val text: String,
+    val role: String? = null,
+    val state: String,
+    val paused: Boolean = false,
+    @SerialName("sleep_until") val sleepUntil: String? = null,
+    val reason: String? = null,
+    @SerialName("wake_every_seconds") val wakeEverySeconds: Int,
+    @SerialName("five_hour_limit") val fiveHourLimit: Double,
+    @SerialName("weekly_limit") val weeklyLimit: Double,
+    @SerialName("daily_token_cap") val dailyTokenCap: Long,
+    @SerialName("wake_on") val wakeOn: List<String> = emptyList(),
+    @SerialName("project_ids") val projectIds: List<String> = emptyList(),
+    @SerialName("branch_prefix") val branchPrefix: String? = null,
+    @SerialName("comment_write_up") val commentWriteUp: Boolean = true,
+    @SerialName("post_digest") val postDigest: Boolean = true,
+    @SerialName("tokens_today") val tokensToday: Long = 0,
+)
+
+@Serializable
+data class PutDutyRequest(
+    val text: String,
+    val role: String? = null,
+    @SerialName("wake_every_seconds") val wakeEverySeconds: Int? = null,
+    @SerialName("five_hour_limit") val fiveHourLimit: Double? = null,
+    @SerialName("weekly_limit") val weeklyLimit: Double? = null,
+    @SerialName("daily_token_cap") val dailyTokenCap: Long? = null,
+    @SerialName("wake_on") val wakeOn: List<String>? = null,
+    @SerialName("project_ids") val projectIds: List<String>? = null,
+    @SerialName("branch_prefix") val branchPrefix: String? = null,
+    @SerialName("comment_write_up") val commentWriteUp: Boolean? = null,
+    @SerialName("post_digest") val postDigest: Boolean? = null,
+)
+
+@Serializable
+data class DutyResult(
+    @SerialName("issue_id") val issueId: String,
+    val number: Long,
+    val title: String,
+    val project: String? = null,
+    val branch: String? = null,
+    val state: String,
+    val summary: String,
+    @SerialName("write_up") val writeUp: String? = null,
+    @SerialName("write_up_entry_id") val writeUpEntryId: String? = null,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+@Serializable
+data class PickUpRequest(val agent: String)
+
+@Serializable
+data class TeamRole(
+    val name: String,
+    val path: String,
+    val description: String? = null,
+    val duty: String? = null,
+    @SerialName("wake_on") val wakeOn: List<String>? = null,
+    @SerialName("wake_every_seconds") val wakeEverySeconds: Int? = null,
+    @SerialName("five_hour_limit") val fiveHourLimit: Double? = null,
+    @SerialName("weekly_limit") val weeklyLimit: Double? = null,
+    @SerialName("daily_token_cap") val dailyTokenCap: Long? = null,
+    @SerialName("branch_prefix") val branchPrefix: String? = null,
+    @SerialName("comment_write_up") val commentWriteUp: Boolean? = null,
+    @SerialName("post_digest") val postDigest: Boolean? = null,
+)

@@ -1,0 +1,260 @@
+package mycelium.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import mycelium.Connection
+import mycelium.DeviceInfo
+import mycelium.Platform
+import mycelium.api.Me
+import mycelium.api.MyceliumApi
+import mycelium.state.Store
+import mycelium.ui.AssistantSection
+import mycelium.ui.LocalTouch
+import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
+import mycelium.ui.Shell
+import org.junit.Rule
+import java.time.LocalDate
+import java.time.ZoneOffset
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private val Today = LocalDate.now(ZoneOffset.UTC)
+
+private const val ScoutDuty = "Prepare a tested patch and a short write-up for every open GitHub issue in harbour and ledger."
+
+private fun teamAgentJson(id: String, name: String, duty: String) =
+    """{"id":"$id","name":"$name","state":"idle","session_count":1,"conversation_id":"c-$id","duty":$duty,"created_at":"2026-10-22T10:00:00Z"}"""
+
+private fun plainAssistantJson(id: String, name: String) = """{"id":"$id","name":"$name","state":"idle","session_count":0,"created_at":"2026-10-22T10:00:00Z"}"""
+
+private val SleepingScout = teamAgentJson("scout", "Patch scout", """{"state":"sleeping","paused":false,"sleep_until":"${Today}T14:20:00Z"}""")
+private val WorkingGardener = teamAgentJson("gardener", "Gardener", """{"state":"working","paused":false,"activity":"Testing ui-kit 0.32 on harbour"}""")
+private val QuotaScribe = teamAgentJson("scribe", "Scribe", """{"state":"waiting_for_quota","paused":false}""")
+
+private const val ScoutDutyDetail = """{"text":"$ScoutDuty","role":"Patch scout","state":"sleeping","paused":false,"sleep_until":null,"reason":null,"wake_every_seconds":7200,"five_hour_limit":50,"weekly_limit":70,"daily_token_cap":3000000,"wake_on":["issue","push"],"project_ids":["p-harbour","p-ledger"],"branch_prefix":"scout/","comment_write_up":true,"post_digest":true,"tokens_today":0}"""
+
+private const val ScoutResults = """[
+{"issue_id":"i-212","number":212,"title":"Uploads stall on a flaky connection","project":"harbour","branch":"scout/212-upload-retry","state":"ready","summary":"Tests pass, 3 files, +84 −12","updated_at":"2026-10-22T13:58:00Z"},
+{"issue_id":"i-199","number":199,"title":"Export ignores the date range","project":"ledger","branch":"scout/199-export-range","state":"retesting","summary":"Tests pass","updated_at":"2026-10-22T13:20:00Z"},
+{"issue_id":"i-195","number":195,"title":"Crash when a webhook has no body","project":"harbour","branch":null,"state":"write_up","summary":"Write-up only: two directions, needs your call","updated_at":"2026-10-22T12:47:00Z"}
+]"""
+
+private const val Roles = """[
+{"name":"Patch scout","path":"Agents/Team/Patch scout","description":"Prepares a tested patch and a write-up for open issues","duty":"$ScoutDuty","wake_on":["issue","push"],"wake_every_seconds":7200,"five_hour_limit":50,"weekly_limit":70,"daily_token_cap":3000000,"branch_prefix":"scout/","comment_write_up":true,"post_digest":true},
+{"name":"Gardener","path":"Agents/Team/Gardener","description":"Tests dependency upgrades and fixes what they break","duty":"Upgrade dependencies and fix what breaks."}
+]"""
+
+private fun project(id: String, name: String) = """{"id":"$id","node_id":"n1","name":"$name","path":"/work/$name","created_at":"2026-10-22T10:00:00Z"}"""
+
+private fun conversation(id: String, title: String) = """{"id":"$id","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"$title","status":"review",
+"acp_session_id":"s","mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null}"""
+
+private fun teamStore(scopes: TestScopes, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: String): Store {
+    val json = headersOf(HttpHeaders.ContentType, "application/json")
+    val engine = MockEngine { request ->
+        val path = request.url.encodedPath
+        val body = String(request.body.toByteArray())
+
+        requests += "${request.method.value} $path" to body
+
+        val (status, reply) = when {
+            path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
+            path.endsWith("/team-roles") -> if (roles.startsWith("[")) HttpStatusCode.OK to roles else HttpStatusCode.Conflict to roles
+            path.endsWith("/assistants") && request.method == HttpMethod.Post -> HttpStatusCode.Created to plainAssistantJson("new", Regex("\"name\":\"([^\"]*)\"").find(body)!!.groupValues[1]).also { assistants += it }
+            path.endsWith("/assistants") -> HttpStatusCode.OK to assistants.joinToString(prefix = "[", postfix = "]")
+            path.endsWith("/duty/results/i-212/pick-up") -> HttpStatusCode.Created to conversation("c-picked", "Pick up #212")
+            path.endsWith("/duty/results") -> HttpStatusCode.OK to ScoutResults
+            path.contains("/duty") -> HttpStatusCode.OK to ScoutDutyDetail
+            path.endsWith("/assistants/scout") -> HttpStatusCode.OK to SleepingScout
+            path.endsWith("/conversations/c-scout") -> HttpStatusCode.OK to conversation("c-scout", "Patch scout").replace("\"status\"", "\"assistant_id\":\"scout\",\"status\"")
+            path.endsWith("/projects") -> HttpStatusCode.OK to "[${project("p-harbour", "harbour")},${project("p-ledger", "ledger")}]"
+            path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/groups") || path.endsWith("/nodes") || path.endsWith("/conversations") -> HttpStatusCode.OK to "[]"
+            else -> HttpStatusCode.OK to "{}"
+        }
+
+        respond(reply, status, json)
+    }
+    val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+    runBlocking { store.refresh() }
+
+    return store
+}
+
+private object TeamPlatform : Platform {
+    override val originUrl: String? = null
+    override val signsInThroughTheBrowser = false
+    override fun loadConnection(): Connection? = null
+    override fun saveConnection(connection: Connection?) = Unit
+    override fun device() = DeviceInfo("Desktop", "host", "linux", "x86_64")
+    override fun approveCode(): String? = null
+    override fun currentPath() = "/"
+    override fun navigate(url: String) = Unit
+    override fun openUrl(url: String) = Unit
+    override fun copyToClipboard(text: String) = Unit
+}
+
+class TeamAgentsTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+
+    private var roles = Roles
+
+    private fun shell(assistants: MutableList<String>, route: Route) {
+        val store = teamStore(scopes, requests, assistants, roles)
+
+        rule.setContent { MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
+    }
+
+    private fun waitForDescription(description: String) = rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitForText(text: String) = rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun teamAgentsGetTheirOwnSidebarSectionEachShowingWhatItIsDoingNow() {
+        shell(mutableListOf(plainAssistantJson("archivist", "Archivist"), SleepingScout, WorkingGardener, QuotaScribe), Route.Assistants)
+
+        waitForDescription("Patch scout, Sleeping until 14:20 UTC")
+        assertEquals(1, rule.onAllNodesWithContentDescription("Gardener, Testing ui-kit 0.32 on harbour").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithContentDescription("Scribe, Waiting for spare quota").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithContentDescription("Archivist, Idle").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("Open Patch scout").fetchSemanticsNodes().size)
+
+        rule.onNodeWithContentDescription("Show all team agents").performClick()
+        waitForDescription("Open Patch scout")
+        assertEquals(0, rule.onAllNodesWithContentDescription("Open Archivist").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun pickingARoleFillsTheNameAndDutyAndCreateStartsTheDutyWithTheRolesDefaults() {
+        shell(mutableListOf(), Route.Team)
+
+        waitForDescription("Show all team agents")
+        rule.onNodeWithContentDescription("New team agent").performClick()
+        waitForText("Prepares a tested patch and a write-up for open issues")
+        rule.onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick()
+        rule.onNodeWithText("Choose projects").performClick()
+        rule.onNodeWithText("harbour").performClick()
+        rule.onAllNodesWithText("harbour").onLast().performKeyInput { pressKey(Key.Escape) }
+        rule.onNodeWithText("Create").performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/assistants/new/duty" } }
+        assertTrue(requests.first { it.first == "POST /api/v1/assistants" }.second.contains(""""name":"Patch scout""""))
+        val duty = requests.first { it.first == "PUT /api/v1/assistants/new/duty" }.second
+        for (expected in listOf(""""text":"$ScoutDuty"""", """"role":"Patch scout"""", """"wake_on":["issue","push"]""", """"branch_prefix":"scout/"""", """"project_ids":["p-harbour"]""")) {
+            assertTrue(duty.contains(expected), "$expected in $duty")
+        }
+    }
+
+    @Test
+    fun withoutOutlineTheDialogSaysHowToAddRoles() {
+        roles = """{"error":"outline_missing","message":"Connect Outline in Settings, Integrations to read team roles."}"""
+        shell(mutableListOf(), Route.NewTeamAgent)
+
+        waitForText("Connect Outline in Settings, Integrations to read team roles.")
+    }
+
+    @Test
+    fun theAgentPageLeadsWithItsDutyAndWhatIsReadyForYou() {
+        shell(mutableListOf(SleepingScout), Route.Assistant("scout"))
+
+        waitForText(ScoutDuty)
+        waitForText("Message Patch scout to steer its duty")
+        waitForText("#212 Uploads stall on a flaky connection")
+        assertEquals(1, rule.onAllNodesWithText("Team · harbour, ledger").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithText("Retesting").fetchSemanticsNodes().size)
+
+        rule.onNodeWithText("Run now").performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/assistants/scout/duty/run" } }
+
+        assertEquals(1, rule.onAllNodesWithContentDescription("Read the write-up for #195").fetchSemanticsNodes().size)
+        rule.onNodeWithContentDescription("Pick up #212").performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/assistants/scout/duty/results/i-212/pick-up" } }
+        assertEquals("""{"agent":"claude"}""", requests.first { it.first.endsWith("/pick-up") }.second)
+    }
+
+    @Test
+    fun theDutyTabSavesWhatWakesItAndPausesTheDuty() {
+        shell(mutableListOf(SleepingScout), Route.AssistantSettings("scout", AssistantSection.Duty))
+
+        waitForText("From Outline, Agents/Team/Patch scout. Changes there apply at the next round.")
+        rule.onNodeWithContentDescription("A push to main").performClick()
+        rule.onNodeWithContentDescription("A failed CI run on main").performClick()
+        rule.onNodeWithText("Save").performScrollTo().performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/assistants/scout/duty" } }
+        assertTrue(requests.last { it.first == "PUT /api/v1/assistants/scout/duty" }.second.contains(""""wake_on":["issue","ci_failure"]"""))
+
+        rule.onNodeWithText("Pause duty").performScrollTo().performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/assistants/scout/duty/pause" } }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class TeamAgentsRenderTest {
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val pageText = listOf("Patch scout", "Sleeping until", ScoutDuty, "Wakes on:", "#212 Uploads stall on a flaky connection", "harbour · scout/212-upload-retry", "Retesting", "Read write-up", "Pick up")
+    private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed", "Team agents never push to main")
+    private val newText = listOf("Roles are documents in Outline under Agents/Team", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "It starts sleeping and runs its first round", "Cancel", "Create")
+
+    private fun render(width: Int, route: Route, name: String, waitFor: String, texts: List<String>, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = teamStore(scopes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(plainAssistantJson("archivist", "Archivist"), SleepingScout, WorkingGardener, QuotaScribe), Roles)
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        then()
+        saveShot("team-$name-$width")
+        textIsWhole(texts)
+    }
+
+    @Test
+    fun theAgentPageIsWholeAtDesktopWidth() = render(1280, Route.Assistant("scout"), "page", "#212", pageText + listOf("Gardener", "Testing ui-kit 0.32 on harbour", "Waiting for spare quota"))
+
+    @Test
+    fun theAgentPageIsWholeAtPhoneWidth() = render(360, Route.Assistant("scout"), "page", "#212", pageText.drop(1))
+
+    @Test
+    fun theDutyTabIsWholeAtDesktopWidth() = render(1280, Route.AssistantSettings("scout", AssistantSection.Duty), "duty", "From Outline", dutyText)
+
+    @Test
+    fun theDutyTabIsWholeAtPhoneWidth() = render(360, Route.AssistantSettings("scout", AssistantSection.Duty), "duty", "From Outline", dutyText)
+
+    @Test
+    fun theNewTeamAgentDialogIsWholeAtDesktopWidth() = render(1280, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick() }
+
+    @Test
+    fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick() }
+}

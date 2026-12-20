@@ -1,6 +1,7 @@
 use crate::assistants::create;
 use crate::common::{self, NodeLink, Server, next_matching};
 use crate::continue_elsewhere::allow_any_model_on;
+use mycelium_proto::stream::StreamMessage;
 use mycelium_proto::conversation::{AgentId, LoginInfo, LoginState, UsageWindow};
 use mycelium_proto::link::{ControlToNode, GitCommand, NodeToControl};
 use serde_json::{Value, json};
@@ -1061,4 +1062,48 @@ async fn each_round_reads_the_role_afresh_so_a_change_in_outline_applies_at_the_
 
     let second = expect_round(&mut link, agent.conversation).await;
     assert!(second.contains("every open issue labelled bug"), "{second}");
+}
+
+#[tokio::test]
+async fn a_team_agent_lists_with_its_duty_state_and_the_step_it_is_on_so_the_sidebar_can_show_it() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    let mut stream = server.user.stream().await;
+
+    put_duty(&server, &agent, json!({"text": DUTY})).await;
+    expect_round(&mut link, agent.conversation).await;
+    duty_reaches(&server, &agent, "working").await;
+    let plan = json!({"update": {"sessionUpdate": "plan", "entries": [
+        {"content": "Read the issues in harbour", "status": "completed", "priority": "medium"},
+        {"content": "Testing ui-kit 0.32 on harbour", "status": "in_progress", "priority": "medium"},
+    ]}});
+    let seq = server.events(agent.conversation).await.iter().filter_map(|event| event["seq"].as_i64()).max().unwrap_or(0) + 1;
+    link.send(NodeToControl::AcpUpdate { conversation_id: agent.conversation, seq, update: plan }).await;
+    link.barrier(agent.conversation, seq + 1).await;
+
+    let watching = async {
+        loop {
+            if let StreamMessage::Assistant(assistant) = stream.next().await
+                && let Some(duty) = assistant.duty.filter(|duty| duty.activity.as_deref() == Some("Testing ui-kit 0.32 on harbour"))
+            {
+                break duty;
+            }
+        }
+    };
+    let published = tokio::time::timeout(Duration::from_secs(20), watching).await.expect("the team agent is published with the step it is on");
+    assert_eq!(published.state, "working");
+    let (status, listed) = server.user.json(server.user.get("/api/v1/assistants")).await;
+    assert_eq!(status, 200, "{listed}");
+    let listed = listed.as_array().unwrap().iter().find(|assistant| assistant["id"] == agent.id.as_str()).unwrap().clone();
+    assert_eq!(listed["duty"]["activity"], "Testing ui-kit 0.32 on harbour", "{listed}");
+
+    end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+    duty_reaches(&server, &agent, "sleeping").await;
+    let (_, listed) = server.user.json(server.user.get("/api/v1/assistants")).await;
+    let listed = listed.as_array().unwrap().iter().find(|assistant| assistant["id"] == agent.id.as_str()).unwrap().clone();
+    assert_eq!((listed["duty"]["state"].as_str(), listed["duty"]["activity"].is_null(), listed["duty"]["sleep_until"].is_string()), (Some("sleeping"), true, true), "{listed}");
+
+    let (_, plain) = server.user.json(server.user.post("/api/v1/assistants").json(&json!({"name": "Archivist"}))).await;
+    assert!(plain.get("duty").is_none(), "{plain}");
 }

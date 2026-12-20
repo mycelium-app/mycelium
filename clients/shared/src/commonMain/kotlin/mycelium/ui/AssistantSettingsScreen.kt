@@ -51,6 +51,7 @@ enum class AssistantSection(val label: String, val icon: MyIcon) {
     Instructions("Instructions", MyIcon.File),
     StorageAndSecrets("Storage and secrets", MyIcon.Key),
     SchedulesAndActions("Schedules and actions", MyIcon.Calendar),
+    Duty("Duty", MyIcon.Refresh),
 }
 
 @Composable
@@ -74,6 +75,7 @@ fun AssistantSettingsScreen(store: Store, state: AppState, assistantId: String, 
     }
 
     val current = loaded
+    val sections = AssistantSection.entries.filter { it != AssistantSection.Duty || current?.duty != null }
 
     Column(Modifier.fillMaxSize()) {
         Bar {
@@ -90,14 +92,14 @@ fun AssistantSettingsScreen(store: Store, state: AppState, assistantId: String, 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }, modifier = Modifier.padding(Tokens.Space.S3)) }
 
         if (touch) {
-            TabRow(AssistantSection.entries.map { it.label }, section.label, { picked -> section = AssistantSection.entries.first { it.label == picked } }, "Assistant settings sections", Modifier.padding(horizontal = Tokens.Space.S3))
+            TabRow(sections.map { it.label }, section.label, { picked -> section = sections.first { it.label == picked } }, "Assistant settings sections", Modifier.padding(horizontal = Tokens.Space.S3))
             Hairline()
         }
 
         Row(Modifier.weight(1f).fillMaxWidth()) {
             if (!touch) {
                 Column(Modifier.width(Tokens.Size.SettingsNav).fillMaxHeight().verticalScrollWithBar().padding(Tokens.Space.S1_5).semantics { }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-                    for (entry in AssistantSection.entries) {
+                    for (entry in sections) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -130,6 +132,7 @@ fun AssistantSettingsScreen(store: Store, state: AppState, assistantId: String, 
                             }
 
                             AssistantSection.SchedulesAndActions -> ActionsSection(store, state, current)
+                            AssistantSection.Duty -> DutySettings(store, state, current)
                         }
                     }
                 }

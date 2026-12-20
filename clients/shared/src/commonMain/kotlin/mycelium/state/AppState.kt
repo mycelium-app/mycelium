@@ -69,6 +69,8 @@ data class AppState(
     val schedules: Map<String, Schedule> = emptyMap(),
     val assistants: Map<String, mycelium.api.Assistant> = emptyMap(),
     val assistantActions: Map<String, List<mycelium.api.AssistantAction>> = emptyMap(),
+    val duties: Map<String, mycelium.api.Duty> = emptyMap(),
+    val dutyResults: Map<String, List<mycelium.api.DutyResult>> = emptyMap(),
     val actionProposals: Map<String, mycelium.api.ActionProposal> = emptyMap(),
     val assistantChanges: Map<String, mycelium.api.AssistantChange> = emptyMap(),
     val feedPosts: List<mycelium.api.InboxPost> = emptyList(),
@@ -208,6 +210,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.AssistantChanged -> state.copy(assistants = state.assistants + (message.assistant.id to message.assistant))
 
     is StreamMessage.AssistantActionsChanged -> state
+
+    is StreamMessage.DutyChanged -> state
 
     is StreamMessage.ActionProposalChanged -> state.copy(actionProposals = state.actionProposals + (message.proposal.id to message.proposal))
 

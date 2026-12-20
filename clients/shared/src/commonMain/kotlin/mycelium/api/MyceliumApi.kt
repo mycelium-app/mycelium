@@ -703,6 +703,23 @@ class MyceliumApi(
 
     suspend fun clearAssistant(id: String): Assistant = call("/assistants/$id/clear") { client.post(it) { authorise() } }.body()
 
+    suspend fun duty(id: String): Duty? = call("/assistants/$id/duty") { client.get(it) { authorise() } }.body()
+
+    suspend fun putDuty(id: String, request: PutDutyRequest): Duty = call("/assistants/$id/duty") { client.put(it) { authorise(); json(request) } }.body()
+
+    suspend fun runDuty(id: String): Duty = call("/assistants/$id/duty/run") { client.post(it) { authorise() } }.body()
+
+    suspend fun pauseDuty(id: String): Duty = call("/assistants/$id/duty/pause") { client.post(it) { authorise() } }.body()
+
+    suspend fun resumeDuty(id: String): Duty = call("/assistants/$id/duty/resume") { client.post(it) { authorise() } }.body()
+
+    suspend fun dutyResults(id: String): List<DutyResult> = call("/assistants/$id/duty/results") { client.get(it) { authorise() } }.body()
+
+    suspend fun pickUpResult(id: String, issueId: String, request: PickUpRequest): Conversation =
+        call("/assistants/$id/duty/results/$issueId/pick-up") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun teamRoles(groupId: String?): List<TeamRole> = call("/team-roles${groupId?.let { "?group_id=$it" }.orEmpty()}") { client.get(it) { authorise() } }.body()
+
     suspend fun groups(): List<Group> = call("/groups") { client.get(it) { authorise() } }.body()
 
     suspend fun groupInstructions(id: String): InstructionLayer =

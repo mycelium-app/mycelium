@@ -20,6 +20,7 @@ private fun elsewhereLabel(route: Route): String = when (route) {
     Route.Activity -> "Activity"
     Route.UsageHistory -> "Usage"
     Route.Assistants, Route.NewAssistant, is Route.AssistantSettings -> "Assistants"
+    Route.Team, Route.NewTeamAgent -> "Team"
     Route.Settings -> "Settings"
     else -> "Mycelium"
 }
