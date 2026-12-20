@@ -1562,31 +1562,33 @@ private fun SubagentsList(sections: List<SubagentSection>, currentId: String, pa
 private fun NodeSheet(node: NodeSummary?, handOver: HandOver?, project: Project?, onOpenProject: (String) -> Unit, onDismiss: () -> Unit, onOpenNodes: () -> Unit, onMove: (() -> Unit)?) {
     BottomSheet(onDismiss) {
         if (handOver != null) {
-            Column(Modifier.padding(horizontal = Tokens.Space.S3).padding(bottom = Tokens.Space.S3)) {
+            Column(Modifier.padding(horizontal = Tokens.Space.S2).padding(bottom = Tokens.Space.S3)) {
                 HandOverContent(handOver, onDismiss, project, onOpenProject)
             }
 
             Hairline()
         }
 
-        if (handOver == null) {
-            MenuLabel("Running on")
+        Column(Modifier.padding(horizontal = Tokens.Space.S2)) {
+            if (handOver == null) {
+                MenuLabel("Running on")
+            }
+
+            InspectorSection(
+                (node?.name ?: "Unknown node").takeIf { handOver == null },
+                listOfNotNull(
+                    ("State" to if (node?.online == true) "Online" else "Offline").takeIf { handOver == null },
+                    "System" to listOfNotNull(node?.os, node?.arch).joinToString(" "),
+                    "Agents" to node?.startableAgents?.joinToString(", ") { agentName(it.agent) }.orEmpty().ifEmpty { "None available" },
+                ),
+            )
+
+            if (onMove != null) {
+                MenuItem("Move", onClick = onMove, leading = MyIcon.Move)
+            }
+
+            MenuItem("All nodes", onClick = onOpenNodes, leading = MyIcon.Server)
         }
-
-        InspectorSection(
-            (node?.name ?: "Unknown node").takeIf { handOver == null },
-            listOfNotNull(
-                ("State" to if (node?.online == true) "Online" else "Offline").takeIf { handOver == null },
-                "System" to listOfNotNull(node?.os, node?.arch).joinToString(" "),
-                "Agents" to node?.startableAgents?.joinToString(", ") { agentName(it.agent) }.orEmpty().ifEmpty { "None available" },
-            ),
-        )
-
-        if (onMove != null) {
-            MenuItem("Move", onClick = onMove, leading = MyIcon.Move)
-        }
-
-        MenuItem("All nodes", onClick = onOpenNodes, leading = MyIcon.Server)
     }
 }
 
@@ -1604,7 +1606,7 @@ private fun InspectorSection(name: String?, rows: List<Pair<String, String>>) {
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = rowHeight())
-                    .padding(horizontal = Tokens.Space.S3)
+                    .padding(horizontal = Tokens.Space.S2)
                     .semantics(mergeDescendants = true) { contentDescription = "$label: $value" },
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                 verticalAlignment = Alignment.CenterVertically,

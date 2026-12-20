@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.text.TextLayoutResult
 import java.io.File
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private val ShotsFolder = File("/tmp/mycelium-build-flag-adopt/shots")
 
@@ -37,4 +38,20 @@ internal fun ComposeUiTest.textIsWhole(texts: List<String>) {
             assertFalse(wider || layout.didOverflowHeight || (0 until layout.lineCount).any(layout::isLineEllipsized), "\"${layout.layoutInput.text}\" is cut off")
         }
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.textClearOfTheEdges(width: Int, inset: Float = 12f) {
+    for (node in onAllNodesWithText("", substring = true, useUnmergedTree = true).fetchSemanticsNodes()) {
+        val bounds = node.boundsInWindow.takeIf { it.width > 0f } ?: continue
+
+        assertTrue(bounds.left >= inset && bounds.right <= width - inset, "$bounds of ${node.config} is within $inset px of the edge of the $width px window")
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.startsAt(text: String, left: Float) {
+    val bounds = onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().first().boundsInWindow
+
+    assertTrue(kotlin.math.abs(bounds.left - left) <= 1f, "\"$text\" starts at ${bounds.left}, not $left")
 }

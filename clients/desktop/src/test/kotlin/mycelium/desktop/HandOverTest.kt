@@ -488,6 +488,10 @@ class HandOverRenderTest {
         if (width < 600) {
             assertEquals(1, onAllNodesWithText("willow").fetchSemanticsNodes().size + onAllNodesWithText("willow is offline").fetchSemanticsNodes().size, "the sheet names the node more than once")
             assertEquals(0, onAllNodesWithText("Running on").fetchSemanticsNodes().size)
+            textClearOfTheEdges(width)
+            startsAt("System", 16f)
+            startsAt("Hand over to", 16f)
+            startsAt(if (nodes == OfflineNodes) "willow is offline" else "willow", 16f)
         }
 
         textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself", "is offline", "Since ", "Move", "All nodes"))

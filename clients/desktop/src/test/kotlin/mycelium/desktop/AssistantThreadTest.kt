@@ -2,6 +2,8 @@ package mycelium.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -146,18 +148,12 @@ class AssistantThreadTest {
             onNodeWithContentDescription("Sessions").performClick()
         }
 
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Current").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Earlier").fetchSemanticsNodes().isNotEmpty() }
         mainClock.advanceTimeBy(1_500)
         saveShot("sessions-$width")
-        textIsWhole(listOf("Today", "Earlier", "Current", "12 turns", "Session 1", "Session 29"))
+        textIsWhole(listOf("Today", "Earlier", "12 turns", "Session 1", "Session 29"))
 
-        val inset = 8f
-
-        for (node in onAllNodesWithText("", substring = true, useUnmergedTree = true).fetchSemanticsNodes() + onNodeWithContentDescription("Search sessions").fetchSemanticsNode()) {
-            val bounds = node.boundsInWindow.takeIf { it.width > 0f } ?: continue
-
-            assertTrue(bounds.left >= inset && bounds.right <= width - inset, "$bounds of ${node.config} touches the edge of the $width px window")
-        }
+        textClearOfTheEdges(width)
     }
 
     @Test
@@ -213,7 +209,9 @@ class AssistantThreadTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Sessions").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Sessions").performClick()
 
-        rule.waitUntil(5_000) { present("Current") > 0 }
+        rule.waitUntil(5_000) { present("Earlier") > 0 }
+        rule.onNode(hasText("Today, 09:14 UTC", substring = true) and isSelected()).assertExists()
+        assertEquals(0, present("Current"))
         assertEquals(1, present("Earlier"))
         rule.onNodeWithContentDescription("Search sessions").performTextInput("Session 1")
 

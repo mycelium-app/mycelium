@@ -64,7 +64,6 @@ internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, op
                             session.title,
                             onClick = { onOpen(false); onPick(session.id) },
                             checked = session.id == shown,
-                            hint = "Current".takeIf { session.current },
                             detail = "${sessionStarted(session.startedAt, now)} · ${if (session.turns == 1L) "1 turn" else "${session.turns} turns"}",
                         )
                     }
