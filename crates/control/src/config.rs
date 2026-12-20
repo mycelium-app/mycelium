@@ -10,6 +10,7 @@ pub const MCP_KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 pub const ABANDONED_CLAIM: Duration = Duration::from_secs(600);
 pub const FORGE_WATCH_INTERVAL: Duration = Duration::from_secs(60);
+pub const DEPENDENCY_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 pub const FORGE_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 pub const FORGE_SYNC_MOST_DOUBLINGS: u32 = 5;
 pub const STEER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -107,6 +108,7 @@ pub struct Config {
     pub device_code_lifetime: Duration,
     pub release_url: String,
     pub npm_registry_url: String,
+    pub crates_io_url: String,
     pub opencode_release_url: String,
     pub huggingface_url: String,
     pub local_speech_url: Option<String>,
@@ -120,6 +122,7 @@ pub struct Config {
     pub update_hook_token: Option<String>,
     pub scheduler_tick: Duration,
     pub forge_watch_interval: Duration,
+    pub dependency_check_interval: Duration,
     pub forge_sync_interval: Duration,
     pub github_api_url: String,
     pub forge_cache_ttl: Duration,
@@ -228,6 +231,7 @@ impl Config {
             device_code_lifetime: DEVICE_CODE_LIFETIME,
             release_url: optional(lookup, "MYCELIUM_RELEASE_URL").unwrap_or_else(|| "https://github.com/mycelium-app/mycelium/releases/latest/download/latest".into()),
             npm_registry_url: optional(lookup, "MYCELIUM_NPM_REGISTRY_URL").unwrap_or_else(|| "https://registry.npmjs.org".into()),
+            crates_io_url: optional(lookup, "MYCELIUM_CRATES_IO_URL").unwrap_or_else(|| "https://crates.io".into()),
             opencode_release_url: optional(lookup, "MYCELIUM_OPENCODE_RELEASE_URL").unwrap_or_else(|| "https://api.github.com/repos/anomalyco/opencode/releases/latest".into()),
             huggingface_url: optional(lookup, "MYCELIUM_HUGGINGFACE_URL").unwrap_or_else(|| "https://huggingface.co".into()).trim_end_matches('/').to_string(),
             local_speech_url: optional(lookup, "MYCELIUM_LOCAL_SPEECH_URL").map(|url| url.trim_end_matches('/').to_string()),
@@ -241,6 +245,7 @@ impl Config {
             update_hook_token: optional(lookup, "MYCELIUM_UPDATE_HOOK_TOKEN"),
             scheduler_tick: SCHEDULER_TICK,
             forge_watch_interval: FORGE_WATCH_INTERVAL,
+            dependency_check_interval: DEPENDENCY_CHECK_INTERVAL,
             forge_sync_interval: FORGE_SYNC_INTERVAL,
             github_api_url: optional(lookup, "MYCELIUM_GITHUB_API_URL").unwrap_or_else(|| "https://api.github.com".into()).trim_end_matches('/').to_string(),
             forge_cache_ttl: crate::forge_cache::FORGE_CACHE_TTL,

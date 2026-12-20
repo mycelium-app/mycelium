@@ -241,6 +241,116 @@ pub async fn watch_forges_regularly(state: AppState) {
     run_while_ready(&state, "check the forges that wake duties", state.config.forge_watch_interval, || check_forges(&state)).await;
 }
 
+pub async fn watch_dependencies_regularly(state: AppState) {
+    run_while_ready(&state, "check the dependency releases that wake duties", state.config.dependency_check_interval, || check_dependencies(&state)).await;
+}
+
+async fn check_dependencies(state: &AppState) -> ApiResult<()> {
+    let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
+        "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)
+         where not d.paused and p.forge_id is not null and p.repository is not null and 'dependency_release' = any(d.wake_on)",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    for (owner, forge_id, repository) in repositories {
+        if let Err(error) = check_repository_dependencies(state, owner, forge_id, &repository).await {
+            let cause = error.into_cause();
+            tracing::debug!("could not check the dependencies of {repository} for duties: {cause}");
+        }
+    }
+
+    Ok(())
+}
+
+async fn check_repository_dependencies(state: &AppState, owner: Uuid, forge_id: Uuid, repository: &str) -> ApiResult<()> {
+    let forge = forges::find_owned(state, forge_id, owner).await?;
+    let api = ForgeApi::from_row(&forge)?;
+    let failed = |error: forges::ForgeError| error.into_api(api.kind, &api.base_url);
+    let package_json = api.file(&state.http, repository, "package.json").await.map_err(failed)?;
+    let cargo_toml = api.file(&state.http, repository, "Cargo.toml").await.map_err(failed)?;
+    let mut dependencies: Vec<(&str, String)> = package_json.map(|file| npm_dependencies(&file.text)).unwrap_or_default().into_iter().map(|name| ("npm", name)).collect();
+    dependencies.extend(cargo_toml.map(|file| crate_dependencies(&file.text)).unwrap_or_default().into_iter().map(|name| ("crates", name)));
+    let mut released = Vec::new();
+
+    for (ecosystem, name) in dependencies {
+        let Some(version) = latest_version(state, ecosystem, &name).await else {
+            continue;
+        };
+        let previous = sqlx::query_scalar::<_, Option<String>>(
+            "insert into duty_dependency_versions (forge_id, repository, ecosystem, name, version) values ($1, $2, $3, $4, $5)
+             on conflict (forge_id, repository, ecosystem, name) do update set version = excluded.version, checked_at = now()
+             returning (select version from duty_dependency_versions where forge_id = $1 and repository = $2 and ecosystem = $3 and name = $4)",
+        )
+        .bind(forge_id)
+        .bind(repository)
+        .bind(ecosystem)
+        .bind(&name)
+        .bind(&version)
+        .fetch_one(&state.pool)
+        .await?;
+
+        if previous.is_some_and(|previous| previous != version) {
+            let registry = if ecosystem == "npm" { "npm" } else { "crates.io" };
+            released.push(format!("{name} {version} was released on {registry}, and {repository} depends on {name}."));
+        }
+    }
+
+    if released.is_empty() {
+        return Ok(());
+    }
+
+    let projects = sqlx::query_scalar::<_, Uuid>("select id from projects where owner = $1 and forge_id = $2 and repository = $3").bind(owner).bind(forge_id).bind(repository).fetch_all(&state.pool).await?;
+
+    wake_for(state, owner, &projects, "dependency_release", &released.join("\n")).await
+}
+
+fn npm_dependencies(text: &str) -> Vec<String> {
+    let Ok(manifest) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].iter().filter_map(|section| manifest[*section].as_object()).flat_map(|section| section.keys().cloned()).collect();
+
+    names.sort();
+    names.dedup();
+
+    names
+}
+
+fn crate_dependencies(text: &str) -> Vec<String> {
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let workspace = manifest.get("workspace").and_then(toml::Value::as_table);
+    let sections = ["dependencies", "dev-dependencies", "build-dependencies"].iter().filter_map(|section| manifest.get(*section)).chain(workspace.and_then(|workspace| workspace.get("dependencies")));
+    let mut names: Vec<String> = sections
+        .filter_map(toml::Value::as_table)
+        .flat_map(|table| table.iter().filter(|(_, spec)| spec.get("path").is_none() && spec.get("git").is_none()).map(|(name, spec)| spec.get("package").and_then(toml::Value::as_str).unwrap_or(name).to_string()))
+        .collect();
+
+    names.sort();
+    names.dedup();
+
+    names
+}
+
+async fn latest_version(state: &AppState, ecosystem: &str, name: &str) -> Option<String> {
+    let url = match ecosystem {
+        "npm" => format!("{}/{name}/latest", state.config.npm_registry_url.trim_end_matches('/')),
+        _ => format!("{}/api/v1/crates/{name}", state.config.crates_io_url.trim_end_matches('/')),
+    };
+    let response = crate::traces::send(state.http.get(&url).header("user-agent", "mycelium")).await.ok()?;
+
+    if !response.status().is_success() {
+        return None;
+    }
+
+    let document: Value = response.json().await.ok()?;
+    let version = if ecosystem == "npm" { &document["version"] } else { &document["crate"]["max_stable_version"] };
+
+    version.as_str().map(str::to_string)
+}
+
 async fn check_forges(state: &AppState) -> ApiResult<()> {
     let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
         "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)
@@ -407,4 +517,24 @@ fn grouped(number: i64) -> String {
     }
 
     grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{crate_dependencies, npm_dependencies};
+
+    #[test]
+    fn crate_dependencies_name_registry_crates_by_their_package_and_leave_out_path_and_git_ones() {
+        let manifest = "[dependencies]\nserde = \"1\"\nlocal = { path = \"../local\" }\nforked = { git = \"https://git.example.com/forked\" }\nrenamed = { package = \"tokio\", version = \"1\" }\n\n[dev-dependencies]\nserde = \"1\"\n\n[workspace.dependencies]\nanyhow = \"1\"\n";
+
+        assert_eq!(crate_dependencies(manifest), vec!["anyhow", "serde", "tokio"]);
+    }
+
+    #[test]
+    fn npm_dependencies_cover_every_section_once_and_nothing_for_a_broken_manifest() {
+        let manifest = r#"{"dependencies": {"left-pad": "^1"}, "devDependencies": {"vitest": "^3", "left-pad": "^1"}, "peerDependencies": {"svelte": "^5"}}"#;
+
+        assert_eq!(npm_dependencies(manifest), vec!["left-pad", "svelte", "vitest"]);
+        assert!(npm_dependencies("{ not json").is_empty());
+    }
 }

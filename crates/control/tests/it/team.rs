@@ -29,6 +29,21 @@ async fn fast_server_for(github_api_url: &str) -> Server {
     .await
 }
 
+async fn fast_server_with_registry(github_api_url: &str, registry_url: &str) -> Server {
+    let github_api_url = github_api_url.to_string();
+    let registry_url = registry_url.to_string();
+
+    Server::start_with(move |config| {
+        config.scheduler_tick = Duration::from_millis(50);
+        config.forge_watch_interval = Duration::from_millis(50);
+        config.dependency_check_interval = Duration::from_millis(50);
+        config.github_api_url = github_api_url;
+        config.npm_registry_url = registry_url.clone();
+        config.crates_io_url = registry_url;
+    })
+    .await
+}
+
 async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
     allow_any_model_on(server, link).await;
     let assistant = create(&server.user, json!({"name": "Patch scout", "instructions": "Prepare patches."})).await;
@@ -232,6 +247,8 @@ struct FakeRepository {
     head: std::sync::Mutex<String>,
     runs: std::sync::Mutex<Vec<Value>>,
     issues: std::sync::Mutex<Vec<Value>>,
+    files: std::sync::Mutex<std::collections::HashMap<String, String>>,
+    latest: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 type Repository = std::sync::Arc<FakeRepository>;
@@ -253,6 +270,18 @@ async fn serve_repository(repository: &Repository) -> String {
         axum::Json(json!({"items": fake.issues.lock().unwrap().clone()}))
     }
 
+    async fn last_commit(axum::extract::State(fake): axum::extract::State<Repository>) -> axum::Json<Value> {
+        axum::Json(json!([{"sha": fake.head.lock().unwrap().clone()}]))
+    }
+
+    async fn contents(axum::extract::State(fake): axum::extract::State<Repository>, axum::extract::Path((_, _, path)): axum::extract::Path<(String, String, String)>) -> Result<axum::Json<Value>, axum::http::StatusCode> {
+        use base64::Engine;
+
+        let text = fake.files.lock().unwrap().get(&path).cloned().ok_or(axum::http::StatusCode::NOT_FOUND)?;
+
+        Ok(axum::Json(json!({"content": base64::engine::general_purpose::STANDARD.encode(text), "sha": "blob1"})))
+    }
+
     let api = axum::Router::new()
         .route("/user", axum::routing::get(|| async { axum::Json(json!({"login": "samexample"})) }))
         .route("/user/orgs", axum::routing::get(|| async { axum::Json(json!([])) }))
@@ -260,9 +289,27 @@ async fn serve_repository(repository: &Repository) -> String {
         .route("/repos/{owner}/{name}/commits/{reference}", axum::routing::get(head))
         .route("/repos/{owner}/{name}/actions/runs", axum::routing::get(runs))
         .route("/search/issues", axum::routing::get(issues))
+        .route("/repos/{owner}/{name}/commits", axum::routing::get(last_commit))
+        .route("/repos/{owner}/{name}/contents/{*path}", axum::routing::get(contents))
         .with_state(repository.clone());
 
     common::serve(axum::Router::new().nest("/api/v3", api)).await
+}
+
+async fn serve_registry(repository: &Repository) -> String {
+    async fn npm(axum::extract::State(fake): axum::extract::State<Repository>, axum::extract::Path(name): axum::extract::Path<String>) -> Result<axum::Json<Value>, axum::http::StatusCode> {
+        let version = fake.latest.lock().unwrap().get(&format!("npm:{name}")).cloned().ok_or(axum::http::StatusCode::NOT_FOUND)?;
+
+        Ok(axum::Json(json!({"name": name, "version": version})))
+    }
+
+    async fn crate_info(axum::extract::State(fake): axum::extract::State<Repository>, axum::extract::Path(name): axum::extract::Path<String>) -> Result<axum::Json<Value>, axum::http::StatusCode> {
+        let version = fake.latest.lock().unwrap().get(&format!("crates:{name}")).cloned().ok_or(axum::http::StatusCode::NOT_FOUND)?;
+
+        Ok(axum::Json(json!({"crate": {"name": name, "max_stable_version": version}})))
+    }
+
+    common::serve(axum::Router::new().route("/{name}/latest", axum::routing::get(npm)).route("/api/v1/crates/{name}", axum::routing::get(crate_info)).with_state(repository.clone())).await
 }
 
 fn forge_issue(number: i64, title: &str, updated_at: &str) -> Value {
@@ -426,4 +473,44 @@ async fn a_new_issue_or_comment_on_a_project_repository_wakes_the_duty_with_the_
 
     let round = expect_round(&mut link, agent.conversation).await;
     assert!(round.contains("#212") && round.contains("Uploads stall on a flaky connection") && !round.contains("#195"), "{round}");
+}
+
+async fn duty_watching_dependencies(repository: &Repository) -> (Server, NodeLink, TeamAgent) {
+    *repository.head.lock().unwrap() = "1111111aaaa".into();
+    repository.files.lock().unwrap().insert("package.json".into(), json!({"dependencies": {"left-pad": "^1.3.0"}, "devDependencies": {"vitest": "^3.0.0"}}).to_string());
+    repository.files.lock().unwrap().insert("Cargo.toml".into(), "[package]\nname = \"harbour\"\n\n[dependencies]\nserde = \"1\"\n\n[workspace.dependencies]\ntokio = { version = \"1\" }\n".into());
+    repository.latest.lock().unwrap().extend([("npm:left-pad".to_string(), "1.3.0".to_string()), ("npm:vitest".to_string(), "3.2.0".to_string()), ("crates:serde".to_string(), "1.0.200".to_string()), ("crates:tokio".to_string(), "1.40.0".to_string())]);
+    let github = serve_repository(repository).await;
+    let registry = serve_registry(repository).await;
+    let server = fast_server_with_registry(&github, &registry).await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let forge = connect_github(&server, &github).await;
+    let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["dependency_release"]})).await;
+    common::eventually("the dependencies to be recorded", || async { (sqlx::query_scalar::<_, i64>("select count(*) from duty_dependency_versions").fetch_one(&server.pool).await.unwrap() == 4).then_some(()) }).await;
+
+    (server, link, agent)
+}
+
+#[tokio::test]
+async fn a_new_npm_release_of_a_dependency_wakes_the_duty_with_the_package_and_version() {
+    let repository = Repository::default();
+    let (_server, mut link, agent) = duty_watching_dependencies(&repository).await;
+
+    repository.latest.lock().unwrap().insert("npm:vitest".into(), "3.3.0".into());
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("vitest 3.3.0") && round.contains("acme/harbour") && !round.contains("left-pad"), "{round}");
+}
+
+#[tokio::test]
+async fn a_new_crates_io_release_of_a_dependency_wakes_the_duty_with_the_crate_and_version() {
+    let repository = Repository::default();
+    let (_server, mut link, agent) = duty_watching_dependencies(&repository).await;
+
+    repository.latest.lock().unwrap().insert("crates:tokio".into(), "1.41.0".into());
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("tokio 1.41.0") && round.contains("acme/harbour") && !round.contains("serde"), "{round}");
 }

@@ -45,6 +45,7 @@ reqwest.workspace = true
 jsonwebtoken.workspace = true
 url.workspace = true
 semver.workspace = true
+toml.workspace = true
 croner.workspace = true
 roxmltree.workspace = true
 jaq-core.workspace = true

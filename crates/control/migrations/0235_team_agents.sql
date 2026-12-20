@@ -22,6 +22,16 @@ create table duties (
 
 create index duties_due on duties (sleep_until) where state in ('sleeping', 'waiting_for_quota');
 
+create table duty_dependency_versions (
+    forge_id uuid not null references forges(id) on delete cascade,
+    repository text not null,
+    ecosystem text not null check (ecosystem in ('npm', 'crates')),
+    name text not null,
+    version text not null,
+    checked_at timestamptz not null default now(),
+    primary key (forge_id, repository, ecosystem, name)
+);
+
 create table duty_forge_marks (
     forge_id uuid not null references forges(id) on delete cascade,
     repository text not null,
