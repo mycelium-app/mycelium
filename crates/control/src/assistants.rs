@@ -17,7 +17,7 @@ use axum::body::Bytes;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantDuty, AssistantFile, AssistantSecret, AssistantSecretState, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
+use mycelium_proto::api::{ModelChoice, Assistant, AssistantBackup, AssistantDuty, AssistantFile, AssistantSecret, AssistantSecretState, AssistantSession, AssistantState, PutAssistantSecretRequest, CreateAssistantRequest, CreateChatRequest, CreateConversationRequest, PatchAssistantRequest, PromptRequest, NODE_COLOURS};
 use mycelium_proto::conversation::{AgentId, Conversation};
 use mycelium_proto::link::{ControlToNode, FolderFile};
 use mycelium_proto::stream::StreamMessage;
@@ -33,6 +33,7 @@ pub const FILE_LIMIT: usize = 1024 * 1024;
 const STORAGE_LIMIT: i64 = 25 * 1024 * 1024;
 const DESCRIPTION_PREVIEW_BYTES: i32 = 400;
 const FOLDER_ROOT: &str = ".mycelium-assistants";
+const SESSIONS_LISTED: i64 = 500;
 const FOLDER_CHUNK_BYTES: usize = 1024 * 1024;
 const FOLDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SECRET_NAME_LIMIT: usize = 100;
@@ -302,6 +303,21 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     assistant.instructions = Some(instructions_of(&state, id).await?);
 
     Ok(Json(assistant))
+}
+
+pub async fn sessions(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Vec<AssistantSession>>> {
+    let assistant = find_owned(&state, id, user.id).await?;
+    let rows = sqlx::query_as::<_, (Uuid, String, chrono::DateTime<chrono::Utc>, i64)>(
+        "select c.id, c.title, c.created_at, (select count(*) from events e where e.conversation_id = c.id and e.kind = 'turn_end')
+         from conversations c where c.owner = $1 and c.assistant_id = $2 and c.parent_id is null order by c.created_at desc limit $3",
+    )
+    .bind(user.id)
+    .bind(id)
+    .bind(SESSIONS_LISTED)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(Json(rows.into_iter().map(|(session, title, started_at, turns)| AssistantSession { id: session, title, started_at, turns, current: assistant.conversation_id == Some(session) }).collect()))
 }
 
 pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PatchAssistantRequest>) -> ApiResult<Json<Assistant>> {

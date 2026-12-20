@@ -616,6 +616,8 @@ class MyceliumApi(
 
     suspend fun assistant(id: String): Assistant = call("/assistants/$id") { client.get(it) { authorise() } }.body()
 
+    suspend fun assistantSessions(id: String): List<AssistantSession> = call("/assistants/$id/sessions") { client.get(it) { authorise() } }.body()
+
     suspend fun createAssistant(request: CreateAssistantRequest): Assistant =
         call("/assistants") { client.post(it) { authorise(); json(request) } }.body()
 

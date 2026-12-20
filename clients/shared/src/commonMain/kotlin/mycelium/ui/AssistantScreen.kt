@@ -56,20 +56,16 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
         return
     }
 
-    LaunchedEffect(id) {
-        store.loadConversationsWhere(assistant = id)
-    }
-
-    val earlier = state.conversations.values.filter { it.assistantId == id && it.id != assistant.conversationId && it.parentId == null }.sortedByDescending { it.createdAt }
-    val conversationId = assistant.conversationId
-    val title: @Composable RowScope.() -> Unit = { AssistantTitle(state, assistant, onBack) }
+    var viewing by remember(id) { mutableStateOf<String?>(null) }
+    val conversationId = viewing ?: assistant.conversationId
+    val title: @Composable RowScope.() -> Unit = { AssistantTitle(store, state, assistant, conversationId, onBack, onPick = { viewing = it.takeUnless { picked -> picked == assistant.conversationId } }) }
     val menu: @Composable (() -> Unit) -> Unit = { close -> AssistantMenuItems(store, state, assistant, close, onOpenSettings) }
     val notices: @Composable () -> Unit = {
         if (assistant.duty != null) {
             DutyPanel(store, state, assistant, onOpenConversation, onOpenIssue)
         }
 
-        AssistantNotices(store, state, assistant, earlier)
+        AssistantNotices(store, assistant)
     }
 
     if (conversationId != null) {
@@ -98,7 +94,7 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
 }
 
 @Composable
-private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBack: () -> Unit) {
+private fun RowScope.AssistantTitle(store: Store, state: AppState, assistant: Assistant, shown: String?, onBack: () -> Unit, onPick: (String) -> Unit) {
     val groupName = assistant.groupId?.let { state.groups[it]?.name }
     val subtitle = (if (assistant.duty != null) teamSubtitle(state, state.duties[assistant.id]) ?: "Team" else groupName).takeUnless { LocalTouch.current }
 
@@ -111,41 +107,14 @@ private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBac
         Label(assistant.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
         subtitle?.let { Label(it, Modifier.weight(1f, fill = false), style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1) }
     }
+
+    SessionsMenu(store, assistant, shown, onPick)
 }
 
 @Composable
-private fun AssistantNotices(store: Store, state: AppState, assistant: Assistant, earlier: List<Conversation>) {
-    var showingEarlier by remember(assistant.id) { mutableStateOf(false) }
-
+private fun AssistantNotices(store: Store, assistant: Assistant) {
     for (secret in assistant.secrets.filter { it.state == "waiting" }) {
         WaitingSecret(store, assistant, secret.name, secret.description)
-    }
-
-    if (earlier.isNotEmpty()) {
-        val label = if (earlier.size == 1) "1 earlier session" else "${earlier.size} earlier sessions"
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = rowHeight())
-                .pressable({ showingEarlier = !showingEarlier }, description = "$label, ${if (showingEarlier) "expanded" else "collapsed"}", shape = BlockShape)
-                .padding(horizontal = Tokens.Space.S4),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Label(label, Modifier.weight(1f), Tokens.Type.Meta, MyTheme.colors.textMuted)
-            Icon(if (showingEarlier) MyIcon.ChevronDown else MyIcon.ChevronRight, MyTheme.colors.textMuted, Tokens.Size.IconSm)
-        }
-
-        if (showingEarlier) {
-            Column(Modifier.fillMaxWidth().heightIn(max = Tokens.Size.EarlierSessions).verticalScrollWithBar().padding(horizontal = Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-                for (session in earlier) {
-                    EarlierSession(store, state, session)
-                }
-            }
-        }
-
-        Hairline()
     }
 }
 
@@ -203,21 +172,6 @@ internal fun SecretDialog(name: String?, description: String?, valueRequired: Bo
             MyButton(onCancel, text = "Cancel", muted = true)
             MyButton(::save, text = "Save secret", variant = ButtonVariant.Outline)
         }
-    }
-}
-
-@Composable
-private fun EarlierSession(store: Store, state: AppState, session: Conversation) {
-    val builder = remember(session.id) { ThreadBuilder() }
-    val thread = remember(state.events[session.id]) { builder.build(state.events[session.id].orEmpty()) }
-
-    LaunchedEffect(session.id) {
-        store.act { store.open(session.id) }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-        Label("${session.title}, ${timestamp(session.createdAt, true)}", style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted, maxLines = 1)
-        ThreadView(items = thread, onAnswer = { _, _ -> }, onStopWorkflow = {}, modifier = Modifier.height(Tokens.Size.EarlierThread), agent = session.agent, runsOnModel = session.runsOnModel)
     }
 }
 

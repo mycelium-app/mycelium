@@ -2817,6 +2817,15 @@ pub struct AvailableModel {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AssistantSession {
+    pub id: Uuid,
+    pub title: String,
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub turns: i64,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssistantSecret {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -104,6 +104,9 @@ data class AssistantChange(
 )
 
 @Serializable
+data class AssistantSession(val id: String, val title: String, @SerialName("started_at") val startedAt: String, val turns: Long = 0, val current: Boolean = false)
+
+@Serializable
 data class AssistantSecret(val name: String, val description: String? = null, val state: String, @SerialName("set_by") val setBy: String? = null)
 
 @Serializable

@@ -34,6 +34,13 @@ private fun session(id: String, title: String) =
 private fun assistant(session: String?) =
     """{"id":"a1","name":"Stand-up","preferences":{},"state":"idle","session_count":2,${session?.let { "\"conversation_id\":\"$it\"," }.orEmpty()}"secrets":[{"name":"JELLYFIN_KEY","description":"From the dashboard","state":"waiting"}],"created_at":"2026-10-22T10:00:00Z"}"""
 
+private fun earlierSessions(withEarlier: Boolean): String {
+    val current = """{"id":"s2","title":"Today","started_at":"2026-12-20T09:14:00Z","turns":12,"current":true}"""
+    val earlier = (1..30).filter { withEarlier }.map { """{"id":"e$it","title":"Session $it","started_at":"2026-11-${(30 - it).toString().padStart(2, '0')}T08:00:00Z","turns":$it,"current":false}""" }
+
+    return (listOf(current) + earlier).joinToString(prefix = "[", postfix = "]")
+}
+
 private fun said(conversation: String, text: String) =
     """[{"conversation_id":"$conversation","seq":1,"kind":"user_message","payload":{"text":"$text"},"created_at":"2026-10-22T10:00:00Z"}]"""
 
@@ -58,6 +65,7 @@ class AssistantThreadTest {
     val scopes = TestScopes()
 
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+    private val queries = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     private fun shell(current: String?, withEarlier: Boolean = true) {
         var held = assistant(current)
@@ -67,6 +75,7 @@ class AssistantThreadTest {
             val path = request.url.encodedPath
 
             requests += "${request.method.value} $path" to String(request.body.toByteArray())
+            queries += path to request.url.encodedQuery
 
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
@@ -76,8 +85,10 @@ class AssistantThreadTest {
                 path.endsWith("/assistants/a1/prompt") && request.method == HttpMethod.Post -> session("s2", "Today").also { held = assistant("s2") }
                 path.endsWith("/conversations") -> sessions.joinToString(prefix = "[", postfix = "]")
                 path.endsWith("/conversations/s2/events") -> said("s2", "Good morning")
-                path.endsWith("/conversations/s1/events") -> said("s1", "Old question")
+                path.endsWith("/assistants/a1/sessions") -> earlierSessions(withEarlier)
+                path.matches(Regex(".*/conversations/e\\d+/events")) -> path.split("/").let { said(it[it.size - 2], "Old question ${it[it.size - 2].drop(1)}") }
                 path.endsWith("/conversations/s2") -> session("s2", "Today")
+                path.matches(Regex(".*/conversations/e\\d+")) -> path.substringAfterLast("/").let { session(it, "Session ${it.drop(1)}") }
                 path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/model-providers") || path.endsWith("/groups") || path.endsWith("/projects") || path.endsWith("/nodes") -> "[]"
                 else -> "{}"
             }
@@ -113,15 +124,36 @@ class AssistantThreadTest {
     }
 
     @Test
-    fun earlierSessionsExpandFromTheDivider() {
+    fun earlierSessionsLoadNothingUntilOneIsOpenedAndThenOnlyItsNewestPage() {
         shell(current = "s2")
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("1 earlier session, collapsed").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, present("Old question"))
+        rule.waitUntil(5_000) { present("Good morning") > 0 }
+        rule.waitForIdle()
+        assertEquals(emptyList(), queries.filter { it.first.matches(Regex(".*/conversations/e\\d+/events")) })
 
-        rule.onNodeWithContentDescription("1 earlier session, collapsed").performClick()
+        rule.onNodeWithContentDescription("Sessions").performClick()
+        rule.waitUntil(5_000) { present("Session 7") > 0 }
+        rule.onNodeWithText("Session 7").performClick()
 
-        rule.waitUntil(5_000) { present("Old question") > 0 }
+        rule.waitUntil(5_000) { present("Old question 7") > 0 }
+        val fetched = queries.filter { it.first.matches(Regex(".*/conversations/e\\d+/events")) }
+        assertEquals(listOf("/api/v1/conversations/e7/events"), fetched.map { it.first })
+        assert(fetched.single().second.contains("before=")) { fetched.single().second }
+    }
+
+    @Test
+    fun theSessionsMenuSearchesGroupsAndMarksTheCurrentSession() {
+        shell(current = "s2")
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Sessions").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Sessions").performClick()
+
+        rule.waitUntil(5_000) { present("Current") > 0 }
+        assertEquals(1, present("Earlier"))
+        rule.onNodeWithContentDescription("Search sessions").performTextInput("Session 1")
+
+        rule.waitUntil(5_000) { present("Session 7") == 0 }
+        assertEquals(1, present("Session 12"))
     }
 
     @Test

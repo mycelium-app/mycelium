@@ -1056,3 +1056,29 @@ async fn a_side_chat_of_an_assistants_model_chat_stays_with_its_assistant() {
     assert_eq!(status, 201, "{side}");
     assert_eq!((side["parent_id"].clone(), side["assistant_id"].clone()), (json!(parent), assistant["id"].clone()));
 }
+
+#[tokio::test]
+async fn an_assistant_lists_its_sessions_newest_first_with_their_turns_and_the_current_one_marked() {
+    let server = Server::start().await;
+    let (provider, _) = chat_provider(&server).await;
+    let assistant = create(&server.user, json!({"name": "Archivist"})).await;
+    let id = assistant["id"].as_str().unwrap();
+    let first = prompt_on(&server.user, id, "Restore times for 2 TB", llama(&provider)).await;
+    finished_turns(&server, first["id"].as_str().unwrap(), 1).await;
+    prompt_on(&server.user, id, "And for 4 TB", llama(&provider)).await;
+    finished_turns(&server, first["id"].as_str().unwrap(), 2).await;
+    server.user.json(server.user.post(&format!("/api/v1/assistants/{id}/clear"))).await;
+    let second = prompt_on(&server.user, id, "Stand-up notes", llama(&provider)).await;
+    finished_turns(&server, second["id"].as_str().unwrap(), 1).await;
+
+    let (status, sessions) = server.user.json(server.user.get(&format!("/api/v1/assistants/{id}/sessions"))).await;
+
+    assert_eq!(status, 200, "{sessions}");
+    let listed: Vec<(Value, Value, Value)> = sessions.as_array().unwrap().iter().map(|session| (session["id"].clone(), session["turns"].clone(), session["current"].clone())).collect();
+    assert_eq!(listed, vec![(second["id"].clone(), json!(1), json!(true)), (first["id"].clone(), json!(2), json!(false))]);
+    assert!(sessions[0]["title"].is_string() && sessions[0]["started_at"].is_string(), "{sessions}");
+
+    let other = server.second_user("other@example.com").await;
+    let (status, _) = other.json(other.get(&format!("/api/v1/assistants/{id}/sessions"))).await;
+    assert_eq!(status, 404);
+}

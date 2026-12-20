@@ -152,8 +152,6 @@ object Tokens {
         val IconMd: Dp = 16.dp
         val Avatar: Dp = 20.dp
         val TwoLineRowIcon: Dp = 22.dp
-        val EarlierSessions: Dp = 320.dp
-        val EarlierThread: Dp = 240.dp
         val Dot: Dp = 6.dp
         val Sidebar: Dp = 248.dp
         const val DrawerFlingVelocity = 400f
@@ -173,6 +171,7 @@ object Tokens {
         val Rail: Dp = 44.dp
         val NavRail: Dp = 48.dp
         val Menu: Dp = 280.dp
+        val SessionsMenu: Dp = 360.dp
         val SettingsNav: Dp = 200.dp
         val MenuList: Dp = 360.dp
         val MenuMeter: Dp = 56.dp
