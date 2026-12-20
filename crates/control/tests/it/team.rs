@@ -231,6 +231,7 @@ async fn a_duty_stops_starting_rounds_once_the_days_tokens_reach_its_cap() {
 struct FakeRepository {
     head: std::sync::Mutex<String>,
     runs: std::sync::Mutex<Vec<Value>>,
+    issues: std::sync::Mutex<Vec<Value>>,
 }
 
 type Repository = std::sync::Arc<FakeRepository>;
@@ -248,15 +249,24 @@ async fn serve_repository(repository: &Repository) -> String {
         axum::Json(json!({"workflow_runs": fake.runs.lock().unwrap().clone()}))
     }
 
+    async fn issues(axum::extract::State(fake): axum::extract::State<Repository>) -> axum::Json<Value> {
+        axum::Json(json!({"items": fake.issues.lock().unwrap().clone()}))
+    }
+
     let api = axum::Router::new()
         .route("/user", axum::routing::get(|| async { axum::Json(json!({"login": "samexample"})) }))
         .route("/user/orgs", axum::routing::get(|| async { axum::Json(json!([])) }))
         .route("/repos/{owner}/{name}", axum::routing::get(project))
         .route("/repos/{owner}/{name}/commits/{reference}", axum::routing::get(head))
         .route("/repos/{owner}/{name}/actions/runs", axum::routing::get(runs))
+        .route("/search/issues", axum::routing::get(issues))
         .with_state(repository.clone());
 
     common::serve(axum::Router::new().nest("/api/v3", api)).await
+}
+
+fn forge_issue(number: i64, title: &str, updated_at: &str) -> Value {
+    json!({"number": number, "title": title, "html_url": format!("https://github.example.com/acme/harbour/issues/{number}"), "body": "", "user": {"login": "alexexample"}, "assignees": [], "updated_at": updated_at})
 }
 
 fn ci_run(id: i64, sha: &str, conclusion: &str) -> Value {
@@ -396,4 +406,24 @@ async fn a_failed_ci_run_on_main_wakes_the_duty_once() {
 
     assert!(round.contains("CI") && round.contains("actions/runs/8"), "{round}");
     assert_eq!(duty_of(&server, &agent).await["state"], "sleeping");
+}
+
+#[tokio::test]
+async fn a_new_issue_or_comment_on_a_project_repository_wakes_the_duty_with_the_issue_named() {
+    let repository = Repository::default();
+    *repository.head.lock().unwrap() = "1111111aaaa".into();
+    *repository.issues.lock().unwrap() = vec![forge_issue(195, "Crash when a webhook has no body", "2026-12-18T10:00:00Z")];
+    let github = serve_repository(&repository).await;
+    let server = fast_server_for(&github).await;
+    let mut link = server.online_node("laptop").await;
+    let agent = team_agent(&server, &mut link).await;
+    let forge = connect_github(&server, &github).await;
+    let harbour = project_on(&server, &link, "harbour", Some(forge)).await;
+    asleep_after_first_round(&server, &mut link, &agent, json!({"text": DUTY, "project_ids": [harbour], "wake_on": ["issue"]})).await;
+    common::eventually("the issues to be seen", || async { sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>("select issues_seen_at from duty_forge_marks").fetch_optional(&server.pool).await.unwrap().flatten() }).await;
+
+    *repository.issues.lock().unwrap() = vec![forge_issue(212, "Uploads stall on a flaky connection", "2026-12-20T09:00:00Z"), forge_issue(195, "Crash when a webhook has no body", "2026-12-18T10:00:00Z")];
+
+    let round = expect_round(&mut link, agent.conversation).await;
+    assert!(round.contains("#212") && round.contains("Uploads stall on a flaky connection") && !round.contains("#195"), "{round}");
 }

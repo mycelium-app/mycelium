@@ -27,6 +27,7 @@ create table duty_forge_marks (
     repository text not null,
     head text,
     failed_run text,
+    issues_seen_at timestamptz,
     checked_at timestamptz not null default now(),
     primary key (forge_id, repository)
 );

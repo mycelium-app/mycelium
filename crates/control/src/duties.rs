@@ -244,7 +244,7 @@ pub async fn watch_forges_regularly(state: AppState) {
 async fn check_forges(state: &AppState) -> ApiResult<()> {
     let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
         "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)
-         where not d.paused and p.forge_id is not null and p.repository is not null and d.wake_on && array['push', 'ci_failure']",
+         where not d.paused and p.forge_id is not null and p.repository is not null and d.wake_on && array['issue', 'push', 'ci_failure']",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -267,20 +267,24 @@ async fn check_forge(state: &AppState, owner: Uuid, forge_id: Uuid, repository: 
     let head = api.branch_head(&state.http, repository, &branch).await.map_err(failed)?;
     let runs = api.runs(&state.http, repository, RunQuery::Reference { reference: &branch, sha: None }).await.unwrap_or_default();
     let failed_run = runs.iter().find(|run| run.finished).filter(|run| run.conclusion == "failure");
-    let marked = sqlx::query_as::<_, (Option<String>, Option<String>)>("select head, failed_run from duty_forge_marks where forge_id = $1 and repository = $2").bind(forge_id).bind(repository).fetch_optional(&state.pool).await?;
+    let issues = api.issues(&state.http, repository, "").await.unwrap_or_default();
+    let newest_issue = issues.iter().filter_map(|issue| issue.updated_at).max();
+    let marked = sqlx::query_as::<_, (Option<String>, Option<String>, Option<DateTime<Utc>>)>("select head, failed_run, issues_seen_at from duty_forge_marks where forge_id = $1 and repository = $2").bind(forge_id).bind(repository).fetch_optional(&state.pool).await?;
 
     sqlx::query(
-        "insert into duty_forge_marks (forge_id, repository, head, failed_run) values ($1, $2, $3, $4)
-         on conflict (forge_id, repository) do update set head = excluded.head, failed_run = coalesce(excluded.failed_run, duty_forge_marks.failed_run), checked_at = now()",
+        "insert into duty_forge_marks (forge_id, repository, head, failed_run, issues_seen_at) values ($1, $2, $3, $4, $5)
+         on conflict (forge_id, repository) do update set head = excluded.head, failed_run = coalesce(excluded.failed_run, duty_forge_marks.failed_run),
+             issues_seen_at = greatest(excluded.issues_seen_at, duty_forge_marks.issues_seen_at), checked_at = now()",
     )
     .bind(forge_id)
     .bind(repository)
     .bind(&head)
     .bind(failed_run.map(|run| run.id.clone()))
+    .bind(newest_issue)
     .execute(&state.pool)
     .await?;
 
-    let Some((marked_head, marked_failure)) = marked else {
+    let Some((marked_head, marked_failure, issues_seen_at)) = marked else {
         return Ok(());
     };
     let projects = sqlx::query_scalar::<_, Uuid>("select id from projects where owner = $1 and forge_id = $2 and repository = $3").bind(owner).bind(forge_id).bind(repository).fetch_all(&state.pool).await?;
@@ -292,6 +296,12 @@ async fn check_forge(state: &AppState, owner: Uuid, forge_id: Uuid, repository: 
 
     if let Some(run) = failed_run.filter(|run| marked_failure.as_deref() != Some(run.id.as_str())) {
         wake_for(state, owner, &projects, "ci_failure", &format!("The {} run on {branch} of {repository} failed: {}", run.title, run.url)).await?;
+    }
+
+    let changed: Vec<String> = issues.iter().filter(|issue| issue.updated_at.is_some_and(|updated| issues_seen_at.is_none_or(|seen| updated > seen))).map(|issue| format!("Issue #{} \"{}\" in {repository} was opened or updated: {}", issue.number, issue.title, issue.url)).collect();
+
+    if !changed.is_empty() {
+        wake_for(state, owner, &projects, "issue", &changed.join("\n")).await?;
     }
 
     Ok(())
