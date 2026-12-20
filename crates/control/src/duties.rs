@@ -8,6 +8,7 @@ use crate::conversations;
 use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
 use crate::goals::{FIVE_HOUR_WINDOW, WEEKLY_WINDOW};
+use crate::integration_access::Audience;
 use crate::projects;
 use crate::state::AppState;
 use crate::store::parse_enum;
@@ -876,14 +877,31 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         true => String::new(),
         false => format!("\n\nJournal files, newest first:{listed}"),
     };
+    let role = match &duty.role {
+        Some(name) => role_text(state, assistant_id, name).await?,
+        None => String::new(),
+    };
     let text = format!(
-        "A round of your duty. {why}\n\nDuty: {}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
         duty.text
     );
 
     assistants::wake(state, owner, assistant_id, PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() }, &StartOverrides::default()).await?;
 
     Ok(())
+}
+
+async fn role_text(state: &AppState, assistant_id: Uuid, name: &str) -> ApiResult<String> {
+    let (owner, group) = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
+    let audience = Audience { group, group_name: None, local: false, chosen: None };
+
+    match crate::team_roles::read(state, owner, &audience).await {
+        Ok(roles) => match roles.into_iter().find(|role| role.name.eq_ignore_ascii_case(name)) {
+            Some(role) => Ok(format!("\n\nYour role, read from Outline at {} for this round:\n\n{}", role.path, role.text.trim())),
+            None => Ok(format!("\n\nYour role Agents/Team/{name} is no longer in Outline, so work from the duty alone this round.")),
+        },
+        Err(error) => Ok(format!("\n\nYour role Agents/Team/{name} could not be read this round, so work from the duty alone: {}", error.message())),
+    }
 }
 
 async fn quota_shut(state: &AppState, assistant_id: Uuid, duty: &Duty) -> ApiResult<Option<String>> {
