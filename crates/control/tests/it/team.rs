@@ -990,7 +990,7 @@ async fn outline_mcp(axum::Json(body): axum::Json<Value>) -> axum::response::Res
 
     let result = match body["method"].as_str().unwrap_or_default() {
         "initialize" => json!({"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "outline", "version": "1"}}),
-        "tools/list" => json!({"tools": [{"name": "search", "description": "Search", "inputSchema": {"type": "object"}}]}),
+        "tools/list" => json!({"tools": [{"name": "list_collections", "description": "List collections", "inputSchema": {"type": "object"}}, {"name": "list_collection_documents", "description": "List a collection's documents", "inputSchema": {"type": "object"}}, {"name": "search", "description": "Search", "inputSchema": {"type": "object"}}]}),
         _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
     };
 
@@ -1035,6 +1035,10 @@ impl FakeOutline {
 }
 
 async fn add_outline(server: &Server, name: &str) -> (std::sync::Arc<FakeOutline>, String) {
+    add_outline_as(server, name, "outline").await
+}
+
+async fn add_outline_as(server: &Server, name: &str, kind: &str) -> (std::sync::Arc<FakeOutline>, String) {
     let fake = std::sync::Arc::new(FakeOutline {
         documents: std::sync::Mutex::new(vec![
             json!({"id": "doc-slop", "title": "SLOP.md", "collectionId": "col-agents", "parentDocumentId": null, "text": "House rules."}),
@@ -1045,7 +1049,7 @@ async fn add_outline(server: &Server, name: &str) -> (std::sync::Arc<FakeOutline
         writes: std::sync::Mutex::new(Vec::new()),
     });
     let base = common::serve(axum::Router::new().route("/mcp", axum::routing::post(outline_mcp)).route("/api/{action}", axum::routing::post(outline_api)).with_state(fake.clone())).await;
-    let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": name, "kind": "outline", "url": base, "bearer_token": "outline-key-1234"}))).await;
+    let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": name, "kind": kind, "url": if kind == "mcp" { format!("{base}/mcp") } else { base }, "bearer_token": "outline-key-1234"}))).await;
     assert_eq!(status, 201, "{added}");
 
     (fake, added["id"].as_str().unwrap().to_string())
@@ -1097,6 +1101,21 @@ async fn every_outline_account_is_offered_for_team_roles_even_when_it_is_limited
     let (status, collections) = server.user.json(server.user.get(&format!("/api/v1/team-roles/outlines/{}/collections", ids[1]))).await;
     assert_eq!(status, 200, "{collections}");
     assert_eq!(collections[1], json!({"id": "col-agents", "name": "Agents"}));
+}
+
+#[tokio::test]
+async fn an_outline_added_as_a_plain_mcp_server_is_offered_and_its_roles_are_read() {
+    let server = Server::start().await;
+    let (_, id) = add_outline_as(&server, "Wiki", "mcp").await;
+
+    let (status, outlines) = server.user.json(server.user.get("/api/v1/team-roles/outlines")).await;
+    assert_eq!(status, 200, "{outlines}");
+    assert_eq!(outlines, json!([{"id": id, "name": "Wiki"}]));
+
+    roles_live_in(&server, &id, "col-agents").await;
+    let (status, roles) = server.user.json(server.user.get("/api/v1/team-roles")).await;
+    assert_eq!(status, 200, "{roles}");
+    assert_eq!(roles.as_array().unwrap().iter().map(|role| role["name"].clone()).collect::<Vec<_>>(), vec![json!("Patch scout"), json!("Gardener")]);
 }
 
 #[tokio::test]

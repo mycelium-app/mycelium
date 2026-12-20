@@ -80,6 +80,8 @@ impl KnownApp {
     }
 }
 
+const OUTLINE_TOOLS: [&str; 2] = ["list_collections", "list_collection_documents"];
+
 pub fn known_app(id: &str) -> Option<&'static KnownApp> {
     KNOWN_APPS.iter().find(|app| app.id == id)
 }
@@ -130,7 +132,22 @@ pub fn slug(name: &str) -> String {
 
 impl ServerRow {
     fn known_app(&self) -> Option<&'static KnownApp> {
-        known_app(&self.kind).or_else(|| self.settings["app"].as_str().and_then(known_app))
+        known_app(&self.kind).or_else(|| self.settings["app"].as_str().and_then(known_app)).or_else(|| self.offers_outline().then(|| known_app("outline")).flatten())
+    }
+
+    fn offers_outline(&self) -> bool {
+        let tools = OUTLINE_TOOLS.iter().all(|wanted| self.tools.iter().any(|tool| tool.name == *wanted));
+        let host = url::Url::parse(&self.url).ok().and_then(|url| url.host_str().map(str::to_lowercase)).is_some_and(|host| host.starts_with("outline.") || host.ends_with(".getoutline.com"));
+
+        self.kind == "mcp" && (tools || host)
+    }
+
+    pub fn api(&self) -> Option<&'static ApiSurface> {
+        if self.kind != "mcp" {
+            return None;
+        }
+
+        self.known_app()?.api.as_ref()
     }
 
     pub fn is_outline(&self) -> bool {

@@ -1,5 +1,5 @@
 use crate::auth::AuthUser;
-use crate::chat_tool_servers::{ApiSurface, ServerRow, bearer, known_app, list_owned, refreshable_after_rejection, renew};
+use crate::chat_tool_servers::{ApiSurface, ServerRow, bearer, list_owned, refreshable_after_rejection, renew};
 use crate::error::{ApiError, ApiResult};
 use crate::outbound::{BODY_LIMIT, Oversize, read_limited};
 use crate::state::AppState;
@@ -27,17 +27,9 @@ pub fn server_of(path: &str) -> Option<Uuid> {
     after.starts_with("proxy").then(|| Uuid::parse_str(id).ok()).flatten()
 }
 
-fn surface(server: &ServerRow) -> Option<&'static ApiSurface> {
-    if server.kind != "mcp" {
-        return None;
-    }
-
-    known_app(server.settings["app"].as_str()?)?.api.as_ref()
-}
-
 pub fn api_base(server: &ServerRow) -> Option<String> {
     let mut base = url::Url::parse(&server.url).ok()?;
-    base.set_path(surface(server)?.path);
+    base.set_path(server.api()?.path);
     base.set_query(None);
     base.set_fragment(None);
 
@@ -117,7 +109,7 @@ pub async fn proxy(State(state): State<AppState>, user: AuthUser, Path((server_i
     let Some(base) = api_base(server) else {
         return Err(ApiError::bad_request("api_unavailable", "This integration does not offer API access."));
     };
-    let Some(surface) = surface(server) else {
+    let Some(surface) = server.api() else {
         return Err(ApiError::bad_request("api_unavailable", "This integration does not offer API access."));
     };
 
