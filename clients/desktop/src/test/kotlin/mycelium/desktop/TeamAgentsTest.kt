@@ -3,8 +3,11 @@ package mycelium.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,6 +37,7 @@ import org.junit.After
 import org.junit.Rule
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -95,6 +99,7 @@ private fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>,
             path.endsWith("/duty/results") -> HttpStatusCode.OK to ScoutResults
             path.contains("/duty") -> HttpStatusCode.OK to ScoutDutyDetail
             path.endsWith("/assistants/scout") -> HttpStatusCode.OK to SleepingScout
+            path.endsWith("/conversations/w-harbour") -> HttpStatusCode.OK to conversation("w-harbour", "Bump the UI kit")
             path.matches(Regex(".*/conversations/c-[a-z]+")) -> HttpStatusCode.OK to path.substringAfterLast("/c-").let { owner -> conversation("c-$owner", owner).replace("\"status\"", "\"assistant_id\":\"$owner\",\"status\"") }
             path.endsWith("/assistants/archivist") -> HttpStatusCode.OK to ThreadedArchivist
             path.endsWith("/projects") -> HttpStatusCode.OK to "[${project("p-harbour", "harbour")},${project("p-ledger", "ledger")}]"
@@ -342,13 +347,20 @@ class TeamAgentsRenderTest {
     fun theDutyTabIsWholeAtPhoneWidth() = render(360, Route.AssistantSettings("scout", AssistantSection.Duty), "duty", "From Outline", dutyText)
 
     @Test
-    fun theNewTeamAgentDialogIsWholeAtDesktopWidth() = render(1280, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick() }
+    fun theNewTeamAgentDialogIsWholeAtDesktopWidth() = render(1280, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
 
     @Test
-    fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick() }
+    fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
 
     private val chooseText = listOf("Roles are documents under Team in an Outline collection. Choose where they live.", "Outline account", "Choose an account", "Collection", "Choose an account first", "The repositories it watches and prepares branches in.")
     private val emptyText = listOf("Roles are documents under Team in Agents on Personal docs", "Agents has no roles yet.", "Add the four base roles here", "Change where roles live")
+
+    private fun ComposeUiTest.changeLinkLinesUpWithTheIntro() {
+        val intro = onNodeWithText("Roles are documents under Team in", substring = true, useUnmergedTree = true).getBoundsInRoot().left
+        val link = onNodeWithText("Change where roles live", useUnmergedTree = true).getBoundsInRoot().left
+
+        assertTrue(abs((link - intro).value) <= 1f, "\"Change where roles live\" starts ${link - intro} from the text above it")
+    }
 
     @Test
     fun theDialogBeforeRolesHaveAPlaceIsWholeAtDesktopWidth() { location = "null"; roles = "[]"; render(1280, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
@@ -357,8 +369,55 @@ class TeamAgentsRenderTest {
     fun theDialogBeforeRolesHaveAPlaceIsWholeAtPhoneWidth() { location = "null"; roles = "[]"; render(360, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
 
     @Test
-    fun theDialogWithAnEmptyCollectionIsWholeAtDesktopWidth() { roles = "[]"; render(1280, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) }
+    fun theDialogWithAnEmptyCollectionIsWholeAtDesktopWidth() { roles = "[]"; render(1280, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
 
     @Test
-    fun theDialogWithAnEmptyCollectionIsWholeAtPhoneWidth() { roles = "[]"; render(360, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) }
+    fun theDialogWithAnEmptyCollectionIsWholeAtPhoneWidth() { roles = "[]"; render(360, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class PhoneMoreMenuTest {
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
+    private fun moreHas(width: Int, route: Route, more: String, items: List<String>) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout), { Roles })
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) }
+            }
+        }
+        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() } }.onFailure { throw AssertionError(onRoot(useUnmergedTree = true).printToString(), it) }
+        waitForIdle()
+        onNodeWithContentDescription(more).performClick()
+        runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(items.first()).fetchSemanticsNodes().isNotEmpty() } }.onFailure { throw AssertionError(onRoot(useUnmergedTree = true).printToString(), it) }
+
+        for (item in items) {
+            assertTrue(onAllNodesWithText(item).fetchSemanticsNodes().isNotEmpty(), "\"$item\" is not in More at $width px")
+        }
+    }
+
+    private val workspaceMenu = listOf("Pin", "Snooze", "Show terminal", "Archive")
+    private val assistantMenu = listOf("Pin", "Clear", "Settings", "Archive")
+
+    @Test
+    fun aWorkspaceConversationHasTheDesktopMenuInMore() = moreHas(1280, Route.Chat("w-harbour"), "More", workspaceMenu)
+
+    @Test
+    fun aWorkspaceConversationOnAPhoneHasEveryDesktopItemAndHeaderToolInMore() = moreHas(360, Route.Chat("w-harbour"), "More", workspaceMenu + listOf("Rename", "Git", "Environment"))
+
+    @Test
+    fun aPlainAssistantHasTheDesktopMenuInMore() = moreHas(1280, Route.Assistant("archivist"), "More for archivist", assistantMenu)
+
+    @Test
+    fun aPlainAssistantOnAPhoneHasEveryDesktopItemAndSessionsInMore() = moreHas(360, Route.Assistant("archivist"), "More for archivist", assistantMenu + listOf("Sessions", "Git", "Environment"))
+
+    @Test
+    fun aTeamAgentOnAPhoneHasEveryDesktopItemAndSessionsInMore() = moreHas(360, Route.Assistant("scout"), "More for scout", assistantMenu + listOf("Sessions", "Git", "Environment"))
 }

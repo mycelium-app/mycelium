@@ -733,6 +733,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     onManage = { assistant -> store.manageByAssistant(conversation, assistant) },
                     onTakeOver = { store.takeOver(conversation) },
                     onCloseSession = { store.closeSession(conversation) },
+                    onDismissFailure = { store.dismissFailure(conversation) },
                     onArchive = {
                         val archiving = conversation.archivedAt == null
                         store.setArchived(listOf(conversation), archiving)
@@ -1091,6 +1092,7 @@ private fun ConversationHeader(
     onManage: (Assistant) -> Unit,
     onTakeOver: () -> Unit,
     onCloseSession: () -> Unit,
+    onDismissFailure: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
     windowItem: WindowItem?,
@@ -1124,7 +1126,7 @@ private fun ConversationHeader(
     val placeInMore = !compact && measured && barWidth < reserved + placeWidth
     val touch = touchMin(Tokens.Size.ControlMd)
     val phoneTools = if (conversation.place != ConversationPlace.Scratch) 3 else 1
-    val toolsInMore = compact && slots != null && measured && barWidth < touch * (4 + phoneTools) + Tokens.Size.HeaderTitleMin
+    val toolsInMore = compact && measured && barWidth < touch * (4 + phoneTools) + Tokens.Size.HeaderTitleMin
 
     val nodeMenu: @Composable () -> Unit = {
         if (nodeMenuOpen && handOver != null) {
@@ -1259,9 +1261,7 @@ private fun ConversationHeader(
         }
 
         Box {
-            if (!compact || slots != null) {
-                MyButton({ menuOpen = true }, icon = MyIcon.MoreVertical, description = if (slots != null) "More for ${conversation.title}" else "More", muted = true)
-            }
+            MyButton({ menuOpen = true }, icon = MyIcon.MoreVertical, description = if (slots != null) "More for ${conversation.title}" else "More", muted = true)
 
             if (placeInMore) {
                 nodeMenu()
@@ -1341,6 +1341,10 @@ private fun ConversationHeader(
 
                     if (conversation.sessionOpenOn(node) && !archived) {
                         MenuItem("Close session", onClick = { menuOpen = false; onCloseSession() }, leading = MyIcon.Stop)
+                    }
+
+                    if (conversation.status == ConversationStatus.Failed && !archived) {
+                        MenuItem("Dismiss", onClick = { menuOpen = false; onDismissFailure() }, leading = MyIcon.Check)
                     }
 
                     MenuItem(if (archived) "Restore" else "Archive", onClick = { menuOpen = false; onArchive() }, leading = MyIcon.Archive)

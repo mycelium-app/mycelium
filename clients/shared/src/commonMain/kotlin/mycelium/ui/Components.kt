@@ -7,6 +7,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
@@ -914,11 +915,14 @@ fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = 
     }
 
     val gap = with(LocalDensity.current) { Tokens.Space.S1.roundToPx() }
+    val anchor = remember(gap) { BelowAnchor(gap) }
+    val room = with(LocalDensity.current) { anchor.room.takeIf { it < Int.MAX_VALUE }?.toDp() ?: Dp.Unspecified }
 
-    Popup(popupPositionProvider = remember(gap) { BelowAnchor(gap) }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    Popup(popupPositionProvider = anchor, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
             modifier
                 .width(width)
+                .heightIn(max = room)
                 .floating()
                 .verticalScroll(rememberScrollState())
                 .padding(Tokens.Space.S1),
@@ -929,7 +933,10 @@ fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = 
 }
 
 internal class BelowAnchor(private val gap: Int, private val centred: Boolean = false) : PopupPositionProvider {
+    var room by mutableIntStateOf(Int.MAX_VALUE)
+
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        room = maxOf(windowSize.height - anchorBounds.bottom, anchorBounds.top) - 2 * gap
         val fitsRight = anchorBounds.left + popupContentSize.width <= windowSize.width - gap
         val x = when {
             centred -> anchorBounds.center.x - popupContentSize.width / 2

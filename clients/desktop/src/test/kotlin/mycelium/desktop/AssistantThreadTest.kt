@@ -1,5 +1,7 @@
 package mycelium.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -7,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -21,12 +24,15 @@ import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
+import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import org.junit.After
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private fun session(id: String, title: String) =
     """{"id":"$id","owner":"u","node_id":"n1","agent":"chat","cwd":"","title":"$title","status":"review","assistant_id":"a1","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
@@ -42,7 +48,7 @@ private fun earlierSessions(withEarlier: Boolean): String {
 }
 
 private fun said(conversation: String, text: String) =
-    """[{"conversation_id":"$conversation","seq":1,"kind":"user_message","payload":{"text":"$text"},"created_at":"2026-10-22T10:00:00Z"}]"""
+    """[{"conversation_id":"$conversation","seq":1,"kind":"user_message","payload":{"text":"$text"},"created_at":"2026-10-22T10:00:00Z"},{"conversation_id":"$conversation","seq":2,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-10-22T10:00:02Z"}]"""
 
 private object ThreadPlatform : Platform {
     override val originUrl: String? = null
@@ -68,21 +74,26 @@ class AssistantThreadTest {
     private val queries = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     private fun shell(current: String?, withEarlier: Boolean = true) {
+        val store = threadStore(current, withEarlier)
+
+        rule.setContent { MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) } }
+    }
+
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
+    private fun threadStore(current: String?, withEarlier: Boolean, connected: Boolean = false): Store {
         var held = assistant(current)
-        val json = headersOf(HttpHeaders.ContentType, "application/json")
         val sessions = listOfNotNull(session("s2", "Today").takeIf { current != null }, session("s1", "Yesterday").takeIf { withEarlier })
-        val engine = MockEngine { request ->
-            val path = request.url.encodedPath
-
-            requests += "${request.method.value} $path" to String(request.body.toByteArray())
-            queries += path to request.url.encodedQuery
-
-            val reply = when {
+        val reply = { method: String, path: String ->
+            when {
                 path.endsWith("/experiments") -> EnabledExperiments
                 path.endsWith("/assistants") -> "[$held]"
                 path.endsWith("/secrets/JELLYFIN_KEY") -> """{"name":"JELLYFIN_KEY","state":"set","set_by":"person"}"""
                 path.endsWith("/assistants/a1/clear") -> assistant(null).also { held = it }
-                path.endsWith("/assistants/a1/prompt") && request.method == HttpMethod.Post -> session("s2", "Today").also { held = assistant("s2") }
+                path.endsWith("/assistants/a1/prompt") && method == HttpMethod.Post.value -> session("s2", "Today").also { held = assistant("s2") }
                 path.endsWith("/conversations") -> sessions.joinToString(prefix = "[", postfix = "]")
                 path.endsWith("/conversations/s2/events") -> said("s2", "Good morning")
                 path.endsWith("/assistants/a1/sessions") -> earlierSessions(withEarlier)
@@ -90,16 +101,68 @@ class AssistantThreadTest {
                 path.endsWith("/conversations/s2") -> session("s2", "Today")
                 path.matches(Regex(".*/conversations/e\\d+")) -> path.substringAfterLast("/").let { session(it, "Session ${it.drop(1)}") }
                 path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/model-providers") || path.endsWith("/groups") || path.endsWith("/projects") || path.endsWith("/nodes") -> "[]"
+                path.substringAfterLast("/") in ListEndpoints -> "[]"
                 else -> "{}"
             }
-
-            respond(reply, HttpStatusCode.OK, json)
         }
-        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        val api = if (connected) {
+            MyceliumApi(FakeControlPlane { method, path, _ -> HttpStatusCode.OK to reply(method, path) }.also { planes += it }.baseUrl, "token")
+        } else {
+            MyceliumApi("https://mycelium.test", "token", MockEngine { request ->
+                val path = request.url.encodedPath
+
+                requests += "${request.method.value} $path" to String(request.body.toByteArray())
+                queries += path to request.url.encodedQuery
+                respond(reply(request.method.value, path), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            })
+        }
+        val store = Store(api, scopes.create())
         runBlocking { store.refresh() }
 
-        rule.setContent { MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) } }
+        if (connected) {
+            store.start()
+        }
+
+        return store
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun sessionsMenuIsWhole(width: Int) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = threadStore("s2", withEarlier = true, connected = true)
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Good morning").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
+
+        if (width < 600) {
+            onNodeWithContentDescription("More for Today").performClick()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Sessions").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("Sessions").performClick()
+        } else {
+            onNodeWithContentDescription("Sessions").performClick()
+        }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Current").fetchSemanticsNodes().isNotEmpty() }
+        mainClock.advanceTimeBy(1_500)
+        saveShot("sessions-$width")
+        textIsWhole(listOf("Today", "Earlier", "Current", "12 turns", "Session 1", "Session 29"))
+
+        for (node in listOf(onNodeWithContentDescription("Search sessions"), onNodeWithText("Current", useUnmergedTree = true))) {
+            val bounds = node.fetchSemanticsNode().boundsInWindow
+
+            assertTrue(bounds.right <= width, "${node.fetchSemanticsNode().config} ends at ${bounds.right}, past the ${width} px window")
+        }
+    }
+
+    @Test
+    fun theSessionsMenuIsWholeAtDesktopWidth() = sessionsMenuIsWhole(1280)
+
+    @Test
+    fun theSessionsSheetIsWholeAtPhoneWidth() = sessionsMenuIsWhole(360)
 
     private fun present(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().size
 

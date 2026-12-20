@@ -180,7 +180,7 @@ fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
             }
 
             if (shownLocation != null) {
-                MyButton({ changingLocation = true }, text = "Change where roles live", muted = true, size = ButtonSize.Sm)
+                MyButton({ changingLocation = true }, text = "Change where roles live", muted = true, size = ButtonSize.Sm, flush = true)
             }
         }
 
