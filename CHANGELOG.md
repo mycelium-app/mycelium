@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.171
+
+- An assistant's earlier sessions open from a Sessions menu in its header, with search and Today, This week and Earlier groups; nothing from them loads until one is opened, and an opened session loads newest first. A busy assistant with many sessions no longer fetches them all when its thread opens.
+- Every item of the desktop conversation and assistant menus is in More on phones: More always shows, the header's tools and Sessions move into it when they do not fit, and a failed conversation can be dismissed from it.
+- A long menu stays below or above the button that opened it and scrolls, instead of covering the header. Menus shown as sheets on phones keep their rows in line with the header and clear of the screen edges.
+- Team roles live in an Outline collection you choose: the New team agent dialog and Settings, Team pick an Outline account and a collection, and Mycelium writes nothing to Outline until you press Add the four base roles here. Every Outline integration is offered, whichever groups it is limited to, including an Outline added as a plain MCP server.
+
 ## v0.34.170
 
 - Team agents: an assistant can be given a duty that it works on forever, in rounds. It sleeps between rounds and wakes on a new issue or comment, a push to main, a failed CI run on main, a dependency release in the repository or its workspace members, or its timer (2 hours by default). Interrupting it ends only the current round, Pause duty stops it after the round and Run now starts one.
