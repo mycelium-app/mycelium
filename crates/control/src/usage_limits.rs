@@ -287,7 +287,15 @@ pub async fn inspect_workflow_line(state: &AppState, node_id: Uuid, conversation
 }
 
 pub async fn schedule(state: &AppState, conversation_id: Uuid, at: DateTime<Utc>) -> ApiResult<()> {
-    let row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set resume_at = $2 where id = $1 and resume_at is distinct from $2 returning {CONVERSATION_COLUMNS}")))
+    schedule_where(state, conversation_id, at, "true").await
+}
+
+pub async fn schedule_while_failed(state: &AppState, conversation_id: Uuid, at: DateTime<Utc>) -> ApiResult<()> {
+    schedule_where(state, conversation_id, at, "status = 'failed'").await
+}
+
+async fn schedule_where(state: &AppState, conversation_id: Uuid, at: DateTime<Utc>, condition: &'static str) -> ApiResult<()> {
+    let row = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set resume_at = $2 where id = $1 and resume_at is distinct from $2 and {condition} returning {CONVERSATION_COLUMNS}")))
         .bind(conversation_id)
         .bind(at)
         .fetch_optional(&state.pool)

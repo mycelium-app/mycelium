@@ -644,7 +644,7 @@ async fn wait_for_a_free_session(state: &AppState, node_id: Uuid, conversation_i
     let recorded = record_requeuing(state, node_id, conversation_id, Some(seq), EventKind::SessionNotice, notice, Some(ConversationStatus::Failed), owner.is_some()).await?;
 
     if owner.is_some() && recorded {
-        crate::usage_limits::schedule(state, conversation_id, chrono::Utc::now() + chrono::Duration::seconds(crate::usage_limits::RESUME_DELAY_SECONDS)).await?;
+        crate::usage_limits::schedule_while_failed(state, conversation_id, chrono::Utc::now() + chrono::Duration::seconds(crate::usage_limits::RESUME_DELAY_SECONDS)).await?;
     }
 
     Ok(())
@@ -739,7 +739,7 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     };
 
     if let Some(at) = resume_at.into_iter().chain(freed_at).min().filter(|_| recorded && !switched) {
-        crate::usage_limits::schedule(state, conversation_id, at).await?;
+        crate::usage_limits::schedule_while_failed(state, conversation_id, at).await?;
     }
 
     Ok(())
