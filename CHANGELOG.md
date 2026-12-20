@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.34.170
+
+- Team agents: an assistant can be given a duty that it works on forever, in rounds. It sleeps between rounds and wakes on a new issue or comment, a push to main, a failed CI run on main, a dependency release in the repository or its workspace members, or its timer (2 hours by default). Interrupting it ends only the current round, Pause duty stops it after the round and Run now starts one.
+- A duty only runs on spare quota: it waits while the 5-hour window is at or above 50%, the weekly window at or above 70%, or the agent has used its daily token cap (3M by default).
+- Roles come from Outline: each document under Agents/Team is a role that sets the default duty, wake triggers, spend and branch prefix, and a change applies at the next round.
+- A team agent hands over a prepared branch with a write-up on its Mycelium issue. Its page lists them under Ready for you, Pick up opens a workspace on the branch with the write-up as the first message, and branches show Retesting or Stale when main moves until the agent has rebased and retested them. A daily digest goes to the feed, and the agent keeps a journal per issue so it does not repeat dead ends.
+- Hard limits: a team agent never pushes to a default branch or outside its own branch prefix, never writes to GitHub or GitLab, and on Linux runs in a sandbox where SSH keys, forge logins, git credential stores and the node's state are unreadable. A remote URL holding a token is refused. Team agents are refused on Windows and macOS until their sandbox is proven there.
+- The sidebar has a Team section showing what each agent is doing, its page shows the duty and Ready for you, settings have a Duty tab, and New team agent starts one from a role.
+- On phones, an assistant's name keeps its room in the conversation header, and the header's tools move into the More menu when they do not fit.
+
 ## v0.34.169
 
 - A conversation can be handed over to another node at any time, including when its node is offline. The node keeps a copy of the working tree (branch, uncommitted and untracked changes, and commits no remote has) on the control plane, taken at every turn end and within 2 seconds of any edit, and other nodes with the project keep the transcript ready, so a hand-over sends only what they lack. Claude Code, Codex, Mistral Vibe and OpenCode sessions all travel.
