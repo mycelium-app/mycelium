@@ -142,7 +142,7 @@ import mycelium.state.loginMethodName
 import mycelium.state.statusSectionName
 
 @Composable
-fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: () -> Unit, onOpenNodes: () -> Unit = {}, onOpenNode: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}, panels: Boolean = true, header: HeaderSlots? = null, onManageActions: () -> Unit = {}, windowItem: WindowItem? = null, elsewhere: Elsewhere? = null, cite: Annotation? = null) {
+fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: () -> Unit, onOpenNodes: () -> Unit = {}, onOpenProject: (String) -> Unit = {}, onOpenNode: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}, onOpenArtefact: (String) -> Unit = {}, panels: Boolean = true, header: HeaderSlots? = null, onManageActions: () -> Unit = {}, windowItem: WindowItem? = null, elsewhere: Elsewhere? = null, cite: Annotation? = null) {
     val api = store.api
     var watches by remember(id) { mutableStateOf<List<Watch>>(emptyList()) }
 
@@ -356,6 +356,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
     val node = if (conversation.runsOnModel) null else state.nodes[conversation.nodeId]
     val handOver = rememberHandOver(store, state, conversation, node)
+    val offlineHandOver = handOver?.takeIf { it.offline }
     val defaultSignIn = node?.logins?.firstOrNull { it.agent == conversation.agent && !it.managed && it.account?.contains('@') == true }
     val accountPicker = run {
         val favourites = rememberFavouriteModels(store)
@@ -617,7 +618,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
         node?.let { FolderBrowserDialog(store, it.id, it.name, parentFolder(path), onChoose = { browsingPath = null }, onDismiss = { browsingPath = null }) }
     }
 
-    CompositionLocalProvider(LocalBroughtIn provides BroughtInActions(store, state, onOpenConversation), LocalLeftBehind provides LeftBehindActions(store, id) { tab -> openPanel(SidePanel.Git); store.openDiffTab(id, tab) }, LocalThreadSubagents provides ThreadSubagents(store, state, id, onOpenConversation), LocalPathOpener provides pathOpener, LocalAnnotate provides annotate, LocalGeneratedUiActions provides generatedActions, LocalAttachmentBytes provides store::attachmentBytes, LocalRemoteImages provides remember(id) { store.remoteImages(id) }, LocalArtifactOpener provides artefactOpener, LocalAppViewer provides appViewer, LocalAgentOpener provides agentOpener, LocalConversationWorkflows provides conversationWorkflows, LocalOutlineOpener provides showOutline, LocalOutlinePage provides shownOutlinePage, LocalIdeTarget provides ideTarget, LocalComposerPlaceholder provides (handOver?.freshest?.let { "Your message continues on ${it.node.name}" } ?: LocalComposerPlaceholder.current)) {
+    CompositionLocalProvider(LocalBroughtIn provides BroughtInActions(store, state, onOpenConversation), LocalLeftBehind provides LeftBehindActions(store, id) { tab -> openPanel(SidePanel.Git); store.openDiffTab(id, tab) }, LocalThreadSubagents provides ThreadSubagents(store, state, id, onOpenConversation), LocalPathOpener provides pathOpener, LocalAnnotate provides annotate, LocalGeneratedUiActions provides generatedActions, LocalAttachmentBytes provides store::attachmentBytes, LocalRemoteImages provides remember(id) { store.remoteImages(id) }, LocalArtifactOpener provides artefactOpener, LocalAppViewer provides appViewer, LocalAgentOpener provides agentOpener, LocalConversationWorkflows provides conversationWorkflows, LocalOutlineOpener provides showOutline, LocalOutlinePage provides shownOutlinePage, LocalIdeTarget provides ideTarget, LocalComposerPlaceholder provides (offlineHandOver?.freshest?.let { "Your message continues on ${it.node.name}" } ?: LocalComposerPlaceholder.current)) {
         val walkthrough = state.walkthroughs[id]?.takeIf { !it.dismissed && conversation.hasSession }
 
         val density = LocalDensity.current
@@ -704,6 +705,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     onNode = { nodeSheetOpen = true },
                     handOver = handOver,
                     onOpenNodes = onOpenNodes,
+                    onOpenProject = onOpenProject,
                     moveSheet = { dismiss -> MoveSheet(store, state, conversation, dismiss, onOpenConversation) },
                     ide = ideControls,
                     terminalShown = terminalShown,
@@ -840,7 +842,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     }
                 }
 
-                CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions), LocalStoppedBy provides handOver?.node?.name) {
+                CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions), LocalStoppedBy provides offlineHandOver?.node?.name) {
                     ThreadView(
                         items = awaitingPickUp(withoutReturned(thread, queue), agentWorking) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
                         outbox = outboxControls,
@@ -896,7 +898,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                         })
                     }
 
-                    handOver?.let { OfflineNotice(it, runningTools(thread)) }
+                    offlineHandOver?.let { OfflineNotice(it, runningTools(thread)) }
 
                     key(id, queueEditing?.queueId) {
                         Composer(
@@ -906,7 +908,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                             stopping = (stopping || closing) && !stopFailed,
                             queue = shownQueue.map { if (it.id == queueEditing?.queueId) it.copy(editing = true) else it },
                             onSend = { text ->
-                                handOver?.freshest?.let { handOver.start(it.node) }
+                                offlineHandOver?.freshest?.let { offlineHandOver.start(it.node) }
                                 send(text)
                             },
                             pendingCitations = citations,
@@ -1061,6 +1063,7 @@ private fun ConversationHeader(
     onNode: () -> Unit,
     handOver: HandOver?,
     onOpenNodes: () -> Unit,
+    onOpenProject: (String) -> Unit,
     moveSheet: @Composable (onDismiss: () -> Unit) -> Unit,
     ide: IdeControls?,
     terminalShown: Boolean,
@@ -1115,7 +1118,19 @@ private fun ConversationHeader(
 
     val nodeMenu: @Composable () -> Unit = {
         if (nodeMenuOpen && handOver != null) {
-            HandOverMenu(handOver) { nodeMenuOpen = false }
+            HandOverMenu(handOver, { nodeMenuOpen = false }, project, onOpenProject) {
+                if (!handOver.offline) {
+                    Hairline()
+
+                    Column {
+                        if (conversation.place != ConversationPlace.Scratch) {
+                            MenuItem("Move", onClick = { nodeMenuOpen = false; moveOpen = true }, leading = MyIcon.Move)
+                        }
+
+                        MenuItem("All nodes", onClick = { nodeMenuOpen = false; onOpenNodes() }, leading = MyIcon.Server)
+                    }
+                }
+            }
         } else if (nodeMenuOpen) {
             MenuPopup(onDismiss = { nodeMenuOpen = false }) {
                 if (conversation.place != ConversationPlace.Scratch) {
@@ -1175,7 +1190,7 @@ private fun ConversationHeader(
             MyButton(onEnvironment, icon = MyIcon.Desktop, description = "Environment", muted = true)
         } else if (compact) {
             WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch, compact = true)
-            if (handOver != null) {
+            if (handOver?.offline == true) {
                 Box {
                     MyButton({ nodeMenuOpen = true }, icon = nodeIcon(handOver.node), iconColour = colors.textFaint, description = "${handOver.node.name} is offline, open the node menu", muted = true, selected = nodeMenuOpen)
                     nodeMenu()
@@ -1195,16 +1210,16 @@ private fun ConversationHeader(
                 Row(Modifier.onSizeChanged { placeWidth = with(density) { it.width.toDp() } }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                     WatchingButton(watches, watchStatus, onOpenWatch, onStopWatch)
 
-                    if (conversation.hasWorkspace) {
+                    if (conversation.hasWorkspace && conversation.assistantId == null) {
                         ProjectBreadcrumb(project, projects, nodes, onProject, setUpFolder = conversation.cwd.takeIf { project == null }, onSetUp = onSetUp)
                     }
 
                     if (node != null) {
                         Box {
-                            if (handOver != null) {
+                            if (handOver?.offline == true) {
                                 MyButton({ nodeMenuOpen = true }, text = "${node.name} offline", icon = nodeIcon(node), iconColour = colors.textFaint, trailingIcon = MyIcon.ChevronDown, description = "${node.name} is offline, open the node menu", size = ButtonSize.Sm, muted = true, selected = nodeMenuOpen)
                             } else {
-                                MyButton({ nodeMenuOpen = true }, text = node.name, icon = nodeIcon(node), trailingIcon = MyIcon.ChevronDown, description = "Running on ${node.name}, open the node menu", size = ButtonSize.Sm, muted = true)
+                                MyButton({ nodeMenuOpen = true }, text = node.name, icon = if (handOver?.paused != null) MyIcon.Alert else nodeIcon(node), iconColour = if (handOver?.paused != null) colors.statusAttention else null, trailingIcon = MyIcon.ChevronDown, description = if (handOver?.paused != null) "Running on ${node.name}, sync paused, open the node menu" else "Running on ${node.name}, open the node menu", size = ButtonSize.Sm, muted = true, selected = nodeMenuOpen)
                             }
                             nodeMenu()
                         }

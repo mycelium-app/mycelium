@@ -37,6 +37,12 @@ import mycelium.api.NodeSummary
 import mycelium.api.NodeWorkingCopy
 import mycelium.api.PatchConversationRequest
 import mycelium.api.WorkingCopy
+import mycelium.api.Project
+import mycelium.api.SyncMegabyteBytes
+import mycelium.api.SyncPause
+import mycelium.state.ago
+import mycelium.state.instantOrNull
+import kotlin.time.Clock
 import mycelium.state.AppState
 import mycelium.state.DiffTab
 import mycelium.state.Store
@@ -63,7 +69,12 @@ class HandOver(
     val moving: Boolean,
     val failure: String?,
     private val onFailure: (String?) -> Unit,
+    val refresh: () -> Unit,
 ) {
+    val offline: Boolean get() = !node.online
+
+    val paused: SyncPause? get() = copy?.paused
+
     val freshest: HandOverTarget? get() = targets.firstOrNull()
 
     fun start(target: NodeSummary, then: suspend () -> Unit = {}) {
@@ -87,7 +98,7 @@ class HandOver(
         val readyAt = target.readyAt
 
         if (readyAt != null) {
-            return "Ready now, with the copy from ${utcStamp(readyAt, withSeconds = true)}"
+            return "${if (paused == null) "Ready now" else "Ready"}, with the copy from ${utcStamp(readyAt, withSeconds = true)}"
         }
 
         return "Downloads the copy first, about ${copySeconds(copy?.bytes ?: 0L)} s"
@@ -97,28 +108,30 @@ class HandOver(
 @Composable
 fun rememberHandOver(store: Store, state: AppState, conversation: Conversation, node: NodeSummary?): HandOver? {
     val scope = rememberCoroutineScope()
-    val offline = node != null && !node.online && conversation.hasWorkspace && !conversation.runsOnModel
+    val offline = node != null && !node.online
+    val shown = node != null && conversation.hasWorkspace && !conversation.runsOnModel
     var copy by remember(conversation.id) { mutableStateOf<WorkingCopy?>(null) }
     var failure by remember(conversation.id) { mutableStateOf<String?>(null) }
+    var asked by remember(conversation.id) { mutableStateOf(0) }
 
-    LaunchedEffect(conversation.id, offline) {
-        if (offline) {
+    LaunchedEffect(conversation.id, shown, offline, asked) {
+        if (shown) {
             copy = runCatching { store.api.workingCopy(conversation.id) }.getOrNull()
         }
     }
 
-    if (!offline || node == null) {
+    if (!shown || node == null) {
         return null
     }
 
     val held = copy
     val readyAt = held?.ready.orEmpty().associate { it.nodeId to it.takenAt }
-    val targets = if (held == null) emptyList() else handOverTargets(state, node, readyAt)
+    val targets = if (held?.takenAt == null && offline) emptyList() else handOverTargets(state, node, readyAt)
     val progress = state.moves[conversation.id]
     val moving = progress?.state == MoveState.Waiting || progress?.state == MoveState.Moving
     val shownFailure = failure ?: progress?.message.takeIf { progress?.state == MoveState.Failed }
 
-    return HandOver(store, scope, conversation, node, held, targets, moving, shownFailure) { failure = it }
+    return HandOver(store, scope, conversation, node, held, targets, moving, shownFailure, { failure = it }) { asked++ }
 }
 
 @Composable
@@ -155,24 +168,38 @@ fun leftBehind(stopped: List<String>, files: List<String>, node: String): String
 }
 
 @Composable
-fun HandOverMenu(handOver: HandOver, onDismiss: () -> Unit) {
+fun HandOverMenu(handOver: HandOver, onDismiss: () -> Unit, project: Project? = null, onOpenProject: (String) -> Unit = {}, more: @Composable () -> Unit = {}) {
     val colors = MyTheme.colors
     val node = handOver.node
     val copy = handOver.copy
+    val takenAt = copy?.takenAt
+    val paused = handOver.paused
+    val assistant = handOver.conversation.assistantId != null
     var chosenId by remember { mutableStateOf<String?>(null) }
     val chosen = handOver.targets.firstOrNull { it.node.id == chosenId } ?: handOver.freshest
     var byItself by remember(handOver.conversation.handOverByItself) { mutableStateOf(handOver.conversation.handOverByItself) }
-    val since = node.lastSeenAt?.let { "Since ${utcStamp(it)}." }
-    val synced = copy?.let { "Last synced ${utcStamp(it.takenAt, withSeconds = true)}." }
+    val status = when {
+        handOver.offline -> listOfNotNull(node.lastSeenAt?.let { "Since ${utcStamp(it)}." }, takenAt?.let { "Last synced ${utcStamp(it, withSeconds = true)}." }).joinToString(" ")
+        takenAt == null -> "Online. Not synced yet."
+        paused != null -> "Online. Last synced ${utcStamp(takenAt, withSeconds = true)}."
+        assistant -> "Online. Transcript and storage synced ${syncedAgo(takenAt)}."
+        else -> "Online. Synced ${syncedAgo(takenAt)}, at ${utcStamp(takenAt, withSeconds = true)}."
+    }
+
+    LaunchedEffect(Unit) { handOver.refresh() }
 
     MenuPopup(onDismiss = onDismiss, width = Tokens.Size.LoginPopover) {
         Column(Modifier.padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             Column {
-                Label("${node.name} is offline", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                listOfNotNull(since, synced).joinToString(" ").takeIf { it.isNotEmpty() }?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+                Label(if (handOver.offline) "${node.name} is offline" else node.name, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+                status.takeIf { it.isNotEmpty() }?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
             }
 
-            if (copy == null) {
+            if (paused != null && !handOver.offline) {
+                SyncPausedNotice(paused, project?.let { shown -> { onDismiss(); onOpenProject(shown.id) } }, project?.name)
+            }
+
+            if (handOver.offline && takenAt == null) {
                 Label("No copy of this conversation's folder has been taken, so it continues when ${node.name} is back.", style = Tokens.Type.Meta, color = colors.textMuted)
             } else if (handOver.targets.isEmpty()) {
                 Label("No other node is online. Start or join another node to hand over to it.", style = Tokens.Type.Meta, color = colors.textMuted)
@@ -219,8 +246,42 @@ fun HandOverMenu(handOver: HandOver, onDismiss: () -> Unit) {
                     Label("When its node goes offline, to the node with the freshest copy", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
             }
+
+            more()
         }
     }
+}
+
+@Composable
+private fun SyncPausedNotice(paused: SyncPause, onOpenProject: (() -> Unit)?, projectName: String?) {
+    val colors = MyTheme.colors
+    val largest = paused.largest.joinToString(", ") { "${it.path} ${megabytes(it.bytes)}" }
+
+    Column(Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
+            Icon(MyIcon.Alert, colors.statusAttention, Tokens.Size.IconSm)
+
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+                Label("Sync paused at ${utcStamp(paused.at)}", style = Tokens.Type.UiStrong)
+                Label("The copy is ${megabytes(paused.bytes)}, over the ${megabytes(paused.limit)} limit.${if (largest.isEmpty()) "" else " Largest: $largest."}", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
+        }
+
+        if (onOpenProject != null && projectName != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                MyButton(onOpenProject, text = "Open $projectName settings", size = ButtonSize.Sm, muted = true)
+            }
+        }
+    }
+}
+
+private fun megabytes(bytes: Long): String = "${(bytes + SyncMegabyteBytes / 2) / SyncMegabyteBytes} MB"
+
+private fun syncedAgo(iso: String): String {
+    val then = instantOrNull(iso) ?: return ""
+    val seconds = (Clock.System.now() - then).inWholeSeconds.coerceAtLeast(0)
+
+    return if (seconds < 60) "$seconds s ago" else ago(iso)
 }
 
 @Composable
@@ -229,10 +290,10 @@ fun OfflineNotice(handOver: HandOver, stopped: List<String>) {
     val node = handOver.node
     val copy = handOver.copy
     val since = node.lastSeenAt?.let { " at ${utcStamp(it)}" }.orEmpty()
-    val detail = if (copy == null) {
+    val detail = if (copy?.takenAt == null) {
         "No copy of its folder was taken, so it continues when ${node.name} is back."
     } else {
-        listOfNotNull("Its copy was synced at ${utcStamp(copy.takenAt, withSeconds = true)}.", leftBehind(stopped, copy.ignoredFiles, node.name)).joinToString(" ")
+        listOfNotNull(copy.takenAt?.let { "Its copy was synced at ${utcStamp(it, withSeconds = true)}." }, leftBehind(stopped, copy.ignoredFiles, node.name)).joinToString(" ")
     }
 
     val freshest = handOver.freshest

@@ -324,6 +324,43 @@ async fn an_assistants_conversation_moves_with_its_storage_transcript_and_secret
     assert!(listed.as_array().unwrap().iter().any(|file| file["path"] == "notes/between-turns.md"), "{listed}");
 }
 
+
+#[tokio::test]
+async fn an_assistants_conversation_whose_node_went_offline_moves_from_the_copy_on_a_node_with_the_agent_signed_in() {
+    let (mut moving, id) = start_assistant(ASSISTANT_NODE_VERSION).await;
+    let root = format!(".mycelium-assistants/{id}");
+    let source_transcript = format!(".claude/projects/-w--mycelium-assistants-{id}/acp-1.jsonl");
+    let engine = base64::engine::general_purpose::STANDARD;
+    moving.source.send(NodeToControl::Transcript { path: source_transcript.clone(), offset: 0, data: engine.encode("one\ntwo\nxyz"), size: None }).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: json!({"path": format!("/w/{root}"), "transcript": {"path": source_transcript, "bytes": 11}}) }).await;
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::KeepStandby { .. }));
+    let Moving { server, source, mut target, conversation, .. } = moving;
+    let user = server.user.clone();
+    let source_id = source.id;
+    drop(source);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        (nodes.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(())
+    })
+    .await;
+
+    let (status, accepted) = user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
+    assert_eq!((status, accepted["state"].clone()), (202, json!("moving")), "{accepted}");
+    let written = next_matching(&mut target, |message| match message {
+        ControlToNode::WriteFolder { root, files, .. } => Some((root.clone(), files.iter().map(|file| file.path.clone()).collect::<Vec<_>>())),
+        _ => None,
+    })
+    .await;
+    let (cwd, command) = answer_next(&mut target, Ok(json!({"path": format!("/b/{root}")}))).await;
+    next_matching(&mut target, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    target.start_session(conversation, SESSION).await;
+    eventually("the move to finish", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await.1["state"] == json!("done")).then_some(()) }).await;
+
+    assert_eq!(written, (root.clone(), vec!["AGENTS.md".to_string(), "notes/old.md".to_string()]));
+    assert_eq!((cwd.as_str(), command), (root.as_str(), GitCommand::Folder { session_id: None }));
+    assert_eq!(server.conversation(conversation).await["node_id"], json!(target.id));
+}
 #[tokio::test]
 async fn forking_an_assistants_conversation_keeps_the_fork_with_the_assistant() {
     let (mut moving, id) = start_assistant(ASSISTANT_NODE_VERSION).await;

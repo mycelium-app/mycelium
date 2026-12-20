@@ -22,16 +22,21 @@ async fn keep_ready(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
         return Ok(());
     };
     let held = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>("select project_id, acp_session_id from conversations where id = $1 and node_id = $2").bind(conversation_id).bind(copy.node_id).fetch_optional(&state.pool).await?;
-    let Some((Some(project_id), Some(session_id))) = held else {
+    let Some((project_id, Some(session_id))) = held else {
         return Ok(());
     };
     let Ok(content) = tokio::fs::read(state.config.data_dir.join("transcripts").join(copy.node_id.to_string()).join(path)).await else {
         return Ok(());
     };
     let nodes = sqlx::query_as::<_, (Uuid, Option<String>, Option<i64>)>(
-        "select distinct checkouts.node_id, standby.session_id, standby.bytes from project_checkouts checkouts
-         left join standby_copies standby on standby.conversation_id = $1 and standby.node_id = checkouts.node_id
-         where checkouts.project_id = $2 and checkouts.node_id <> $3",
+        "select distinct holders.node_id, standby.session_id, standby.bytes from (
+             select node_id from project_checkouts where project_id = $2
+             union
+             select l.node_id from logins l join nodes n on n.id = l.node_id and n.revoked_at is null join conversations c on c.id = $1
+             where c.assistant_id is not null and l.agent = c.agent and l.state = 'signed_in' and (c.account is null or l.account = c.account)
+         ) holders
+         left join standby_copies standby on standby.conversation_id = $1 and standby.node_id = holders.node_id
+         where holders.node_id <> $3",
     )
     .bind(conversation_id)
     .bind(project_id)

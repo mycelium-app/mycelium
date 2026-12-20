@@ -708,6 +708,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                             route.id,
                             onArchived = { if (window != null) platform.closeChatWindow(window) else onRoute(Route.Empty) },
                             onOpenNodes = { openNodes(null) },
+                            onOpenProject = { onRoute(Route.Project(it)) },
                             onOpenNode = openNodes,
                             onOpenConversation = { onRoute(Route.Chat(it)) },
                             onOpenArtefact = { onRoute(Route.Artefact(it)) },

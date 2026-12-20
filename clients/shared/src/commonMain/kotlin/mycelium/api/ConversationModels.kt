@@ -290,11 +290,18 @@ data class MovePlan(
 @Serializable
 data class WorkingCopy(
     @SerialName("node_id") val nodeId: String,
-    @SerialName("taken_at") val takenAt: String,
+    @SerialName("taken_at") val takenAt: String? = null,
     val bytes: Long = 0,
     @SerialName("ignored_files") val ignoredFiles: List<String> = emptyList(),
     val ready: List<ReadyCopy> = emptyList(),
+    val paused: SyncPause? = null,
 )
+
+@Serializable
+data class SyncPause(val at: String, val bytes: Long, val limit: Long, val largest: List<LargestFile> = emptyList())
+
+@Serializable
+data class LargestFile(val path: String, val bytes: Long)
 
 @Serializable
 data class ReadyCopy(@SerialName("node_id") val nodeId: String, @SerialName("taken_at") val takenAt: String)

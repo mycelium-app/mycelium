@@ -2376,6 +2376,25 @@ async fn a_finished_turn_sends_a_copy_of_the_working_tree_with_its_unsaved_chang
     assert_eq!((conversation_id, copy["branch"].as_str(), copy["changed_files"].as_u64()), (conversation, Some("feature/sync"), Some(1)));
 }
 
+
+#[tokio::test]
+async fn a_finished_turn_in_a_folder_that_is_not_a_repository_sends_a_copy_naming_the_folder() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let folder = fixture.root.path().join("projects").join("demo");
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(1);
+    start_conversation(&mut connection, conversation).await;
+
+    prompt(&connection, conversation, "hello");
+    let copy = connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { .. })).await;
+
+    let NodeToControl::WorkingCopy { conversation_id, copy } = copy else {
+        unreachable!();
+    };
+    assert_eq!((conversation_id, copy["path"].as_str(), copy.get("branch")), (conversation, Some(folder.to_str().unwrap()), None));
+}
 #[tokio::test]
 async fn an_edit_between_turns_sends_a_new_copy_of_the_working_tree() {
     let mut control = ControlServer::start().await;

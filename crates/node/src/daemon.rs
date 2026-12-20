@@ -999,7 +999,12 @@ impl Daemon {
                 tracing::debug!(conversation = %conversation_id, "kept no copy of the OpenCode session: {error:#}");
             }
 
-            match crate::git::run(&cwd, mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone(), sync }) {
+            let command = match crate::git::git(&cwd, &["rev-parse", "--git-dir"], &[]).is_ok() {
+                true => mycelium_proto::link::GitCommand::Snapshot { session_id: session_id.clone(), sync },
+                false => mycelium_proto::link::GitCommand::Folder { session_id: session_id.clone() },
+            };
+
+            match crate::git::run(&cwd, command) {
                 Ok(mut copy) => {
                     if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
                         copy["transcript"] = transcript;

@@ -62,6 +62,16 @@ private const val HandedOver = """[{"conversation_id":"c1","seq":1,"kind":"hande
 
 private const val LeftBehind = """[{"conversation_id":"c1","seq":1,"kind":"left_behind","created_at":"2026-10-22T13:41:02Z","payload":{"from_node_id":"n1","from_node_name":"willow","branch":"mycelium/left/c1-20261022T134100Z","changed_files":3,"left_at":"2026-10-22T13:41:00Z","copied_at":"2026-10-22T13:02:39Z","commit":"89abcdef0123456789abcdef0123456789abcdef"}}]"""
 
+private val OnlineNodes = OfflineNodes.replace("\"online\":false", "\"online\":true")
+
+private val HarbourChat = OfflineChat.replace("\"cwd\":\"/work/backups\"", "\"cwd\":\"/work/backups\",\"project_id\":\"p1\"")
+
+private const val HarbourProjects = """[{"id":"p1","node_id":"n1","name":"harbour","path":"/work/backups","created_at":"2026-10-22T10:00:00Z"}]"""
+
+private const val PausedCopy = """{"node_id":"n1","branch":"main","changed_files":2,"taken_at":"2026-10-22T12:48:03Z","bytes":1500000,"ignored_files":[],"ready":[{"node_id":"n2","taken_at":"2026-10-22T12:48:03Z"}],"left_behind":[],"paused":{"at":"2026-10-22T12:48:30Z","bytes":74448896,"limit":67108864,"largest":[{"path":"fixtures/dump.sqlite","bytes":54525952},{"path":"vendor/pdfium.tar","bytes":14680064}]}}"""
+
+private val AssistantChat = OfflineChat.replace("\"cwd\":\"/work/backups\"", "\"cwd\":\".mycelium-assistants/a1\",\"assistant_id\":\"a1\"")
+
 private const val NodeCopies = """[{"conversation_id":"c1","title":"Backups","taken_at":"2026-10-22T13:02:39Z","goes_to":"n2","ready":[{"node_id":"n2","taken_at":"2026-10-22T13:02:39Z"}],"bytes":3500000},
 {"conversation_id":"c9","title":"Release checklist","taken_at":null,"goes_to":null,"ready":[],"bytes":0}]"""
 
@@ -91,22 +101,23 @@ class HandOverTest {
 
     private var refusesApply = false
 
-    private fun store(events: String = "[]", nodes: String = OfflineNodes): Store {
+    private fun store(events: String = "[]", nodes: String = OfflineNodes, copy: String = Copy, chat: String = OfflineChat): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val body = String(request.body.toByteArray())
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/working-copy") -> Copy
+                path.endsWith("/working-copy") -> copy
                 path.endsWith("/working-copies") -> NodeCopies
                 path.endsWith("/hand-over") -> """{"handing_over":1}"""
                 path.endsWith("/left-behind/apply") -> if (refusesApply) """{"error":"left_behind_refused","message":"The changes left behind do not apply to this folder."}""" else """{"applied_files":3}"""
                 path.endsWith("/move") && request.method == HttpMethod.Post -> """{"conversation_id":"c1","node_id":"n2","state":"moving"}"""
                 path.endsWith("/move") -> "null"
                 path.endsWith("/nodes") -> nodes
-                path.endsWith("/conversations") -> "[$OfflineChat]"
-                path.endsWith("/conversations/c1") -> OfflineChat
+                path.endsWith("/conversations") -> "[$chat]"
+                path.endsWith("/projects") -> HarbourProjects
+                path.endsWith("/conversations/c1") -> chat
                 path.endsWith("/events") -> events
                 path.endsWith("/queue") -> "[]"
                 else -> "{}"
@@ -122,8 +133,8 @@ class HandOverTest {
         return store
     }
 
-    private fun open(events: String = "[]", nodes: String = OfflineNodes) {
-        val store = store(events, nodes)
+    private fun open(events: String = "[]", nodes: String = OfflineNodes, copy: String = Copy, chat: String = OfflineChat) {
+        val store = store(events, nodes, copy, chat)
         rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) } }
     }
 
@@ -280,6 +291,50 @@ class HandOverTest {
         waitForText("Left on willow")
         rule.onNodeWithContentDescription("Close git").assertIsDisplayed()
     }
+
+    @Test
+    fun theNodeChipOfAnOnlineConversationSaysWhenItSyncedAndHandsOverToAReadyNode() {
+        open(nodes = OnlineNodes)
+        waitForText("Backups")
+
+        rule.onNodeWithContentDescription("Running on willow, open the node menu").performClick()
+
+        rule.onNodeWithText("Online. Synced", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Ready now, with the copy from", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Move").assertIsDisplayed()
+        rule.onNodeWithText("Hand over to build-01").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n2"}""", movedTo())
+        assertEquals(0, rule.onAllNodesWithText("went offline", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aPausedSyncShowsOnTheChipAndTheMenuNamesTheLimitAndTheLargestFiles() {
+        open(nodes = OnlineNodes, copy = PausedCopy, chat = HarbourChat)
+        waitForText("Backups")
+
+        rule.onNodeWithContentDescription("Running on willow, sync paused, open the node menu").performClick()
+
+        rule.onNodeWithText("Sync paused at", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("The copy is 71 MB, over the 64 MB limit. Largest: fixtures/dump.sqlite 52 MB, vendor/pdfium.tar 14 MB.").assertIsDisplayed()
+        rule.onNodeWithText("Ready, with the copy from", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Open harbour settings").performClick()
+
+        waitForText("Sync size limit")
+    }
+
+    @Test
+    fun anAssistantsNodeMenuSaysItsTranscriptAndStorageAreSynced() {
+        open(nodes = OnlineNodes, chat = AssistantChat)
+        waitForText("Backups")
+
+        rule.onNodeWithContentDescription("Running on willow, open the node menu").performClick()
+
+        rule.onNodeWithText("Online. Transcript and storage synced", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Hand over to build-01").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("No project").fetchSemanticsNodes().size)
+    }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -287,17 +342,18 @@ class HandOverRenderTest {
     @get:org.junit.Rule
     val scopes = TestScopes()
 
-    private fun store(events: String, nodes: String): Store {
+    private fun store(events: String, nodes: String, copy: String = Copy, chat: String = OfflineChat): Store {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/working-copy") -> Copy
+                path.endsWith("/working-copy") -> copy
                 path.endsWith("/working-copies") -> NodeCopies
                 path.endsWith("/move") -> "null"
                 path.endsWith("/nodes") -> nodes
-                path.endsWith("/conversations") -> "[$OfflineChat]"
-                path.endsWith("/conversations/c1") -> OfflineChat
+                path.endsWith("/conversations") -> "[$chat]"
+                path.endsWith("/projects") -> HarbourProjects
+                path.endsWith("/conversations/c1") -> chat
                 path.endsWith("/events") -> events
                 path.endsWith("/queue") -> "[]"
                 path.substringAfterLast('/') in ListEndpoints -> "[]"
@@ -431,4 +487,23 @@ class HandOverRenderTest {
 
     @Test
     fun rendersTheOfflineNodePageAtPhoneWidth() = renderNodePage(360)
+
+    private fun renderNodeMenu(width: Int, copy: String, chat: String, description: String, name: String) = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = store("[]", OnlineNodes, copy, chat)
+        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription(description).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Hand over to build-01").fetchSemanticsNodes().isNotEmpty() }
+        save("$name-$width")
+        textIsWhole(listOf("Online.", "Sync paused at", "The copy is", "Open harbour settings", "Ready", "Downloads the copy first", "Hand over to build-01", "Hand over by itself"))
+    }
+
+    @Test
+    fun rendersTheSyncedNodeMenuAtDesktopWidth() = renderNodeMenu(1280, Copy, OfflineChat, "Running on willow, open the node menu", "synced")
+
+    @Test
+    fun rendersThePausedNodeMenuAtDesktopWidth() = renderNodeMenu(1280, PausedCopy, HarbourChat, "Running on willow, sync paused, open the node menu", "paused")
+
+    @Test
+    fun rendersTheAssistantNodeMenuAtDesktopWidth() = renderNodeMenu(1280, Copy, AssistantChat, "Running on willow, open the node menu", "assistant")
 }

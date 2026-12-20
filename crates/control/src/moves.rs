@@ -86,8 +86,8 @@ async fn route(state: &AppState, owner: Uuid, id: Uuid, target_node_id: Uuid) ->
 
     let assistant_id = source.assistant_id.filter(|assistant_id| source.cwd == assistants::folder_of(*assistant_id));
 
-    if assistant_id.is_some() && working_copy.is_some() {
-        return Err(node_offline());
+    if assistant_id.is_none() && working_copy.as_ref().is_some_and(|copy| copy.copy["branch"].is_null()) {
+        return Err(ApiError::conflict("no_working_copy", "This conversation's node is offline and its folder is not a git repository, so Mycelium has no copy of its work to continue from. Start that node, then try again."));
     }
 
     if assistant_id.is_some() {
@@ -402,7 +402,10 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
 
     let (snapshot, target_cwd, transcript_cwd, target_project_id, applied) = match route.assistant_id {
         Some(assistant_id) => {
-            let located = relay(state, source.node_id, source.cwd.clone(), GitCommand::Folder { session_id: source.acp_session_id.clone() }).await.map_err(|error| reason(error.message()))?;
+            let located = match &route.working_copy {
+                Some(copy) => copy.copy.clone(),
+                None => relay(state, source.node_id, source.cwd.clone(), GitCommand::Folder { session_id: source.acp_session_id.clone() }).await.map_err(|error| reason(error.message()))?,
+            };
             assistants::copy_up(state, owner, source.node_id, assistant_id).await.map_err(|error| reason(error.message()))?;
             assistants::copy_down(state, target_node_id, assistant_id).await.map_err(|error| reason(error.message()))?;
             let target_folder = relay(state, target_node_id, source.cwd.clone(), GitCommand::Folder { session_id: None }).await.map_err(|error| reason(error.message()))?;
