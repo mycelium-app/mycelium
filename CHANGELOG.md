@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.34.169
+
+- A conversation can be handed over to another node at any time, including when its node is offline. The node keeps a copy of the working tree (branch, uncommitted and untracked changes, and commits no remote has) on the control plane, taken at every turn end and within 2 seconds of any edit, and other nodes with the project keep the transcript ready, so a hand-over sends only what they lack. Claude Code, Codex, Mistral Vibe and OpenCode sessions all travel.
+- When a conversation's node is offline, the node button reads "<node> offline" and its menu lists the nodes to hand over to with how ready each is. A notice above the message box offers Continue on the freshest node, and sending a message hands the conversation over to it. "Hand over by itself", off by default, moves a conversation as soon as its node goes offline.
+- An offline node's conversations show their last sync in the sidebar and can be handed over from their menu, and the node's page lists them with Hand over all.
+- A node that comes back after its conversation moved keeps any later changes on a `mycelium/left/...` branch, and the conversation shows them with View and Apply here.
+- The node menu shows sync state while online, and pauses sync with the copy's size and largest files when it goes over the project's limit (64 MB by default). Projects set the limit and paths to leave out of the copy in Settings. Phones show the same in the node sheet.
+- Assistants hand over from an offline node too, with their transcript kept ready on nodes where their agent is signed in.
+- Every hand-over records how long it took to be ready and running, and `GET /api/v1/handovers/timings` gives the p50 and p90 over 30 days.
+
 ## v0.34.168
 
 - `mycelium node service install` on Windows starts the service and waits until its node has connected before it removes the sign-in task. If the service does not start, or its node does not connect within 60 seconds, the service is removed and the node keeps running from the sign-in task, with the reason. The service runs as the installing user unless `--account` names another, because LocalService cannot read the user's profile, where `mycelium.exe` and the agents' sign-ins live.
