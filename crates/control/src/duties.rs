@@ -8,7 +8,6 @@ use crate::conversations;
 use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
 use crate::goals::{FIVE_HOUR_WINDOW, WEEKLY_WINDOW};
-use crate::integration_access::Audience;
 use crate::projects;
 use crate::state::AppState;
 use crate::store::parse_enum;
@@ -899,15 +898,14 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
 }
 
 async fn role_text(state: &AppState, assistant_id: Uuid, name: &str) -> ApiResult<String> {
-    let (owner, group) = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
-    let audience = Audience { group, group_name: None, local: false, chosen: None };
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
 
-    match crate::team_roles::read(state, owner, &audience).await {
+    match crate::team_roles::read(state, owner).await {
         Ok(roles) => match roles.into_iter().find(|role| role.name.eq_ignore_ascii_case(name)) {
             Some(role) => Ok(format!("\n\nYour role, read from Outline at {} for this round:\n\n{}", role.path, role.text.trim())),
-            None => Ok(format!("\n\nYour role Agents/Team/{name} is no longer in Outline, so work from the duty alone this round.")),
+            None => Ok(format!("\n\nYour role {name} is no longer in Outline, so work from the duty alone this round.")),
         },
-        Err(error) => Ok(format!("\n\nYour role Agents/Team/{name} could not be read this round, so work from the duty alone: {}", error.message())),
+        Err(error) => Ok(format!("\n\nYour role {name} could not be read this round, so work from the duty alone: {}", error.message())),
     }
 }
 

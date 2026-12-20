@@ -977,7 +977,8 @@ async fn only_team_agents_that_post_a_digest_post_one() {
 }
 
 struct FakeOutline {
-    scout: std::sync::Mutex<String>,
+    documents: std::sync::Mutex<Vec<Value>>,
+    writes: std::sync::Mutex<Vec<Value>>,
 }
 
 async fn outline_mcp(axum::Json(body): axum::Json<Value>) -> axum::response::Response {
@@ -997,32 +998,73 @@ async fn outline_mcp(axum::Json(body): axum::Json<Value>) -> axum::response::Res
 }
 
 async fn outline_api(axum::extract::State(fake): axum::extract::State<std::sync::Arc<FakeOutline>>, axum::extract::Path(action): axum::extract::Path<String>, axum::Json(body): axum::Json<Value>) -> axum::Json<Value> {
-    let documents = match (action.as_str(), body["collectionId"].as_str(), body["parentDocumentId"].as_str()) {
-        ("collections.list", _, _) => json!([{"id": "col-handbook", "name": "Handbook"}, {"id": "col-agents", "name": "Agents"}]),
-        ("documents.list", Some("col-agents"), None) => json!([{"id": "doc-slop", "title": "SLOP.md", "parentDocumentId": null, "text": "House rules."}, {"id": "doc-team", "title": "Team", "parentDocumentId": null, "text": ""}, {"id": "doc-scout", "title": "Patch scout", "parentDocumentId": "doc-team", "text": "Nested copy"}]),
-        ("documents.list", _, Some("doc-team")) => json!([
-            {"id": "doc-scout", "title": "Patch scout", "parentDocumentId": "doc-team", "text": fake.scout.lock().unwrap().clone()},
-            {"id": "doc-gardener", "title": "Gardener", "parentDocumentId": "doc-team", "text": "Tests dependency upgrades and fixes what they break.\n\n## Duty\n\nUpgrade one dependency at a time and fix what breaks."}
-        ]),
+    let data = match action.as_str() {
+        "collections.list" => json!([{"id": "col-handbook", "name": "Handbook"}, {"id": "col-agents", "name": "Agents"}, {"id": "col-empty", "name": "Engineering"}]),
+        "documents.list" => {
+            let documents = fake.documents.lock().unwrap();
+            let listed: Vec<&Value> = match (body["collectionId"].as_str(), body["parentDocumentId"].as_str()) {
+                (_, Some(parent)) => documents.iter().filter(|document| document["parentDocumentId"] == parent).collect(),
+                (Some(collection), None) => documents.iter().filter(|document| document["collectionId"] == collection).collect(),
+                _ => Vec::new(),
+            };
+
+            json!(listed)
+        }
+        "documents.create" => {
+            let mut documents = fake.documents.lock().unwrap();
+            let created = json!({"id": format!("doc-{}", documents.len() + 1), "title": body["title"], "text": body["text"], "collectionId": body["collectionId"], "parentDocumentId": body.get("parentDocumentId").cloned().unwrap_or(Value::Null)});
+            documents.push(created.clone());
+            fake.writes.lock().unwrap().push(body);
+
+            created
+        }
         _ => json!([]),
     };
 
-    axum::Json(json!({"data": documents}))
+    axum::Json(json!({"data": data}))
 }
 
 const SCOUT_ROLE: &str = "Prepares a tested patch and a write-up for open issues.\n\n## Duty\n\nPrepare a tested patch and a short write-up for every open issue.\n\n## Defaults\n\n- Wake on: issue, push\n- Every: 2 h\n- Five-hour limit: 40%\n- Weekly limit: 60%\n- Tokens a day: 2M\n- Branch prefix: scout/\n- Daily digest: no";
 
-async fn with_outline(server: &Server) -> std::sync::Arc<FakeOutline> {
-    let fake = std::sync::Arc::new(FakeOutline { scout: std::sync::Mutex::new(SCOUT_ROLE.to_string()) });
+impl FakeOutline {
+    fn set_scout(&self, text: &str) {
+        let mut documents = self.documents.lock().unwrap();
+        let scout = documents.iter_mut().find(|document| document["id"] == "doc-scout").unwrap();
+        scout["text"] = json!(text);
+    }
+}
+
+async fn add_outline(server: &Server, name: &str) -> (std::sync::Arc<FakeOutline>, String) {
+    let fake = std::sync::Arc::new(FakeOutline {
+        documents: std::sync::Mutex::new(vec![
+            json!({"id": "doc-slop", "title": "SLOP.md", "collectionId": "col-agents", "parentDocumentId": null, "text": "House rules."}),
+            json!({"id": "doc-team", "title": "Team", "collectionId": "col-agents", "parentDocumentId": null, "text": ""}),
+            json!({"id": "doc-scout", "title": "Patch scout", "collectionId": "col-agents", "parentDocumentId": "doc-team", "text": SCOUT_ROLE}),
+            json!({"id": "doc-gardener", "title": "Gardener", "collectionId": "col-agents", "parentDocumentId": "doc-team", "text": "Tests dependency upgrades and fixes what they break.\n\n## Duty\n\nUpgrade one dependency at a time and fix what breaks."}),
+        ]),
+        writes: std::sync::Mutex::new(Vec::new()),
+    });
     let base = common::serve(axum::Router::new().route("/mcp", axum::routing::post(outline_mcp)).route("/api/{action}", axum::routing::post(outline_api)).with_state(fake.clone())).await;
-    let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Docs", "kind": "outline", "url": base, "bearer_token": "outline-key-1234"}))).await;
+    let (status, added) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": name, "kind": "outline", "url": base, "bearer_token": "outline-key-1234"}))).await;
     assert_eq!(status, 201, "{added}");
+
+    (fake, added["id"].as_str().unwrap().to_string())
+}
+
+async fn with_outline(server: &Server) -> std::sync::Arc<FakeOutline> {
+    let (fake, id) = add_outline(server, "Docs").await;
+    roles_live_in(server, &id, "col-agents").await;
 
     fake
 }
 
+async fn roles_live_in(server: &Server, integration: &str, collection: &str) {
+    let (status, location) = server.user.json(server.user.put("/api/v1/team-roles/location").json(&json!({"integration_id": integration, "collection_id": collection}))).await;
+    assert_eq!(status, 200, "{location}");
+}
+
 #[tokio::test]
-async fn team_roles_are_the_documents_under_agents_team_in_outline_with_their_defaults() {
+async fn team_roles_are_the_documents_under_team_in_the_chosen_collection_with_their_defaults() {
     let server = Server::start().await;
     with_outline(&server).await;
 
@@ -1036,13 +1078,60 @@ async fn team_roles_are_the_documents_under_agents_team_in_outline_with_their_de
 }
 
 #[tokio::test]
-async fn without_an_outline_integration_there_are_no_team_roles_and_the_error_says_how_to_add_one() {
+async fn every_outline_account_is_offered_for_team_roles_even_when_it_is_limited_to_chosen_groups() {
     let server = Server::start().await;
+    let mut ids = Vec::new();
+
+    for (name, group_name) in [("Personal docs", "personal"), ("Work docs", "work"), ("Lab docs", "lab")] {
+        let (_, id) = add_outline(&server, name).await;
+        let (_, group) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": group_name}))).await;
+        sqlx::query("update chat_tool_servers set groups_chosen = true where id = $1::uuid").bind(&id).execute(&server.pool).await.unwrap();
+        sqlx::query("insert into integration_groups (server_id, group_id) values ($1::uuid, $2::uuid)").bind(&id).bind(group["id"].as_str().unwrap()).execute(&server.pool).await.unwrap();
+        ids.push(id);
+    }
+
+    let (status, outlines) = server.user.json(server.user.get("/api/v1/team-roles/outlines")).await;
+    assert_eq!(status, 200, "{outlines}");
+    assert_eq!(outlines, json!([{"id": ids[0], "name": "Personal docs"}, {"id": ids[1], "name": "Work docs"}, {"id": ids[2], "name": "Lab docs"}]));
+
+    let (status, collections) = server.user.json(server.user.get(&format!("/api/v1/team-roles/outlines/{}/collections", ids[1]))).await;
+    assert_eq!(status, 200, "{collections}");
+    assert_eq!(collections[1], json!({"id": "col-agents", "name": "Agents"}));
+}
+
+#[tokio::test]
+async fn until_a_collection_is_chosen_there_are_no_team_roles_and_the_error_says_where_to_choose_one() {
+    let server = Server::start().await;
+    add_outline(&server, "Docs").await;
 
     let (status, refused) = server.user.json(server.user.get("/api/v1/team-roles")).await;
 
-    assert_eq!((status, refused["error"].clone()), (409, json!("outline_missing")), "{refused}");
-    assert!(refused["message"].as_str().unwrap().contains("Add an Outline integration"), "{refused}");
+    assert_eq!((status, refused["error"].clone()), (409, json!("roles_location_unset")), "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains("Settings, Team"), "{refused}");
+}
+
+#[tokio::test]
+async fn nothing_is_written_to_outline_until_the_base_roles_are_added_and_then_only_to_the_chosen_collection() {
+    let server = Server::start().await;
+    let (fake, id) = add_outline(&server, "Docs").await;
+    server.user.json(server.user.get("/api/v1/team-roles/outlines")).await;
+    server.user.json(server.user.get(&format!("/api/v1/team-roles/outlines/{id}/collections"))).await;
+    roles_live_in(&server, &id, "col-empty").await;
+
+    let (status, roles) = server.user.json(server.user.get("/api/v1/team-roles")).await;
+    assert_eq!((status, roles), (200, json!([])));
+    assert_eq!(fake.writes.lock().unwrap().len(), 0);
+
+    let (status, roles) = server.user.json(server.user.post("/api/v1/team-roles/base")).await;
+
+    assert_eq!(status, 200, "{roles}");
+    let names: Vec<&str> = roles.as_array().unwrap().iter().map(|role| role["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Patch scout", "Gardener", "Scribe", "Flake hunter"]);
+    assert_eq!(roles[0]["path"], "Engineering/Team/Patch scout");
+    let writes = fake.writes.lock().unwrap().clone();
+    assert_eq!(writes.len(), 5, "{writes:?}");
+    assert!(writes.iter().all(|write| write["collectionId"] == "col-empty"), "{writes:?}");
+    assert_eq!(fake.documents.lock().unwrap().iter().filter(|document| document["collectionId"] == "col-agents").count(), 4);
 }
 
 #[tokio::test]
@@ -1055,7 +1144,7 @@ async fn each_round_reads_the_role_afresh_so_a_change_in_outline_applies_at_the_
     let first = expect_round(&mut link, agent.conversation).await;
     assert!(first.contains("Prepare a tested patch and a short write-up for every open issue."), "{first}");
 
-    *fake.scout.lock().unwrap() = SCOUT_ROLE.replace("every open issue", "every open issue labelled bug");
+    fake.set_scout(&SCOUT_ROLE.replace("every open issue", "every open issue labelled bug"));
     end_turn(&server, &mut link, agent.conversation, "end_turn").await;
     duty_reaches(&server, &agent, "sleeping").await;
     wake_now(&server, &agent).await;

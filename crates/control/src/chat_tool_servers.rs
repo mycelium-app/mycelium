@@ -133,6 +133,10 @@ impl ServerRow {
         known_app(&self.kind).or_else(|| self.settings["app"].as_str().and_then(known_app))
     }
 
+    pub fn is_outline(&self) -> bool {
+        self.known_app().is_some_and(|app| app.id == "outline")
+    }
+
     pub fn key_header(&self) -> &'static str {
         self.known_app().map_or(DEFAULT_KEY_HEADER, |app| app.key_header)
     }
