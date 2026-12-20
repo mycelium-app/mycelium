@@ -238,7 +238,11 @@ pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -
     let (name, version, os) = sqlx::query_as::<_, (String, String, String)>("select name, version, os from nodes where id = $1").bind(node_id).fetch_one(&state.pool).await?;
 
     if os == "windows" {
-        return Err(ApiError::conflict("sandbox_unavailable", format!("{name} runs Windows, where Mycelium cannot yet sandbox a team agent, so its session was not started. Run this team agent on a Linux or macOS node.")));
+        return Err(ApiError::conflict("sandbox_unavailable", format!("{name} runs Windows, where Mycelium cannot yet sandbox a team agent, so its session was not started. Run this team agent on a Linux node.")));
+    }
+
+    if os == "macos" {
+        return Err(ApiError::conflict("sandbox_unavailable", format!("{name} runs macOS, where Mycelium cannot yet sandbox a team agent, so its session was not started. Run this team agent on a Linux node.")));
     }
 
     if !crate::nodes::node_has(&version, crate::nodes::TEAM_SANDBOX_SINCE) {

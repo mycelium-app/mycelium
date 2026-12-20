@@ -728,9 +728,12 @@ async fn duty_refused_on(version: &str, os: &str) -> String {
 }
 
 #[tokio::test]
-async fn a_team_agent_is_not_started_unsandboxed_on_windows_or_on_a_node_too_old_to_sandbox_it() {
+async fn a_team_agent_is_not_started_unsandboxed_on_windows_macos_or_a_node_too_old_to_sandbox_it() {
     let windows = duty_refused_on(SANDBOXING_NODE, "windows").await;
     assert!(windows.contains("runs Windows, where Mycelium cannot yet sandbox a team agent"), "{windows}");
+
+    let macos = duty_refused_on(SANDBOXING_NODE, "macos").await;
+    assert!(macos.contains("runs macOS, where Mycelium cannot yet sandbox a team agent"), "{macos}");
 
     let outdated = duty_refused_on("0.34.169", "linux").await;
     assert!(outdated.contains("needs Mycelium v0.34.170 or newer to sandbox a team agent"), "{outdated}");
