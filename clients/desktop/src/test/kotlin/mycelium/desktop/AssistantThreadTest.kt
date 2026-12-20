@@ -151,10 +151,12 @@ class AssistantThreadTest {
         saveShot("sessions-$width")
         textIsWhole(listOf("Today", "Earlier", "Current", "12 turns", "Session 1", "Session 29"))
 
-        for (node in listOf(onNodeWithContentDescription("Search sessions"), onNodeWithText("Current", useUnmergedTree = true))) {
-            val bounds = node.fetchSemanticsNode().boundsInWindow
+        val inset = 8f
 
-            assertTrue(bounds.right <= width, "${node.fetchSemanticsNode().config} ends at ${bounds.right}, past the ${width} px window")
+        for (node in onAllNodesWithText("", substring = true, useUnmergedTree = true).fetchSemanticsNodes() + onNodeWithContentDescription("Search sessions").fetchSemanticsNode()) {
+            val bounds = node.boundsInWindow.takeIf { it.width > 0f } ?: continue
+
+            assertTrue(bounds.left >= inset && bounds.right <= width - inset, "$bounds of ${node.config} touches the edge of the $width px window")
         }
     }
 

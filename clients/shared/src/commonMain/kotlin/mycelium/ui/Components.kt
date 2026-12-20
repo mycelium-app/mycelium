@@ -909,7 +909,9 @@ fun MenuPopup(onDismiss: () -> Unit, modifier: Modifier = Modifier, width: Dp = 
     val colors = MyTheme.colors
 
     if (LocalTouch.current && sheetOnTouch) {
-        BottomSheet(onDismiss, loading = loading) { content() }
+        BottomSheet(onDismiss, loading = loading) {
+            Column(Modifier.padding(horizontal = Tokens.Space.S2)) { content() }
+        }
 
         return
     }
