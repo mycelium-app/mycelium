@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.runtime.collectAsState
@@ -398,6 +399,12 @@ class HandOverRenderTest {
         val layouts = mutableListOf<TextLayoutResult>()
         onNodeWithText("offline · 22 Oct", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
         assertFalse((0 until layouts.single().lineCount).any(layouts.single()::isLineEllipsized), "the offline line is cut off")
+
+        if (width >= 600) {
+            assertEquals(1, layouts.single().lineCount, "the offline line wraps, so the row is more than two lines")
+            assertEquals(0, onAllNodesWithTag("row-end-slot", useUnmergedTree = true).fetchSemanticsNodes().size)
+        }
+
         onNodeWithText("offline · 22 Oct").performMouseInput { rightClick() }
         save("row-menu-$width")
     }
