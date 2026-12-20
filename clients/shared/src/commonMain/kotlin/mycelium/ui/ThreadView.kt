@@ -400,6 +400,7 @@ private fun ThreadRow(item: ThreadItem, onAnswer: (String, String) -> Unit, onSt
         }
         is ThreadItem.Workflow -> if (workflowPinKey(item.progress.runId) in LocalPinnedKeys.current) PinnedReference("Workflow") else WorkflowCard(item.progress, onStopWorkflow)
         is ThreadItem.ModelChanged -> ModelChangedDivider("Switched to ${item.provider} · ${item.model}")
+        is ThreadItem.HandedOver -> HandedOverMarker(item)
         is ThreadItem.Notice -> Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "Notice: ${item.text}" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.Top) {
             Icon(MyIcon.Alert, MyTheme.colors.statusAttention, Tokens.Size.IconSm)
             Label(item.text, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
@@ -1150,7 +1151,7 @@ private fun ToolCall(call: ThreadItem.ToolCall, chat: Boolean) {
                 Label(call.title, Modifier.weight(1f), Tokens.Type.UiStrong)
 
                 when {
-                    call.status == ToolStatus.Running -> StatusMark("Running", Tone.Working, MyIcon.Working)
+                    call.status == ToolStatus.Running -> RunningMark()
                     call.status == ToolStatus.Failed -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
                     decision != null -> StatusMark(decision, Tone.Muted, if (decision == "Approved") MyIcon.Check else MyIcon.Close)
                 }
@@ -1203,7 +1204,7 @@ private fun ToolCall(call: ThreadItem.ToolCall, chat: Boolean) {
         Label(call.argument.takeUnless { it == call.title && myceliumTool(it) != null }.orEmpty(), Modifier.weight(1f), Tokens.Type.Code, colors.textMuted, maxLines = 1)
 
         when (call.status) {
-            ToolStatus.Running -> StatusMark("Running", Tone.Working, MyIcon.Working)
+            ToolStatus.Running -> RunningMark()
             ToolStatus.Failed -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
             else -> {
                 val summary = call.output?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() && it.length <= ShortOutputLimit }
@@ -1269,7 +1270,7 @@ private fun CommandCard(call: ThreadItem.ToolCall) {
             BasicText(highlighted("bash", call.argument), Modifier.weight(1f), style = Tokens.Type.Code.themed())
 
             when (call.status) {
-                ToolStatus.Running -> StatusMark("Running", Tone.Working, MyIcon.Working)
+                ToolStatus.Running -> RunningMark()
                 ToolStatus.Failed -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
                 else -> {}
             }

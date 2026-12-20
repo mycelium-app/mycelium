@@ -42,6 +42,7 @@ object EventKinds {
     const val BroughtInConversation = "brought_in_conversation"
     const val GoalReport = "goal_report"
     const val Environment = "environment"
+    const val HandedOver = "handed_over"
 }
 
 @Serializable
@@ -86,6 +87,7 @@ data class PatchConversationRequest(
     @SerialName("project_id") val projectId: String? = null,
     @SerialName("clear_project") val clearProject: Boolean? = null,
     @SerialName("teach_me") val teachMe: Boolean? = null,
+    @SerialName("hand_over_by_itself") val handOverByItself: Boolean? = null,
 )
 
 @Serializable
@@ -235,6 +237,7 @@ data class Conversation(
     @SerialName("assistant_id") val assistantId: String? = null,
     @SerialName("agent_active") val agentActive: Boolean = false,
     @SerialName("teach_me") val teachMe: Boolean = false,
+    @SerialName("hand_over_by_itself") val handOverByItself: Boolean = false,
     val routing: String? = null,
     val scratch: Boolean = false,
     val unread: Boolean = false,
@@ -282,6 +285,18 @@ data class MovePlan(
     @SerialName("stays_ports") val staysPorts: List<Int> = emptyList(),
     @SerialName("stays_processes") val staysProcesses: List<String> = emptyList(),
 )
+
+@Serializable
+data class WorkingCopy(
+    @SerialName("node_id") val nodeId: String,
+    @SerialName("taken_at") val takenAt: String,
+    val bytes: Long = 0,
+    @SerialName("ignored_files") val ignoredFiles: List<String> = emptyList(),
+    val ready: List<ReadyCopy> = emptyList(),
+)
+
+@Serializable
+data class ReadyCopy(@SerialName("node_id") val nodeId: String, @SerialName("taken_at") val takenAt: String)
 
 @Serializable
 data class MoveProgress(

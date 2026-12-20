@@ -1241,6 +1241,8 @@ class MyceliumApi(
     suspend fun startSideChat(id: String, kind: String, text: String?): Conversation =
         call("/conversations/$id/side") { client.post(it) { authorise(); json(StartSideChatRequest(kind, text)) } }.body()
 
+    suspend fun workingCopy(id: String): WorkingCopy? = call("/conversations/$id/working-copy") { client.get(it) { authorise() } }.body()
+
     suspend fun movePlan(id: String, nodeId: String): MovePlan = call("/conversations/$id/move-plan") { client.get(it) { authorise(); parameter("node_id", nodeId) } }.body()
 
     suspend fun requestMove(id: String, request: MoveRequest): MoveProgress = call("/conversations/$id/move") { client.post(it) { authorise(); json(request) } }.body()

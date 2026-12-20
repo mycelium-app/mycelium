@@ -51,7 +51,7 @@ internal fun BrowserTaskCard(call: ThreadItem.ToolCall, goal: String) {
 
             when {
                 task?.state == BrowserTaskState.Failed || (task == null && call.status == ToolStatus.Failed) -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
-                running -> StatusMark("Running", Tone.Working, MyIcon.Working)
+                running -> RunningMark()
                 task?.state == BrowserTaskState.Blocked -> StatusMark("Blocked", Tone.Attention, MyIcon.Clock)
                 task?.state == BrowserTaskState.Stopped -> StatusMark("Stopped", Tone.Muted, MyIcon.Stop)
                 else -> StatusMark("Done", Tone.Muted, MyIcon.Check)

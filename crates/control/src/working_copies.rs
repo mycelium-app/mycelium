@@ -55,5 +55,12 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     let left_behind = sqlx::query_as::<_, (Uuid, String, i64, DateTime<Utc>)>("select node_id, branch, changed_files, left_at from left_behind where conversation_id = $1 order by left_at desc, branch").bind(id).fetch_all(&state.pool).await?;
     let left_behind: Vec<Value> = left_behind.into_iter().map(|(node_id, branch, changed_files, left_at)| json!({"node_id": node_id, "branch": branch, "changed_files": changed_files, "left_at": left_at})).collect();
 
-    Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready, "left_behind": left_behind})))
+    Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready, "left_behind": left_behind, "ignored_files": copy.copy["ignored_files"], "bytes": copy_bytes(&copy.copy)})))
+}
+
+fn copy_bytes(copy: &Value) -> usize {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let decoded = |field: &str| copy[field].as_str().and_then(|encoded| base64::Engine::decode(&engine, encoded).ok()).map_or(0, |bytes| bytes.len());
+
+    decoded("patch") + decoded("bundle") + copy["transcript"]["bytes"].as_u64().unwrap_or(0) as usize
 }

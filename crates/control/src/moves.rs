@@ -304,8 +304,8 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
 }
 
 pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
-    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, chrono::DateTime<chrono::Utc>)>(
-        "select c.id, c.owner, s.node_id, w.taken_at from conversations c
+    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, chrono::DateTime<chrono::Utc>, Option<serde_json::Value>)>(
+        "select c.id, c.owner, s.node_id, w.taken_at, w.copy -> 'ignored_files' from conversations c
          join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
          join standby_copies s on s.conversation_id = c.id and s.bytes >= coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0)
          where c.node_id = $1 and c.hand_over_by_itself and c.archived_at is null
@@ -324,7 +324,7 @@ pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
     };
     let mut handed = std::collections::HashSet::new();
 
-    for (conversation_id, owner, target, copied_at) in candidates {
+    for (conversation_id, owner, target, copied_at, ignored_files) in candidates {
         if handed.contains(&conversation_id) || !state.hub.is_online(target) {
             continue;
         }
@@ -337,11 +337,11 @@ pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
         }
 
         state.publish(Some(owner), StreamMessage::Move(progress.clone()));
-        tokio::spawn(hand_over(state.clone(), owner, node_id, copied_at, progress));
+        tokio::spawn(hand_over(state.clone(), owner, node_id, copied_at, ignored_files.unwrap_or_default(), progress));
     }
 }
 
-async fn hand_over(state: AppState, owner: Uuid, from_node_id: Uuid, copied_at: chrono::DateTime<chrono::Utc>, progress: MoveProgress) {
+async fn hand_over(state: AppState, owner: Uuid, from_node_id: Uuid, copied_at: chrono::DateTime<chrono::Utc>, ignored_files: serde_json::Value, progress: MoveProgress) {
     let conversation_id = progress.conversation_id;
     let to_node_id = progress.node_id;
     carry_out(state.clone(), owner, conversation_id, progress).await;
@@ -353,7 +353,7 @@ async fn hand_over(state: AppState, owner: Uuid, from_node_id: Uuid, copied_at: 
     let marked = async {
         let names = sqlx::query_as::<_, (Uuid, String)>("select id, name from nodes where id = any($1)").bind(vec![from_node_id, to_node_id]).fetch_all(&state.pool).await?;
         let name_of = |id: Uuid| names.iter().find(|(node_id, _)| *node_id == id).map(|(_, name)| name.clone());
-        let payload = serde_json::json!({"reason": "offline", "from_node_id": from_node_id, "from_node_name": name_of(from_node_id), "to_node_id": to_node_id, "to_node_name": name_of(to_node_id), "copied_at": copied_at});
+        let payload = serde_json::json!({"reason": "offline", "from_node_id": from_node_id, "from_node_name": name_of(from_node_id), "to_node_id": to_node_id, "to_node_name": name_of(to_node_id), "copied_at": copied_at, "ignored_files": ignored_files});
         let mut tx = state.pool.begin().await?;
         let event = crate::store::append_event(&mut tx, conversation_id, EventKind::HandedOver, &payload, None).await?;
         tx.commit().await?;

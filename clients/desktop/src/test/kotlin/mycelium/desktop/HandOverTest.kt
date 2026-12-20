@@ -1,0 +1,261 @@
+package mycelium.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import mycelium.Connection
+import mycelium.DeviceInfo
+import mycelium.Platform
+import mycelium.api.Me
+import mycelium.api.MyceliumApi
+import mycelium.state.Store
+import mycelium.ui.LocalTouch
+import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
+import mycelium.ui.Shell
+import org.junit.Rule
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+private const val OfflineNodes = """[{"id":"n1","name":"willow","hostname":"willow","os":"linux","arch":"x86_64","version":"v0.1.10","address":"10.0.0.5","online":false,"draining":false,"last_seen_at":"2026-10-22T13:02:40Z","sessions":[],"agents":[{"agent":"claude","available":true}],"logins":[]},
+{"id":"n2","name":"build-01","hostname":"build-01","os":"linux","arch":"x86_64","version":"v0.1.10","address":"10.0.0.6","online":true,"draining":false,"sessions":[],"agents":[{"agent":"claude","available":true}],"logins":[]},
+{"id":"n3","name":"atlas","hostname":"atlas","os":"linux","arch":"x86_64","version":"v0.1.10","address":"10.0.0.7","online":true,"draining":false,"sessions":[],"agents":[{"agent":"claude","available":true}],"logins":[]}]"""
+
+private const val OfflineChat = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/backups","title":"Backups","status":"done","acp_session_id":"s","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
+
+private const val Copy = """{"node_id":"n1","branch":"main","changed_files":2,"taken_at":"2026-10-22T13:02:39Z","bytes":1500000,"ignored_files":[".env"],"ready":[{"node_id":"n2","taken_at":"2026-10-22T13:02:39Z"}],"left_behind":[]}"""
+
+private const val RunningTest = """[{"conversation_id":"c1","seq":1,"kind":"acp_update","created_at":"2026-10-22T13:01:00Z","payload":{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"pnpm -r test","kind":"execute","status":"in_progress","rawInput":{"command":"pnpm -r test"}}}}]"""
+
+private const val HandedOver = """[{"conversation_id":"c1","seq":1,"kind":"handed_over","created_at":"2026-10-22T13:02:44Z","payload":{"reason":"offline","from_node_id":"n1","from_node_name":"willow","to_node_id":"n2","to_node_name":"build-01","copied_at":"2026-10-22T13:02:39Z","ignored_files":[".env"]}}]"""
+
+private val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches")
+
+private object HandOverPlatform : Platform {
+    override val originUrl: String? = null
+    override val signsInThroughTheBrowser = false
+    override fun loadConnection(): Connection? = null
+    override fun saveConnection(connection: Connection?) = Unit
+    override fun device() = DeviceInfo("Desktop", "host", "linux", "x86_64")
+    override fun approveCode(): String? = null
+    override fun currentPath() = "/"
+    override fun navigate(url: String) = Unit
+    override fun openUrl(url: String) = Unit
+    override fun copyToClipboard(text: String) = Unit
+}
+
+class HandOverTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+
+    private fun store(events: String = "[]", nodes: String = OfflineNodes): Store {
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val body = String(request.body.toByteArray())
+            val reply = when {
+                path.endsWith("/experiments") -> EnabledExperiments
+                path.endsWith("/working-copy") -> Copy
+                path.endsWith("/move") && request.method == HttpMethod.Post -> """{"conversation_id":"c1","node_id":"n2","state":"moving"}"""
+                path.endsWith("/move") -> "null"
+                path.endsWith("/nodes") -> nodes
+                path.endsWith("/conversations") -> "[$OfflineChat]"
+                path.endsWith("/conversations/c1") -> OfflineChat
+                path.endsWith("/events") -> events
+                path.endsWith("/queue") -> "[]"
+                else -> "{}"
+            }
+
+            requests += "${request.method.value} $path" to body
+
+            respond(reply, HttpStatusCode.OK, json)
+        }
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        runBlocking { store.refresh() }
+
+        return store
+    }
+
+    private fun open(events: String = "[]", nodes: String = OfflineNodes) {
+        val store = store(events, nodes)
+        rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) } }
+    }
+
+    private fun waitForText(text: String) {
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun movedTo(): String? = requests.lastOrNull { it.first == "POST /api/v1/conversations/c1/move" }?.second
+
+    @Test
+    fun theOfflineNodeChipListsTheNodeWithAReadyCopyFirstAndHandsOverToIt() {
+        open()
+        waitForText("Continue on build-01")
+
+        rule.onNodeWithContentDescription("willow is offline, open the node menu").performClick()
+
+        rule.onNodeWithText("Ready now, with the copy from", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Downloads the copy first, about 1 s").assertIsDisplayed()
+        rule.onNodeWithText("Hand over to build-01").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n2"}""", movedTo())
+    }
+
+    @Test
+    fun choosingAnotherNodeHandsOverThere() {
+        open()
+        waitForText("Continue on build-01")
+
+        rule.onNodeWithContentDescription("willow is offline, open the node menu").performClick()
+        rule.onNodeWithText("atlas").performClick()
+        rule.onNodeWithText("Hand over to atlas").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n3"}""", movedTo())
+    }
+
+    @Test
+    fun handOverByItselfIsOffUntilTurnedOnAndThenSavedOnTheConversation() {
+        open()
+        waitForText("Continue on build-01")
+
+        rule.onNodeWithContentDescription("willow is offline, open the node menu").performClick()
+        rule.onNodeWithContentDescription("Hand over by itself").performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "PATCH /api/v1/conversations/c1" } }
+        assertEquals("""{"hand_over_by_itself":true}""", requests.last { it.first == "PATCH /api/v1/conversations/c1" }.second)
+    }
+
+    @Test
+    fun theThreadSaysWhatStayedBehindAndContinuesOnTheFreshestNode() {
+        open(RunningTest)
+        waitForText("Continue on build-01")
+
+        rule.onNodeWithText("pnpm -r test stopped, and .env stays on willow.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Stopped when willow went offline").assertIsDisplayed()
+        assertEquals(true, rule.onAllNodesWithText("Your message continues on build-01").fetchSemanticsNodes().isNotEmpty())
+
+        rule.onNodeWithText("Continue on build-01").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n2"}""", movedTo())
+    }
+
+    @Test
+    fun theOtherNodesAreBehindTheContinueChevron() {
+        open()
+        waitForText("Continue on build-01")
+
+        rule.onNodeWithContentDescription("Choose another node").performClick()
+        rule.onNodeWithText("Continue on atlas").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n3"}""", movedTo())
+    }
+
+    @Test
+    fun aConversationThatMovedByItselfSaysWhereWhenAndWhy() {
+        open(HandedOver, OfflineNodes.replace("\"online\":false", "\"online\":true"))
+        waitForText("because willow went offline")
+
+        rule.onNodeWithText("Moved to build-01 at", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Copy from", substring = true).assertIsDisplayed()
+        rule.onNodeWithText(".env stays on willow.", substring = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithContentDescription("willow is offline, open the node menu").fetchSemanticsNodes().size)
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class HandOverRenderTest {
+    @get:org.junit.Rule
+    val scopes = TestScopes()
+
+    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String) = runDesktopComposeUiTest(width = width, height = 800) {
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val reply = when {
+                path.endsWith("/experiments") -> EnabledExperiments
+                path.endsWith("/working-copy") -> Copy
+                path.endsWith("/move") -> "null"
+                path.endsWith("/nodes") -> nodes
+                path.endsWith("/conversations") -> "[$OfflineChat]"
+                path.endsWith("/conversations/c1") -> OfflineChat
+                path.endsWith("/events") -> events
+                path.endsWith("/queue") -> "[]"
+                path.substringAfterLast('/') in ListEndpoints -> "[]"
+                else -> "{}"
+            }
+
+            respond(reply, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+        }
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        runBlocking { store.refresh() }
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Chat("c1")) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("went offline", substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+        if (opensMenu) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Continue on build-01").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("willow is offline, open the node menu").performClick()
+        }
+
+        save("$name-$width")
+    }
+
+    private fun ComposeUiTest.save(name: String) {
+        waitForIdle()
+        val out = File("build/screens/hand-over/$name.png")
+        out.parentFile.mkdirs()
+        ImageIO.write(onAllNodes(isRoot()).onLast().captureToImage().toAwtImage(), "png", out)
+    }
+
+    @Test
+    fun rendersTheOfflineConversationAtDesktopWidth() = render(1280, RunningTest, OfflineNodes, opensMenu = false, "offline")
+
+    @Test
+    fun rendersTheOfflineConversationAtPhoneWidth() = render(360, RunningTest, OfflineNodes, opensMenu = false, "offline")
+
+    @Test
+    fun rendersTheHandOverMenuAtDesktopWidth() = render(1280, RunningTest, OfflineNodes, opensMenu = true, "menu")
+
+    @Test
+    fun rendersTheHandOverMenuAtPhoneWidth() = render(360, RunningTest, OfflineNodes, opensMenu = true, "menu")
+
+    @Test
+    fun rendersTheMovedMarkerAtDesktopWidth() = render(1280, HandedOver, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "moved")
+
+    @Test
+    fun rendersTheMovedMarkerAtPhoneWidth() = render(360, HandedOver, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "moved")
+}

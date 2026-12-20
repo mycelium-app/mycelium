@@ -107,6 +107,7 @@ fn snapshot() -> Value {
         "patch": engine.encode("diff --git a/a.txt b/a.txt\n"),
         "bundle": engine.encode("bundle bytes"),
         "transcript": {"path": TRANSCRIPT, "bytes": 11},
+        "ignored_files": [".env"],
     })
 }
 
@@ -832,6 +833,8 @@ async fn a_node_holding_the_project_keeps_a_ready_copy_and_a_move_there_sends_on
     let path = format!("/api/v1/conversations/{}/working-copy", moving.conversation);
     let ready = eventually("the ready copy", || async { user.json(user.get(&path)).await.1["ready"].as_array().filter(|ready| !ready.is_empty()).cloned() }).await;
     assert_eq!(ready.iter().map(|node| node["node_id"].clone()).collect::<Vec<_>>(), vec![json!(moving.target.id)]);
+    let (_, copy) = user.json(user.get(&path)).await;
+    assert_eq!((copy["ignored_files"].clone(), copy["bytes"].clone()), (json!([".env"]), json!(50)), "{copy}");
 
     moving.source.send(NodeToControl::Transcript { path: TRANSCRIPT.into(), offset: 11, data: engine.encode("\nfour"), size: None }).await;
     let mut grown = snapshot();
@@ -912,6 +915,7 @@ async fn a_conversation_set_to_hand_over_by_itself_moves_to_the_freshest_ready_c
 
     assert_eq!(server.conversation(conversation).await["node_id"], json!(target.id));
     assert_eq!((marker["payload"]["from_node_name"].clone(), marker["payload"]["to_node_name"].clone(), marker["payload"]["reason"].clone()), (json!("laptop"), json!("build"), json!("offline")), "{marker}");
+    assert_eq!(marker["payload"]["ignored_files"], json!([".env"]));
 }
 
 #[tokio::test]

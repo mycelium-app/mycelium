@@ -196,7 +196,7 @@ internal fun MyceliumCard(call: ThreadItem.ToolCall, parsed: MyceliumCall) {
             when {
                 failed -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
                 verb != null && call.awaitingApproval -> StatusMark("Waiting", Tone.Muted, MyIcon.Clock)
-                verb != null -> StatusMark("Running", Tone.Working, MyIcon.Working)
+                verb != null -> RunningMark()
                 finished && proposal?.state == "sent" -> StatusMark("Sent", Tone.Muted, MyIcon.Check)
                 finished && proposal?.state == "declined" -> StatusMark("Declined", Tone.Muted, MyIcon.Close)
                 finished && proposal?.state in WithdrawnStates -> StatusMark("Withdrawn", Tone.Muted, MyIcon.Close)

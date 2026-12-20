@@ -25,6 +25,7 @@ use std::process::{Command, Stdio};
 
 const MOST_DIFF_BYTES: usize = 200 * 1024;
 const MOST_MOVE_BYTES: usize = 8 * 1024 * 1024;
+const MOST_NAMED_IGNORED_FILES: usize = 20;
 const CREDENTIALED_GIT_CONFIG: [&str; 8] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "http.proxy=", "-c", "http.sslVerify=true"];
 
 pub fn run_in(root: &Path, cwd: &str, command: GitCommand) -> Result<Value> {

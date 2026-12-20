@@ -459,6 +459,7 @@ fun SplitButton(
     menuLabel: String? = null,
     icon: MyIcon? = null,
     muted: Boolean = false,
+    menuDescription: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val verb = text.replaceFirstChar { it.lowercase() }
@@ -473,7 +474,7 @@ fun SplitButton(
                 variant = variant,
                 size = size,
                 muted = muted,
-                description = "More ways to $verb",
+                description = menuDescription ?: "More ways to $verb",
                 selected = open,
                 stateDescription = if (open) "Expanded" else "Collapsed",
             )
@@ -1156,7 +1157,7 @@ fun RadioRow(chosen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null, multiple: Boolean = false, danger: Boolean = false) {
+fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint: String? = null, leading: MyIcon? = null, meter: Int? = null, trailing: (@Composable () -> Unit)? = null, leadingContent: (@Composable () -> Unit)? = null, description: String? = null, hintContent: (@Composable () -> Unit)? = null, checkSlot: Boolean = false, greyed: Boolean = false, leadingColour: Color? = null, multiple: Boolean = false, danger: Boolean = false, detail: String? = null) {
     val colors = MyTheme.colors
 
     Row(
@@ -1181,7 +1182,14 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
             Icon(leading, leadingColour ?: if (danger) colors.statusFailed else colors.textMuted)
         }
 
-        Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else if (danger) colors.statusFailed else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
+        if (detail != null) {
+            Column(Modifier.weight(1f)) {
+                Label(label, color = if (greyed) colors.textFaint else colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Label(detail, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Label(label, if (multiple) Modifier.weight(1f) else Modifier, color = if (greyed) colors.textFaint else if (danger) colors.statusFailed else colors.text, maxLines = 1, overflow = if (multiple) TextOverflow.Ellipsis else TextOverflow.Visible)
+        }
 
         if (meter != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -1193,7 +1201,7 @@ fun MenuItem(label: String, onClick: () -> Unit, checked: Boolean = false, hint:
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                 hintContent()
             }
-        } else if (hint == null && !multiple) {
+        } else if (hint == null && !multiple && detail == null) {
             Box(Modifier.weight(1f))
         }
 

@@ -1,5 +1,5 @@
 use super::repository::credential_env;
-use super::{MOST_MOVE_BYTES, git, git_with_env};
+use super::{MOST_MOVE_BYTES, MOST_NAMED_IGNORED_FILES, git, git_with_env};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use mycelium_proto::link::GitCredentials;
@@ -112,9 +112,11 @@ pub(super) fn snapshot(cwd: &Path) -> Result<Value> {
         bail!("The unsaved work is {} MB, which is more than a move carries ({} MB). Commit and push it to the forge, then move again.", size.div_ceil(1024 * 1024), MOST_MOVE_BYTES / (1024 * 1024));
     }
 
+    let ignored = git(cwd, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], &[])?;
+    let ignored_files: Vec<String> = ignored.split(|byte| *byte == 0).filter(|entry| !entry.is_empty() && !entry.ends_with(b"/")).take(MOST_NAMED_IGNORED_FILES).map(|entry| String::from_utf8_lossy(entry).into_owned()).collect();
     let engine = base64::engine::general_purpose::STANDARD;
 
-    Ok(json!({"branch": branch, "head": head, "changed_files": changed_files, "patch": engine.encode(&patch), "bundle": bundle.map(|bytes| engine.encode(bytes))}))
+    Ok(json!({"branch": branch, "head": head, "changed_files": changed_files, "patch": engine.encode(&patch), "bundle": bundle.map(|bytes| engine.encode(bytes)), "ignored_files": ignored_files}))
 }
 
 pub(super) fn apply(cwd: &Path, branch: &str, head: &str, patch: &str, bundle: Option<&str>, credentials: Option<&GitCredentials>, approved_urls: &[String]) -> Result<Value> {
@@ -271,6 +273,20 @@ mod tests {
         assert!(!dir.path().join("notes/b.txt").exists());
         assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:notes/b.txt"], &[]).unwrap()).unwrap(), "untracked\n");
         assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:a.txt"], &[]).unwrap()).unwrap(), "one\nlater\n");
+    }
+
+    #[test]
+    fn a_snapshot_names_the_ignored_files_it_leaves_behind_but_not_ignored_folders() {
+        let dir = repository();
+        write(&dir, ".gitignore", ".env\nbuild/\n");
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        write(&dir, ".env", "TOKEN=placeholder\n");
+        write(&dir, "build/out.txt", "output\n");
+
+        let snapshot = run(dir.path(), GitCommand::Snapshot { session_id: None }).unwrap();
+
+        assert_eq!(snapshot["ignored_files"], json!([".env"]));
     }
 
     #[test]

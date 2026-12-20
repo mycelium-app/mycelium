@@ -203,6 +203,8 @@ sealed interface ThreadItem {
 
     data class Notice(override val key: String, val text: String) : ThreadItem
 
+    data class HandedOver(override val key: String, val from: String, val to: String, val at: String, val copiedAt: String, val stopped: List<String>, val leftFiles: List<String>) : ThreadItem
+
     data class Continued(override val key: String, val text: String, val from: ContinuedFrom? = null, val why: String? = null) : ThreadItem
 
     data class TeachMode(override val key: String, val on: Boolean) : ThreadItem
@@ -324,6 +326,7 @@ class ThreadBuilder {
             EventKinds.Environment -> items += environmentItem(key, payload)
             EventKinds.BroughtInConversation -> items += ThreadItem.BroughtIn(key, payload.string("conversation_id").orEmpty(), payload.string("title").orEmpty())
             EventKinds.GoalReport -> items += ThreadItem.GoalReport(key, payload.string("outcome").orEmpty(), payload.string("reason").orEmpty(), payload.string("at").orEmpty())
+            EventKinds.HandedOver -> items += ThreadItem.HandedOver(key, payload.string("from_node_name").orEmpty(), payload.string("to_node_name").orEmpty(), event.createdAt.orEmpty(), payload.string("copied_at").orEmpty(), runningTools(items), (payload["ignored_files"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
         }
     }
 }
@@ -874,3 +877,6 @@ fun movedTo(queue: List<mycelium.api.QueuedPrompt>, queueId: String, index: Int)
 
     return rest.take(index) + moving + rest.drop(index)
 }
+
+fun runningTools(items: List<ThreadItem>): List<String> =
+    items.filterIsInstance<ThreadItem.ToolCall>().filter { it.status == ToolStatus.Running || it.status == ToolStatus.Pending }.map { it.argument.ifEmpty { it.title } }

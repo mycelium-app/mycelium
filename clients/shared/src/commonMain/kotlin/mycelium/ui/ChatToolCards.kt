@@ -69,7 +69,7 @@ internal fun ChatToolCard(call: ThreadItem.ToolCall, name: ChatToolName?) {
             when (status) {
                 ToolStatus.Failed -> StatusMark("Failed", Tone.Failed, MyIcon.Failed)
                 ToolStatus.Done -> StatusMark("Done", Tone.Muted, MyIcon.Check)
-                ToolStatus.Running -> StatusMark("Running", Tone.Working, MyIcon.Working)
+                ToolStatus.Running -> RunningMark()
                 ToolStatus.Pending -> StatusMark("Waiting", Tone.Muted, MyIcon.Clock)
             }
         }
