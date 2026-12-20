@@ -303,15 +303,26 @@ async fn carry_out(state: AppState, owner: Uuid, conversation_id: Uuid, progress
     }
 }
 
-pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
+pub async fn hand_over_all(State(state): State<AppState>, user: AuthUser, Path(node_id): Path<Uuid>) -> ApiResult<(StatusCode, Json<serde_json::Value>)> {
+    if state.hub.is_online(node_id) {
+        return Err(ApiError::conflict("node_online", "This node is online. Move its conversations one at a time instead."));
+    }
+
+    let handing_over = hand_over_from(&state, node_id, Some(user.id)).await;
+
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({"handing_over": handing_over}))))
+}
+
+pub async fn hand_over_from(state: &AppState, node_id: Uuid, everything_of: Option<Uuid>) -> usize {
     let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, chrono::DateTime<chrono::Utc>, Option<serde_json::Value>)>(
         "select c.id, c.owner, s.node_id, w.taken_at, w.copy -> 'ignored_files' from conversations c
          join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
          join standby_copies s on s.conversation_id = c.id and s.bytes >= coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0)
-         where c.node_id = $1 and c.hand_over_by_itself and c.archived_at is null
+         where c.node_id = $1 and c.archived_at is null and (c.owner = $2 or ($2::uuid is null and c.hand_over_by_itself))
          order by c.id, s.taken_at desc",
     )
     .bind(node_id)
+    .bind(everything_of)
     .fetch_all(&state.pool)
     .await;
     let candidates = match candidates {
@@ -319,10 +330,11 @@ pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
         Err(error) => {
             tracing::warn!("could not find the conversations to hand over from node {node_id}: {error}");
 
-            return;
+            return 0;
         }
     };
     let mut handed = std::collections::HashSet::new();
+    let mut started = 0;
 
     for (conversation_id, owner, target, copied_at, ignored_files) in candidates {
         if handed.contains(&conversation_id) || !state.hub.is_online(target) {
@@ -338,7 +350,10 @@ pub async fn hand_over_from(state: &AppState, node_id: Uuid) {
 
         state.publish(Some(owner), StreamMessage::Move(progress.clone()));
         tokio::spawn(hand_over(state.clone(), owner, node_id, copied_at, ignored_files.unwrap_or_default(), progress));
+        started += 1;
     }
+
+    started
 }
 
 async fn hand_over(state: AppState, owner: Uuid, from_node_id: Uuid, copied_at: chrono::DateTime<chrono::Utc>, ignored_files: serde_json::Value, progress: MoveProgress) {

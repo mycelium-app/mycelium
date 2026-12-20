@@ -12,6 +12,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import mycelium.ui.NodePage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -54,6 +59,9 @@ private const val RunningTest = """[{"conversation_id":"c1","seq":1,"kind":"acp_
 
 private const val HandedOver = """[{"conversation_id":"c1","seq":1,"kind":"handed_over","created_at":"2026-10-22T13:02:44Z","payload":{"reason":"offline","from_node_id":"n1","from_node_name":"willow","to_node_id":"n2","to_node_name":"build-01","copied_at":"2026-10-22T13:02:39Z","ignored_files":[".env"]}}]"""
 
+private const val NodeCopies = """[{"conversation_id":"c1","title":"Backups","taken_at":"2026-10-22T13:02:39Z","goes_to":"n2","ready":[{"node_id":"n2","taken_at":"2026-10-22T13:02:39Z"}],"bytes":3500000},
+{"conversation_id":"c9","title":"Release checklist","taken_at":null,"goes_to":null,"ready":[],"bytes":0}]"""
+
 private val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches")
 
 private object HandOverPlatform : Platform {
@@ -86,6 +94,8 @@ class HandOverTest {
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
                 path.endsWith("/working-copy") -> Copy
+                path.endsWith("/working-copies") -> NodeCopies
+                path.endsWith("/hand-over") -> """{"handing_over":1}"""
                 path.endsWith("/move") && request.method == HttpMethod.Post -> """{"conversation_id":"c1","node_id":"n2","state":"moving"}"""
                 path.endsWith("/move") -> "null"
                 path.endsWith("/nodes") -> nodes
@@ -130,6 +140,40 @@ class HandOverTest {
 
         rule.waitUntil(5_000) { movedTo() != null }
         assertEquals("""{"node_id":"n2"}""", movedTo())
+    }
+
+    @Test
+    fun aConversationRowOnAnOfflineNodeSaysWhenItLastSyncedAndHandsOverFromItsMenu() {
+        val store = store()
+        rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        waitForText("Settled (1)")
+        rule.onNodeWithContentDescription("Settled, 1 conversations, collapsed").performClick()
+        waitForText("offline · 22 Oct 13:02 UTC")
+
+        rule.onNodeWithText("offline · 22 Oct 13:02 UTC").performMouseInput { rightClick() }
+
+        rule.onNodeWithText("Ready now").assertIsDisplayed()
+        rule.onNodeWithText("About 2 s").assertIsDisplayed()
+        rule.onNodeWithText("Hand over to atlas").performClick()
+
+        rule.waitUntil(5_000) { movedTo() != null }
+        assertEquals("""{"node_id":"n3"}""", movedTo())
+    }
+
+    @Test
+    fun anOfflineNodesPageListsWhereEachConversationGoesAndHandsThemAllOver() {
+        val store = store()
+        rule.setContent { MyceliumTheme(true) { val state by store.state.collectAsState(); NodePage(store, state, "n1", HandOverPlatform, onBack = {}, onOpenConversation = {}) } }
+        waitForText("Never synced")
+
+        rule.onNodeWithText("Offline since 22 Oct 13:02 UTC", substring = true).assertExists()
+        rule.onNodeWithText("Conversations on willow").assertExists()
+        rule.onNodeWithText("13:02:39 UTC", substring = true).assertExists()
+        rule.onNodeWithText("build-01, ready").assertExists()
+        rule.onNodeWithText("Stays on willow").assertExists()
+        rule.onNodeWithContentDescription("Hand over all conversations on willow").performClick()
+
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/nodes/n1/hand-over" } }
     }
 
     @Test
@@ -201,12 +245,13 @@ class HandOverRenderTest {
     @get:org.junit.Rule
     val scopes = TestScopes()
 
-    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String, check: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 800) {
+    private fun store(events: String, nodes: String): Store {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val reply = when {
                 path.endsWith("/experiments") -> EnabledExperiments
                 path.endsWith("/working-copy") -> Copy
+                path.endsWith("/working-copies") -> NodeCopies
                 path.endsWith("/move") -> "null"
                 path.endsWith("/nodes") -> nodes
                 path.endsWith("/conversations") -> "[$OfflineChat]"
@@ -221,6 +266,12 @@ class HandOverRenderTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
+
+        return store
+    }
+
+    private fun render(width: Int, events: String, nodes: String, opensMenu: Boolean, name: String, check: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = store(events, nodes)
 
         setContent {
             CompositionLocalProvider(LocalTouch provides (width < 600)) {
@@ -284,4 +335,39 @@ class HandOverRenderTest {
 
     @Test
     fun rendersTheMovedMarkerAtPhoneWidth() = render(360, HandedOver, OfflineNodes.replace("\"online\":false", "\"online\":true"), opensMenu = false, "moved")
+
+    private fun renderRowMenu(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = store("[]", OfflineNodes)
+        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } } }
+
+        if (width < 600) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Conversations").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("Conversations").performClick()
+        }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Settled (1)").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Settled, 1 conversations, collapsed").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("offline · 22 Oct 13:02 UTC").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("offline · 22 Oct 13:02 UTC").performMouseInput { rightClick() }
+        save("row-menu-$width")
+    }
+
+    private fun renderNodePage(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = store("[]", OfflineNodes)
+        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { val state by store.state.collectAsState(); NodePage(store, state, "n1", HandOverPlatform, onBack = {}, onOpenConversation = {}) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Never synced").fetchSemanticsNodes().isNotEmpty() }
+        save("node-page-$width")
+    }
+
+    @Test
+    fun rendersTheOfflineRowMenuAtDesktopWidth() = renderRowMenu(1280)
+
+    @Test
+    fun rendersTheOfflineRowMenuAtPhoneWidth() = renderRowMenu(360)
+
+    @Test
+    fun rendersTheOfflineNodePageAtDesktopWidth() = renderNodePage(1280)
+
+    @Test
+    fun rendersTheOfflineNodePageAtPhoneWidth() = renderNodePage(360)
 }

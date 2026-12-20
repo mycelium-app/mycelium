@@ -242,6 +242,12 @@ class MyceliumApi(
         call("/nodes/$id/drain") { client.post(it) { authorise(); json(DrainRequest(draining)) } }
     }
 
+    suspend fun nodeWorkingCopies(id: String): List<NodeWorkingCopy> = call("/nodes/$id/working-copies") { client.get(it) { authorise() } }.body()
+
+    suspend fun handOverAll(id: String) {
+        call("/nodes/$id/hand-over") { client.post(it) { authorise() } }
+    }
+
     suspend fun updateNodeSoftware(id: String) {
         call("/nodes/$id/update") { client.post(it) { authorise() } }
     }

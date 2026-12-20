@@ -34,6 +34,7 @@ import mycelium.api.Conversation
 import mycelium.api.MoveRequest
 import mycelium.api.MoveState
 import mycelium.api.NodeSummary
+import mycelium.api.NodeWorkingCopy
 import mycelium.api.PatchConversationRequest
 import mycelium.api.WorkingCopy
 import mycelium.state.AppState
@@ -46,6 +47,8 @@ import mycelium.state.utcStamp
 private const val CopyBytesPerSecond = 2_000_000L
 
 val LocalStoppedBy = compositionLocalOf<String?> { null }
+
+val LocalOfflineCopies = compositionLocalOf<Map<String, NodeWorkingCopy>> { emptyMap() }
 
 class HandOverTarget(val node: NodeSummary, val readyAt: String?)
 
@@ -86,9 +89,7 @@ class HandOver(
             return "Ready now, with the copy from ${utcStamp(readyAt, withSeconds = true)}"
         }
 
-        val seconds = ((copy?.bytes ?: 0L) + CopyBytesPerSecond - 1) / CopyBytesPerSecond
-
-        return "Downloads the copy first, about ${seconds.coerceAtLeast(1)} s"
+        return "Downloads the copy first, about ${copySeconds(copy?.bytes ?: 0L)} s"
     }
 }
 
@@ -111,20 +112,34 @@ fun rememberHandOver(store: Store, state: AppState, conversation: Conversation, 
 
     val held = copy
     val readyAt = held?.ready.orEmpty().associate { it.nodeId to it.takenAt }
-    val targets = if (held == null) {
-        emptyList()
-    } else {
-        state.nodes.values
-            .filter { it.id != node.id && it.online && !it.draining }
-            .map { HandOverTarget(it, readyAt[it.id]) }
-            .sortedWith(compareBy<HandOverTarget> { it.readyAt == null }.thenByDescending { it.readyAt }.thenBy { it.node.name })
-    }
+    val targets = if (held == null) emptyList() else handOverTargets(state, node, readyAt)
     val progress = state.moves[conversation.id]
     val moving = progress?.state == MoveState.Waiting || progress?.state == MoveState.Moving
     val shownFailure = failure ?: progress?.message.takeIf { progress?.state == MoveState.Failed }
 
     return HandOver(store, scope, conversation, node, held, targets, moving, shownFailure) { failure = it }
 }
+
+@Composable
+fun rememberOfflineCopies(store: Store, state: AppState): Map<String, NodeWorkingCopy> {
+    val offline = state.nodes.values.filter { !it.online }.map { it.id }.sorted()
+    val online = state.nodes.values.count { it.online }
+    var copies by remember { mutableStateOf<Map<String, NodeWorkingCopy>>(emptyMap()) }
+
+    LaunchedEffect(offline, online) {
+        copies = offline.flatMap { node -> runCatching { store.api.nodeWorkingCopies(node) }.getOrDefault(emptyList()) }.associateBy { it.conversationId }
+    }
+
+    return copies
+}
+
+fun copySeconds(bytes: Long): Long = ((bytes + CopyBytesPerSecond - 1) / CopyBytesPerSecond).coerceAtLeast(1)
+
+fun handOverTargets(state: AppState, from: NodeSummary, readyAt: Map<String, String>): List<HandOverTarget> =
+    state.nodes.values
+        .filter { it.id != from.id && it.online && !it.draining }
+        .map { HandOverTarget(it, readyAt[it.id]) }
+        .sortedWith(compareBy<HandOverTarget> { it.readyAt == null }.thenByDescending { it.readyAt }.thenBy { it.node.name })
 
 fun leftBehind(stopped: List<String>, files: List<String>, node: String): String? {
     val commands = stopped.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { "$it stopped" }

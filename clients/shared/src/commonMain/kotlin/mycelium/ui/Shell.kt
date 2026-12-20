@@ -108,7 +108,10 @@ import mycelium.api.Me
 import mycelium.state.conversationPullRequestText
 import mycelium.state.hiddenRows
 import mycelium.state.withoutConversations
+import mycelium.state.utcStamp
+import mycelium.api.MoveRequest
 import mycelium.api.NodeSummary
+import mycelium.api.NodeWorkingCopy
 import mycelium.api.Project
 import mycelium.state.AllGroups
 import mycelium.state.AppState
@@ -910,7 +913,9 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        CompositionLocalProvider(LocalNarrowSidebar provides narrow) {
+        val offlineCopies = rememberOfflineCopies(store, state)
+
+        CompositionLocalProvider(LocalNarrowSidebar provides narrow, LocalOfflineCopies provides offlineCopies) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth().scrollbar(list), list, contentPadding = PaddingValues(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
                 if (mode == ChatsMode) {
                     if (appClosed && closedLine != null) {
@@ -1004,9 +1009,12 @@ private fun LazyListScope.conversationRows(
     }
 
     items(sidebarRows(parents, state.conversations.values, collapsed), key = { it.conversation.id }) { row ->
+        val node = if (inChatsSection) null else state.nodes[row.conversation.nodeId]
+        val offlineCopy = LocalOfflineCopies.current[row.conversation.id]?.takeIf { node?.online == false }
+
         ConversationRow(
             row.conversation,
-            if (inChatsSection) null else state.nodes[row.conversation.nodeId],
+            node,
             row.conversation.projectId?.let { state.projects[it] },
             selected = row.conversation.id == (route as? Route.Chat)?.id,
             onClick = { onRoute(Route.Chat(row.conversation.id)) },
@@ -1029,6 +1037,9 @@ private fun LazyListScope.conversationRows(
                 }
             },
             onCancelResume = { store.act { store.api.cancelResume(row.conversation.id) } },
+            offlineCopy = offlineCopy,
+            handOverTo = if (offlineCopy?.takenAt == null || node == null) emptyList() else handOverTargets(state, node, offlineCopy.ready.associate { it.nodeId to it.takenAt }),
+            onHandOver = { target -> store.act { store.requestMove(row.conversation.id, MoveRequest(target.id)) } },
         )
     }
 }
@@ -1084,7 +1095,7 @@ private fun SectionHeading(name: String, open: Boolean?, onToggle: () -> Unit, c
 }
 
 @Composable
-private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Project?, selected: Boolean, onClick: () -> Unit, depth: Int = 0, sideChats: Int = 0, inChatsSection: Boolean = false, pingHeld: Boolean = false, expanded: Boolean = true, onToggle: () -> Unit = {}, onPin: () -> Unit = {}, onSnooze: (String?) -> Unit = {}, onRename: (String) -> Unit = {}, onCloseSession: () -> Unit = {}, onDismiss: () -> Unit = {}, onArchive: () -> Unit = {}, onCancelResume: () -> Unit = {}) {
+private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Project?, selected: Boolean, onClick: () -> Unit, depth: Int = 0, sideChats: Int = 0, inChatsSection: Boolean = false, pingHeld: Boolean = false, expanded: Boolean = true, onToggle: () -> Unit = {}, onPin: () -> Unit = {}, onSnooze: (String?) -> Unit = {}, onRename: (String) -> Unit = {}, onCloseSession: () -> Unit = {}, onDismiss: () -> Unit = {}, onArchive: () -> Unit = {}, onCancelResume: () -> Unit = {}, offlineCopy: NodeWorkingCopy? = null, handOverTo: List<HandOverTarget> = emptyList(), onHandOver: (NodeSummary) -> Unit = {}) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
     val menu = rememberRowMenuState()
@@ -1098,7 +1109,10 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
     val projectName = project?.takeIf { row.hasSession }?.name
     val shownTitle = projectName?.let { "$it ${row.title}" } ?: row.title
     val pullRequestText = conversationPullRequestText(row.pullRequestLabel, row.pullRequestState)
-    val place = listOfNotNull(row.branch, pullRequestText).joinToString("  ").takeUnless { it == "main" }.orEmpty()
+    val place = when {
+        offlineCopy != null -> "offline · ${offlineCopy.takenAt?.let { utcStamp(it) } ?: "never synced"}"
+        else -> listOfNotNull(row.branch, pullRequestText).joinToString("  ").takeUnless { it == "main" }.orEmpty()
+    }
     val poppedOut = platform?.let { row.id in it.chatWindows.collectAsState().value } == true
     val windowSize by rememberUpdatedState(LocalWindowInfo.current.containerSize)
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -1159,7 +1173,7 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
             }
 
             val narrow = LocalNarrowSidebar.current && !inChatsSection && row.hasSession
-            val twoLine = narrow || (row.hasSession && (project != null || place.isNotEmpty()))
+            val twoLine = narrow || offlineCopy != null || (row.hasSession && (project != null || place.isNotEmpty()))
             val end: @Composable () -> Unit = {
                 Box(Modifier.testTag("row-end-slot").widthIn(min = Tokens.Size.ControlMd * 2), contentAlignment = Alignment.CenterEnd) {
                     Label(if (LocalAppearance.current.display.timestamps == TimestampStyle.Relative) "888d" else "28 May 2026 88:88", Modifier.alpha(0f).clearAndSetSemantics {}, Tokens.Type.Meta, maxLines = 1)
@@ -1258,11 +1272,11 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
 
                 if (twoLine) {
                     Row(if (narrow) Modifier.fillMaxWidth().heightIn(min = Tokens.Size.ControlSm) else Modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                        if (isWorktree(row, project)) {
+                        if (offlineCopy == null && isWorktree(row, project)) {
                             Icon(MyIcon.Branch, colors.textMuted, Tokens.Size.IconSm)
                         }
 
-                        Label(place, if (narrow) Modifier.weight(1f) else Modifier, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                        Label(place, if (narrow) Modifier.weight(1f) else Modifier, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = if (offlineCopy != null) Int.MAX_VALUE else 1)
 
                         if (narrow) {
                             end()
@@ -1277,6 +1291,16 @@ private fun ConversationRow(row: Conversation, node: NodeSummary?, project: Proj
         }
 
         RowMenuPopup(menu) { close ->
+            if (handOverTo.isNotEmpty()) {
+                MenuLabel("Hand over")
+
+                for (target in handOverTo) {
+                    MenuItem("Hand over to ${target.node.name}", onClick = { close(); onHandOver(target.node) }, hint = if (target.readyAt != null) "Ready now" else "About ${copySeconds(offlineCopy?.bytes ?: 0L)} s", leading = nodeIcon(target.node), leadingColour = nodeColour(target.node))
+                }
+
+                Hairline(Modifier.padding(vertical = Tokens.Space.S1))
+            }
+
             MenuItem(if (row.pinnedAt == null) "Pin" else "Unpin", onClick = { close(); onPin() }, leading = MyIcon.Pin)
             MenuItem(if (row.snoozedUntil == null) "Snooze" else "Wake now", onClick = { close(); if (row.snoozedUntil == null) snoozing = true else onSnooze(null) }, leading = MyIcon.Clock)
             MenuItem("Rename", onClick = { close(); renaming = true }, leading = MyIcon.Pencil)

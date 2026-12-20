@@ -62,6 +62,34 @@ pub async fn load(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<W
     Ok(row.map(|(node_id, copy, taken_at)| WorkingCopy { node_id, copy, taken_at }))
 }
 
+pub async fn list_on_node(State(state): State<AppState>, user: AuthUser, Path(node_id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let conversations = sqlx::query_as::<_, (Uuid, String, Option<DateTime<Utc>>, i64, i64)>(
+        "select c.id, c.title, w.taken_at, coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0),
+                (coalesce(octet_length(w.copy ->> 'patch'), 0) + coalesce(octet_length(w.copy ->> 'bundle'), 0))::bigint * 3 / 4 from conversations c
+         left join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
+         where c.node_id = $1 and c.owner = $2 and c.archived_at is null and c.cwd <> ''
+         order by w.taken_at desc nulls last, c.title, c.id",
+    )
+    .bind(node_id)
+    .bind(user.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let ids: Vec<Uuid> = conversations.iter().map(|(id, ..)| *id).collect();
+    let ready = sqlx::query_as::<_, (Uuid, Uuid, i64, DateTime<Utc>)>("select conversation_id, node_id, bytes, taken_at from standby_copies where conversation_id = any($1) order by taken_at desc, node_id").bind(&ids).fetch_all(&state.pool).await?;
+    let listed: Vec<Value> = conversations
+        .into_iter()
+        .map(|(conversation_id, title, taken_at, transcript_bytes, change_bytes)| {
+            let covering: Vec<&(Uuid, Uuid, i64, DateTime<Utc>)> = ready.iter().filter(|(ready_for, _, bytes, _)| taken_at.is_some() && *ready_for == conversation_id && *bytes >= transcript_bytes).collect();
+            let goes_to = covering.iter().find(|(_, ready_on, ..)| state.hub.is_online(*ready_on)).map(|(_, ready_on, ..)| *ready_on);
+            let ready: Vec<Value> = covering.iter().map(|(_, ready_on, _, ready_at)| json!({"node_id": ready_on, "taken_at": ready_at})).collect();
+
+            json!({"conversation_id": conversation_id, "title": title, "taken_at": taken_at, "goes_to": goes_to, "ready": ready, "bytes": change_bytes + transcript_bytes})
+        })
+        .collect();
+
+    Ok(Json(Value::Array(listed)))
+}
+
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     find_owned(&state.pool, id, user.id).await?;
     let paused = sqlx::query_as::<_, (Uuid, Value, DateTime<Utc>)>("select node_id, paused, paused_at from sync_pauses where conversation_id = $1").bind(id).fetch_optional(&state.pool).await?;

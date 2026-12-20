@@ -299,6 +299,16 @@ data class WorkingCopy(
 data class ReadyCopy(@SerialName("node_id") val nodeId: String, @SerialName("taken_at") val takenAt: String)
 
 @Serializable
+data class NodeWorkingCopy(
+    @SerialName("conversation_id") val conversationId: String,
+    val title: String,
+    @SerialName("taken_at") val takenAt: String? = null,
+    @SerialName("goes_to") val goesTo: String? = null,
+    val ready: List<ReadyCopy> = emptyList(),
+    val bytes: Long = 0,
+)
+
+@Serializable
 data class MoveProgress(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("node_id") val nodeId: String,

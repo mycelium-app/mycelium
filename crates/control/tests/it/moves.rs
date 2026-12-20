@@ -1044,3 +1044,43 @@ async fn a_move_whose_unsaved_work_is_over_the_projects_limit_fails_with_the_way
 
     assert!(message.contains("71 MB, over this project's sync limit of 64 MB") && message.contains("Commit and push it to the forge"), "{message}");
 }
+
+#[tokio::test]
+async fn an_offline_nodes_conversations_list_where_each_goes_and_hand_over_all_moves_the_synced_ones() {
+    let mut moving = start(true, false).await;
+    mirror_transcript(&mut moving).await;
+    let project = moving.server.conversation(moving.conversation).await["project_id"].clone();
+    let user = moving.server.user.clone();
+    let (status, started) = user.json(user.post("/api/v1/conversations").json(&json!({"node_id": moving.source.id, "agent": "claude", "project_id": project, "prompt": "later"}))).await;
+    assert_eq!(status, 201, "{started}");
+    let never_synced: Uuid = started["id"].as_str().unwrap().parse().unwrap();
+    moving.source.start_session(never_synced, "acp-2").await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::KeepStandby { .. }));
+    let listed = format!("/api/v1/nodes/{}/working-copies", moving.source.id);
+    let all = format!("/api/v1/nodes/{}/hand-over", moving.source.id);
+    eventually("the working copy", || async { user.json(user.get(&listed)).await.1.as_array().filter(|rows| rows.iter().any(|row| row["taken_at"].is_string())).cloned() }).await;
+
+    let (status, refused) = user.json(user.post(&all)).await;
+    assert_eq!((status, refused["error"].clone()), (409, json!("node_online")));
+
+    let Moving { server, source, mut target, conversation, .. } = moving;
+    let source_id = source.id;
+    drop(source);
+    eventually("the node to go offline", || async { (server.user.json(server.user.get("/api/v1/nodes")).await.1.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(()) }).await;
+
+    let (_, rows) = user.json(user.get(&listed)).await;
+    let row_of = |id: Uuid| rows.as_array().unwrap().iter().find(|row| row["conversation_id"] == json!(id)).cloned().unwrap();
+    assert_eq!((row_of(conversation)["taken_at"].is_string(), row_of(conversation)["goes_to"].clone()), (true, json!(target.id)), "{rows}");
+    assert_eq!((row_of(conversation)["ready"][0]["node_id"].clone(), row_of(conversation)["bytes"].as_u64().is_some_and(|bytes| bytes > 0)), (json!(target.id), true), "{rows}");
+    assert_eq!((row_of(never_synced)["taken_at"].clone(), row_of(never_synced)["goes_to"].clone(), row_of(never_synced)["title"].is_string()), (Value::Null, Value::Null, true), "{rows}");
+
+    let (status, accepted) = user.json(user.post(&all)).await;
+    assert_eq!((status, accepted["handing_over"].clone()), (202, json!(1)), "{accepted}");
+
+    match answer_next(&mut target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await {
+        (cwd, GitCommand::Apply { .. }) => assert_eq!(cwd, TARGET_PATH),
+        (_, other) => panic!("expected apply, got {other:?}"),
+    }
+    assert_eq!(server.conversation(never_synced).await["node_id"], json!(source_id));
+}

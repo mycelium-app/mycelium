@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -137,6 +138,7 @@ fun DataTable(
     status: String? = null,
     header: (@Composable () -> Unit)? = null,
     footer: String? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val colors = MyTheme.colors
 
@@ -145,6 +147,11 @@ fun DataTable(
             Label(title, Modifier.semantics { heading() }, Tokens.Type.UiStrong)
 
             status?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+
+            if (action != null) {
+                Spacer(Modifier.weight(1f))
+                action()
+            }
         }
 
         Hairline()

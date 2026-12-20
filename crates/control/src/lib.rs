@@ -420,6 +420,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/nodes/{id}/instructions/take-over", post(instructions::take_over))
         .route("/api/v1/nodes/{id}/ssh-tokens", post(ssh_access::mint_for_person))
         .route("/api/v1/nodes/{id}/watch", post(nodes::watch))
+        .route("/api/v1/nodes/{id}/working-copies", get(working_copies::list_on_node))
+        .route("/api/v1/nodes/{id}/hand-over", post(moves::hand_over_all))
         .route("/api/v1/nodes/{id}/processes/{pid}/stop", post(nodes::stop_process))
         .route("/api/v1/nodes/{id}/logins", post(nodes::start_login))
         .route("/api/v1/nodes/{id}/agents/{agent}/update", post(nodes::update_agent))

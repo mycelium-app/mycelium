@@ -492,6 +492,8 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("POST", "/api/v1/conversations/{id}/move"),
     ("DELETE", "/api/v1/conversations/{id}/move"),
     ("GET", "/api/v1/conversations/{id}/working-copy"),
+    ("GET", "/api/v1/nodes/{id}/working-copies"),
+    ("POST", "/api/v1/nodes/{id}/hand-over"),
     ("GET", "/api/v1/handovers/timings"),
     ("GET", "/api/v1/conversations/{id}/session"),
     ("GET", "/api/v1/conversations/{id}/files"),

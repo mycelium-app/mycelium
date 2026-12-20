@@ -200,7 +200,7 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
 
     if state.hub.unregister(node_id, connection_id) {
         state.finish_logins_of_node(node_id);
-        crate::moves::hand_over_from(&state, node_id).await;
+        crate::moves::hand_over_from(&state, node_id, None).await;
         let _ = publish_node(&state, node_id).await;
     }
 }

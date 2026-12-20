@@ -35,6 +35,7 @@ import mycelium.api.ConversationStatus
 import mycelium.api.KubernetesNode
 import mycelium.api.LoginState
 import mycelium.api.NodeSummary
+import mycelium.api.NodeWorkingCopy
 import mycelium.api.PodState
 import mycelium.api.ProcessUsage
 import mycelium.api.UpdateNodeRequest
@@ -58,6 +59,7 @@ import mycelium.state.memoryUsedBytes
 import mycelium.state.percentOf
 import mycelium.state.portLink
 import mycelium.state.statusSectionName
+import mycelium.state.utcStamp
 import mycelium.state.versionParts
 import mycelium.state.versionWithUpdate
 import kotlin.math.roundToInt
@@ -106,7 +108,7 @@ fun NodePage(store: Store, state: AppState, nodeId: String, platform: Platform, 
                         val presence = when {
                             node.draining -> "Draining"
                             node.online -> "Online"
-                            else -> "Offline"
+                            else -> node.lastSeenAt?.let { "Offline since ${utcStamp(it)}" } ?: "Offline"
                         }
 
                         Label("$presence  ·  ${node.os} ${node.arch}  ·  ${versionWithUpdate(node.version, node.updateAvailable)}", Modifier.weight(1f, fill = false), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
@@ -235,6 +237,12 @@ private fun AgentsTab(store: Store, node: NodeSummary, state: AppState, onOpenCo
     )
 
     installing?.let { agent -> NodeChangesDialog(store, NodeChanges(node, mycelium = false, agents = listOf(agent), installing = true), onClose = { installing = null }) }
+
+    if (!node.online) {
+        OfflineConversations(store, node, state, onOpenConversation)
+
+        return
+    }
 
     DataTable(
         "Conversations running here",
@@ -531,4 +539,45 @@ private fun readableSample(node: NodeSummary, sample: ResourceSample?): Resource
     }
 
     return sample.takeIf { notice == null }
+}
+
+@Composable
+private fun OfflineConversations(store: Store, node: NodeSummary, state: AppState, onOpenConversation: (String) -> Unit) {
+    val colors = MyTheme.colors
+    var copies by remember(node.id) { mutableStateOf<List<NodeWorkingCopy>>(emptyList()) }
+    var handedOver by remember(node.id) { mutableStateOf(0) }
+    val onlineNodes = state.nodes.values.count { it.online }
+
+    LaunchedEffect(node.id, handedOver, onlineNodes) {
+        attempt { copies = store.api.nodeWorkingCopies(node.id) }
+    }
+
+    val projectName = { copy: NodeWorkingCopy -> state.conversations[copy.conversationId]?.projectId?.let { state.projects[it]?.name } }
+    val goesTo = { copy: NodeWorkingCopy -> copy.goesTo?.let { state.nodes[it]?.name }?.let { "$it, ready" } ?: "Stays on ${node.name}" }
+
+    DataTable(
+        "Conversations on ${node.name}",
+        listOf(TableColumn("Conversation", 2f), TableColumn("Last synced"), TableColumn("Goes to")),
+        copies.map { copy -> listOf(listOfNotNull(projectName(copy), copy.title).joinToString(" "), copy.takenAt?.let { utcStamp(it, withSeconds = true) } ?: "Never synced", goesTo(copy)) },
+        "No conversations ran on ${node.name}.",
+        onRow = { onOpenConversation(copies[it].conversationId) },
+        rowDescription = { "Open ${copies[it].title}" },
+        cells = mapOf(
+            0 to { row ->
+                val copy = copies[row]
+
+                FlowRow(Modifier.padding(vertical = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    projectName(copy)?.let { Label(it, color = colors.textMuted) }
+                    Label(copy.title)
+                }
+            },
+            1 to { row -> Label(copies[row].takenAt?.let { utcStamp(it, withSeconds = true) } ?: "Never synced", Modifier.padding(vertical = Tokens.Space.S1), color = colors.textMuted) },
+            2 to { row -> Label(goesTo(copies[row]), Modifier.padding(vertical = Tokens.Space.S1), color = colors.textMuted) },
+        ),
+        action = if (copies.any { it.goesTo != null }) {
+            { MyButton({ store.act { store.api.handOverAll(node.id); handedOver++ } }, text = "Hand over all", size = ButtonSize.Sm, variant = ButtonVariant.Outline, description = "Hand over all conversations on ${node.name}") }
+        } else {
+            null
+        },
+    )
 }
