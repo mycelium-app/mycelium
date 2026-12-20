@@ -21,6 +21,7 @@ use uuid::Uuid;
 pub const DUTY_ORIGIN: &str = "duty";
 const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
+const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
 const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail";
 
@@ -683,7 +684,20 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         Some("event") => format!("Woken by:\n{}", duty.wake_detail.as_deref().unwrap_or_default()),
         _ => "Woken by its timer.".to_string(),
     };
-    let text = format!("A round of your duty. {why}\n\nDuty: {}\n\nWork on it for this round, then end your turn. The next round starts on its own.", duty.text);
+    let journal = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>("select path, updated_at from assistant_files where assistant_id = $1 and starts_with(path, 'journal/') order by updated_at desc limit $2")
+        .bind(assistant_id)
+        .bind(JOURNAL_LISTED)
+        .fetch_all(&state.pool)
+        .await?;
+    let listed: String = journal.iter().map(|(path, updated_at)| format!("\n- {path}, updated {}", updated_at.format("%-d %b %H:%M UTC"))).collect();
+    let journal = match listed.is_empty() {
+        true => String::new(),
+        false => format!("\n\nJournal files, newest first:{listed}"),
+    };
+    let text = format!(
+        "A round of your duty. {why}\n\nDuty: {}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        duty.text
+    );
 
     assistants::wake(state, owner, assistant_id, PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() }, &StartOverrides::default()).await?;
 

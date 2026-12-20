@@ -147,6 +147,23 @@ async fn a_duty_starts_a_round_then_sleeps_until_its_timer_and_wakes_for_the_nex
 }
 
 #[tokio::test]
+async fn each_round_lists_the_journal_so_the_agent_reads_what_it_already_tried_on_an_issue() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    for (path, text) in [("journal/harbour/212.md", "Retry in the client: the queue drops it. Dead end."), ("journal/ledger/199.md", "Fixed the range filter."), ("notes/today.md", "Shopping list")] {
+        let (status, written) = server.user.json(server.user.put(&format!("/api/v1/assistants/{}/files/{path}", agent.id)).body(text)).await;
+        assert_eq!(status, 200, "{written}");
+    }
+
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+    let round = expect_round(&mut link, agent.conversation).await;
+
+    assert!(round.contains("journal/harbour/212.md") && round.contains("journal/ledger/199.md") && !round.contains("notes/today.md"), "{round}");
+    assert!(round.contains("Before working on an issue, read its journal file") && round.contains("journal/<project>/<issue>.md"), "{round}");
+}
+
+#[tokio::test]
 async fn interrupting_a_round_ends_only_that_round_and_the_duty_sleeps_until_the_next() {
     let server = fast_server().await;
     let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
