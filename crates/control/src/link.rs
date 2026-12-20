@@ -522,6 +522,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
 
             Ok(())
         }
+        NodeToControl::LeftBehind { conversation_id, branch, changed_files } => crate::working_copies::leave_behind(state, node_id, conversation_id, branch, changed_files).await,
         NodeToControl::Resources { sample } => {
             state.hub.record_resources(node_id, sample.clone());
             state.publish(None, StreamMessage::NodeResources { node_id, sample });
@@ -800,6 +801,13 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
 
     for row in put_away {
         crate::conversations::put_away(state, &row).await?;
+    }
+
+    let moved_away = sqlx::query_scalar::<_, Uuid>("select id from conversations where id = any($1) and node_id <> $2").bind(live.iter().copied().collect::<Vec<_>>()).bind(node_id).fetch_all(&state.pool).await?;
+    let left_at = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+
+    for conversation_id in moved_away {
+        state.hub.send(node_id, ControlToNode::SetAside { conversation_id, branch: format!("mycelium/left/{conversation_id}-{left_at}") });
     }
 
     let conversations = sqlx::query_scalar::<_, Uuid>("select id from conversations where node_id = $1").bind(node_id).fetch_all(&state.pool).await?;

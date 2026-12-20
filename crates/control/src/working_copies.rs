@@ -28,6 +28,18 @@ pub async fn store(state: &AppState, node_id: Uuid, conversation_id: Uuid, copy:
     Ok(())
 }
 
+pub async fn leave_behind(state: &AppState, node_id: Uuid, conversation_id: Uuid, branch: String, changed_files: u64) -> ApiResult<()> {
+    sqlx::query("insert into left_behind (conversation_id, node_id, branch, changed_files) values ($1, $2, $3, $4) on conflict (conversation_id, branch) do nothing")
+        .bind(conversation_id)
+        .bind(node_id)
+        .bind(branch)
+        .bind(changed_files as i64)
+        .execute(&state.pool)
+        .await?;
+
+    Ok(())
+}
+
 pub async fn load(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<WorkingCopy>> {
     let row = sqlx::query_as::<_, (Uuid, Value, DateTime<Utc>)>("select node_id, copy, taken_at from working_copies where conversation_id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
@@ -40,6 +52,8 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         return Ok(Json(Value::Null));
     };
     let ready = crate::standby::ready(&state, id, copy.copy["transcript"]["bytes"].as_i64().unwrap_or(0)).await?;
+    let left_behind = sqlx::query_as::<_, (Uuid, String, i64, DateTime<Utc>)>("select node_id, branch, changed_files, left_at from left_behind where conversation_id = $1 order by left_at desc, branch").bind(id).fetch_all(&state.pool).await?;
+    let left_behind: Vec<Value> = left_behind.into_iter().map(|(node_id, branch, changed_files, left_at)| json!({"node_id": node_id, "branch": branch, "changed_files": changed_files, "left_at": left_at})).collect();
 
-    Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready})))
+    Ok(Json(json!({"node_id": copy.node_id, "branch": copy.copy["branch"], "head": copy.copy["head"], "changed_files": copy.copy["changed_files"], "taken_at": copy.taken_at, "ready": ready, "left_behind": left_behind})))
 }

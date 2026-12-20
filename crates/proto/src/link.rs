@@ -231,6 +231,11 @@ pub enum NodeToControl {
         conversation_id: Uuid,
         copy: Value,
     },
+    LeftBehind {
+        conversation_id: Uuid,
+        branch: String,
+        changed_files: u64,
+    },
     Workflow {
         conversation_id: Uuid,
         run_id: String,
@@ -744,6 +749,10 @@ pub enum ControlToNode {
     UseStandby {
         conversation_id: Uuid,
         path: String,
+    },
+    SetAside {
+        conversation_id: Uuid,
+        branch: String,
     },
     ContinueSequence {
         conversation_id: Uuid,

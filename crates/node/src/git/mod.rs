@@ -14,7 +14,7 @@ use commits::{changed, commit, push, remote, undo_last_commit};
 use folder::{create_directory, directories, edit_file, read_file, write_file};
 use history::{branches, diff, graph, head, log, scope_diff, show, status, switch};
 use moves::{apply, move_plan, snapshot, undo};
-pub use moves::working_tree_fingerprint;
+pub use moves::{set_aside, working_tree_fingerprint};
 use mycelium_proto::link::GitCommand;
 use repository::{add_remote_worktree, add_worktree, clone, existing_worktrees, register};
 use serde_json::Value;

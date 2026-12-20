@@ -65,6 +65,30 @@ pub fn working_tree_fingerprint(cwd: &Path) -> Result<String> {
     Ok(fingerprint)
 }
 
+pub fn set_aside(cwd: &Path, branch: &str) -> Result<Option<u64>> {
+    let status = git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], &[])?;
+    let changed_files = status.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()).count() as u64;
+
+    if changed_files == 0 {
+        return Ok(None);
+    }
+
+    let on_branch = String::from_utf8_lossy(&git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"], &[1])?).trim().to_string();
+    let head = String::from_utf8_lossy(&git(cwd, &["rev-parse", "HEAD"], &[])?).trim().to_string();
+    let identity = [("GIT_AUTHOR_NAME", "Mycelium"), ("GIT_AUTHOR_EMAIL", "noreply@mycelium.invalid"), ("GIT_COMMITTER_NAME", "Mycelium"), ("GIT_COMMITTER_EMAIL", "noreply@mycelium.invalid")].map(|(name, value)| (name.to_string(), value.to_string()));
+
+    git(cwd, &["switch", "-q", "-c", branch], &[])?;
+    git(cwd, &["add", "-A"], &[])?;
+    git_with_env(cwd, &["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "Changes left on this node after the conversation moved"], &[], &identity)?;
+
+    match on_branch.is_empty() {
+        true => git(cwd, &["switch", "-q", "--detach", &head], &[])?,
+        false => git(cwd, &["switch", "-q", &on_branch], &[])?,
+    };
+
+    Ok(Some(changed_files))
+}
+
 pub(super) fn snapshot(cwd: &Path) -> Result<Value> {
     let (branch, head) = branch_and_head(cwd)?;
     let patch = working_tree_changes(cwd, &["--binary", "--full-index"])?;
@@ -228,6 +252,25 @@ mod tests {
 
         assert!(edited != clean && edited_again != edited && untracked != edited_again);
         assert_eq!(working_tree_fingerprint(dir.path()).unwrap(), untracked);
+    }
+
+    #[test]
+    fn changes_left_after_a_move_go_on_their_own_branch_and_the_folder_returns_to_its_branch() {
+        let dir = repository();
+        write(&dir, "a.txt", "one\n");
+        commit_all(&dir, "first");
+        assert_eq!(set_aside(dir.path(), "mycelium/left/example").unwrap(), None);
+
+        write(&dir, "a.txt", "one\nlater\n");
+        write(&dir, "notes/b.txt", "untracked\n");
+        let set = set_aside(dir.path(), "mycelium/left/example").unwrap();
+
+        assert_eq!(set, Some(2));
+        assert_eq!(String::from_utf8(git(dir.path(), &["symbolic-ref", "--short", "HEAD"], &[]).unwrap()).unwrap().trim(), "main");
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
+        assert!(!dir.path().join("notes/b.txt").exists());
+        assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:notes/b.txt"], &[]).unwrap()).unwrap(), "untracked\n");
+        assert_eq!(String::from_utf8(git(dir.path(), &["show", "mycelium/left/example:a.txt"], &[]).unwrap()).unwrap(), "one\nlater\n");
     }
 
     #[test]

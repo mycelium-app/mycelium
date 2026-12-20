@@ -851,6 +851,43 @@ async fn a_node_holding_the_project_keeps_a_ready_copy_and_a_move_there_sends_on
 }
 
 #[tokio::test]
+async fn a_node_that_comes_back_after_its_conversation_moved_is_told_to_set_its_later_changes_aside() {
+    let mut moving = start(true, false).await;
+    mirror_transcript(&mut moving).await;
+    moving.source.send(NodeToControl::WorkingCopy { conversation_id: moving.conversation, copy: snapshot() }).await;
+    assert!(matches!(next_command(&mut moving.target).await, ControlToNode::KeepStandby { .. }));
+    let Moving { server, source, mut target, conversation, .. } = moving;
+    let user = server.user.clone();
+    eventually("the working copy", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
+    let (source_id, source_token) = (source.id, source.token.clone());
+    drop(source);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        (nodes.as_array().unwrap().iter().find(|node| node["id"] == json!(source_id)).unwrap()["online"] == json!(false)).then_some(())
+    })
+    .await;
+    user.json(user.post(&format!("/api/v1/conversations/{conversation}/move")).json(&json!({"node_id": target.id}))).await;
+    answer_next(&mut target, Ok(json!({"branch": "feature/moves", "applied_files": 1}))).await;
+    next_matching(&mut target, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    target.start_session(conversation, SESSION).await;
+    eventually("the move to finish", || async { (user.json(user.get(&format!("/api/v1/conversations/{conversation}/move"))).await.1["state"] == json!("done")).then_some(()) }).await;
+
+    let mut back = server.connect_node(source_id, &source_token).await;
+    back.hello(vec![(conversation, 0)]).await;
+    let branch = next_matching(&mut back, |message| match message {
+        ControlToNode::SetAside { conversation_id, branch } if *conversation_id == conversation => Some(branch.clone()),
+        _ => None,
+    })
+    .await;
+    back.send(NodeToControl::LeftBehind { conversation_id: conversation, branch: branch.clone(), changed_files: 2 }).await;
+    let left = eventually("the changes left behind", || async { user.json(user.get(&format!("/api/v1/conversations/{conversation}/working-copy"))).await.1["left_behind"].as_array().filter(|left| !left.is_empty()).cloned() }).await;
+
+    assert!(branch.starts_with(&format!("mycelium/left/{conversation}-")), "{branch}");
+    assert_eq!((left[0]["node_id"].clone(), left[0]["branch"].clone(), left[0]["changed_files"].clone()), (json!(source_id), json!(branch), json!(2)));
+}
+
+#[tokio::test]
 async fn a_vibe_conversation_moves_with_its_session_folder_pointed_at_the_new_folder() {
     let mut moving = start_as("vibe", true, false).await;
     let engine = base64::engine::general_purpose::STANDARD;

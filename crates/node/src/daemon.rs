@@ -766,6 +766,22 @@ impl Daemon {
                     tracing::warn!(conversation = %conversation_id, "could not use the ready copy: {error}");
                 }
             }
+            ControlToNode::SetAside { conversation_id, branch } => {
+                let folder = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).and_then(SessionHandle::working_folder));
+                self.close_session(conversation_id);
+                let Some((cwd, _)) = folder else {
+                    return;
+                };
+                let out = self.out.clone();
+
+                tokio::task::spawn_blocking(move || match crate::git::set_aside(&cwd, &branch) {
+                    Ok(Some(changed_files)) => {
+                        let _ = out.send(NodeToControl::LeftBehind { conversation_id, branch, changed_files });
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(conversation = %conversation_id, "could not set the changes left on this node aside: {error:#}"),
+                });
+            }
             ControlToNode::ContinueSequence { conversation_id, after } => crate::session::continue_sequence(&self.session_dir(conversation_id), after),
             ControlToNode::ListFiles { request_id, cwd, query } => {
                 let out = self.out.clone();
