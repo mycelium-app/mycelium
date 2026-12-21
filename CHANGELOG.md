@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.176
+
+- The web app sends its error reports to GlitchTip through the control plane, so ad blockers no longer drop them. The control plane forwards only reports for the web app's own DSN.
+- When the database pool runs out, the error report says how many connections were in use and what the database was waiting on, from a check of the database every second on a connection of its own.
+- Usage projections read only the last 8 days of a node's usage history instead of all of it.
+
 ## v0.34.175
 
 - Files added to an issue comment all go into it: picking several at once no longer loses the first, a quick upload no longer disappears, and finished uploads no longer leave an "Uploading, 0%" chip behind.
