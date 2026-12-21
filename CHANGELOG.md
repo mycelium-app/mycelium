@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.175
+
+- Files added to an issue comment all go into it: picking several at once no longer loses the first, a quick upload no longer disappears, and finished uploads no longer leave an "Uploading, 0%" chip behind.
+- A release run fails unless the release is public with all its files.
+
 ## v0.34.174
 
 - Snooze and Let an assistant manage this in the desktop conversation menu open with their choices again; since Mycelium v0.34.171 they opened with no room to show them.
