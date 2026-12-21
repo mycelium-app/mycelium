@@ -26,7 +26,10 @@ import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
+import mycelium.ui.LocalClock
 import mycelium.ui.LocalTouch
+import kotlin.time.Clock
+import kotlin.time.Instant
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
@@ -41,6 +44,10 @@ private fun session(id: String, title: String) =
 
 private fun assistant(session: String?) =
     """{"id":"a1","name":"Stand-up","preferences":{},"state":"idle","session_count":2,${session?.let { "\"conversation_id\":\"$it\"," }.orEmpty()}"secrets":[{"name":"JELLYFIN_KEY","description":"From the dashboard","state":"waiting"}],"created_at":"2026-10-22T10:00:00Z"}"""
+
+private object NoonOnTheTwentieth : Clock {
+    override fun now(): Instant = Instant.parse("2026-12-20T12:00:00Z")
+}
 
 private fun earlierSessions(withEarlier: Boolean): String {
     val current = """{"id":"s2","title":"Today","started_at":"2026-12-20T09:14:00Z","turns":12,"current":true}"""
@@ -78,7 +85,7 @@ class AssistantThreadTest {
     private fun shell(current: String?, withEarlier: Boolean = true) {
         val store = threadStore(current, withEarlier)
 
-        rule.setContent { MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) } }
+        rule.setContent { CompositionLocalProvider(LocalClock provides NoonOnTheTwentieth) { MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) } } }
     }
 
     private val planes = mutableListOf<FakeControlPlane>()
@@ -133,7 +140,7 @@ class AssistantThreadTest {
         val store = threadStore("s2", withEarlier = true, connected = true)
 
         setContent {
-            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+            CompositionLocalProvider(LocalTouch provides (width < 600), LocalClock provides NoonOnTheTwentieth) {
                 MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) }
             }
         }

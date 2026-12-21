@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import kotlin.time.Clock
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -260,6 +261,8 @@ val LocalOpenList = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalPanelBack = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 val LocalTouch = staticCompositionLocalOf { false }
+
+val LocalClock = staticCompositionLocalOf<Clock> { Clock.System }
 
 val LocalPalette = staticCompositionLocalOf { Tokens.Dark }
 

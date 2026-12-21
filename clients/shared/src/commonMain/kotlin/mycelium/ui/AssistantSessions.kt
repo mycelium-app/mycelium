@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import kotlin.time.Clock
 import kotlin.time.Instant
 import mycelium.api.Assistant
 import mycelium.api.AssistantSession
@@ -49,7 +48,7 @@ internal fun SessionsMenu(store: Store, assistant: Assistant, shown: String?, op
                 TextInput(query, { query = it }, label = "Search sessions", showLabel = false, placeholder = "Search sessions", leadingIcon = MyIcon.Search, modifier = Modifier.padding(Tokens.Space.S1))
                 runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
-                val now = Clock.System.now()
+                val now = LocalClock.current.now()
                 val matching = sessions.orEmpty().filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
                 if (sessions != null && matching.isEmpty()) {
