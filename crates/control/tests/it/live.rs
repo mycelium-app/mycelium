@@ -154,6 +154,7 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "DELETE /api/v1/error-reporting/parts/{part}",
     "POST /api/v1/error-reporting/routes",
     "DELETE /api/v1/error-reporting/routes/{id}",
+    "POST /api/v1/error-reporting/tunnel",
     "POST /hooks/glitchtip/{id}/{secret}",
 ];
 

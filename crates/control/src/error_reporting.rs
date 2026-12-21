@@ -23,6 +23,7 @@ const RECHECK_TICKS: u32 = 60;
 const REPORTED_LABEL: &str = "error report";
 const SERIOUS_LEVELS: [&str; 2] = ["error", "fatal"];
 const CLIENT_PARTS: [&str; 3] = ["web", "desktop", "android"];
+pub const MAX_TUNNEL_BYTES: usize = 1024 * 1024;
 
 #[derive(sqlx::FromRow)]
 struct SettingsRow {
@@ -335,6 +336,29 @@ pub async fn client(State(state): State<AppState>, user: AuthUser, Query(query):
     let pseudonym: String = crate::state::hash_token(&format!("{}/{}", state.config.public_url, user.id)).iter().take(8).map(|byte| format!("{byte:02x}")).collect();
 
     Ok(Json(ClientErrorReporting { dsn: dsn_of(&state, &query.part).await?, environment: state.config.environment.clone(), user: pseudonym }))
+}
+
+pub async fn tunnel(State(state): State<AppState>, body: axum::body::Bytes) -> ApiResult<StatusCode> {
+    let refused = || ApiError::bad_request("not_mycelium_s_envelope", "Send only error reports for Mycelium's web app.");
+    let header = body.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let dsn = serde_json::from_slice::<Value>(header).ok().and_then(|header| header["dsn"].as_str().map(str::to_string)).ok_or_else(refused)?;
+    let web = dsn_of(&state, "web").await?.ok_or_else(refused)?;
+
+    if dsn.trim_end_matches('/') != web.trim_end_matches('/') {
+        return Err(refused());
+    }
+
+    let mut target = url::Url::parse(&web).map_err(|_| refused())?;
+    let project = dsn_project(&web).ok_or_else(refused)?;
+    let base = target.path().trim_end_matches('/').trim_end_matches(project.as_str()).to_string();
+
+    target.set_username("").map_err(|_| refused())?;
+    target.set_path(&format!("{base}api/{project}/envelope/"));
+
+    let http = crate::outbound::client().map_err(ApiError::internal)?;
+    let response = http.post(target).header("content-type", "application/x-sentry-envelope").body(body).send().await.map_err(ApiError::internal)?;
+
+    Ok(StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY))
 }
 
 pub async fn glitchtip_projects(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<GlitchtipProject>>> {

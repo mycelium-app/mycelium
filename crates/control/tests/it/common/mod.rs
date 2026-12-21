@@ -426,7 +426,7 @@ impl Server {
 
     pub async fn start_on(database_url: String, configure: impl FnOnce(&mut Config)) -> Server {
         let logs = tracing_subscriber::fmt::layer().with_test_writer().with_filter(tracing_subscriber::filter::LevelFilter::WARN);
-        let _ = tracing_subscriber::registry().with(logs).with(mycelium_control::recorder()).try_init();
+        let _ = tracing_subscriber::registry().with(logs).with(mycelium_control::recorder()).with(sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR)).try_init();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let directory = TempDir::new().unwrap();

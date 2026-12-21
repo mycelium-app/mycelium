@@ -22,6 +22,7 @@ mod boot;
 mod outbound;
 mod caldav;
 mod client_events;
+mod database_waits;
 mod error_reporting;
 mod coolify;
 mod chat_import;
@@ -369,6 +370,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(usage_limits::resume_regularly(state.clone()));
     tokio::spawn(activity_sweep::sweep_regularly(state.clone()));
     tokio::spawn(error_reporting::recheck_regularly(state.clone()));
+    tokio::spawn(database_waits::watch_regularly(state.clone()));
     tokio::spawn(goals::nudge_regularly(state.clone()));
     tokio::spawn(duties::run_regularly(state.clone()));
     tokio::spawn(duties::watch_forges_regularly(state.clone()));
@@ -714,6 +716,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/client-events", get(client_events::list).post(client_events::create))
         .route("/api/v1/error-reporting", get(error_reporting::read).put(error_reporting::update))
         .route("/api/v1/error-reporting/client", get(error_reporting::client))
+        .route("/api/v1/error-reporting/tunnel", post(error_reporting::tunnel).layer(DefaultBodyLimit::max(error_reporting::MAX_TUNNEL_BYTES)))
         .route("/api/v1/error-reporting/parts/{part}", put(error_reporting::set_dsn).delete(error_reporting::remove_dsn))
         .route("/api/v1/error-reporting/glitchtip-projects", get(error_reporting::glitchtip_projects))
         .route("/api/v1/error-reporting/routes", post(error_reporting::create_route))

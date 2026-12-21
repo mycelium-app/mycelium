@@ -223,6 +223,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/error-reporting/routes", "the operator sets up error reporting in Settings, Error reporting"),
     ("DELETE", "/api/v1/error-reporting/routes/{id}", "the operator sets up error reporting in Settings, Error reporting"),
     ("GET", "/api/v1/error-reporting/client", "each Mycelium app reads the DSN it reports errors to"),
+    ("POST", "/api/v1/error-reporting/tunnel", "the web app sends its error reports to GlitchTip through Mycelium"),
     ("POST", "/hooks/glitchtip/{id}/{secret}", "receiver for GlitchTip, authenticated by the secret in its address"),
     ("POST", "/api/v1/decision-providers", "takes the person's endpoint key"),
     ("POST", "/api/v1/decision-providers/test", "setup form test"),

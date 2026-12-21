@@ -1002,6 +1002,7 @@ pub struct AppState {
     pub forge_cache: Arc<ForgeCache>,
     pub apps_refreshes: Arc<Mutex<HashMap<Uuid, crate::coolify::AppsRefresh>>>,
     pub issue_replies: Arc<Mutex<HashMap<Uuid, crate::group_issues::IssueReply>>>,
+    pub database_waits: Arc<Mutex<Option<crate::database_waits::Sample>>>,
 }
 
 impl AppState {

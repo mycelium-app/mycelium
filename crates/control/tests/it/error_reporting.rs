@@ -387,3 +387,83 @@ async fn a_real_server_error_reaches_glitchtip_scrubbed_and_its_alert_opens_an_i
     assert!(!stored.contains("myc_0123456789abcdef"));
 }
 
+
+fn envelope_for(dsn: &str) -> String {
+    format!("{}\n{}\n{}\n", json!({"dsn": dsn, "sent_at": "2026-12-21T10:00:00Z"}), json!({"type": "event"}), json!({"message": "Sam's page failed"}))
+}
+
+#[tokio::test]
+async fn a_browser_error_report_for_the_web_dsn_reaches_glitchtip_through_the_tunnel() {
+    let (server, shared, address) = operator_with_glitchtip().await;
+
+    server.user.json(server.user.put("/api/v1/error-reporting/parts/web").json(&json!({"dsn": dsn(&address)}))).await;
+
+    let anonymous = server.anonymous();
+    let envelope = envelope_for(&dsn(&address));
+    let response = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").header("content-type", "application/x-sentry-envelope").body(envelope.clone())).await;
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(shared.lock().unwrap().envelopes, vec![envelope]);
+}
+
+#[tokio::test]
+async fn the_tunnel_refuses_an_envelope_for_any_other_dsn_or_none() {
+    let (server, shared, address) = operator_with_glitchtip().await;
+
+    server.user.json(server.user.put("/api/v1/error-reporting/parts/web").json(&json!({"dsn": dsn(&address)}))).await;
+    server.user.json(server.user.put("/api/v1/error-reporting/parts/desktop").json(&json!({"dsn": address.replacen("http://", "http://fedcba9876543210@", 1) + "/2"}))).await;
+
+    let anonymous = server.anonymous();
+    let other = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").body(envelope_for("https://0123456789abcdef@errors.example.org/7"))).await;
+    let desktop = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").body(envelope_for(&(address.replacen("http://", "http://fedcba9876543210@", 1) + "/2")))).await;
+    let headless = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").body("{}\n{\"type\":\"event\"}\n{}\n")).await;
+    let garbage = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").body("not an envelope")).await;
+
+    assert_eq!([other.status(), desktop.status(), headless.status(), garbage.status()], [400, 400, 400, 400]);
+    assert!(shared.lock().unwrap().envelopes.is_empty());
+}
+
+#[tokio::test]
+async fn the_tunnel_refuses_an_envelope_over_one_megabyte() {
+    let (server, shared, address) = operator_with_glitchtip().await;
+
+    server.user.json(server.user.put("/api/v1/error-reporting/parts/web").json(&json!({"dsn": dsn(&address)}))).await;
+
+    let anonymous = server.anonymous();
+    let envelope = envelope_for(&dsn(&address)) + &"x".repeat(1024 * 1024);
+    let response = anonymous.send(anonymous.post("/api/v1/error-reporting/tunnel").body(envelope)).await;
+
+    assert_eq!(response.status(), 413);
+    assert!(shared.lock().unwrap().envelopes.is_empty());
+}
+
+#[tokio::test]
+async fn a_pool_timeout_report_names_the_connections_in_use_and_what_the_database_was_waiting_on() {
+    let server = Server::start_with(|config| {
+        config.operators = vec!["dev@example.com".into()];
+        config.database_pool_size = 3;
+        config.database_acquire_timeout = std::time::Duration::from_secs(1);
+        config.scheduler_tick = std::time::Duration::from_millis(200);
+    })
+    .await;
+    let shared = Shared::default();
+    let address = serve(fake_glitchtip(shared.clone())).await;
+
+    server.user.json(server.user.put("/api/v1/error-reporting").json(&json!({"address": address, "api_token": API_TOKEN}))).await;
+    server.user.json(server.user.put("/api/v1/error-reporting/parts/server").json(&json!({"dsn": dsn(&address)}))).await;
+
+    let mut holder = server.pool.begin().await.unwrap();
+    sqlx::query("lock table schedules, watches, conversations in access exclusive mode").execute(&mut *holder).await.unwrap();
+
+    let report = eventually("a background loop reports the exhausted pool", || {
+        let shared = shared.clone();
+
+        async move { shared.lock().unwrap().envelopes.iter().find(|envelope| envelope.contains("pool timed out")).cloned() }
+    })
+    .await;
+
+    holder.rollback().await.unwrap();
+
+    assert!(report.contains("3 of 3"), "{report}");
+    assert!(report.contains("on Lock/"), "{report}");
+}

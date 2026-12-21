@@ -16,6 +16,7 @@ use uuid::Uuid;
 const HISTORY_DAYS: i64 = 400;
 const SHORTEST_SPAN_MINUTES: i64 = 10;
 const FALL_THAT_MEANS_A_RESET: f64 = 0.5;
+const PROJECTION_HISTORY_DAYS: i32 = 8;
 
 type Point = (DateTime<Utc>, Vec<UsageWindow>);
 
@@ -61,7 +62,7 @@ pub async fn cache(tx: &mut Transaction<'_, Postgres>, node_id: Uuid, login: &mu
 }
 
 pub async fn project_windows(state: &AppState, node_ids: &[Uuid]) -> ApiResult<Vec<(Uuid, String, String, Vec<Point>)>> {
-    let rows = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, Json<Vec<UsageWindow>>)>("select node_id, agent, account, read_at, windows from login_usage_history where node_id = any($1) order by read_at").bind(node_ids).fetch_all(&state.pool).await?;
+    let rows = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, Json<Vec<UsageWindow>>)>("select node_id, agent, account, read_at, windows from login_usage_history where node_id = any($1) and read_at > now() - make_interval(days => $2) order by read_at").bind(node_ids).bind(PROJECTION_HISTORY_DAYS).fetch_all(&state.pool).await?;
     let mut grouped: Vec<(Uuid, String, String, Vec<Point>)> = Vec::new();
 
     for (node_id, agent, account, read_at, windows) in rows {

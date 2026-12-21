@@ -1,7 +1,7 @@
 import mycelium.ErrorReporting
 import mycelium.ErrorScrubber
 
-@JsFun("(dsn, release, environment, user, scrub) => ({ dsn, release, environment, sendDefaultPii: false, initialScope: { user: { id: user } }, beforeSend: (event) => JSON.parse(scrub(JSON.stringify(event))) })")
+@JsFun("(dsn, release, environment, user, scrub) => ({ dsn, release, environment, tunnel: '/api/v1/error-reporting/tunnel', sendDefaultPii: false, initialScope: { user: { id: user } }, beforeSend: (event) => JSON.parse(scrub(JSON.stringify(event))) })")
 private external fun sentryOptions(dsn: String, release: String, environment: String, user: String, scrub: (String) -> String): JsAny
 
 @JsFun("(capture) => { window.myceliumReportProblem = capture; }")

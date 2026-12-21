@@ -43,6 +43,7 @@ pub fn new_state(config: Config) -> Result<AppState> {
         forge_cache,
         apps_refreshes: Arc::default(),
         issue_replies: Arc::default(),
+        database_waits: Arc::default(),
     })
 }
 
@@ -167,7 +168,7 @@ where
             let cause = failure.into_cause();
 
             match failed_last_tick {
-                true => tracing::error!("could not {name}: {cause}"),
+                true => tracing::error!(pool_in_use = %crate::database_waits::pool_in_use(state), database_waits = %crate::database_waits::recent(state), "could not {name}: {cause}"),
                 false => tracing::warn!("could not {name}, trying again on the next tick: {cause}"),
             }
         }
