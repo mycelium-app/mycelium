@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +60,11 @@ private const val WriteTab = "Write"
 private const val PreviewTab = "Preview"
 private val EditorMinHeight = 96.dp
 
-private data class EditorUpload(val key: String, val name: String, val percent: Int, val job: Job)
+private class EditorUpload(val name: String) {
+    var percent by mutableIntStateOf(0)
+    var finished by mutableStateOf(false)
+    var job: Job? = null
+}
 
 fun wrappedSelection(value: TextFieldValue, mark: String): TextFieldValue {
     val start = value.selection.min
@@ -93,6 +98,8 @@ fun replacedOnce(value: TextFieldValue, from: String, to: String): TextFieldValu
     return TextFieldValue(text, TextRange(moved(value.selection.start), moved(value.selection.end)))
 }
 
+private class EditorText(var text: TextFieldValue)
+
 @Composable
 fun MarkdownEditor(
     value: TextFieldValue,
@@ -109,8 +116,13 @@ fun MarkdownEditor(
     val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(WriteTab) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val current by rememberUpdatedState(value)
-    val change by rememberUpdatedState(onValueChange)
+    val latest = remember { EditorText(value) }
+    latest.text = value
+    val onChange by rememberUpdatedState(onValueChange)
+    val change: (TextFieldValue) -> Unit = { next ->
+        latest.text = next
+        onChange(next)
+    }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
 
@@ -118,35 +130,37 @@ fun MarkdownEditor(
 
     val addFiles: (List<PickedFile>) -> Unit = { files ->
         problem = null
+        uploads.removeAll { it.finished }
 
         for (picked in files) {
             val file = PickedFile(picked.name, mediaTypeOf(picked.name, picked.bytes, picked.mediaType), picked.bytes)
             val key = newClientId()
             val placeholderText = if (isImage(file.mediaType)) uploadingMarkdown(file.name, key) else uploadingFileMarkdown(file.name, key)
 
-            change(insertedAtCursor(current, placeholderText))
+            change(insertedAtCursor(latest.text, placeholderText))
             tab = WriteTab
-            val job = scope.launch {
+            val pending = EditorUpload(file.name)
+            pending.job = scope.launch {
                 val outcome = try {
-                    Result.success(upload(file) { percent -> uploads.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let { uploads[it] = uploads[it].copy(percent = percent) } })
+                    Result.success(upload(file) { percent -> pending.percent = percent })
                 } catch (cancelled: CancellationException) {
-                    change(replacedOnce(current, placeholderText, ""))
-                    uploads.removeAll { it.key == key }
+                    change(replacedOnce(latest.text, placeholderText, ""))
+                    pending.finished = true
 
                     throw cancelled
                 } catch (failure: Exception) {
                     Result.failure(failure)
                 }
 
-                uploads.removeAll { it.key == key }
-                outcome.onSuccess { markdown -> change(replacedOnce(current, placeholderText, markdown)) }
+                pending.finished = true
+                outcome.onSuccess { markdown -> change(replacedOnce(latest.text, placeholderText, markdown)) }
                 outcome.onFailure { failure ->
-                    change(replacedOnce(current, placeholderText, ""))
+                    change(replacedOnce(latest.text, placeholderText, ""))
                     problem = "${file.name} could not be uploaded. ${(failure as? ApiException)?.message ?: ControlPlaneUnreachable}"
                 }
             }
 
-            uploads += EditorUpload(key, file.name, 0, job)
+            uploads += pending
         }
     }
 
@@ -168,9 +182,9 @@ fun MarkdownEditor(
                 TabRow(listOf(WriteTab, PreviewTab), tab, { tab = it }, groupLabel = "$label editor", modifier = Modifier.weight(1f))
 
                 if (tab == WriteTab && !LocalTouch.current) {
-                    MyButton({ change(wrappedSelection(current, "**")); focus.requestFocus() }, icon = MyIcon.Bold, description = "Bold", muted = true, size = ButtonSize.Sm)
-                    MyButton({ change(wrappedSelection(current, "_")); focus.requestFocus() }, icon = MyIcon.Italic, description = "Italic", muted = true, size = ButtonSize.Sm)
-                    MyButton({ change(wrappedSelection(current, "`")); focus.requestFocus() }, icon = MyIcon.Code, description = "Code", muted = true, size = ButtonSize.Sm)
+                    MyButton({ change(wrappedSelection(latest.text, "**")); focus.requestFocus() }, icon = MyIcon.Bold, description = "Bold", muted = true, size = ButtonSize.Sm)
+                    MyButton({ change(wrappedSelection(latest.text, "_")); focus.requestFocus() }, icon = MyIcon.Italic, description = "Italic", muted = true, size = ButtonSize.Sm)
+                    MyButton({ change(wrappedSelection(latest.text, "`")); focus.requestFocus() }, icon = MyIcon.Code, description = "Code", muted = true, size = ButtonSize.Sm)
                 }
 
                 if (tab == WriteTab) {
@@ -188,7 +202,7 @@ fun MarkdownEditor(
 
                     BasicTextField(
                         value = value,
-                        onValueChange = onValueChange,
+                        onValueChange = change,
                         textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                         cursorBrush = SolidColor(colors.text),
                         interactionSource = source,
@@ -210,10 +224,12 @@ fun MarkdownEditor(
                     )
                 }
 
-                if (uploads.isNotEmpty()) {
+                val showing = uploads.filterNot { it.finished }
+
+                if (showing.isNotEmpty()) {
                     FlowRow(Modifier.fillMaxWidth().padding(start = Tokens.Space.S3, end = Tokens.Space.S3, bottom = Tokens.Space.S3), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                        for (pending in uploads) {
-                            FileChip(pending.name, "Uploading, ${pending.percent}%", MyIcon.Close, "Cancel upload of ${pending.name}", { pending.job.cancel() }, uploading = true)
+                        for (pending in showing) {
+                            FileChip(pending.name, "Uploading, ${pending.percent}%", MyIcon.Close, "Cancel upload of ${pending.name}", { pending.job?.cancel() }, uploading = true)
                         }
                     }
                 }

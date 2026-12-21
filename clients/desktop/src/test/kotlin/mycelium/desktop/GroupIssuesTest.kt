@@ -45,6 +45,8 @@ import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
@@ -382,11 +384,26 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNodeWithContentDescription("Add files").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Comment") and hasText(UploadedSha, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        runCatching { rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Comment") and hasText(UploadedSha, substring = true)).fetchSemanticsNodes().isNotEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
         rule.onNodeWithText("Preview").performClick()
         rule.onNodeWithContentDescription("Download device-report.pdf").performClick()
 
         assertEquals(listOf("https://mycelium.test/api/v1/attachments/$UploadedSha?download=device-report.pdf" to "device-report.pdf"), platform.downloads.toList())
+    }
+
+    @Test
+    fun filesAddedTogetherAllGoIntoTheComment() {
+        val files = listOf(PickedFile("device-report.pdf", "application/pdf", ByteArray(2048)), PickedFile("crash-log.txt", "text/plain", ByteArray(512)))
+        show(Route.Issue("i14"), IssuePlatform(Connection("https://mycelium.test", "token"), files))
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithContentDescription("Add files").performClick()
+        runCatching { rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
+        rule.waitForIdle()
+
+        for (name in listOf("device-report.pdf", "crash-log.txt")) {
+            assertEquals(1, rule.onAllNodes(hasContentDescription("Comment") and hasText(name, substring = true)).fetchSemanticsNodes().size, "$name is missing from the comment: ${rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE)}")
+        }
     }
 
     @Test
@@ -399,7 +416,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Cancel upload of device-report.pdf").performClick()
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() }
+        runCatching { rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
         assertEquals(0, rule.onAllNodes(hasContentDescription("Comment") and hasText("device-report.pdf", substring = true)).fetchSemanticsNodes().size)
     }
 
