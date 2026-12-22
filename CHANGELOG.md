@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.180
+
+- An empty assistant list shows "No assistants." and the header's New assistant button, without a second button under it.
+- Indexing and IDEs settings fit a phone screen: Indexing's column headers no longer break inside words, and the IDE command fields show in full.
+
 ## v0.34.179
 
 - Screens drop the description line under a title where it repeated the title or what the screen already shows: the Settings index, empty states, settings sections, assistant settings, dialogs and cards. Lines that warn about data loss, name a step that must come first, or say what a setting does are kept.
