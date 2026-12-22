@@ -259,13 +259,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
             if (sections.isEmpty() && AssistantsList in loadFailures && state.assistants.isEmpty()) {
                 LoadFailedState("assistants", load)
             } else if (sections.isEmpty()) {
-                val none = listed.isEmpty()
-
-                EmptyState(if (none) "No ${noun}s." else "No $noun matches.") {
-                    if (none) {
-                        MyButton(onNew, text = newLabel, icon = MyIcon.Plus, variant = ButtonVariant.Outline)
-                    }
-                }
+                EmptyState(if (listed.isEmpty()) "No ${noun}s." else "No $noun matches.")
             }
 
             for (section in sections) {
