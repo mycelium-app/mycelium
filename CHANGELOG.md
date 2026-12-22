@@ -1,9 +1,14 @@
 # Changelog
 
+## v0.34.179
+
+- Screens drop the description line under a title where it repeated the title or what the screen already shows: the Settings index, empty states, settings sections, assistant settings, dialogs and cards. Lines that warn about data loss, name a step that must come first, or say what a setting does are kept.
+- Control-plane tests copy a database migrated once per set of migrations, instead of migrating a fresh one for every test.
 
 ## v0.34.178
 
 - The error report tunnel sends to GlitchTip through the traced sender, like every other outside call, so its requests show in traces.
+
 ## v0.34.177
 
 - Mistral Vibe is kept on its latest release on every node, as Claude Code, Codex and OpenCode already were: the control plane reads its newest version from PyPI and nodes update it with uv.
