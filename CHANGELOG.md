@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.177
+
+- Mistral Vibe is kept on its latest release on every node, as Claude Code, Codex and OpenCode already were: the control plane reads its newest version from PyPI and nodes update it with uv.
+- After an agent updates, its node reads the models it offers again, so new models appear without restarting the node.
+
 ## v0.34.176
 
 - The web app sends its error reports to GlitchTip through the control plane, so ad blockers no longer drop them. The control plane forwards only reports for the web app's own DSN.
