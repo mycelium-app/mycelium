@@ -321,6 +321,10 @@ class GroupIssuesTest {
 
     private fun replyRow(name: String) = rule.onAllNodes(hasText(name) and hasText("is replying…"))
 
+    private fun waitShowingTheScreen(condition: () -> Boolean) {
+        runCatching { rule.waitUntil(5_000, condition) }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
+    }
+
     @Test
     fun anAgentReplyingShowsAWorkingRowAfterTheLastEntryAndAboveTheCommentBox() {
         replyingJson = """[{"conversation_id":"c-jackdaw","name":"Jackdaw owner"}]"""
@@ -384,7 +388,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNodeWithContentDescription("Add files").performClick()
-        runCatching { rule.waitUntil(5_000) { rule.onAllNodes(hasContentDescription("Comment") and hasText(UploadedSha, substring = true)).fetchSemanticsNodes().isNotEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
+        waitShowingTheScreen { rule.onAllNodes(hasContentDescription("Comment") and hasText(UploadedSha, substring = true)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Preview").performClick()
         rule.onNodeWithContentDescription("Download device-report.pdf").performClick()
 
@@ -398,7 +402,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("jackdaw-ux-reports").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNodeWithContentDescription("Add files").performClick()
-        runCatching { rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
+        waitShowingTheScreen { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() }
         rule.waitForIdle()
 
         for (name in listOf("device-report.pdf", "crash-log.txt")) {
@@ -416,7 +420,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Cancel upload of device-report.pdf").performClick()
 
-        runCatching { rule.waitUntil(5_000) { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() } }.onFailure { throw AssertionError(rule.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = Int.MAX_VALUE), it) }
+        waitShowingTheScreen { rule.onAllNodesWithText("Uploading, ", substring = true).fetchSemanticsNodes().isEmpty() }
         assertEquals(0, rule.onAllNodes(hasContentDescription("Comment") and hasText("device-report.pdf", substring = true)).fetchSemanticsNodes().size)
     }
 
@@ -1215,7 +1219,7 @@ class GroupIssuesTest {
     fun theIssuePageShowsTheTypeAndRelationsAndLinksAnIssue() {
         composerJson = Composer.replace("\"labels\"", "\"type_id\":\"t2\",\"blocks\":[${reference("i12", 12, "Location recorder: check the MQTT WebSocket upgrades")}],\"labels\"")
         show(Route.Issue("i14"))
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Feature").fetchSemanticsNodes().isNotEmpty() }
+        waitShowingTheScreen { rule.onAllNodesWithText("Feature").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNodeWithContentDescription("Open #12 Location recorder: check the MQTT WebSocket upgrades").assertExists()
         rule.onNodeWithText("Link issue").performScrollTo().performClick()
