@@ -12,49 +12,57 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.Indexing
 import mycelium.state.Store
+
+private const val IndexingList = "indexing"
 
 @Composable
 fun IndexingSettings(store: Store) {
     val colors = MyTheme.colors
     val state by store.state.collectAsState()
     var indexing by remember { mutableStateOf<Indexing?>(null) }
+    val loadFailures by store.loadFailures.collectAsState()
+    val load = { store.load(IndexingList) { indexing = store.api.indexing() } }
 
     LaunchedEffect(state.conversations.size) {
-        store.act { indexing = store.api.indexing() }
+        load()
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-        Label("Indexing", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+        SectionTitle("Indexing")
 
         val rows = indexing?.nodes.orEmpty()
 
-        Table(
-            listOf(
-                Col("Node", 100.dp, weight = 2f),
-                Col("Transcripts", 88.dp, numeric = true, priority = 1),
-                Col("Imported", 72.dp, numeric = true, priority = 1),
-                Col("Conversations", 104.dp, numeric = true),
-            ),
-            rows.size,
-            { row, column ->
-                val node = rows[row]
+        if (indexing == null && IndexingList in loadFailures) {
+            LoadFailedState("indexing", load)
+        } else if (indexing != null && rows.isEmpty()) {
+            Label("No nodes.", color = colors.textMuted)
+        } else {
+            Table(
+                listOf(
+                    Col("Node", 100.dp, weight = 2f),
+                    Col("Transcripts", 88.dp, numeric = true, priority = 1),
+                    Col("Imported", 72.dp, numeric = true, priority = 1),
+                    Col("Conversations", 104.dp, numeric = true),
+                ),
+                rows.size,
+                { row, column ->
+                    val node = rows[row]
 
-                when (column) {
-                    0 -> TableCell.Text(state.nodes[node.nodeId]?.name.orEmpty())
-                    1 -> TableCell.Text(node.transcripts.toString(), color = colors.textMuted)
-                    2 -> TableCell.Text(node.imported.toString(), color = colors.textMuted)
-                    else -> TableCell.Text(node.conversations.toString(), color = colors.textMuted)
-                }
-            },
-        )
+                    when (column) {
+                        0 -> TableCell.Text(state.nodes[node.nodeId]?.name.orEmpty())
+                        1 -> TableCell.Text(node.transcripts.toString(), color = colors.textMuted)
+                        2 -> TableCell.Text(node.imported.toString(), color = colors.textMuted)
+                        else -> TableCell.Text(node.conversations.toString(), color = colors.textMuted)
+                    }
+                },
+            )
+        }
 
         indexing?.let {
-            Label("${it.entries} searchable messages across ${it.conversations} conversations", Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S2), Tokens.Type.Meta, colors.textMuted)
+            Label("${it.entries} searchable messages across ${it.conversations} conversations", Modifier.padding(vertical = Tokens.Space.S2), Tokens.Type.Meta, colors.textMuted)
         }
     }
 }

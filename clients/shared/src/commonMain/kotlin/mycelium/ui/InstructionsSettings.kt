@@ -139,7 +139,7 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-        Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+        SectionTitle("Instructions")
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 

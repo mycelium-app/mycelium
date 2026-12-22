@@ -35,7 +35,7 @@ fun ConversationConnectionsSettings(store: Store) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        Label("Agent connections", Modifier.semantics { heading() }, Tokens.Type.Title)
+        SectionTitle("Agent connections", style = Tokens.Type.Title)
         Label("Connected conversations may send messages to each other without approval for each message, until a week after the last one. Choose Send and connect on a message proposal to allow a connection.", color = MyTheme.colors.textMuted)
 
         if (connections.isEmpty()) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -147,7 +149,7 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                     }
                 }
             } else {
-                CompositionLocalProvider(LocalOpenList provides null) {
+                CompositionLocalProvider(LocalOpenList provides null, LocalPageTitle provides opened.label) {
                     SettingsContent(opened, store, me, controlPlane, onSignOut, openGroup, { openGroup = it }, showGroup, GroupLinks(groupTab, showGroupHours, showTimeAndFocus), startIntegration, openNode, { openNode = it }, Modifier.weight(1f))
                 }
             }
@@ -343,7 +345,7 @@ private fun AccountSettings(store: Store, me: Me, controlPlane: String, onSignOu
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            Label("Account", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+            SectionTitle("Account")
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
                 Label(me.name.ifBlank { me.email }, color = colors.text)
                 Label(me.email, style = Tokens.Type.Meta, color = colors.textMuted)
@@ -361,5 +363,16 @@ private fun AccountSettings(store: Store, me: Me, controlPlane: String, onSignOu
 
     if (showingChanges) {
         RecentReleasesDialog(onClose = { showingChanges = false })
+    }
+}
+
+internal val LocalPageTitle = compositionLocalOf<String?> { null }
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier, style: TextStyle = Tokens.Type.UiStrong, maxLines: Int = Int.MAX_VALUE) {
+    if (text != LocalPageTitle.current) {
+        Label(text, modifier.semantics { heading() }, style, maxLines = maxLines)
+    } else if (modifier != Modifier) {
+        Box(modifier)
     }
 }

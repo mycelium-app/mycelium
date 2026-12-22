@@ -20,8 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import mycelium.api.ConnectForgeRequest
 import mycelium.api.Forge
 import mycelium.api.StartChatToolServerOAuthRequest
@@ -99,7 +97,7 @@ fun ForgesSettings(store: Store) {
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Label("Forges", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+                SectionTitle("Forges")
                 MyButton({ connecting = true }, text = "Connect a forge", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
             }
 

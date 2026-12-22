@@ -45,6 +45,7 @@ private val UsageLimitChoices = listOf("Ask me" to "ask", "Wait and resume autom
 private val DefaultModeNameWidth = 120.dp
 
 private const val SameAsAgent = ""
+private const val AgentSettingsList = "agent-settings"
 
 fun defaultModeOf(settings: AgentSettings, agent: String): String? = when (agent) {
     "codex" -> settings.defaultModes.codex
@@ -72,16 +73,25 @@ fun AgentsSettings(store: Store) {
     val runner = rememberAction()
     val accounts = splitSignedOut(agentAccounts(state.nodes.values)).accounts.filter { account -> account.nodes.any { it.state == LoginState.SignedIn } }
 
-    LaunchedEffect(Unit) {
-        store.act {
+    val loadFailures by store.loadFailures.collectAsState()
+    val load = {
+        store.load(AgentSettingsList) {
             onUsageLimit = store.api.usageLimitSetting().onUsageLimit
             settings = store.api.agentSettings()
             providers = store.api.modelProviders()
         }
     }
 
+    LaunchedEffect(Unit) {
+        load()
+    }
+
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
+
+        if (settings == null && AgentSettingsList in loadFailures) {
+            LoadFailedState("agent settings", load)
+        }
 
         settings?.let { current ->
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {

@@ -205,7 +205,7 @@ fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions,
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Label("Integrations", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong, maxLines = 1)
+            SectionTitle("Integrations", Modifier.weight(1f), maxLines = 1)
             MyButton(onActivity, text = "Activity", icon = MyIcon.Activity, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             MyButton(onAdd, text = "Add integration", icon = MyIcon.Plus, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
         }

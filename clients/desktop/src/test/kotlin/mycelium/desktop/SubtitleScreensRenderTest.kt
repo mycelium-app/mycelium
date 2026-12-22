@@ -11,6 +11,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,7 +43,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val LoadedText = mapOf(SettingsSection.Team to "Outline account", SettingsSection.ErrorReporting to "This Mycelium")
+private val LoadedText = mapOf(SettingsSection.Team to "Outline account", SettingsSection.ErrorReporting to "This Mycelium", SettingsSection.Agents to "Default mode", SettingsSection.Indexing to "No nodes.")
 
 private const val Archivist = """{"id":"archivist","name":"Archivist","state":"idle","session_count":1,"conversation_id":"c-archivist","created_at":"2026-10-22T10:00:00Z"}"""
 
@@ -191,7 +194,33 @@ class SubtitleScreensRenderTest {
                     }
                     waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
                     waitForIdle()
-                    LoadedText[section]?.let { text -> waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+                    LoadedText[section]?.let { text ->
+                        if (runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }.isFailure) {
+                            failures += "${section.name} at $width px never showed \"$text\""
+                        }
+                    }
+
+                    if (width < 600 && onAllNodesWithText(section.label).fetchSemanticsNodes().size > 1) {
+                        failures += "${section.name} at $width px shows its title \"${section.label}\" more than once"
+                    }
+
+                    if (section == SettingsSection.Groups && width >= 600) {
+                        val heading = onAllNodesWithText("Groups").fetchSemanticsNodes().maxBy { it.boundsInWindow.left }.boundsInWindow.left
+                        val empty = onAllNodesWithText("No groups.").fetchSemanticsNodes().singleOrNull()?.boundsInWindow?.left
+
+                        if (empty == null || kotlin.math.abs(empty - heading) > 1f) {
+                            failures += "\"No groups.\" starts at $empty px, the Groups heading at $heading px"
+                        }
+                    }
+
+                    if (section == SettingsSection.Indexing) {
+                        val lefts = listOf("No nodes.", "0 searchable messages across 0 conversations").map { onAllNodesWithText(it).fetchSemanticsNodes().singleOrNull()?.boundsInWindow?.left }
+
+                        if (lefts.any { it == null } || kotlin.math.abs(lefts[0]!! - lefts[1]!!) > 1f) {
+                            failures += "Indexing at $width px: \"No nodes.\" starts at ${lefts[0]} px, its summary at ${lefts[1]} px"
+                        }
+                    }
+
                     store.loadFailures.value.forEach { failures += "${section.name} at $width px failed to load $it" }
                     saveShot("subtitles-settings-${section.name.lowercase()}-$width")
                     failures += cutOffText(width).map { "${section.name} at $width px: $it" }
@@ -211,4 +240,26 @@ class SubtitleScreensRenderTest {
 
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
+
+    private fun unreadable(section: SettingsSection, path: String, error: String) = runDesktopComposeUiTest(width = 1280, height = 900) {
+        val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(Archivist), { "[]" }, answer = { if (it.endsWith(path)) "{}" else null })
+
+        setContent {
+            CompositionLocalProvider(LocalPlatform provides SubtitlePlatform) {
+                MyceliumTheme(true) { SettingsScreen(store, Me("u", "sam@example.com", "Sam"), "https://mycelium.example.com", startOn = section, onSignOut = {}) }
+            }
+        }
+
+        if (runCatching { waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(error, substring = true).fetchSemanticsNodes().isNotEmpty() } }.isFailure) {
+            throw AssertionError("\"$error\" never showed:\n${onAllNodes(isRoot()).onFirst().printToString()}")
+        }
+
+        assertEquals(1, onAllNodesWithText("Retry").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun agentsShowsItsLoadErrorWhenItsSettingsCannotBeRead() = unreadable(SettingsSection.Agents, "/usage-limit", "Could not load agent settings")
+
+    @Test
+    fun indexingShowsItsLoadErrorWhenItCannotBeRead() = unreadable(SettingsSection.Indexing, "/indexing", "Could not load indexing")
 }

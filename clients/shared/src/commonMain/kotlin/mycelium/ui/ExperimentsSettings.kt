@@ -9,8 +9,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import mycelium.state.Store
 
 @Composable
@@ -22,7 +20,7 @@ fun ExperimentsSettings(store: Store) {
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        Label("Experiments", Modifier.semantics { heading() }, Tokens.Type.Title)
+        SectionTitle("Experiments", style = Tokens.Type.Title)
 
         for (experiment in choices) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {

@@ -12,8 +12,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.Platform
 import mycelium.state.Choice
@@ -62,7 +60,7 @@ fun IdesSettings(platform: Platform) {
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        Label("IDEs", Modifier.semantics { heading() }, Tokens.Type.Title)
+        SectionTitle("IDEs", style = Tokens.Type.Title)
         Label("Saved on this computer. Leave a command empty to use the one shown.", style = Tokens.Type.Meta, color = colors.textMuted)
 
         Table(

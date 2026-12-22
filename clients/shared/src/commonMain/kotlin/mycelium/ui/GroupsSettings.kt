@@ -86,7 +86,7 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
 
         if (open == null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Groups", Modifier.weight(1f).semantics { heading() }, Tokens.Type.Title)
+                SectionTitle("Groups", Modifier.weight(1f), Tokens.Type.Title)
                 MyButton({ naming = true; newName = ""; newIcon = "group" }, text = "New group", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
             }
         } else {
@@ -136,9 +136,9 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
             if (state.groups.isEmpty() && GroupsList in loadFailures) {
                 LoadFailedState("groups", load)
             } else if (state.groups.isEmpty()) {
-                EmptyState("No groups.")
+                Label("No groups.", color = MyTheme.colors.textMuted)
             } else if (groups.isEmpty()) {
-                EmptyState("No group matches.")
+                Label("No group matches.", color = MyTheme.colors.textMuted)
             } else {
                 Table(
                     listOf(

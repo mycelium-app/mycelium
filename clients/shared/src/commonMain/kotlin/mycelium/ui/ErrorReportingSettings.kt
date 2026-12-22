@@ -60,7 +60,7 @@ fun ErrorReportingSettings(store: Store) {
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-        Label("Error reporting", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+        SectionTitle("Error reporting")
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 

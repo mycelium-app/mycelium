@@ -30,7 +30,7 @@ fun TimeAndFocusSettings(store: Store, onOpenGroup: (String) -> Unit = {}) {
     val platformZone = platform?.timeZone()
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-        Label("Time and focus", Modifier.semantics { heading() }, Tokens.Type.Title)
+        SectionTitle("Time and focus", style = Tokens.Type.Title)
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             Label("Breaks", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
