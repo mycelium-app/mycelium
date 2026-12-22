@@ -15,7 +15,7 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import kotlinx.coroutines.runBlocking
 
-internal val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches", "actions", "action-proposals", "session")
+internal val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches", "actions", "action-proposals", "session", "sessions", "memories", "memory-banks", "forges", "schedules", "schedule-runs")
 
 internal class FakeControlPlane(reply: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>) : AutoCloseable {
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {

@@ -81,12 +81,13 @@ private const val Outlines = """[{"id":"o-personal","name":"Personal docs"},{"id
 
 private const val Collections = """[{"id":"col-handbook","name":"Handbook"},{"id":"col-agents","name":"Agents"},{"id":"col-empty","name":"Engineering"}]"""
 
-private fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: () -> String, location: () -> String = { Located }): Store {
+internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: () -> String, location: () -> String = { Located }): Store {
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
         when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
+            path.endsWith("/error-reporting") -> HttpStatusCode.OK to """{"address":"https://glitchtip.example.com","has_api_token":false,"users_a_day":10,"events_a_day":50,"parts":[],"routes":[]}"""
             path.endsWith("/team-roles/location") && method == "PUT" -> HttpStatusCode.OK to Located.replace("col-agents", Regex("\"collection_id\":\"([^\"]*)\"").find(body)!!.groupValues[1])
             path.endsWith("/team-roles/location") -> HttpStatusCode.OK to location()
             path.endsWith("/team-roles/outlines") -> HttpStatusCode.OK to Outlines

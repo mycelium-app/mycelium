@@ -2,9 +2,6 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -14,10 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import mycelium.api.Indexing
 import mycelium.state.Store
 
@@ -34,29 +31,27 @@ fun IndexingSettings(store: Store) {
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
         Label("Indexing", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-            Label("Node", Modifier.weight(2f), Tokens.Type.MetaStrong, colors.textMuted)
-            Label("Transcripts", Modifier.weight(1f), Tokens.Type.MetaStrong, colors.textMuted)
-            Label("Imported", Modifier.weight(1f), Tokens.Type.MetaStrong, colors.textMuted)
-            Label("Conversations", Modifier.weight(1f), Tokens.Type.MetaStrong, colors.textMuted)
-        }
+        val rows = indexing?.nodes.orEmpty()
 
-        Hairline()
+        Table(
+            listOf(
+                Col("Node", 100.dp, weight = 2f),
+                Col("Transcripts", 88.dp, numeric = true, priority = 1),
+                Col("Imported", 72.dp, numeric = true, priority = 1),
+                Col("Conversations", 104.dp, numeric = true),
+            ),
+            rows.size,
+            { row, column ->
+                val node = rows[row]
 
-        for (row in indexing?.nodes.orEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = rowHeight()).padding(horizontal = Tokens.Space.S2),
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Label(state.nodes[row.nodeId]?.name.orEmpty(), Modifier.weight(2f), maxLines = 1)
-                Label(row.transcripts.toString(), Modifier.weight(1f), color = colors.textMuted)
-                Label(row.imported.toString(), Modifier.weight(1f), color = colors.textMuted)
-                Label(row.conversations.toString(), Modifier.weight(1f), color = colors.textMuted)
-            }
-
-            Hairline()
-        }
+                when (column) {
+                    0 -> TableCell.Text(state.nodes[node.nodeId]?.name.orEmpty())
+                    1 -> TableCell.Text(node.transcripts.toString(), color = colors.textMuted)
+                    2 -> TableCell.Text(node.imported.toString(), color = colors.textMuted)
+                    else -> TableCell.Text(node.conversations.toString(), color = colors.textMuted)
+                }
+            },
+        )
 
         indexing?.let {
             Label("${it.entries} searchable messages across ${it.conversations} conversations", Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S2), Tokens.Type.Meta, colors.textMuted)

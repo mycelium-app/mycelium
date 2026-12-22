@@ -1,7 +1,17 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -13,14 +23,24 @@ import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
+import mycelium.ui.Accent
+import mycelium.ui.Appearance
+import mycelium.ui.LocalAppearance
+import mycelium.ui.LocalPlatform
 import mycelium.ui.LocalTouch
+import mycelium.ui.MyTheme
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
+import mycelium.ui.SettingsScreen
+import mycelium.ui.SettingsSection
 import mycelium.ui.Shell
 import org.junit.After
 import org.junit.Rule
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+
+private val LoadedText = mapOf(SettingsSection.Team to "Outline account", SettingsSection.ErrorReporting to "This Mycelium")
 
 private const val Archivist = """{"id":"archivist","name":"Archivist","state":"idle","session_count":1,"conversation_id":"c-archivist","created_at":"2026-10-22T10:00:00Z"}"""
 
@@ -83,6 +103,39 @@ class SubtitleScreensRenderTest {
         noReconnectingBanner()
     }
 
+    private fun ComposeUiTest.cutOffText(width: Int): List<String> {
+        val problems = mutableListOf<String>()
+
+        for (node in onAllNodes(hasSetTextAction() or hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()) {
+            val bounds = node.boundsInWindow
+
+            val name = node.config.getOrNull(SemanticsProperties.Text)?.joinToString() ?: node.config.getOrNull(SemanticsProperties.EditableText)?.text ?: "a field"
+
+            if (bounds.width > 0f && bounds.right > width - 12f) {
+                problems += "$name ends at ${bounds.right} px, within 12 px of the right edge"
+            }
+
+            if (bounds.width > 0f && node.size.width > bounds.width + 1f) {
+                problems += "$name is ${node.size.width} px wide but only ${bounds.width} px of it shows"
+            }
+
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            val layout = layouts.singleOrNull() ?: continue
+            val text = layout.layoutInput.text.text
+
+            for (line in 0 until layout.lineCount - 1) {
+                val end = layout.getLineEnd(line)
+
+                if (end in 1 until text.length && text[end - 1].isLetter() && text[end].isLetter()) {
+                    problems += "\"$text\" breaks inside a word"
+                }
+            }
+        }
+
+        return problems
+    }
+
     private fun ComposeUiTest.noReconnectingBanner() {
         assertTrue(onAllNodesWithText("Reconnecting to the server").fetchSemanticsNodes().isEmpty(), "the render is not connected")
     }
@@ -110,4 +163,52 @@ class SubtitleScreensRenderTest {
 
     @Test
     fun theNewIssueFormHasNoAssistantsLine() = everyWidth(Route.NewIssue, "new-issue", "New issue")
+
+    @Test
+    fun anEmptyAssistantListHasOneNewAssistantButton() = runDesktopComposeUiTest(width = 1280, height = 900) {
+        val store = store("[]")
+
+        setContent { MyceliumTheme(true) { Shell(store, SubtitlePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistants) } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("No assistants.").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(1, onAllNodesWithText("New assistant").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun everySettingsSectionRendersConnectedAndWhole() {
+        val failures = mutableListOf<String>()
+
+        for (width in listOf(360, 1280)) {
+            for (section in SettingsSection.entries) {
+                runDesktopComposeUiTest(width = width, height = 900) {
+                    val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(Archivist), { "[]" })
+                    val appearance = Appearance(true, Accent.Neutral, Accent.entries.filter { it != Accent.System }, {})
+
+                    setContent {
+                        CompositionLocalProvider(LocalTouch provides (width < 600), LocalPlatform provides SubtitlePlatform, LocalAppearance provides appearance) {
+                            MyceliumTheme(true) { Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent)) { SettingsScreen(store, Me("u", "sam@example.com", "Sam"), "https://mycelium.example.com", startOn = section, onSignOut = {}) } }
+                        }
+                    }
+                    waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
+                    waitForIdle()
+                    LoadedText[section]?.let { text -> waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+                    store.loadFailures.value.forEach { failures += "${section.name} at $width px failed to load $it" }
+                    saveShot("subtitles-settings-${section.name.lowercase()}-$width")
+                    failures += cutOffText(width).map { "${section.name} at $width px: $it" }
+
+                    for (problem in listOf("Could not reach the control plane", "Could not load")) {
+                        if (onAllNodesWithText(problem, substring = true).fetchSemanticsNodes().isNotEmpty()) {
+                            failures += "${section.name} at $width px shows \"$problem\""
+                        }
+                    }
+
+                    scopes.cancelAll()
+                    closePlanes()
+                    planes.clear()
+                }
+            }
+        }
+
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
 }

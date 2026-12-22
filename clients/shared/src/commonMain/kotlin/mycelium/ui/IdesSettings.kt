@@ -66,7 +66,7 @@ fun IdesSettings(platform: Platform) {
         Label("Saved on this computer. Leave a command empty to use the one shown.", style = Tokens.Type.Meta, color = colors.textMuted)
 
         Table(
-            listOf(Col("Offer", 64.dp, preferred = 64.dp, rigid = true), Col("IDE", 110.dp, rigid = true), Col("Command or path", 200.dp, weight = 1f)),
+            listOf(Col("Offer", 64.dp, preferred = 64.dp, rigid = true), Col("IDE", 88.dp, rigid = true), Col("Command or path", 120.dp, weight = 1f)),
             Ide.entries.size,
             { row, column ->
                 val ide = Ide.entries[row]

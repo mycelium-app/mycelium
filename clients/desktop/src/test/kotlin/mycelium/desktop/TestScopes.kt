@@ -17,8 +17,10 @@ class TestScopes : TestWatcher() {
         return scope
     }
 
-    override fun finished(description: Description) {
+    fun cancelAll() {
         created.forEach { it.cancel() }
         created.clear()
     }
+
+    override fun finished(description: Description) = cancelAll()
 }
