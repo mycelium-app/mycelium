@@ -355,8 +355,8 @@ pub async fn tunnel(State(state): State<AppState>, body: axum::body::Bytes) -> A
     target.set_username("").map_err(|_| refused())?;
     target.set_path(&format!("{base}api/{project}/envelope/"));
 
-    let http = crate::outbound::client().map_err(ApiError::internal)?;
-    let response = http.post(target).header("content-type", "application/x-sentry-envelope").body(body).send().await.map_err(ApiError::internal)?;
+    let request = state.http.post(target).header("content-type", "application/x-sentry-envelope").body(body);
+    let response = crate::traces::send(request).await.map_err(ApiError::internal)?;
 
     Ok(StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY))
 }
