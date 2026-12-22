@@ -299,6 +299,16 @@ async fn readiness_waits_for_startup_recovery_before_accepting_new_work() {
 }
 
 #[tokio::test]
+async fn a_migrated_test_database_has_every_migration_before_a_control_plane_starts() {
+    let database_url = common::create_migrated_database().await;
+    let mut connection = sqlx::PgConnection::connect(&database_url).await.unwrap();
+
+    let applied = sqlx::query_scalar::<_, i64>("select count(*) from _sqlx_migrations where success").fetch_one(&mut connection).await.unwrap();
+
+    assert_eq!(applied, sqlx::migrate!("./migrations").iter().count() as i64);
+}
+
+#[tokio::test]
 async fn two_control_planes_booting_on_one_database_both_become_ready() {
     let first = Server::start().await;
     let second = Server::start_on(first.database_url.clone(), |_| {}).await;

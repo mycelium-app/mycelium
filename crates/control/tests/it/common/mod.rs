@@ -24,6 +24,8 @@ use uuid::Uuid;
 pub const TEST_SECRET_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 pub const WAIT: Duration = Duration::from_secs(60);
 const TEST_DATABASE_IDLE_SECONDS: i64 = 60;
+const TEMPLATE_LOCK_KEY: i64 = 7_741_001;
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -45,6 +47,44 @@ where
 }
 
 pub async fn create_database() -> String {
+    create_database_from(None).await
+}
+
+pub async fn create_migrated_database() -> String {
+    create_database_from(Some(migrated_template().await)).await
+}
+
+async fn migrated_template() -> String {
+    let admin = std::env::var("MYCELIUM_TEST_DATABASE_URL").unwrap();
+    let mut digest = Sha256::new();
+
+    for migration in MIGRATOR.iter() {
+        digest.update(migration.version.to_le_bytes());
+        digest.update(&*migration.checksum);
+    }
+
+    let name = format!("template_mycelium_{}", digest.finalize()[..6].iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    let mut connection = PgConnection::connect(&admin).await.unwrap();
+    sqlx::query("select pg_advisory_lock($1)").bind(TEMPLATE_LOCK_KEY).execute(&mut connection).await.unwrap();
+    let built: bool = sqlx::query_scalar("select exists (select 1 from pg_database where datname = $1)").bind(&name).fetch_one(&mut connection).await.unwrap();
+
+    if !built {
+        let building = format!("{name}_building");
+        sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {building} with (force)"))).execute(&mut connection).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("create database {building}"))).execute(&mut connection).await.unwrap();
+        let (base, _) = admin.rsplit_once('/').unwrap();
+        let mut template = PgConnection::connect(&format!("{base}/{building}")).await.unwrap();
+        MIGRATOR.run(&mut template).await.unwrap();
+        template.close().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("alter database {building} rename to {name}"))).execute(&mut connection).await.unwrap();
+    }
+
+    sqlx::query("select pg_advisory_unlock($1)").bind(TEMPLATE_LOCK_KEY).execute(&mut connection).await.unwrap();
+
+    name
+}
+
+async fn create_database_from(template: Option<String>) -> String {
     let Ok(admin) = std::env::var("MYCELIUM_TEST_DATABASE_URL") else {
         if std::env::var("MYCELIUM_TEST_SKIP_DATABASE").is_ok_and(|skip| skip == "1") {
             eprintln!("SKIPPED: MYCELIUM_TEST_SKIP_DATABASE is set.");
@@ -77,7 +117,8 @@ pub async fn create_database() -> String {
         sqlx::query(sqlx::AssertSqlSafe(format!("drop database if exists {stale} with (force)"))).execute(&mut connection).await.ok();
     }
 
-    sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}"))).execute(&mut connection).await.unwrap();
+    let from = template.map(|template| format!(" template {template}")).unwrap_or_default();
+    sqlx::query(sqlx::AssertSqlSafe(format!("create database {name}{from}"))).execute(&mut connection).await.unwrap();
 
     let (base, _) = admin.rsplit_once('/').unwrap();
 
@@ -420,7 +461,7 @@ impl Server {
     }
 
     pub async fn start_with(configure: impl FnOnce(&mut Config)) -> Server {
-        let database_url = create_database().await;
+        let database_url = create_migrated_database().await;
         Server::start_on(database_url, configure).await
     }
 
