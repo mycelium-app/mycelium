@@ -242,7 +242,7 @@ class QueuedMessagesTest {
     @Test
     fun sendNowLeavesTheQueueAtOnceAndARefusalPutsTheMessageBackWithTheReasonAndTryAgain() {
         var refuse = true
-        val sent = mutableListOf<String>()
+        val sent = java.util.concurrent.CopyOnWriteArrayList<String>()
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -278,7 +278,7 @@ class QueuedMessagesTest {
 
         assertEquals(listOf("q1", "q3"), store.state.value.queues["c1"].orEmpty().map { it.id })
         assertEquals(0, rule.onAllNodesWithText("Try again").fetchSemanticsNodes().size)
-        assertEquals(2, sent.size)
+        rule.waitUntil(5_000) { sent.size == 2 }
     }
 
     @Test
