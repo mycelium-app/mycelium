@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use uuid::Uuid;
 
 const WAIT: Duration = Duration::from_secs(60);
+const UNREACHABLE: &str = "http://127.0.0.1:9";
 
 async fn eventually<T, F, Fut>(what: &str, mut attempt: F) -> T
 where
@@ -188,7 +189,22 @@ impl Api {
     }
 
     async fn wait_for_status(&self, conversation: Uuid, wanted: &str) {
-        eventually(&format!("status {wanted}"), || async { (self.status_of(conversation).await == wanted).then_some(()) }).await;
+        let deadline = tokio::time::Instant::now() + WAIT;
+
+        loop {
+            let status = self.status_of(conversation).await;
+
+            if status == wanted {
+                return;
+            }
+
+            if tokio::time::Instant::now() >= deadline {
+                let events = self.events(conversation).await;
+                panic!("timed out waiting for status {wanted}: the conversation stayed {status}, with these events: {events:?}");
+            }
+
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     async fn wait_for_node_offline(&self, node: Uuid) {
@@ -279,8 +295,13 @@ impl Environment {
             .env("MYCELIUM_DATA_DIR", directory.path().join("data"))
             .env("MYCELIUM_WEB_DIR", &web_dir)
             .env("MYCELIUM_DEV_LOGIN", "dev@example.com")
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(logs.join("control.log")).unwrap())
+            .env("MYCELIUM_NPM_REGISTRY_URL", UNREACHABLE)
+            .env("MYCELIUM_PYPI_URL", UNREACHABLE)
+            .env("MYCELIUM_OPENCODE_RELEASE_URL", UNREACHABLE)
+            .env("MYCELIUM_RELEASE_URL", UNREACHABLE)
+            .env("MYCELIUM_RELEASES_URL", UNREACHABLE)
+            .stdout(std::fs::File::create(logs.join("control.log")).unwrap())
+            .stderr(std::fs::File::create(logs.join("control.err")).unwrap())
             .spawn()
             .unwrap();
 
@@ -325,7 +346,7 @@ impl Environment {
     fn run_daemon(&self) -> Child {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.logs.join("node.log")).unwrap();
 
-        self.node_command(&["node", "run"]).stdout(Stdio::null()).stderr(log).spawn().unwrap()
+        self.node_command(&["node", "run"]).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()
     }
 
     async fn wait_for_node_with_claude(&self) -> Uuid {
@@ -565,4 +586,23 @@ async fn a_claude_session_keeps_its_mycelium_credentials_in_a_private_file_that_
     eventually("the keeper to exit after the session is closed", || async { (!keeper_is_running(&environment.node_home)).then_some(()) }).await;
     eventually("the credentials file to be removed", || async { (!headers_file.exists()).then_some(()) }).await;
     daemon.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_conversation_runs_without_the_node_installing_an_agent_from_the_internet() {
+    let Some(environment) = Environment::start().await else {
+        return;
+    };
+    let api = &environment.api;
+
+    environment.join_node().await;
+    let mut daemon = environment.run_daemon();
+    let node = environment.wait_for_node_with_claude().await;
+    let conversation = environment.start_conversation(node, "hello").await;
+    api.wait_for_status(conversation, "review").await;
+    api.wait_for_event_text(conversation, "three", 1).await;
+
+    daemon.kill().await.unwrap();
+    let log = std::fs::read_to_string(environment.logs.join("node.log")).unwrap();
+    assert!(!log.contains("an agent update was asked for"), "the node was asked to update an agent:\n{log}");
 }
