@@ -202,7 +202,6 @@ fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
 
         TextArea(duty, { duty = it; dutyError = null }, label = "Duty", error = dutyError, minLines = 3)
 
-        Label("It starts sleeping and runs its first round when spare quota allows. Change what wakes it and what it may spend in its settings.", style = Tokens.Type.Meta, color = colors.textMuted)
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
@@ -262,7 +261,7 @@ fun DutySettings(store: Store, state: AppState, assistant: Assistant) {
             }
         }
 
-        TextArea(text, { text = it; textError = null }, label = "Duty", error = textError, minLines = 3, hint = "Starts from the role's duty. The team agent works on this in rounds, forever. It sleeps between rounds and stops only when you pause it.")
+        TextArea(text, { text = it; textError = null }, label = "Duty", error = textError, minLines = 3)
 
         Column {
             FieldHeading("Wake on")
@@ -304,7 +303,6 @@ fun DutySettings(store: Store, state: AppState, assistant: Assistant) {
             CheckLine(digest, "Post a daily digest to the feed") { digest = !digest }
         }
 
-        Label("Team agents never push to main, comment on GitHub or open pull requests.", style = Tokens.Type.Meta, color = colors.textMuted)
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
@@ -482,7 +480,6 @@ fun TeamSettings(store: Store) {
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Label("Where roles live", style = Tokens.Type.UiStrong)
-        Label(location?.let { "Roles are documents under Team in ${it.collectionName} on ${it.integrationName}." } ?: "Roles are documents under Team in an Outline collection. Choose where they live.", style = Tokens.Type.Meta, color = colors.textMuted)
         loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
 
         if (read) {

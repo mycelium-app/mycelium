@@ -57,10 +57,8 @@ fun GateDecisionDialog(workflow: Workflow, choice: GateChoice, onDismiss: () -> 
                 color = MyTheme.colors.textMuted,
             )
             TextArea(text, { text = it; error = null }, "What needs to change", error = error)
-            Label("The agents see this word for word.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
         } else {
             Label("Approve $title?", Modifier.semantics { heading() }, Tokens.Type.Title)
-            Label("The workflow carries on from here. Add a note if the next steps should know why.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
             TextArea(text, { text = it }, "Note (optional)", minLines = 3)
         }
 

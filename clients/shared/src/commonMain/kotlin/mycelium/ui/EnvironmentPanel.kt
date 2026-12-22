@@ -85,7 +85,6 @@ import mycelium.state.environmentNodes
 import mycelium.state.environmentRunOn
 import mycelium.state.environmentStage
 import mycelium.state.environmentKindText
-import mycelium.state.environmentStartHint
 import mycelium.state.environmentActivity
 import mycelium.state.environmentStoppedText
 import mycelium.state.environmentSizeText
@@ -203,8 +202,6 @@ private fun ColumnScope.ClosedEnvironment(
                 val offered = capability?.apps.orEmpty()
                 var ticked by remember(conversation.id, offered) { mutableStateOf(environmentDefaultApps(offered)) }
 
-                Label("Start a separate desktop on $nodeName. The agent can look at it, click, type and scroll while you watch, and you can take over at any time. It never shows your own screen.", color = colors.textMuted)
-
                 if (conversation.runsOnModel && eligible.size > 1) {
                     Label("Run on", Modifier.padding(top = Tokens.Space.S2).semantics { heading() }, Tokens.Type.UiStrong)
 
@@ -226,7 +223,6 @@ private fun ColumnScope.ClosedEnvironment(
 
                 if (offered.isNotEmpty()) {
                     Label("Start with", Modifier.padding(top = Tokens.Space.S2).semantics { heading() }, Tokens.Type.UiStrong)
-                    Label(environmentStartHint(nodeName), style = Tokens.Type.Meta, color = colors.textMuted)
 
                     for (app in offered) {
                         val isTicked = app.id in ticked
@@ -243,7 +239,7 @@ private fun ColumnScope.ClosedEnvironment(
             }
 
             EnvironmentStage.Starting -> {
-                Label("Opening a Wayland session and your apps. This usually takes a few seconds.", color = colors.textMuted)
+                Label("Opening a Wayland session and your apps.", color = colors.textMuted)
                 MyButton({ store.stopEnvironment(conversation.id) }, text = "Cancel", variant = ButtonVariant.Outline)
             }
 

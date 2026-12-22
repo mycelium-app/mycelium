@@ -116,7 +116,7 @@ fun ActionItemCard(store: Store, state: AppState, conversationId: String, reques
             }
 
             if (request.done) {
-                Label("Marked as done. It leaves Needs you.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
+                Label("Marked as done.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
             } else if (phase == ActionItemPhase.Succeeded) {
                 Label("It leaves Needs you.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, colors.textMuted)
             } else if (command == null) {

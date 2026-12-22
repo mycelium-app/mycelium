@@ -32,7 +32,7 @@ private val DecisionUses = listOf(
 
 private val UseSummaries = mapOf("decide" to "decide", "browser" to "browser")
 
-private val UseHints = mapOf("browser" to "Picks each click and typed value in an environment's browser, and finds a described control on a screenshot of any app, so agents do not spend a full turn on every step. Needs a model that answers box questions, such as Jev 1.14 (typesafe/jev-1.14 on OpenRouter).")
+private val UseHints = mapOf("browser" to "Needs a model that answers box questions, such as Jev 1.14 (typesafe/jev-1.14 on OpenRouter).")
 
 @Composable
 fun DecisionsSettings(store: Store) {
@@ -204,7 +204,6 @@ private fun DecisionProviderDialog(store: Store, draft: DecisionDraft, onDismiss
         if (!fromChatProvider) {
             TextInput(address, { address = it; tested = null }, label = "Address", placeholder = "http://localhost:8080", mono = true)
             TextInput(key, { key = it; tested = null }, label = if (draft.id == null) "Key, if the server needs one" else "Key, leave blank to keep the saved one", mono = true, masked = true)
-            Label("Sent as a bearer token", style = Tokens.Type.Meta, color = colors.textMuted)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
                 MyButton(::test, text = "Test", icon = MyIcon.Check, variant = ButtonVariant.Outline, size = ButtonSize.Sm)

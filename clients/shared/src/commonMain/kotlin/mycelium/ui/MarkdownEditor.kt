@@ -246,7 +246,6 @@ fun MarkdownEditor(
             Hairline()
             Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S1_5), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MyIcon.Image, colors.textMuted, Tokens.Size.IconSm)
-                Label("Paste, drop or choose files. They go in where the cursor is.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
 

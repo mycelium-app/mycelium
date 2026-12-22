@@ -474,4 +474,18 @@ class AllScreensRenderTest {
             }
         }
     }
+
+    @Test
+    fun settingsWithoutSubtitlesAtTheNarrowestPhoneAndALaptop() {
+        val store = store()
+
+        for ((width, phone) in listOf(360 to true, 1280 to false)) {
+            for (section in SettingsSection.entries) {
+                snap("subtitles/settings-${section.name.lowercase()}-$width", phone, width) { Surface { SettingsScreen(store, me, "https://mycelium.example.com", startOn = section, onSignOut = {}) } }
+            }
+
+            snap("subtitles/integrations-home-$width", phone, width) { Surface { ChatToolsSettings(store) } }
+            snap("subtitles/empty-nodes-$width", phone, width) { Surface { SettingsScreen(store(mapOf("/nodes" to "[]"), null), me, "https://mycelium.example.com", startOn = SettingsSection.AccountsAndNodes, onSignOut = {}) } }
+        }
+    }
 }

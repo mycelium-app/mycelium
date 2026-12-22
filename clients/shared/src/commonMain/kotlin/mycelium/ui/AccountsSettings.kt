@@ -171,8 +171,6 @@ fun AccountsSettings(store: Store) {
                         }
                     },
                 )
-
-                Label("Select an account for its plan, price, limit resets and usage history.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
     }

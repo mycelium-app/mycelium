@@ -71,7 +71,7 @@ fun ProviderKeyDialog(provider: ModelProvider, onSave: (String) -> Unit, onDismi
             key,
             { key = it; problem = null },
             label = "API key",
-            hint = if (replacing) "The current key ends in ${provider.keyHint}. Mycelium checks the new key with ${provider.name} and refreshes its models." else "Mycelium checks the key with ${provider.name} and refreshes its models.",
+            hint = if (replacing) "The current key ends in ${provider.keyHint}." else null,
             error = problem,
             mono = true,
             masked = true,

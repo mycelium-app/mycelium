@@ -48,7 +48,6 @@ fun TimeAndFocusSettings(store: Store, onOpenGroup: (String) -> Unit = {}) {
             Label("Every group is closed while Mycelium is closed.", style = Tokens.Type.Meta, color = colors.textMuted)
             Label("Groups", style = Tokens.Type.Meta, color = colors.textMuted)
             GroupHoursTable(store, onOpenGroup)
-            Label("New groups are always open.", style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
@@ -56,7 +55,6 @@ fun TimeAndFocusSettings(store: Store, onOpenGroup: (String) -> Unit = {}) {
             SettingSwitch("Hold finished-agent notifications", settings.quietHoldNotifications, true) { on -> store.wellness.update { it.copy(quietHoldNotifications = on) } }
             SettingSwitch("Hold scheduled runs", settings.quietHoldSchedules, true) { on -> store.wellness.update { it.copy(quietHoldSchedules = on) } }
             SettingSwitch("Hold assistant pings", settings.quietHoldPings, true) { on -> store.wellness.update { it.copy(quietHoldPings = on) } }
-            Label("An assistant that messages you while its group is closed keeps working; its notification and sidebar badge wait until the group opens.", style = Tokens.Type.Meta, color = colors.textMuted)
         }
     }
 }

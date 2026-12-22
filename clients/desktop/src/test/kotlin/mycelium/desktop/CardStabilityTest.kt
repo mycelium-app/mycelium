@@ -353,7 +353,7 @@ class CardStabilityTest {
 
         val run = rule.onNodeWithContentDescription("Run $ItemCommand on atlas").place()
         receive(store, commandConversation(commandItemJson()))
-        waitForText("Marked as done. It leaves Needs you.")
+        waitForText("Marked as done.")
 
         assertSamePlace(run, rule.onNodeWithContentDescription("Run $ItemCommand on atlas").place(), "the next card's Run")
     }

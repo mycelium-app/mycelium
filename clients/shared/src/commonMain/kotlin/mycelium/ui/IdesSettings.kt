@@ -63,7 +63,7 @@ fun IdesSettings(platform: Platform) {
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
         Label("IDEs", Modifier.semantics { heading() }, Tokens.Type.Title)
-        Label("Saved on this computer. A folder on another node opens through the IDE's SSH remote, by way of Mycelium, so the node needs no open port. Leave a command empty to use the one shown.", style = Tokens.Type.Meta, color = colors.textMuted)
+        Label("Saved on this computer. Leave a command empty to use the one shown.", style = Tokens.Type.Meta, color = colors.textMuted)
 
         Table(
             listOf(Col("Offer", 64.dp, preferred = 64.dp, rigid = true), Col("IDE", 110.dp, rigid = true), Col("Command or path", 200.dp, weight = 1f)),

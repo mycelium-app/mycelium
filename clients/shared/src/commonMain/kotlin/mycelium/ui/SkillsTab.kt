@@ -114,7 +114,9 @@ fun SkillsTab(store: Store) {
                         }
                     }
 
-                    Label(if (hidden) "Hidden skills are left out of the overview and of suggested exercises." else "From the last 90 days of changes on your nodes. Share of changed lines.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+                    if (!hidden) {
+                        Label("From the last 90 days of changes on your nodes. Share of changed lines.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+                    }
                 }
             }
 
@@ -202,7 +204,7 @@ private fun SkillDetail(store: Store, skill: Skill, modifier: Modifier) {
         }
 
         if (related.isEmpty()) {
-            Label("No exercises for ${skill.name} yet. They are suggested from code an agent wrote for you recently.", color = colors.textMuted)
+            Label("No exercises for ${skill.name} yet.", color = colors.textMuted)
 
             return@Column
         }

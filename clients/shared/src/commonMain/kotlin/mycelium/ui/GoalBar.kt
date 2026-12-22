@@ -201,7 +201,7 @@ private fun GoalDialog(held: Goal?, onSet: (String, GoalLimits) -> Unit, onDismi
         TextInput(timeLimit, { timeLimit = it }, label = "Time limit", placeholder = "2h or 45m", error = timeError, onSubmit = ::submit)
         TextInput(fiveHour, { fiveHour = it }, label = "Stop when the account's 5-hour window reaches", placeholder = "80%", error = fiveHourError, onSubmit = ::submit)
         TextInput(weekly, { weekly = it }, label = "Stop when the account's weekly window reaches", placeholder = "80%", error = weeklyError, onSubmit = ::submit)
-        TextInput(repeatLimit, { repeatLimit = it }, label = "Stop after this many turns end the same way", placeholder = "3", error = repeatError, hint = "Mycelium waits longer before each repeat, then stops and asks you. Leave empty for 3.", onSubmit = ::submit)
+        TextInput(repeatLimit, { repeatLimit = it }, label = "Stop after this many turns end the same way", placeholder = "3", error = repeatError, onSubmit = ::submit)
 
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             MyButton(onDismiss, text = "Cancel", muted = true)

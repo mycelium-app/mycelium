@@ -38,29 +38,29 @@ import mycelium.ClientVersion
 import mycelium.Platform
 import mycelium.api.Me
 
-enum class SettingsSection(val label: String, val icon: MyIcon, val summary: String? = null) {
+enum class SettingsSection(val label: String, val icon: MyIcon) {
     Appearance("Appearance", MyIcon.Sun),
     TimeAndFocus("Time and focus", MyIcon.Clock),
-    Dictation("Dictation", MyIcon.Microphone, "How speech becomes text when you dictate"),
+    Dictation("Dictation", MyIcon.Microphone),
     Experiments("Experiments", MyIcon.Sliders),
-    Schedules("Schedules", MyIcon.Calendar, "Prompts that start conversations on a timetable"),
-    Ides("IDEs", MyIcon.Code, "Where Open in IDE opens a folder"),
-    Shortcuts("Shortcuts", MyIcon.Keyboard, "Keyboard shortcuts that work over any app"),
-    AccountsAndNodes("Accounts and nodes", MyIcon.Server, "Nodes, their agent versions, and the accounts signed in on them"),
-    ChatModels("Chat models", MyIcon.Sliders, "Model providers for chats, speech and decisions"),
+    Schedules("Schedules", MyIcon.Calendar),
+    Ides("IDEs", MyIcon.Code),
+    Shortcuts("Shortcuts", MyIcon.Keyboard),
+    AccountsAndNodes("Accounts and nodes", MyIcon.Server),
+    ChatModels("Chat models", MyIcon.Sliders),
     Agents("Agents", MyIcon.ClaudeMark),
-    Import("Import", MyIcon.Archive, "Past agent transcripts and Claude chats"),
-    Groups("Groups", MyIcon.Group, "Instructions, folders and projects for each kind of work"),
-    Instructions("Instructions", MyIcon.File, "The AGENTS.md every conversation starts with"),
+    Import("Import", MyIcon.Archive),
+    Groups("Groups", MyIcon.Group),
+    Instructions("Instructions", MyIcon.File),
     Memories("Memories", MyIcon.Info),
-    Sessions("Sessions", MyIcon.Key, "Clients and nodes signed in to your account"),
-    Connections("Agent connections", MyIcon.Send, "Permissions for conversations to message each other"),
-    ChatTools("Integrations", MyIcon.Sliders, "Services and tools available to conversations"),
+    Sessions("Sessions", MyIcon.Key),
+    Connections("Agent connections", MyIcon.Send),
+    ChatTools("Integrations", MyIcon.Sliders),
     Forges("Forges", MyIcon.Forge),
-    ErrorReporting("Error reporting", MyIcon.Alert, "Errors from every part of Mycelium, sent to GlitchTip"),
+    ErrorReporting("Error reporting", MyIcon.Alert),
     Indexing("Indexing", MyIcon.Search),
-    Team("Team", MyIcon.Agent, "Where team agents' roles live"),
-    Account("Account", MyIcon.Settings, "Sign out and version"),
+    Team("Team", MyIcon.Agent),
+    Account("Account", MyIcon.Settings),
 }
 
 internal val SettingsGroups = listOf(
@@ -133,10 +133,7 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                             ) {
                                 Icon(entry.icon, MyTheme.colors.textMuted)
 
-                                Column(Modifier.weight(1f)) {
-                                    Label(entry.label, maxLines = 1)
-                                    entry.summary?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted) }
-                                }
+                                Label(entry.label, Modifier.weight(1f), maxLines = 1)
 
                                 if (entry == SettingsSection.Instructions && waitingProposals > 0) {
                                     CountBadge(waitingProposals, "$waitingProposals proposed instruction edits waiting")

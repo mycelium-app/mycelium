@@ -245,7 +245,7 @@ class InboxTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Done").fetchSemanticsNodes().isNotEmpty() }
 
         assertEquals(listOf("/api/v1/conversations/c1/action-items/i1"), deletes.toList())
-        rule.onNodeWithText("Marked as done. It leaves Needs you.").assertExists()
+        rule.onNodeWithText("Marked as done.").assertExists()
 
         rule.mainClock.advanceTimeBy(5_000)
         rule.waitForIdle()

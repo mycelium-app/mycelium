@@ -189,7 +189,7 @@ fun SchedulesScreen(store: Store, state: AppState, embedded: Boolean = false) {
             if (schedules.isEmpty() && SchedulesList in loadFailures && state.schedules.isEmpty()) {
                 LoadFailedState("schedules", load)
             } else if (schedules.isEmpty()) {
-                EmptyState(if (inGroup.isEmpty()) "No schedules. Choose New schedule to start a conversation on its own." else "No schedule matches.")
+                EmptyState(if (inGroup.isEmpty()) "No schedules." else "No schedule matches.")
             }
         }
     }

@@ -280,7 +280,6 @@ private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-        Label("Kept in the assistant's storage as AGENTS.md and added after the global and group instructions.", style = Tokens.Type.Meta, color = colors.textMuted)
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
         key(editorKey, assistant.instructions) {
@@ -368,7 +367,6 @@ private fun StorageSection(store: Store, assistantId: String) {
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Label("Storage", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-        Label("Files this assistant keeps between sessions. It reads and writes them itself.", style = Tokens.Type.Meta, color = colors.textMuted)
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
         if (files.isNotEmpty()) {
@@ -542,7 +540,6 @@ private fun BackupSection(store: Store, state: AppState, assistant: Assistant) {
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Label("Backup", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-        Label("Commits changes to a repository after each turn. Files matched by the .gitignore in storage stay out.", style = Tokens.Type.Meta, color = colors.textMuted)
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
         if (backup != null) {

@@ -135,7 +135,7 @@ class ReportShortcutTest {
         val platform = ShortcutPlatform(ShortcutReach.Everywhere)
         rule.setContent { MyceliumTheme(true) { ShortcutsSettings(platform) } }
 
-        rule.onNodeWithText("Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat.").assertExists()
+        rule.onNodeWithText("Freezes the screen so you can mark up a screenshot and send it as an issue or to a chat.").assertDoesNotExist()
     }
 
     @Test

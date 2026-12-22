@@ -237,13 +237,12 @@ internal fun AppsSetupFlow(
         when (title) {
             "Address" -> {
                 TextInput(address, { address = it; addressProblem = null }, label = "Server address", placeholder = "https://coolify.example.com", mono = true, error = addressProblem, onSubmit = ::next)
-                Label("The address you open Coolify at. Coolify Cloud is https://app.coolify.io. Agents get the apps they build here, and an Apps page appears in the sidebar above Artefacts.", style = Tokens.Type.Meta, color = colors.textMuted)
+                Label("The address you open Coolify at. Coolify Cloud is https://app.coolify.io.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
 
             "Credential", "Address and token" -> {
                 if (!coolify) {
                     TextInput(address, { address = it; addressProblem = null }, label = "Server address", placeholder = "https://recipes.example.com", mono = true, error = addressProblem, onSubmit = ::next)
-                    Label("The address you open Tandoor at.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
@@ -259,7 +258,7 @@ internal fun AppsSetupFlow(
                     }
                 }
 
-                TextInput(token, { token = it; tokenProblem = null }, label = "API token", mono = true, masked = true, error = tokenProblem, hint = "Stored on the control plane, never shown to agents.", onSubmit = ::next)
+                TextInput(token, { token = it; tokenProblem = null }, label = "API token", mono = true, masked = true, error = tokenProblem, onSubmit = ::next)
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
                     OptionMenu("Expiration", AppsExpiryChoices, expiry, { expiry = it; dateProblem = null })
@@ -270,11 +269,9 @@ internal fun AppsSetupFlow(
                     TextInput(customDate, { customDate = it; dateProblem = null }, label = "Expiry date", placeholder = "2027-01-24", mono = true, error = dateProblem, onSubmit = ::next)
                 }
 
-                Label(
-                    if (coolify) "Set the expiry you chose in Coolify, so Integrations can warn you before the token stops working." else "Tandoor gives every token an expiry. Set the same date so Integrations can warn you before it stops working.",
-                    style = Tokens.Type.Meta,
-                    color = colors.textMuted,
-                )
+                if (!coolify) {
+                    Label("Tandoor gives every token an expiry. Set the same date so Integrations can warn you before it stops working.", style = Tokens.Type.Meta, color = colors.textMuted)
+                }
             }
 
             "Test" -> when (val state = test) {
@@ -284,7 +281,6 @@ internal fun AppsSetupFlow(
                     Label(coolifySummary(state.result), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     TagGroup("Projects", state.result.projects.map { it.name })
                     TagGroup("Servers", state.result.servers.map { it.name })
-                    Label("Reading apps, deployments and logs runs straight away. Creating, deploying, stopping and deleting apps, and changing their environment, ask first.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 is AppsTest.Tandoor -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
@@ -295,8 +291,6 @@ internal fun AppsSetupFlow(
                         Tag("Meal plans")
                         Tag("Shopping list")
                     }
-
-                    Label("Searching and reading run straight away. Adding, changing and deleting recipes and meal plans, setting food nutrition and changing the shopping list ask first.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 is AppsTest.Failed -> Column(

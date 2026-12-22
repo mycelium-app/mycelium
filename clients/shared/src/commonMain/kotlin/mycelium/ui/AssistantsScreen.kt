@@ -261,7 +261,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
             } else if (sections.isEmpty()) {
                 val none = listed.isEmpty()
 
-                EmptyState(if (none) "No ${noun}s. Choose $newLabel to add one." else "No $noun matches.") {
+                EmptyState(if (none) "No ${noun}s." else "No $noun matches.") {
                     if (none) {
                         MyButton(onNew, text = newLabel, icon = MyIcon.Plus, variant = ButtonVariant.Outline)
                     }

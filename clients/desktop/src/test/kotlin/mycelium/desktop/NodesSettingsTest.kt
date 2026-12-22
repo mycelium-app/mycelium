@@ -155,7 +155,7 @@ class NodesSettingsTest {
         showPage()
 
         rule.onNodeWithText("Join a node").assertExists()
-        rule.onNodeWithText("Select a node for its agents, resources and ports.").assertExists()
+        rule.onNodeWithText("Select a node for its agents, resources and ports.").assertDoesNotExist()
         assertEquals(0, rule.onAllNodesWithText("sam@example.com").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("Log in", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("Add login").fetchSemanticsNodes().size)
@@ -212,7 +212,7 @@ class NodesSettingsTest {
         rule.runOnIdle { store.openScreen("nodes") }
         rule.waitForIdle()
 
-        rule.onNodeWithText("Select a node for its agents, resources and ports.").assertExists()
+        rule.onNodeWithText("Join a node").assertExists()
     }
 
     @Test

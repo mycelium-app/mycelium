@@ -148,7 +148,7 @@ fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, o
         if (ArtifactsList in loadFailures && state.artifacts.isEmpty()) {
             LoadFailedState("artefacts", load, Modifier.fillMaxSize())
         } else if (shown.isEmpty()) {
-            EmptyState(if (state.artifacts.isEmpty()) "No artefacts. Ask an agent to create a design or a page and it appears here." else "No artefact matches.", Modifier.fillMaxSize())
+            EmptyState(if (state.artifacts.isEmpty()) "No artefacts." else "No artefact matches.", Modifier.fillMaxSize())
         } else {
             LazyVerticalGrid(
                 GridCells.Adaptive(CardMinWidth),

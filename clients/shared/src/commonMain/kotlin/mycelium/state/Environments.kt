@@ -102,8 +102,6 @@ private fun named(name: String, version: String): String = if (version.firstOrNu
 
 fun environmentSizeText(environment: Environment): String = "${environment.size.width} × ${environment.size.height}"
 
-fun environmentStartHint(nodeName: String): String = "Apps on $nodeName. You and the agent can open others once it is running."
-
 fun environmentDefaultApps(apps: List<EnvironmentApp>): Set<String> = setOfNotNull(apps.firstOrNull { it.kind == EnvironmentAppKind.Browser }?.id)
 
 fun environmentAppsToStart(apps: List<EnvironmentApp>, ticked: Set<String>): List<String> = apps.filter { it.id in ticked }.map { it.id }

@@ -482,7 +482,6 @@ private fun EditValueDialog(path: ResponsePath, current: JsonElement, original: 
     Dialog(onDismiss) {
         Label("Edit $label", Modifier.semantics { heading() }, Tokens.Type.Title)
         TextArea(text, { text = it; problem = null }, "Value", mono = true, minLines = 4, error = problem)
-        Label(if (isText) "The agent gets this text in place of the original." else "The agent gets this value in place of the original.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
 
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             MyButton(onDismiss, text = "Cancel", muted = true)

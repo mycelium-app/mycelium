@@ -106,7 +106,7 @@ internal fun AppEnvironmentView(store: Store, app: AppDetail, act: (suspend () -
             )
         }
 
-        Label("Secret values are never shown, here, to agents or in logs. To change one, enter the whole new value.", style = Tokens.Type.Meta, color = colors.textMuted)
+        Label("To change a secret, enter the whole new value.", style = Tokens.Type.Meta, color = colors.textMuted)
     }
 
     editing?.let { target ->
@@ -173,7 +173,6 @@ internal fun EnvDialog(store: Store, appUuid: String, env: AppEnv?, existing: Li
             Checkbox(secret, "Secret", { secret = !secret }, checkedState = "On", uncheckedState = "Off")
             Column(Modifier.padding(top = Tokens.Space.S2)) {
                 Label("Secret", style = Tokens.Type.UiStrong)
-                Label("Agents, logs and this page never see a secret's value.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -151,7 +152,7 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
 
                 ListSearch(query, { query = it }, "providers")
 
-                ListFrame("providers", loaded, "providers" in loadFailures, shown.size, load, if (query.isBlank()) "No providers. Choose Add a provider to add one." else "No providers match.") {
+                ListFrame("providers", loaded, "providers" in loadFailures, shown.size, load, if (query.isBlank()) "No providers." else "No providers match.") {
                     Table(
                         listOf(
                             Col("Provider", 110.dp, max = 280.dp, weight = 1f),
@@ -311,12 +312,13 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
 
                 if (kind == "openai_compatible") {
                     TextInput(baseUrl, { baseUrl = it }, label = "Base URL", placeholder = if (forSpeech) "https://speech.example.com/v1" else "http://localhost:11434/v1", mono = true)
-                    Label(if (forSpeech) "Needs an address that offers a speech-to-text model, such as whisper-1." else "Ollama serves this at http://<host>:11434/v1.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    if (forSpeech) {
+                        Label("Needs an address that offers a speech-to-text model, such as whisper-1.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    }
                 }
 
                 if (kind == "litellm") {
                     TextInput(baseUrl, { baseUrl = it }, label = "Base URL", placeholder = "http://localhost:4000", mono = true)
-                    Label("LiteLLM serves this at http://<host>:4000.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 TextInput(apiKey, { apiKey = it }, label = when (kind) {
@@ -354,7 +356,7 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
             Label("Speech", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                Label("Speech to text is chosen in Dictation.", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted)
+                Spacer(Modifier.weight(1f))
                 MyButton({ store.openScreen("settings/dictation") }, text = "Dictation settings", description = "Open Dictation settings", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             }
         }

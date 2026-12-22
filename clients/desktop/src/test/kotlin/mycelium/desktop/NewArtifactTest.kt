@@ -66,7 +66,7 @@ class NewArtifactTest {
         val store = store()
         rule.setContent { MyceliumTheme(true) { NewArtifactDialog(store, emptyList(), emptyList(), onCreated = {}, onDismiss = {}) } }
 
-        rule.onNodeWithContentDescription("Design system. Tokens, type and components").performClick()
+        rule.onNodeWithContentDescription("Design system").performClick()
         rule.onNodeWithText("Create").performClick()
 
         rule.onNodeWithText("There is a problem").assertExists()
@@ -82,7 +82,7 @@ class NewArtifactTest {
                 val store = store()
                 setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalTouch provides touch) { NewArtifactDialog(store, emptyList(), emptyList(), onCreated = {}, onDismiss = {}) } } }
 
-                onNodeWithContentDescription("Design system. Tokens, type and components").performClick()
+                onNodeWithContentDescription("Design system").performClick()
                 val create = onNodeWithText("Create")
 
                 if (touch) {
@@ -112,7 +112,7 @@ class NewArtifactTest {
         var opened: Artifact? = null
         rule.setContent { MyceliumTheme(true) { NewArtifactDialog(store, emptyList(), emptyList(), onCreated = { opened = it }, onDismiss = {}) } }
 
-        rule.onNodeWithContentDescription("Slides. A deck to present").performClick()
+        rule.onNodeWithContentDescription("Slides").performClick()
         rule.onNodeWithContentDescription("Name").performTextInput("Restore drill debrief")
         rule.onNodeWithText("Create").performClick()
         rule.waitUntil(5_000) { opened != null }

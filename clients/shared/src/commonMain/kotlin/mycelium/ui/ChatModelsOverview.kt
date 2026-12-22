@@ -112,7 +112,7 @@ fun ChatModelsOverview(store: Store, providers: List<ModelProvider>, loaded: Boo
                             }
                         }
 
-                        is SetupNeed.NodeOffline -> OverviewRow(nodeIcon(need.node), need.node.name, "Its agents are unavailable until it reconnects.") {
+                        is SetupNeed.NodeOffline -> OverviewRow(nodeIcon(need.node), need.node.name, null) {
                             StatusMark("Offline", Tone.Failed, MyIcon.Failed)
                         }
 
@@ -252,10 +252,7 @@ private fun DefaultModelRow(store: Store, options: List<ModelOption>, providers:
         Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
             Icon(MyIcon.Target, colors.textMuted)
 
-            Column(Modifier.weight(1f)) {
-                Label("Default model", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                Label("Applies when a chat, assistant or workspace has no preference", style = Tokens.Type.Meta, color = colors.textMuted)
-            }
+            Label("Default model", Modifier.weight(1f).semantics { heading() }, Tokens.Type.UiStrong)
 
             if (pending) {
                 SavingLabel()
@@ -296,7 +293,7 @@ private fun SavingLabel() {
 }
 
 @Composable
-private fun OverviewRow(icon: MyIcon, title: String, detail: String, action: @Composable () -> Unit) {
+private fun OverviewRow(icon: MyIcon, title: String, detail: String?, action: @Composable () -> Unit) {
     val colors = MyTheme.colors
 
     Row(
@@ -308,7 +305,7 @@ private fun OverviewRow(icon: MyIcon, title: String, detail: String, action: @Co
 
         Column(Modifier.weight(1f)) {
             Label(title)
-            Label(detail, style = Tokens.Type.Meta, color = colors.textMuted)
+            detail?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
         }
 
         action()

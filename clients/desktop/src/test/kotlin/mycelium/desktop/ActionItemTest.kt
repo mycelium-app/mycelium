@@ -197,7 +197,7 @@ class ActionItemTest {
         rule.onNodeWithContentDescription("Mark as done: $ItemText").performClick()
         receive(store, null)
 
-        rule.onNodeWithText("Marked as done. It leaves Needs you.").assertExists()
+        rule.onNodeWithText("Marked as done.").assertExists()
         rule.onNodeWithText(ItemCommand).assertExists()
         assertEquals(0, rule.onAllNodesWithContentDescription("Copy the command").fetchSemanticsNodes().size)
     }

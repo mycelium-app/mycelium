@@ -74,7 +74,7 @@ private fun outpostStorageClassError(storageClass: String) =
 private fun kubernetesJoinSteps(controlPlane: String, name: String, namespace: String, storageClass: String, token: String) = listOf(
     JoinStep(
         "Create the outpost in the cluster",
-        "The namespace, a service account, a role limited to that namespace, a Secret holding the token, and the node Deployment. The node joins with the token when it starts.",
+        null,
         listOf("Copy step 2" to "MYCELIUM_JOIN_TOKEN=$token mycelium node outpost $name --namespace $namespace" + (if (storageClass.isEmpty()) "" else " --storage-class $storageClass") + " --control-plane $controlPlane | kubectl apply -f -"),
     ),
     JoinStep(
@@ -125,7 +125,7 @@ fun NodesSettings(store: Store, platform: Platform, onOpenNode: (String) -> Unit
         if (NodesList in loadFailures && state.nodes.isEmpty()) {
             LoadFailedState("nodes", load)
         } else if (nodes.isEmpty()) {
-            Label("No nodes. Choose Join a node to connect the first one.", color = colors.textMuted)
+            Label("No nodes.", color = colors.textMuted)
         } else {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val narrow = maxWidth < NarrowTable
@@ -162,8 +162,6 @@ fun NodesSettings(store: Store, platform: Platform, onOpenNode: (String) -> Unit
                 )
             }
         }
-
-        Label("Select a node for its agents, resources and ports.", style = Tokens.Type.Meta, color = colors.textMuted)
     }
 
     changing?.let { changes -> NodeChangesDialog(store, changes, onClose = { changing = null }) }
@@ -346,7 +344,7 @@ private fun JoinPopup(store: Store, controlPlane: String, platform: Platform, ku
             Segmented(methods, method, { method = it }, groupLabel = "How the machine runs Mycelium")
 
             if (method == KubernetesMethod) {
-                Label("An outpost is a Kubernetes node in one namespace of an existing cluster. It owns only the pods it creates, so several outposts can share a cluster, or a namespace. Run these with the mycelium command from a machine that can reach the cluster.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+                Label("Run these with the mycelium command from a machine that can reach the cluster.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                     TextInput(outpostName, { outpostName = it }, label = "Name", modifier = Modifier.weight(1f), error = outpostNameError(outpostName), mono = true)

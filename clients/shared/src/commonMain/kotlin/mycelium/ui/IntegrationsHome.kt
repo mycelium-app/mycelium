@@ -210,12 +210,9 @@ fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions,
             MyButton(onAdd, text = "Add integration", icon = MyIcon.Plus, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
         }
 
-        Label("Connect services to agents and chats. New integrations are ready in every chat straight away.", style = Tokens.Type.Meta, color = colors.textMuted)
-
         if (everything.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(vertical = Tokens.Space.S6), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 Label("No integrations yet", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                Label("Connect mail, chat, documents or any MCP server so agents and chats can use them. Every call asks first unless you say otherwise.", style = Tokens.Type.Meta, color = colors.textMuted)
                 Row { MyButton(onAdd, text = "Add your first integration", variant = ButtonVariant.Outline) }
             }
 

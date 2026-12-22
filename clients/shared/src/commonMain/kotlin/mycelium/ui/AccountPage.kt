@@ -145,7 +145,7 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
                 }
 
                 if (calendar) {
-                    CalendarList(integration, calendars, calendarsFailure)
+                    CalendarList(calendars, calendarsFailure)
                 }
 
                 if (coolify) {
@@ -153,7 +153,7 @@ fun AccountPage(store: Store, integration: Integration, account: ChatToolServer,
                 }
 
                 if (grants.isNotEmpty()) {
-                    ApiAccessSection(integration.name, grants) { grant ->
+                    ApiAccessSection(grants) { grant ->
                         store.act {
                             store.api.endSession(grant.tokenId)
                             grants = grants.filter { it.tokenId != grant.tokenId }
@@ -233,13 +233,10 @@ internal fun Fact(name: String, value: String) {
 }
 
 @Composable
-private fun CalendarList(integration: Integration, calendars: List<CalendarAccess>?, failure: String?) {
+private fun CalendarList(calendars: List<CalendarAccess>?, failure: String?) {
     val colors = MyTheme.colors
-    val host = defaultIntegrationName(integration.accounts.first().url, integration.accounts.first().url)
 
     Section("Calendars") {
-        Label("What agents can reach on $host. A calendar you add on the server appears here and to agents straight away.", style = Tokens.Type.Meta, color = colors.textMuted)
-
         when {
             failure != null -> Label(failure, style = Tokens.Type.Meta, color = colors.statusFailed)
             calendars == null -> Label("Loading calendars.", style = Tokens.Type.Meta, color = colors.textMuted)
@@ -257,12 +254,10 @@ private fun CalendarList(integration: Integration, calendars: List<CalendarAcces
 }
 
 @Composable
-private fun ApiAccessSection(name: String, grants: List<IntegrationApiGrant>, onRevoke: (IntegrationApiGrant) -> Unit) {
+private fun ApiAccessSection(grants: List<IntegrationApiGrant>, onRevoke: (IntegrationApiGrant) -> Unit) {
     val colors = MyTheme.colors
 
     Section("API access") {
-        Label("Agents that asked to call $name's API directly. Mycelium adds the token on the way through, so it never reaches the agent, and every call is in the Usage tab.", style = Tokens.Type.Meta, color = colors.textMuted)
-
         Table(
             listOf(Col("Conversation", 120.dp, weight = 1f), Col("Access", 120.dp), Col("Until", 96.dp, priority = 1), ActionColumn),
             grants.size,

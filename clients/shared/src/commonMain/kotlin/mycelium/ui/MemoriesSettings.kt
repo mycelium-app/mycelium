@@ -88,7 +88,7 @@ fun MemoriesSettings(store: Store) {
         Column(Modifier.fillMaxWidth()) {
             if (loaded && shown.isEmpty() && failure == null) {
                 Label(
-                    if (query.isBlank()) "Nothing remembered yet. Agents add memories with the remember tool." else "No memories match.",
+                    if (query.isBlank()) "Nothing remembered yet." else "No memories match.",
                     color = colors.textMuted,
                 )
             }

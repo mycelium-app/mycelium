@@ -86,14 +86,14 @@ fun NewArtifactDialog(store: Store, projects: Collection<Project>, artifacts: Co
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pressable({ kind = id; nameProblem = null }, role = Role.RadioButton, shape = ControlShape, description = "$label. $hint", stateDescription = if (selected) "Selected" else null)
+                        .pressable({ kind = id; nameProblem = null }, role = Role.RadioButton, shape = ControlShape, description = listOfNotNull(label, hint).joinToString(". "), stateDescription = if (selected) "Selected" else null)
                         .padding(Tokens.Space.S2),
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(artifactIcon(id), if (selected) colors.text else colors.textMuted, Tokens.Size.IconSm)
                     Label(label, style = if (selected) Tokens.Type.UiStrong else Tokens.Type.Ui)
-                    Label(hint, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    hint?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1) }
                 }
             }
         }
@@ -108,7 +108,6 @@ fun NewArtifactDialog(store: Store, projects: Collection<Project>, artifacts: Co
         if (kind == ArtifactKinds.Design) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                 OptionMenu("Design system", listOf(Choice(NoDesignSystem, "None")) + designSystems.map { Choice(it.id, it.title) }, designSystemId, { designSystemId = it }, fill = true)
-                Label("Agents build the design from its tokens and components. You can change it later.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
 

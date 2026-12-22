@@ -144,7 +144,6 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
     var titleError by remember { mutableStateOf<String?>(null) }
     var groupError by remember { mutableStateOf<String?>(null) }
     var typeError by remember { mutableStateOf<String?>(null) }
-    val group = groupId?.let { state.groups[it] }
     val knownLabels = state.groupIssues.values.filter { it.groupId == groupId }.flatMap { it.labels }.distinct().sortedBy { it.lowercase() }
     val projects = state.projects.values.filter { groupId == null || it.groupId == groupId }.sortedBy { it.name.lowercase() }
 
@@ -243,10 +242,6 @@ private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpe
                         groupError = null
                     }
                 }
-            }
-
-            if (onCancel != null) {
-                Label("Assistants in ${group?.name ?: "the group"} read it and pick it up. They can comment and move its status. They can't edit or delete what you write.", style = Tokens.Type.Ui, color = colors.textMuted)
             }
         }
     }

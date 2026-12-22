@@ -70,7 +70,7 @@ fun ErrorReportingSettings(store: Store) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     Label("This Mycelium", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                    SavedField(current.address, "GlitchTip address", placeholder = "https://glitchtip.example.com", hint = "Message content, tokens and email addresses are removed before a report leaves a device.") { save(UpdateErrorReportingRequest(address = it.trim())) }
+                    SavedField(current.address, "GlitchTip address", placeholder = "https://glitchtip.example.com") { save(UpdateErrorReportingRequest(address = it.trim())) }
                     SavedField("", "API token", placeholder = "", hint = if (current.hasApiToken) "Saved. Enter a new token to replace it." else "Needs the project:read and event:read scopes, to name each part's project and count events.", masked = true) { token -> if (token.isNotBlank()) save(UpdateErrorReportingRequest(apiToken = token.trim())) }
                     Table(
                         listOf(Col("Part", 96.dp, weight = 1f), Col("GlitchTip project", 120.dp, weight = 1.4f), Col("Last report (UTC)", 120.dp, priority = 1), ActionColumn),
@@ -181,7 +181,7 @@ fun ErrorReportingSettings(store: Store) {
 }
 
 @Composable
-private fun SavedField(value: String, label: String, placeholder: String, hint: String, masked: Boolean = false, onSave: (String) -> Unit) {
+private fun SavedField(value: String, label: String, placeholder: String, hint: String? = null, masked: Boolean = false, onSave: (String) -> Unit) {
     var text by remember(value) { mutableStateOf(value) }
     var wasFocused by remember { mutableStateOf(false) }
     val commit = {

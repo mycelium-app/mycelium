@@ -589,7 +589,6 @@ fun SetupFlow(
                 Label("The base address is enough. Mycelium finds your calendars from it.", style = Tokens.Type.Meta, color = colors.textMuted)
             } else {
                 TextInput(address, { address = it }, label = if (kind == "mcp") "Server address" else "$product address", placeholder = "https://example.com/mcp", mono = true, onSubmit = ::next)
-                Label(if (kind == "mcp") "The address the server's documentation gives for MCP over HTTP." else "Mycelium checks whether the server offers sign-in before asking for a credential.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
 
             "Credential" -> if (form) {
@@ -630,7 +629,7 @@ fun SetupFlow(
                     Label("Sign in to ${defaultIntegrationName(address, address)}.")
                     TextInput(username, { username = it }, label = "Username")
                     TextInput(secret, { secret = it }, label = "App password", mono = true, masked = true, onSubmit = ::next)
-                    Label("Create one in your calendar provider's security settings. Stored on the control plane, never shown to agents.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    Label("Create one in your calendar provider's security settings.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else {
                     if (clientIdProblem != null && method == SignIn) {
                         ErrorSummary(Modifier.focusRequester(summaryFocus).focusable()) {
@@ -673,7 +672,6 @@ fun SetupFlow(
 
                     if (!caldav) {
                         TextInput(token, { token = it }, label = if (kind == "outline") "Outline API key" else if (kind == "murmur") "Murmur API key" else "Token", mono = true, masked = true, onSubmit = ::next)
-                        Label("Sent as a bearer token. Stored on the control plane, never shown to agents.", style = Tokens.Type.Meta, color = colors.textMuted)
                     }
 
                     Label("Expiration", style = Tokens.Type.MetaStrong, color = colors.textMuted)
@@ -685,8 +683,6 @@ fun SetupFlow(
                     if (expiry == CustomExpiry) {
                         TextInput(customDate, { customDate = it }, label = "Expiry date", placeholder = "2027-01-24", mono = true, onSubmit = ::next)
                     }
-
-                    Label(if (caldav) "Set this if your provider gave the app password an end date, so Integrations can warn you before it stops working." else "Set what the server gave the token, so Integrations can warn you before it stops working.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else if (signInKind == "client_id") {
                     Label("$authHost does not let apps register themselves. Register Mycelium there with the callback URL below, then enter the client ID it gives you.")
                     TextInput(
@@ -699,7 +695,7 @@ fun SetupFlow(
                         trailing = { MyButton({ platform?.copyToClipboard(callbackUrl) }, text = "Copy", icon = MyIcon.Copy, description = "Copy callback URL", size = ButtonSize.Sm, muted = true) },
                     )
                     TextInput(clientId, { clientId = it }, label = "Client ID", error = clientIdProblem, errorAbove = true, mono = true, focusRequester = clientIdFocus, onSubmit = ::next)
-                    TextInput(clientSecret, { clientSecret = it }, label = "Client secret (optional)", hint = "Only if $authHost gave you one. Stored on the control plane, never shown to agents.", mono = true, masked = true, onSubmit = ::next)
+                    TextInput(clientSecret, { clientSecret = it }, label = "Client secret (optional)", mono = true, masked = true, onSubmit = ::next)
                 } else if (signInFailure == null) {
                     Label("Your browser opens $authHost. Mycelium connects the account when you finish there.")
                 }
@@ -738,8 +734,6 @@ fun SetupFlow(
                                     Tag(if (calendar.readOnly) "${calendar.name}, read only" else calendar.name)
                                 }
                             }
-
-                            Label("Listing and searching events run straight away. Creating, changing and deleting events ask first.", style = Tokens.Type.Meta, color = colors.textMuted)
                         }
                     }
                     is TestState.Failed -> Column(
@@ -781,14 +775,12 @@ fun SetupFlow(
                 }
 
                 TextInput(name, { name = it }, label = "Name", placeholder = "Named after the company you sign in to", error = runner.failure, onSubmit = ::connect)
-                Label("Leave it empty to use the company's name from FreeAgent.", style = Tokens.Type.Meta, color = colors.textMuted)
             } else {
                 TextInput(name, { name = it }, label = "Name", error = runner.failure, onSubmit = ::connect)
                 Label("Agents see its tools as ${integrationSlug(name).ifEmpty { "name" }}__tool_name. The name must be unique.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
 
             "Sign in" -> if (freeAgent) {
-                Label("Mycelium opens FreeAgent in your browser. Approve access there. Agents can read nothing until you do.", color = colors.textMuted)
                 MyButton(
                     {
                         created?.let { account ->

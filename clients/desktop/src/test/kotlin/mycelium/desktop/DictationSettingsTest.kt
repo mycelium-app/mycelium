@@ -133,7 +133,6 @@ class DictationSettingsTest {
         rule.onNodeWithText("What leaves this machine").assertExists()
         rule.onNodeWithText("transcribe-large").assertExists()
         rule.onNodeWithText("Sent to Example Speech (speech.example.com) to turn into text.").assertExists()
-        rule.onNodeWithText("No audio is stored.").assertExists()
         rule.onNodeWithText("How replies are spoken").assertDoesNotExist()
         rule.onNodeWithText("Use voice").assertDoesNotExist()
         rule.onNodeWithText("Listen for a wake phrase").assertDoesNotExist()
@@ -145,7 +144,6 @@ class DictationSettingsTest {
         rule.setContent { MyceliumTheme(true) { ModelProvidersSettings(store) } }
         rule.waitUntil(5_000) { present("Example Speech") }
 
-        rule.onNodeWithText("Speech to text is chosen in Dictation.").assertExists()
         rule.onNode(button("Open Dictation settings")).assertExists()
         rule.onNode(button("Change the provider for speech to text")).assertDoesNotExist()
         rule.onNodeWithText("transcribe-large").assertDoesNotExist()

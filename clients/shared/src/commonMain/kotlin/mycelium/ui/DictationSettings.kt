@@ -276,8 +276,6 @@ fun DictationSettings(store: Store, platform: Platform?) {
                         }
                     }
                 }
-
-                Label("No audio is stored.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
     }
@@ -411,7 +409,7 @@ private fun SpeechModelDialog(store: Store, use: SpeechUse, providers: List<Mode
                 error = modelIdError ?: runner.failure,
                 mono = true,
                 onSubmit = ::save,
-                hint = "Enter the model id, as owner/name. The server downloads it the first time and turns speech into text there, so audio never leaves the server.",
+                hint = "Enter the model id, as owner/name.",
             )
 
             StatusBlock {

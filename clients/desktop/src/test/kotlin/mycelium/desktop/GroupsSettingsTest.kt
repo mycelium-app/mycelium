@@ -250,7 +250,6 @@ class GroupsSettingsTest {
         val watching = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { store.screenRequests.collect { opened += it } }
 
         rule.onNodeWithText("Projects not in a group").assertExists()
-        rule.onNodeWithText("Open a project to choose its group.").assertExists()
         assertEquals(0, rule.onAllNodesWithContentDescription("Open mycelium").fetchSemanticsNodes().size)
         rule.onNodeWithContentDescription("Open ledger").performClick()
         rule.waitUntil(5_000) { opened.isNotEmpty() }

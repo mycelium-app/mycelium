@@ -320,12 +320,6 @@ internal fun ActionsSection(store: Store, state: AppState, assistant: Assistant)
                 MyButton({ creating = true }, text = "New action", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
             }
 
-            Label(
-                if (assistant.builtinKey != null) "Built-in actions can be edited and reset, not deleted. Wellness & Learning runs them from Reflections and Exercise." else "Run from the Actions button in the thread. Pinned actions show above the composer.",
-                style = Tokens.Type.Meta,
-                color = colors.textMuted,
-            )
-
             if (actions.isNotEmpty()) {
                 Table(
                     listOf(Col("Action", 120.dp, weight = 1f), Col("Asks for", 88.dp, priority = 1), Col("Pinned", 64.dp, preferred = 64.dp), ActionColumn),
@@ -390,8 +384,6 @@ internal fun ActionsSection(store: Store, state: AppState, assistant: Assistant)
 
                 MyButton({ scheduling = true }, text = "New schedule", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
             }
-
-            Label("Each run happens in the ${assistant.name} thread. Schedules also lists these.", style = Tokens.Type.Meta, color = colors.textMuted)
 
             if (whens.isNotEmpty()) {
                 Table(
@@ -599,7 +591,6 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
             groupName?.let { DetailLine("Group", it) }
             change.description?.let { DetailLine("Description", it) }
             change.instructions?.let { DetailLine("Instructions", it) }
-            Label("Storage and secrets start at their defaults. Change them in its settings.", style = Tokens.Type.Meta, color = colors.textMuted)
         } else {
             change.description?.let { Label("Description: $it", color = colors.textMuted) }
             groupName?.let { Label("Group: $it", color = colors.textMuted) }

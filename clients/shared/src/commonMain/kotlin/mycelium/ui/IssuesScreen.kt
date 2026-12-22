@@ -209,7 +209,7 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
                     }
                     shown.isEmpty() -> {
                         Hairline()
-                        EmptyState(if (inScope.isEmpty()) "No issues yet. Open one and the group's assistants pick it up." else "No issue matches.", Modifier.fillMaxWidth().heightIn(min = 160.dp))
+                        EmptyState(if (inScope.isEmpty()) "No issues yet." else "No issue matches.", Modifier.fillMaxWidth().heightIn(min = 160.dp))
                     }
                     else -> {
                         val (pinned, rest) = shown.partition { it.pinnedAt != null }

@@ -309,8 +309,8 @@ class TeamAgentsRenderTest {
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
     private val pageText = listOf("Patch scout", "Sleeping until", ScoutDuty, "Wakes on:", "#212 Uploads stall on a flaky connection", "harbour · scout/212-upload-retry", "Retesting", "Read write-up", "Pick up")
-    private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed", "Team agents never push to main")
-    private val newText = listOf("Roles are documents under Team in Agents on Personal docs", "Change where roles live", "The repositories it watches and prepares branches in.", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "It starts sleeping and runs its first round", "Cancel", "Create")
+    private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed")
+    private val newText = listOf("Roles are documents under Team in Agents on Personal docs", "Change where roles live", "The repositories it watches and prepares branches in.", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "Cancel", "Create")
 
     private fun render(width: Int, route: Route, name: String, waitFor: String, texts: List<String>, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 900) {
         val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout, WorkingGardener, QuotaScribe), { roles }, { location })

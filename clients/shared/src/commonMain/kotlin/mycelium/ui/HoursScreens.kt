@@ -225,7 +225,6 @@ fun BreakScreen(store: Store, platform: Platform?) {
                 DeterminateProgress("Break", 1f - (left / total).toFloat(), Modifier.widthIn(max = Tokens.Size.FormColumn))
             }
 
-            Label("Step away from the screen. Stand up, stretch, and look at something far away.", Modifier.widthIn(max = Tokens.Size.FormColumn), color = colors.textMuted)
             Label(stillWorkingOnBreak(working), Modifier.widthIn(max = Tokens.Size.FormColumn), color = colors.textMuted)
             MyButton(store.wellness::endBreak, Modifier.padding(top = Tokens.Space.S4).focusRequester(endEarly), text = "End break early", muted = true)
         }
@@ -259,7 +258,7 @@ fun OpenOutOfHoursDialog(store: Store, platform: Platform?, closed: List<Group>,
 
     Dialog(onDismiss) {
         Label("Open a closed group for $OpeningMinutes minutes", Modifier.semantics { heading() }, Tokens.Type.Title)
-        Label("It closes again at $closesAt. Openings out of hours are counted in Wellness & Learning.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        Label("It closes again at $closesAt.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label("Group", style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)

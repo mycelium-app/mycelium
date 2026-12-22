@@ -279,7 +279,7 @@ private fun OutlinePicker(browser: OutlineBrowser, servers: List<ChatToolServer>
 }
 
 @Composable
-private fun OutlineMessage(title: String, detail: String, modifier: Modifier = Modifier, failed: Boolean = false, centred: Boolean = false, action: (@Composable () -> Unit)? = null) {
+private fun OutlineMessage(title: String, detail: String?, modifier: Modifier = Modifier, failed: Boolean = false, centred: Boolean = false, action: (@Composable () -> Unit)? = null) {
     val colors = MyTheme.colors
 
     Column(
@@ -292,7 +292,7 @@ private fun OutlineMessage(title: String, detail: String, modifier: Modifier = M
         horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Label(title, style = Tokens.Type.Title, color = if (failed) colors.statusFailed else colors.text)
-        Label(detail, style = Tokens.Type.Meta, color = colors.textMuted)
+        detail?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
 
         if (action != null) {
             Box(Modifier.padding(top = Tokens.Space.S2)) { action() }
@@ -319,7 +319,7 @@ private fun OutlineTreeBody(browser: OutlineBrowser, servers: List<ChatToolServe
         is OutlineTreeState.Loaded -> if (tree.nodes.isEmpty()) {
             val name = browser.collections[browser.serverId]?.firstOrNull { it.id == browser.collectionId }?.name ?: account?.name.orEmpty()
 
-            OutlineMessage("$name has no documents yet", "Documents added in Outline appear here.", modifier)
+            OutlineMessage("$name has no documents yet", null, modifier)
         } else {
             val collection = browser.collectionId.orEmpty()
 
@@ -344,7 +344,7 @@ private fun ColumnScope.OutlineDocument(browser: OutlineBrowser, platform: Platf
     Label(page.url.substringAfter("://"), Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S1), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
 
     if (browser.documentGone) {
-        OutlineMessage("This document no longer exists", "It may have been deleted or moved. Choose another document in the tree.", Modifier.weight(1f))
+        OutlineMessage("This document no longer exists", null, Modifier.weight(1f))
 
         return
     }
@@ -425,7 +425,6 @@ fun OutlinePanel(browser: OutlineBrowser, platform: Platform, servers: List<Chat
 
                 Row(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     Icon(MyIcon.External, colors.textMuted, Tokens.Size.IconSm)
-                    Label("Outline does not allow its pages inside another site, so documents open in a new tab.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 return@Column

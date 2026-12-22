@@ -136,7 +136,7 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
             if (state.groups.isEmpty() && GroupsList in loadFailures) {
                 LoadFailedState("groups", load)
             } else if (state.groups.isEmpty()) {
-                EmptyState("No groups. Choose New group to keep instructions, memory and the sidebar filter apart for different kinds of work.")
+                EmptyState("No groups.")
             } else if (groups.isEmpty()) {
                 EmptyState("No group matches.")
             } else {
@@ -201,8 +201,6 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                         onRow = { row -> store.openScreen("project/${ungrouped[row].id}") },
                         rowDescription = { row -> "Open ${ungrouped[row].name}" },
                     )
-
-                    Label("Open a project to choose its group.", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
             }
         } else {
@@ -215,7 +213,6 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
 
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                     Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                    Label("Added after the global instructions, for every conversation in ${open.name}.", style = Tokens.Type.Meta, color = colors.textMuted)
 
                     layer?.let { held ->
                         InstructionsEditor(
@@ -259,7 +256,6 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
             if (tab == GroupTabs[2]) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                     Label("Projects in ${open.name}", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-                    Label("Select a project for its checkouts, group and test command.", style = Tokens.Type.Meta, color = colors.textMuted)
 
                     for (project in state.projects.values.filter { it.groupId == open.id }.sortedBy { it.name }) {
                         Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()).pressable({ store.openScreen("project/${project.id}") }, role = Role.Button, shape = BlockShape, description = "Open ${project.name}").padding(horizontal = Tokens.Space.S2), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {

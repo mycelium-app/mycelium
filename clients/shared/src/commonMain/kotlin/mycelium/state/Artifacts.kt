@@ -23,15 +23,15 @@ val ArtifactKindFilters = listOf(
 )
 
 val NewArtifactKinds = listOf(
-    Triple(ArtifactKinds.Doc, "Doc", "Rich text with headings and lists"),
-    Triple(ArtifactKinds.Slides, "Slides", "A deck to present"),
+    Triple(ArtifactKinds.Doc, "Doc", null),
+    Triple(ArtifactKinds.Slides, "Slides", null),
     Triple(ArtifactKinds.Drawing, "Drawing", "An Excalidraw canvas"),
     Triple(ArtifactKinds.Typst, "Typst", "Typeset, downloads as PDF"),
     Triple(ArtifactKinds.Dashboard, "Dashboard", "Grafana-compatible panels"),
-    Triple(ArtifactKinds.Motion, "Motion", "An animated scene"),
-    Triple(ArtifactKinds.Design, "Design", "Artboards for a screen"),
-    Triple(ArtifactKinds.DesignSystem, "Design system", "Tokens, type and components"),
-    Triple(ArtifactKinds.Markdown, "Markdown", "Plain text with formatting"),
+    Triple(ArtifactKinds.Motion, "Motion", null),
+    Triple(ArtifactKinds.Design, "Design", null),
+    Triple(ArtifactKinds.DesignSystem, "Design system", null),
+    Triple(ArtifactKinds.Markdown, "Markdown", null),
 )
 
 private val EditorKinds = setOf(ArtifactKinds.Design, ArtifactKinds.Drawing, ArtifactKinds.Typst, ArtifactKinds.Doc, ArtifactKinds.Slides, ArtifactKinds.Dashboard, ArtifactKinds.Motion, ArtifactKinds.DesignSystem)

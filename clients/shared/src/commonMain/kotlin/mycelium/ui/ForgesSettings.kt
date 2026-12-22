@@ -116,7 +116,7 @@ fun ForgesSettings(store: Store) {
 
             ListSearch(query, { query = it }, "forges")
 
-            ListFrame("forges", loaded, "forges" in loadFailures, shown.size, load, if (query.isBlank()) "No forges. Choose Connect a forge to add one." else "No forges match.") {
+            ListFrame("forges", loaded, "forges" in loadFailures, shown.size, load, if (query.isBlank()) "No forges." else "No forges match.") {
                 Table(
                     listOf(
                         Col("Forge", 120.dp, weight = 1f),

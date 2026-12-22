@@ -297,7 +297,6 @@ class OutlinePanelTest {
         showPanel(engine = outlineEngine { HttpStatusCode.OK to """{"data":[]}""" })
 
         waitForText("Handbook has no documents yet")
-        rule.onNodeWithText("Documents added in Outline appear here.").assertExists()
         rule.captureScreen("outline-empty")
     }
 
@@ -476,7 +475,6 @@ class OutlinePanelTest {
         rule.onNodeWithContentDescription("Open Outline").performClick()
 
         waitForText("Team norms")
-        rule.onNodeWithText("Outline does not allow its pages inside another site, so documents open in a new tab.").assertExists()
         assertTrue(runCatching { rule.onNodeWithContentDescription("Collapse the document tree").fetchSemanticsNode() }.isFailure)
         rule.captureScreen("outline-web")
 
