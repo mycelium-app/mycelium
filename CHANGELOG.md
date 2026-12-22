@@ -1,5 +1,9 @@
 # Changelog
 
+
+## v0.34.178
+
+- The error report tunnel sends to GlitchTip through the traced sender, like every other outside call, so its requests show in traces.
 ## v0.34.177
 
 - Mistral Vibe is kept on its latest release on every node, as Claude Code, Codex and OpenCode already were: the control plane reads its newest version from PyPI and nodes update it with uv.
