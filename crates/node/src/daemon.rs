@@ -1277,6 +1277,12 @@ impl Daemon {
 
             let ok = daemon.run_agent_update(update_id, agent, &version).await.is_ok();
             let _ = daemon.out.send(NodeToControl::AgentUpdateFinished { update_id, ok });
+
+            if let Ok(mut probed) = daemon.probed.lock() {
+                probed.remove(&agent);
+            }
+
+            daemon.usage_wanted.notify_one();
             daemon.report_agents().await;
         });
     }

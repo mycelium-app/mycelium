@@ -81,6 +81,7 @@ release binaries are static musl.
 | `MYCELIUM_UPDATE_HOOK_URL` | unset | Address the control plane POSTs to, once per release, when the newest release is newer than itself, such as Watchtower's `/v1/update` with `--http-api-update`. A failed call is retried at the next check |
 | `MYCELIUM_UPDATE_HOOK_TOKEN` | unset | Bearer token sent to the update hook, such as Watchtower's `WATCHTOWER_HTTP_API_TOKEN` |
 | `MYCELIUM_NPM_REGISTRY_URL` | `https://registry.npmjs.org` | Registry the newest `@agentclientprotocol/claude-agent-acp` and `@agentclientprotocol/codex-acp` are read from, checked hourly |
+| `MYCELIUM_PYPI_URL` | `https://pypi.org/pypi` | Package index the newest `mistral-vibe` is read from, checked hourly; a node with an older Vibe updates it with `uv tool upgrade` |
 | `MYCELIUM_HUGGINGFACE_URL` | `https://huggingface.co` | Where a local speech-to-text model chosen in Settings, Voice is downloaded from, into `speech-models/` under `MYCELIUM_DATA_DIR` |
 | `MYCELIUM_LOCAL_SPEECH_URL` | empty | The speech runner (`deploy/local-speech`) that turns speech into text with a downloaded model. It reads the same `speech-models/` folder. Empty means a local model downloads but cannot transcribe |
 | `MYCELIUM_RELEASES_URL` | `https://github.com/mycelium-app/mycelium/releases/download` | Folder of `<version>/mycelium-<os>-<arch>` builds and their `.sha256` that a node downloads when it updates. A node older than the control plane updates itself when it connects; the Update button on a node page does the same on request |

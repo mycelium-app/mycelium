@@ -13,6 +13,7 @@ const UPDATE_ASKED: &str = "update hook";
 const AGENTS: [(AgentId, &str); 2] = [(AgentId::Claude, "@agentclientprotocol/claude-agent-acp"), (AgentId::Codex, "@agentclientprotocol/codex-acp")];
 pub const CLAUDE_CLI: &str = "claude-cli";
 const CLAUDE_CLI_PACKAGE: &str = "@anthropic-ai/claude-code";
+const VIBE_PACKAGE: &str = "mistral-vibe";
 
 #[derive(Default)]
 pub struct LatestVersions {
@@ -65,6 +66,13 @@ async fn fetch_agent_version(state: &AppState, package: &str) -> Result<String> 
     document["version"].as_str().map(str::to_string).context("the answer has no version")
 }
 
+async fn fetch_vibe_version(state: &AppState) -> Result<String> {
+    let body = fetch(state, &format!("{}/{VIBE_PACKAGE}/json", state.config.pypi_url.trim_end_matches('/'))).await?;
+    let document: serde_json::Value = serde_json::from_str(&body).context("the answer was not JSON")?;
+
+    document["info"]["version"].as_str().map(str::to_string).context("the answer has no version")
+}
+
 async fn fetch_opencode_version(state: &AppState) -> Result<String> {
     let request = state.http.get(&state.config.opencode_release_url).header("user-agent", "mycelium");
     let response = crate::traces::send(request).await.context("the request failed")?;
@@ -88,6 +96,7 @@ async fn refresh(state: &AppState) -> bool {
     }
 
     found.push((enum_text(&AgentId::Opencode), "the OpenCode release".to_string(), fetch_opencode_version(state).await));
+    found.push((enum_text(&AgentId::Vibe), VIBE_PACKAGE.to_string(), fetch_vibe_version(state).await));
     found.push((CLAUDE_CLI.to_string(), CLAUDE_CLI_PACKAGE.to_string(), fetch_agent_version(state, CLAUDE_CLI_PACKAGE).await));
 
     for (source, name, result) in found {

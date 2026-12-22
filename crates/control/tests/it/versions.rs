@@ -40,6 +40,10 @@ async fn claude(State(published): State<Shared>) -> impl IntoResponse {
     (StatusCode::OK, json!({"name": "@agentclientprotocol/claude-agent-acp", "version": *published.claude.lock().unwrap()}).to_string())
 }
 
+async fn vibe() -> impl IntoResponse {
+    (StatusCode::OK, json!({"info": {"name": "mistral-vibe", "version": "3.2.7"}}).to_string())
+}
+
 async fn claude_code() -> impl IntoResponse {
     (StatusCode::OK, json!({"name": "@anthropic-ai/claude-code", "version": "2.1.333"}).to_string())
 }
@@ -50,6 +54,7 @@ async fn publisher(release_tag: &str, claude_version: &str) -> (Shared, String) 
         .route("/mycelium/latest", get(release))
         .route("/registry/@agentclientprotocol/claude-agent-acp/latest", get(claude))
         .route("/registry/@anthropic-ai/claude-code/latest", get(claude_code))
+        .route("/pypi/mistral-vibe/json", get(vibe))
         .with_state(published.clone());
 
     (published, serve(router).await)
@@ -61,6 +66,7 @@ async fn server_checking(base: &str, interval: Duration) -> Server {
     Server::start_with(move |config| {
         config.release_url = format!("{base}/mycelium/latest");
         config.npm_registry_url = format!("{base}/registry");
+        config.pypi_url = format!("{base}/pypi");
         config.version_check_interval = interval;
     })
     .await
@@ -232,6 +238,7 @@ async fn server_with_hook(release_tag: &str, failures: usize) -> (Server, Shared
     let server = Server::start_with(move |config| {
         config.release_url = format!("{base}/mycelium/latest");
         config.npm_registry_url = format!("{base}/registry");
+        config.pypi_url = format!("{base}/pypi");
         config.version_check_interval = Duration::from_millis(50);
         config.update_hook_url = Some(format!("{hook_base}/v1/update"));
         config.update_hook_token = Some("hook-token-1234".into());
@@ -420,4 +427,20 @@ async fn an_update_that_failed_is_offered_again_after_a_wait() {
     link.send(NodeToControl::AgentUpdateFinished { update_id: failed, ok: false }).await;
 
     assert_eq!(offered_version(&mut link).await.as_deref(), Some("2.2.0"));
+}
+
+#[tokio::test]
+async fn a_node_whose_vibe_is_behind_the_latest_release_on_pypi_is_updated_without_anyone_asking() {
+    let (_, base) = publisher("v0.1.16", "2.2.0").await;
+    let server = server_checking(&base, Duration::from_millis(50)).await;
+    let mut link = server.online_node("atlas").await;
+
+    link.send(NodeToControl::Agents { agents: vec![AgentInfo { agent: AgentId::Vibe, version: Some("3.1.3".into()), available: true, update_available: None, cli_version: None }] }).await;
+    let version = next_matching(&mut link, |message| match message {
+        ControlToNode::UpdateAgent { agent: AgentId::Vibe, version, .. } => Some(version.clone()),
+        _ => None,
+    })
+    .await;
+
+    assert_eq!(version, "3.2.7");
 }

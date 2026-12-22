@@ -2472,3 +2472,22 @@ async fn a_sandboxed_session_starts_its_agent_unable_to_read_the_nodes_ssh_keys(
     let unsandboxed = what_the_agent_read(false).await;
     assert!(unsandboxed.contains("made-up private key"), "{unsandboxed}");
 }
+
+#[tokio::test]
+async fn a_node_reads_an_agent_s_models_again_after_updating_it() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let agent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../node/tests/fake-vibe-acp").canonicalize().unwrap().display().to_string();
+    fixture.options.agent_commands = Arc::new(move |agent_id| if agent_id == AgentId::Vibe { vec![agent.clone()] } else { vec!["/nonexistent/agent-acp".to_string()] });
+    std::fs::create_dir_all(fixture.options.home.join(".vibe")).unwrap();
+    std::fs::write(fixture.options.home.join(".vibe").join(".env"), "MISTRAL_API_KEY=placeholder-key\n").unwrap();
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+
+    connection.next_matching(|message| matches!(message, NodeToControl::HarnessOffered { agent: AgentId::Vibe, .. })).await;
+    connection.send(update_of(31, AgentId::Vibe, "3.2.7"));
+    update_finished(&mut connection).await;
+    let again = tokio::time::timeout(WAIT, connection.next_matching(|message| matches!(message, NodeToControl::HarnessOffered { agent: AgentId::Vibe, .. }))).await;
+
+    assert!(again.is_ok(), "the node never read Vibe's models again after the update");
+}
