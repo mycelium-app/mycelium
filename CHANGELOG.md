@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.181
+
+- Agents and Indexing settings say "No nodes." when there are none, and show their load error with Try again when their data cannot be read, instead of a blank page.
+- "No groups." and the Indexing summary line up with their headings.
+- On phones a settings section no longer repeats the page title as its first heading.
+
 ## v0.34.180
 
 - An empty assistant list shows "No assistants." and the header's New assistant button, without a second button under it.
