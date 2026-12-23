@@ -7,6 +7,7 @@ import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.api.NodeSummary
 import mycelium.api.Routing
+import kotlin.time.Instant
 
 enum class ModelStatus(val label: String?) {
     Ready(null),
@@ -39,9 +40,9 @@ data class ModelOption(
 fun modelOptions(nodes: Collection<NodeSummary>, node: NodeSummary?, providers: List<ModelProvider>): List<ModelOption> {
     val agents = nodes.flatMap { held -> held.startableAgents.map { it.agent } }.distinct()
     val harness = agents.flatMap { agent ->
-        val reported = nodes.flatMap { held -> held.harnessModels.filter { it.agent == agent }.flatMap { report -> report.models.map { held to it } } }
+        val reported = nodes.flatMap { held -> held.harnessModels.filter { it.agent == agent }.flatMap { report -> report.models.map { Triple(held, it, Instant.parse(report.reportedAt)) } } }
         val holders = reported.groupBy({ it.second.id }, { it.first })
-        val names = reported.associate { it.second.id to it.second.name }
+        val names = reported.sortedBy { it.third }.associate { it.second.id to it.second.name }
 
         if (holders.isEmpty()) {
             val installed = nodes.filter { held -> held.canStart(agent) }

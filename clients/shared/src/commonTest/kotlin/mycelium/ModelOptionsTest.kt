@@ -45,6 +45,15 @@ private val Orion = node("n2", "orion", Claude, Codex)
 
 class ModelOptionsTest {
     @Test
+    fun aModelTakesItsNameFromTheNewestReportSoAnOldListNeverRenamesItOrDuplicatesAName() {
+        val fresh = HarnessModels("claude", null, listOf(HarnessModel("opus", "Opus 5.6"), HarnessModel("claude-opus-5-5", "Opus 5.5")), "opus", "2026-12-23T19:00:00Z")
+        val stale = HarnessModels("claude", null, listOf(HarnessModel("opus", "Opus 5.5")), "opus", "2026-12-01T09:00:00Z")
+        val names = modelOptions(listOf(node("n1", "willow", fresh), node("n2", "atlas", stale)), null, emptyList()).filter { it.agent == "claude" }.map { it.name }
+
+        assertEquals(listOf("Opus 5.6", "Opus 5.5"), names)
+    }
+
+    @Test
     fun aModelTheChosenNodeLacksIsOfferedButGreyedWithWhereItLives() {
         val options = modelOptions(listOf(Laptop, Orion), Laptop, emptyList())
         val sol = options.first { it.name == "GPT-6.1 Sol" }
