@@ -73,3 +73,30 @@ async fn the_models_list_needs_the_models_read_scope() {
 
     assert_eq!((status(allowed).await, status(other).await), (200, 403));
 }
+
+#[tokio::test]
+async fn a_provider_lists_a_model_released_after_it_was_added_without_a_manual_refresh() {
+    let offered = std::sync::Arc::new(std::sync::Mutex::new(vec!["subq-savant-1.4"]));
+    let listing = offered.clone();
+    let router = axum::Router::new().route(
+        "/v1/models",
+        axum::routing::get(move || {
+            let listing = listing.clone();
+            async move { axum::Json(json!({"data": listing.lock().unwrap().iter().map(|id| json!({"id": id})).collect::<Vec<_>>()})) }
+        }),
+    );
+    let base = crate::common::serve(router).await;
+    let server = Server::start_with(|config| config.version_check_interval = std::time::Duration::from_millis(100)).await;
+    let (status, provider) = server.user.json(server.user.post("/api/v1/model-providers").json(&json!({"kind": "openai_compatible", "name": "Subq", "base_url": format!("{base}/v1"), "api_key": "placeholder-subq-key-2231"}))).await;
+    assert_eq!(status, 201, "{provider}");
+
+    offered.lock().unwrap().push("subq-savant-1.5");
+
+    crate::common::eventually("the provider to list the new model", || async {
+        let (_, providers) = server.user.json(server.user.get("/api/v1/model-providers")).await;
+        let listed = providers.as_array().unwrap().iter().find(|listed| listed["id"] == provider["id"]).unwrap()["models"].clone();
+
+        listed.as_array().unwrap().iter().any(|model| model == "subq-savant-1.5").then_some(())
+    })
+    .await;
+}

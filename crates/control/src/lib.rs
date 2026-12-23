@@ -365,6 +365,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     traces::store_regularly(state.clone());
     tokio::spawn(boot::migrate_until_ready(state.clone()));
     tokio::spawn(versions::refresh_regularly(state.clone()));
+    tokio::spawn(model_providers::relist_regularly(state.clone()));
     tokio::spawn(schedules::run_regularly(state.clone()));
     tokio::spawn(workflows::run_regularly(state.clone()));
     tokio::spawn(usage_limits::resume_regularly(state.clone()));

@@ -704,19 +704,49 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 
 pub async fn refresh(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ModelProvider>> {
     let row = find_owned(&state, id, user.id).await?;
-    let kind = row.parsed_kind()?;
     let models = row.list_models(&state.http).await?.map_err(|error| error.into_api(&row.name, &row.address().unwrap_or_default()))?;
-    let kept = row.default_model.clone().filter(|chosen| models.contains(chosen));
-    let chosen = kept.or_else(|| default_model(kind, &models));
-    let updated = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set models = $2, default_model = $3 where id = $1 returning {PROVIDER_COLUMNS}")))
-        .bind(id)
-        .bind(&models)
-        .bind(&chosen)
-        .fetch_one(&state.pool)
-        .await?;
+    let updated = store_models(&state, &row, &models).await?;
     crate::opencode::offer(&state, user.id).await?;
 
     Ok(Json(ModelProvider { used_by_opencode: crate::opencode::chosen(&state, user.id).await?.contains(&id), ..updated.to_proto()? }))
+}
+
+async fn store_models(state: &AppState, row: &ProviderRow, models: &[String]) -> ApiResult<ProviderRow> {
+    let kind = row.parsed_kind()?;
+    let kept = row.default_model.clone().filter(|chosen| models.contains(chosen));
+    let chosen = kept.or_else(|| default_model(kind, models));
+    let updated = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set models = $2, default_model = $3 where id = $1 returning {PROVIDER_COLUMNS}")))
+        .bind(row.id)
+        .bind(models)
+        .bind(&chosen)
+        .fetch_one(&state.pool)
+        .await?;
+
+    Ok(updated)
+}
+
+async fn relist_all(state: &AppState) -> ApiResult<()> {
+    let rows = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("select {PROVIDER_COLUMNS} from model_providers"))).fetch_all(&state.pool).await?;
+
+    for row in rows {
+        let Ok(models) = row.list_models(&state.http).await? else {
+            continue;
+        };
+
+        if models.is_empty() || models == row.models {
+            continue;
+        }
+
+        store_models(state, &row, &models).await?;
+        let owner = sqlx::query_scalar::<_, Uuid>("select owner from model_providers where id = $1").bind(row.id).fetch_one(&state.pool).await?;
+        crate::opencode::offer(state, owner).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn relist_regularly(state: AppState) {
+    crate::boot::run_while_ready(&state, "refresh the model providers' model lists", state.config.version_check_interval, || relist_all(&state)).await;
 }
 
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<UpdateModelProviderRequest>) -> ApiResult<Json<ModelProvider>> {
