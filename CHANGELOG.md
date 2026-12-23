@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.182
+
+- Model providers list models released after they were added, such as Claude Opus 5.6, without pressing refresh.
+- The model picker names each model from the newest node report, so a node with an old list no longer shows the opus alias as an older model or two entries with the same name.
+
 ## v0.34.181
 
 - Agents and Indexing settings say "No nodes." when there are none, and show their load error with Try again when their data cannot be read, instead of a blank page.
