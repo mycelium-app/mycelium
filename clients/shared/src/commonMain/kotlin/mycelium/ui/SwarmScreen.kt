@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,9 +80,10 @@ import mycelium.state.utcClock
 private const val PositionsPreference = "swarm-positions"
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
+private const val UsageView = "Usage"
 private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Accent.Rose)
-private val Gold = Color(0xFFE2B45F)
-private val MessengerWhite = Color(0xFFF2F2F2)
+internal val Gold = Color(0xFFE2B45F)
+internal val MessengerWhite = Color(0xFFF2F2F2)
 
 @Composable
 fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean) {
@@ -93,6 +95,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 
     val swarm = state.swarm
     var view by rememberSaveable { mutableStateOf(GraphView) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var usageSort by remember { mutableStateOf(loadSwarmUsageSort(platform)) }
     val shown = swarm?.let { swarmIn(it, groupFilter) }
     val colours = groupColours(swarm)
 
@@ -102,14 +106,20 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             Icon(MyIcon.Swarm, MyTheme.colors.textMuted)
             BarTitle("Swarm")
 
-            if (!phone && shown != null) {
+            if (!phone) {
+                Segmented(listOf(GraphView, UsageView), if (view == UsageView) UsageView else GraphView, { view = it }, "Swarm view")
+            }
+
+            if (!phone && view != UsageView && shown != null) {
                 Label(swarmSummary(shown), Modifier.weight(1f, fill = false), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
             }
 
             Spacer(Modifier.weight(1f))
 
             if (phone) {
-                Segmented(listOf(BoardView, GraphView), view, { view = it }, "Swarm view")
+                Segmented(listOf(BoardView, GraphView, UsageView), view, { view = it }, "Swarm view")
+            } else if (view == UsageView) {
+                Label("Sorted by ${usageSort.column.sortedBy}", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
             } else if (swarm != null) {
                 Legend(swarm, colours)
             }
@@ -134,12 +144,18 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                    SwarmGraph(store, state, platform, swarm, shown, colours, onRoute)
+                when (view) {
+                    UsageView -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                        SwarmUsageView(store, state.swarmUsage, swarm, groupFilter, colours, usageSort, { usageSort = it; saveSwarmUsageSort(platform, it) }, selectedId, { selectedId = it }, phone)
+                    }
 
-                    if (phone) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S2)) {
-                            Legend(swarm, colours, stacked = true)
+                    else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
+                        SwarmGraph(store, state, platform, swarm, shown, colours, selectedId, { selectedId = it }, onRoute)
+
+                        if (phone) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S2)) {
+                                Legend(swarm, colours, stacked = true)
+                            }
                         }
                     }
                 }
@@ -188,7 +204,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>, stacked: Boolean 
 }
 
 @Composable
-private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm: Swarm, shown: Swarm, colours: Map<String?, Color>, onRoute: (Route) -> Unit) {
+private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm: Swarm, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
     val saved = remember { loadPositions(platform) }
@@ -199,7 +215,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
             savePositions(platform, saved)
         }
     }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val select by rememberUpdatedState(onSelect)
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var area by remember { mutableStateOf(IntSize.Zero) }
@@ -217,7 +233,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
         Modifier
             .fillMaxSize()
             .onSizeChanged { area = it }
-            .pointerInput(Unit) { detectTapGestures { selectedId = null } }
+            .pointerInput(Unit) { detectTapGestures { select(null) } }
             .pointerInput(Unit) { detectTransformGestures { centroid, move, factor, _ -> zoom = (zoom * factor).coerceIn(0.3f, 4f); pan += move + (centroid - Offset(area.width / 2f, area.height / 2f) - pan) * (1 - factor) } }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -310,7 +326,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                         if (agent.kind == OverseerKind && agent.assistantId != null) {
                             onRoute(Route.Assistant(agent.assistantId))
                         } else {
-                            selectedId = agent.id
+                            onSelect(agent.id)
                         }
                     }
                     .semantics {
