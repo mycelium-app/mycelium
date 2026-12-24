@@ -1,9 +1,13 @@
 # Changelog
 
+## v0.34.184
+
+- The Android and desktop apps no longer crash when the server closes a connection mid-response, such as after a network change. A read is sent again once, and anything else shows that the control plane could not be reached.
 
 ## v0.34.183
 
 - A node that reports only its modes no longer makes its old model list look like the newest one, so the model picker keeps the names from the node that reported its models last.
+
 ## v0.34.182
 
 - Model providers list models released after they were added, such as Claude Opus 5.6, without pressing refresh.
