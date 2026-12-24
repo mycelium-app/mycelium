@@ -260,7 +260,7 @@ class GroupIssuesTest {
                 path.endsWith("/group-issue-types") -> typesJson
                 path.endsWith("/issue-views") -> viewsJson
                 path.endsWith("/projects") -> projectsJson
-                path.endsWith("/group-issues") -> issuesJson
+                path.endsWith("/group-issues") -> issuesJson.replace(Composer, composerJson)
                 path.endsWith("/groups") -> groupsJson
                 path.endsWith("/assistants") -> "[$Manager]"
                 path.endsWith("/nodes") -> IssueNodes
