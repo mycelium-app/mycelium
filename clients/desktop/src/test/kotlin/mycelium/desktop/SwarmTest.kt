@@ -9,6 +9,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -261,6 +262,9 @@ class SwarmRenderTest {
         if (name != "board") {
             noNodeLabelIsTruncatedIn(texts)
         }
+        if (name == "graph") {
+            noNodeLabelIsCutByTheGraphEdgeIn(texts)
+        }
     }
 
     @Test
@@ -279,6 +283,20 @@ class SwarmRenderTest {
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
         onNodeWithContentDescription("Patch scout").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open conversation").fetchSemanticsNodes().isNotEmpty() }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.noNodeLabelIsCutByTheGraphEdgeIn(names: List<String>) {
+    val graph = onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot
+
+    for (name in names) {
+        val node = onAllNodesWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val label = node.children.flatMap { listOf(it) + it.children }.first { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) }.boundsInRoot
+        val inside = label.left >= graph.left && label.right <= graph.right && label.top >= graph.top && label.bottom <= graph.bottom
+        val outside = !label.overlaps(graph)
+
+        assertTrue(inside || outside, "the graph node \"$name\" is cut by the edge of the graph on first open: $label in $graph")
     }
 }
 

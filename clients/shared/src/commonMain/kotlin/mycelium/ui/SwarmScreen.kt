@@ -48,7 +48,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -139,11 +141,6 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                 Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
                     SwarmGraph(store, state, platform, swarm, shown, colours, onRoute)
 
-                    if (phone) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S2)) {
-                            Legend(swarm, colours, stacked = true)
-                        }
-                    }
                 }
 
                 OverseerDock(store, state, swarm, expanded, { expanded = it }, if (expanded) Modifier.height(third) else Modifier)
@@ -167,7 +164,7 @@ private fun groupColours(swarm: Swarm?): Map<String?, Color> {
 }
 
 @Composable
-private fun Legend(swarm: Swarm, colours: Map<String?, Color>, stacked: Boolean = false) {
+private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
     val items: @Composable () -> Unit = {
         for (group in swarm.groups) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
@@ -182,11 +179,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>, stacked: Boolean 
         }
     }
 
-    if (stacked) {
-        Column(Modifier.semantics { contentDescription = "Legend" }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) { items() }
-    } else {
-        Row(Modifier.semantics { contentDescription = "Legend" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) { items() }
-    }
+    Row(Modifier.semantics { contentDescription = "Legend" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) { items() }
 }
 
 @Composable
@@ -207,7 +200,14 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
     var area by remember { mutableStateOf(IntSize.Zero) }
     val chosen = shown.agents.firstOrNull { it.id == selectedId }
     val shownPoints = shown.agents.mapNotNull { agent -> positions[agent.id]?.let { agent.id to it } }.toMap()
-    val fit = fitOf(shownPoints.values, area, density.density)
+    val measurer = rememberTextMeasurer()
+    val labelStyle = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
+    val labelHalves = shown.agents.filter { it.id in shownPoints }.map { agent ->
+        val text = measurer.measure(agent.name, labelStyle, constraints = Constraints(maxWidth = with(density) { NodeTarget.roundToPx() }), maxLines = 2)
+
+        shownPoints.getValue(agent.id) to (text.size.width / 2f + with(density) { Tokens.Space.S1.toPx() })
+    }
+    val fit = fitOf(labelHalves, area, density.density)
     val scale = fit.scale * zoom
 
     fun screen(point: SwarmPoint): Offset = Offset(area.width / 2f + (point.x - fit.centre.x) * scale + pan.x, area.height / 2f + (point.y - fit.centre.y) * scale + pan.y)
@@ -334,6 +334,10 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
 }
 
 private val NodeTarget = 140.dp
+private const val MinScale = 0.85f
+private const val LabelAbove = 12f
+private const val LabelBelow = 64f
+private val OpeningZooms = listOf(1f, 1.05f, 1.1f, 1.15f, 1.2f, 1.25f, 1.3f)
 
 private fun nodeRadius(agent: SwarmAgent): Float = when (agent.kind) {
     OverseerKind -> 22f
@@ -351,7 +355,9 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
 
 private class Fit(val scale: Float, val centre: SwarmPoint)
 
-private fun fitOf(points: Collection<SwarmPoint>, area: IntSize, density: Float): Fit {
+private fun fitOf(labels: List<Pair<SwarmPoint, Float>>, area: IntSize, density: Float): Fit {
+    val points = labels.map { it.first }
+
     if (points.isEmpty() || area.width == 0) {
         return Fit(density, SwarmPoint(0f, 0f))
     }
@@ -363,9 +369,56 @@ private fun fitOf(points: Collection<SwarmPoint>, area: IntSize, density: Float)
     val margin = 70f * density
     val width = max(maxX - minX, 1f)
     val height = max(maxY - minY, 1f)
-    val scale = min((area.width - 2 * margin) / width, (area.height - 2 * margin) / height).coerceIn(0.85f * density, 1.6f * density)
+    val fitting = min((area.width - 2 * margin) / width, (area.height - 2 * margin) / height)
+    val scale = fitting.coerceIn(MinScale * density, 1.6f * density)
 
-    return Fit(scale, SwarmPoint((minX + maxX) / 2, (minY + maxY) / 2))
+    val above = LabelAbove * density
+    val below = LabelBelow * density
+
+    val widest = labels.maxOf { it.second }
+
+    if (width * scale + 2 * widest <= area.width && height * scale + above + below <= area.height) {
+        return Fit(scale, SwarmPoint((minX + maxX) / 2, (minY + maxY) / 2))
+    }
+
+    val mass = SwarmPoint(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)
+
+    return OpeningZooms.map { zoom ->
+        val trial = scale * zoom
+        val (shiftX, cutsX) = leastCuttingShift(labels.map { (point, half) -> area.width / 2f + (point.x - mass.x) * trial - half to area.width / 2f + (point.x - mass.x) * trial + half }, area.width.toFloat())
+        val (shiftY, cutsY) = leastCuttingShift(points.map { area.height / 2f + (it.y - mass.y) * trial - above to area.height / 2f + (it.y - mass.y) * trial + below }, area.height.toFloat())
+
+        (cutsX + cutsY) to Fit(trial, SwarmPoint(mass.x - shiftX / trial, mass.y - shiftY / trial))
+    }.minBy { it.first }.second
+}
+
+private fun leastCuttingShift(spans: List<Pair<Float, Float>>, edge: Float): Pair<Float, Int> {
+    fun cuts(shift: Float): Int = spans.count { (from, to) ->
+        val start = from + shift
+        val end = to + shift
+
+        (start < 0f && end > 0f) || (start < edge && end > edge)
+    }
+
+    val reach = edge / 2
+    var best = 0f
+    var bestCuts = cuts(0f)
+    var step = 2f
+
+    while (step <= reach && bestCuts > 0) {
+        for (shift in listOf(step, -step)) {
+            val count = cuts(shift)
+
+            if (count < bestCuts) {
+                best = shift
+                bestCuts = count
+            }
+        }
+
+        step += 2f
+    }
+
+    return best to bestCuts
 }
 
 private fun loadPositions(platform: Platform): MutableMap<String, SwarmPoint> = platform.loadPreference(PositionsPreference)
