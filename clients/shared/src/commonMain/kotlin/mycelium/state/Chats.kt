@@ -39,15 +39,17 @@ fun Conversation.sessionOpenOn(node: NodeSummary?): Boolean = hasSession && node
 
 val Conversation.isAssistantSession: Boolean get() = assistantId != null
 
+val Conversation.inSwarm: Boolean get() = managedBy != null && flaggedAt == null
+
 val Conversation.waitsToBeOpened: Boolean get() = status == ConversationStatus.Review || unread
 
 val Conversation.readOnly: Boolean get() = sideKind == SubagentKind
 
 fun pinnedChats(conversations: Collection<Conversation>): List<Conversation> =
-    conversations.filter { !it.hasWorkspace && !it.isAssistantSession && it.archivedAt == null && it.pinnedAt != null && it.parentId == null }.sortedBy { it.pinnedAt }
+    conversations.filter { !it.hasWorkspace && !it.isAssistantSession && !it.inSwarm && it.archivedAt == null && it.pinnedAt != null && it.parentId == null }.sortedBy { it.pinnedAt }
 
 fun chatSections(conversations: Collection<Conversation>, now: Instant = Clock.System.now()): List<ChatSection> {
-    val active = conversations.filter { !it.hasWorkspace && !it.isAssistantSession && it.archivedAt == null && it.pinnedAt == null }
+    val active = conversations.filter { !it.hasWorkspace && !it.isAssistantSession && !it.inSwarm && it.archivedAt == null && it.pinnedAt == null }
     val activeIds = active.map { it.id }.toSet()
     val today = (now.epochSeconds).floorDiv(SecondsPerDay)
 

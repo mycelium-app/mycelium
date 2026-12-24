@@ -137,6 +137,7 @@ import mycelium.state.hoursNotice
 import mycelium.state.hasSession
 import mycelium.state.sessionOpenOn
 import mycelium.state.hasWorkspace
+import mycelium.state.inSwarm
 import mycelium.state.isLaptop
 import mycelium.state.readOnly
 import mycelium.state.isWorktree
@@ -145,8 +146,6 @@ import mycelium.state.toggledGroup
 import mycelium.state.pinnedChats
 import mycelium.state.pinnedConversations
 import mycelium.state.snoozedConversations
-import mycelium.state.managedConversations
-import mycelium.state.statusRank
 import mycelium.state.projectName
 import mycelium.state.resetBefore
 import mycelium.state.sidebarAssistants
@@ -828,11 +827,11 @@ private fun rememberSidebarTab(route: Route, state: AppState, onRoute: (Route) -
 
     val highlighted = tab.takeIf { opened != null || route == Route.Empty }
 
-    return SidebarTabChoice(tab, highlighted) { chosen -> tab = chosen; onRoute(lastOpened[chosen] ?: if (chosen == SwarmMode) Route.Swarm else Route.Empty) }
+    return SidebarTabChoice(tab, highlighted) { chosen -> tab = chosen; onRoute(if (chosen == SwarmMode) Route.Swarm else lastOpened[chosen] ?: Route.Empty) }
 }
 
 private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) {
-    is Route.Chat -> state.conversations[route.id]?.let { if (it.hasWorkspace) WorkspacesMode else ChatsMode }
+    is Route.Chat -> state.conversations[route.id]?.let { if (it.inSwarm) SwarmMode else if (it.hasWorkspace) WorkspacesMode else ChatsMode }
     Route.NewChat -> ChatsMode
     Route.New, is Route.NewIn -> WorkspacesMode
     Route.Assistants, is Route.Assistant, Route.NewAssistant, Route.Team, Route.NewTeamAgent, is Route.AssistantSettings -> WorkspacesMode
@@ -846,7 +845,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val pending by store.rowActions.pending.collectAsState()
     val state = shellState.withoutConversations(hiddenRows(pending))
     var settledOpen by remember { mutableStateOf(platform.loadPreference(SettledOpenPreference) == true.toString()) }
-    var managedOpen by remember { mutableStateOf(platform.loadPreference(ManagedOpenPreference) == true.toString()) }
     val scope = groupScope(groupFilter.value, hours.closedGroupIds)
     val groupsShown = groupChoiceOf(scope)
     val closedNotice = closedNotice(hours, groupsShown, 0, platform)
@@ -857,7 +855,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val pinned = pinnedConversations(workspaceConversations, scope)
     val sections = sidebarSections(workspaceConversations, scope)
     val snoozed = snoozedConversations(workspaceConversations, scope)
-    val managed = managedConversations(workspaceConversations, scope)
     val openChats = if (appClosed) emptyList() else state.conversations.values.filterNot { hours.closed(it.groupId) }
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
@@ -925,12 +922,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        LaunchedEffect(managedOpen) {
-            if (managedOpen) {
-                store.loadConversationsWhere(managed = true)
-            }
-        }
-
         val offlineCopies = rememberOfflineCopies(store, state)
 
         CompositionLocalProvider(LocalNarrowSidebar provides narrow, LocalOfflineCopies provides offlineCopies) {
@@ -960,14 +951,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
                     conversationRows(PinnedName, pinned, state, store, route, onRoute, collapsed, { collapsed = it }, inChatsSection = false)
 
-                    val (beforeManaged, afterManaged) = sections.partition { statusRank(it.status) <= statusRank(ConversationStatus.Working) }
-
-                    for (section in beforeManaged + listOf(null) + afterManaged) {
-                        if (section == null) {
-                            managedRows(managed, managedOpen, { managedOpen = !managedOpen; platform.savePreference(ManagedOpenPreference, managedOpen.toString()) }, state, store, route, onRoute, collapsed, { collapsed = it })
-                            continue
-                        }
-
+                    for (section in sections) {
                         val settled = section.status == ConversationStatus.Done
 
                         item(key = "section-${section.status}") {
@@ -1061,32 +1045,6 @@ private fun LazyListScope.conversationRows(
             handOverTo = if (offlineCopy?.takenAt == null || node == null) emptyList() else handOverTargets(state, node, offlineCopy.ready.associate { it.nodeId to it.takenAt }),
             onHandOver = { target -> store.act { store.requestMove(row.conversation.id, MoveRequest(target.id)) } },
         )
-    }
-}
-
-private fun LazyListScope.managedRows(
-    managed: List<Conversation>,
-    open: Boolean,
-    onToggle: () -> Unit,
-    state: AppState,
-    store: Store,
-    route: Route,
-    onRoute: (Route) -> Unit,
-    collapsed: Set<String>,
-    onCollapsed: (Set<String>) -> Unit,
-) {
-    if (managed.isEmpty()) {
-        return
-    }
-
-    item(key = "section-managed") {
-        SectionHeading(ManagedName, open = open, onToggle = onToggle) {
-            Icon(MyIcon.Agent, MyTheme.colors.textMuted, Tokens.Size.IconMd)
-        }
-    }
-
-    if (open) {
-        conversationRows(null, managed, state, store, route, onRoute, collapsed, onCollapsed, inChatsSection = false)
     }
 }
 
@@ -1383,8 +1341,6 @@ private fun closesOnEscape(event: KeyEvent, route: Route): Boolean =
 private const val GroupFilterPreference = "conversation-group-filter"
 
 private const val SettledOpenPreference = "settled-open"
-private const val ManagedOpenPreference = "managed-open"
-const val ManagedName = "Managed by assistant"
 
 val LocalGroupFilter = staticCompositionLocalOf { AllGroups }
 
