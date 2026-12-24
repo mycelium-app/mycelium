@@ -3,6 +3,7 @@ package mycelium.state
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import mycelium.api.ApiException
+import mycelium.api.ConnectionLost
 import mycelium.api.DevicePoll
 import mycelium.api.DeviceRequest
 import mycelium.api.DeviceResponse
@@ -27,6 +28,8 @@ suspend fun signInWithDeviceCode(
             api.pollDevice(device.deviceCode)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: ConnectionLost) {
+            DevicePoll.Pending
         } catch (failure: ApiException) {
             throw failure
         } catch (_: Exception) {

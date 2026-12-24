@@ -159,18 +159,17 @@ class MyceliumApi(
         )
     }
 
-    private suspend fun call(path: String, block: suspend (String) -> HttpResponse): HttpResponse {
-        val response =
-            try {
-                block("$root/api/v1$path")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                throw ConnectionLost()
-            }
+    private suspend fun reaching(request: suspend () -> HttpResponse): HttpResponse =
+        try {
+            request()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw ConnectionLost()
+        }
 
-        return response.ensureSuccess()
-    }
+    private suspend fun call(path: String, block: suspend (String) -> HttpResponse): HttpResponse =
+        reaching { block("$root/api/v1$path") }.ensureSuccess()
 
     private suspend fun resent(path: String, block: suspend (String) -> HttpResponse): HttpResponse {
         repeat(InFlightResends) {
@@ -202,7 +201,7 @@ class MyceliumApi(
         call("/device") { client.post(it) { json(request); returnTo?.let { target -> parameter("return_to", target) } } }.body()
 
     suspend fun pollDevice(deviceCode: String): DevicePoll {
-        val response = client.post("$root/api/v1/device/token") { json(DeviceTokenRequest(deviceCode)) }
+        val response = reaching { client.post("$root/api/v1/device/token") { json(DeviceTokenRequest(deviceCode)) } }
 
         if (response.status.isSuccess()) {
             return DevicePoll.Approved(response.body())
@@ -233,7 +232,7 @@ class MyceliumApi(
     }
 
     suspend fun logout() {
-        client.post("$root/auth/logout") { authorise() }
+        reaching { client.post("$root/auth/logout") { authorise() } }
     }
 
     suspend fun sessions(): List<SessionSummary> = call("/sessions") { client.get(it) { authorise() } }.body()
@@ -503,7 +502,7 @@ class MyceliumApi(
         call("/chat-tool-servers/oauth") { client.post(it) { authorise(); json(request) } }.body()
 
     suspend fun chatToolServerSignIn(id: String): OAuthSignInStatus? {
-        val response = client.get("$root/integrations/oauth/$id") { authorise() }
+        val response = reaching { client.get("$root/integrations/oauth/$id") { authorise() } }
 
         if (response.status == HttpStatusCode.NotFound) {
             return null
@@ -513,7 +512,7 @@ class MyceliumApi(
     }
 
     suspend fun cancelChatToolServerSignIn(id: String) {
-        client.delete("$root/integrations/oauth/$id") { authorise() }
+        reaching { client.delete("$root/integrations/oauth/$id") { authorise() } }
     }
 
     suspend fun startLastFmSignIn(id: String): OAuthStart =
@@ -1510,13 +1509,13 @@ class MyceliumApi(
         call("/attachments/$sha256") { client.get(it) { authorise() } }.body()
 
     suspend fun remoteImage(id: String, url: String): RemoteImageResult =
-        remoteImageResult(client.get("$root/api/v1/conversations/$id/remote-images") { authorise(); parameter("url", url) })
+        remoteImageResult(reaching { client.get("$root/api/v1/conversations/$id/remote-images") { authorise(); parameter("url", url) } })
 
     suspend fun artifactImage(url: String): RemoteImageResult =
-        remoteImageResult(client.get("$root/api/v1/artifact-images") { authorise(); parameter("url", url) })
+        remoteImageResult(reaching { client.get("$root/api/v1/artifact-images") { authorise(); parameter("url", url) } })
 
     suspend fun loadRemoteImage(id: String, url: String): RemoteImageResult =
-        remoteImageResult(client.post("$root/api/v1/conversations/$id/remote-images") { authorise(); json(RemoteImageRequest(url)) })
+        remoteImageResult(reaching { client.post("$root/api/v1/conversations/$id/remote-images") { authorise(); json(RemoteImageRequest(url)) } })
 
     private suspend fun remoteImageResult(response: HttpResponse): RemoteImageResult {
         if (response.status.isSuccess()) {
