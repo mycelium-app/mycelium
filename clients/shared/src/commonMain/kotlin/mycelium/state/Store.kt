@@ -1,6 +1,9 @@
 package mycelium.state
 
 import mycelium.api.LoginState
+import mycelium.api.NewSwarmPost
+import mycelium.api.SwarmAgent
+import mycelium.api.SwarmPost
 import mycelium.api.CreateGroupIssueRequest
 import mycelium.api.GroupIssue
 import mycelium.api.GroupIssueDraft
@@ -110,6 +113,7 @@ private const val FirstRetryMillis = 250L
 private const val TerminalLayoutSaveDelay = 500L
 private const val IssueDraftSaveDelay = 500L
 private const val IssueImageScope = "issues"
+private const val PendingSwarmPost = "pending-swarm-"
 private const val IssuesShowOnlyTheirImages = "Issues show only images uploaded to them."
 private const val ActionItemTerminalCols = 80
 private const val ActionItemTerminalRows = 24
@@ -372,6 +376,10 @@ class Store(
 
         if (message is StreamMessage.DutyChanged) {
             act { refreshDuty(message.assistantId) }
+        }
+
+        if (message is StreamMessage.SwarmChanged) {
+            swarmChanged()
         }
 
         if (message is StreamMessage.ScreenOpened) {
@@ -768,6 +776,126 @@ class Store(
         val actions = orNull { api.assistantActions(assistantId) } ?: return
 
         mutableState.update { it.copy(assistantActions = it.assistantActions + (assistantId to actions)) }
+    }
+
+    private var swarmRefreshing = false
+    private var swarmStale = false
+
+    suspend fun refreshSwarm() {
+        val swarm = api.swarm()
+
+        mutableState.update { it.copy(swarm = swarm) }
+    }
+
+    suspend fun refreshSwarmPosts() {
+        val posts = api.swarmPosts()
+
+        mutableState.update { current -> current.copy(swarmPosts = posts.fold(current.swarmPosts.filter { it.id.startsWith(PendingSwarmPost) }) { list, post -> withSwarmPost(list, post) }) }
+    }
+
+    suspend fun loadOlderSwarmPosts() {
+        val oldest = state.value.swarmPosts.lastOrNull { !it.id.startsWith(PendingSwarmPost) } ?: return
+        val older = api.swarmPosts(before = oldest.createdAt)
+
+        mutableState.update { current -> current.copy(swarmPosts = older.fold(current.swarmPosts) { list, post -> withSwarmPost(list, post) }) }
+    }
+
+    private fun swarmChanged() {
+        if (swarmRefreshing) {
+            swarmStale = true
+
+            return
+        }
+
+        swarmRefreshing = true
+        scope.launch {
+            try {
+                do {
+                    swarmStale = false
+                    orNull { refreshSwarm() }
+                } while (swarmStale)
+            } finally {
+                swarmRefreshing = false
+            }
+        }
+    }
+
+    fun postToSwarm(text: String, groupId: String?) {
+        val body = text.trim()
+
+        if (body.isEmpty()) {
+            return
+        }
+
+        val pending = SwarmPost(
+            id = "$PendingSwarmPost${newClientId()}",
+            authorKind = "person",
+            authorName = "You",
+            groupId = groupId,
+            groupName = groupId?.let { state.value.groups[it]?.name },
+            text = body,
+            createdAt = Clock.System.now().toString(),
+        )
+
+        mutableState.update { it.copy(swarmPosts = withSwarmPost(it.swarmPosts, pending), swarmPostFailure = null) }
+        scope.launch {
+            val failure = try {
+                val posted = api.postToSwarm(NewSwarmPost(body, groupId))
+
+                mutableState.update { current -> current.copy(swarmPosts = withSwarmPost(current.swarmPosts.filterNot { it.id == pending.id }, posted)) }
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ApiException) {
+                refused.message
+            } catch (_: Exception) {
+                ControlPlaneUnreachable
+            }
+
+            if (failure != null) {
+                mutableState.update { current ->
+                    current.copy(swarmPosts = current.swarmPosts.filterNot { it.id == pending.id }, swarmPostFailure = QueueFailure("Not posted. $failure") { postToSwarm(body, groupId) })
+                }
+            }
+        }
+    }
+
+    fun stopSwarmAgent(agentId: String) {
+        val agent = state.value.swarm?.agents?.firstOrNull { it.id == agentId } ?: return
+
+        setSwarmAgent(agent.copy(status = "idle", doing = null), failure = null)
+        scope.launch {
+            val failure = try {
+                api.stopSwarmAgent(agentId)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ApiException) {
+                refused.message
+            } catch (_: Exception) {
+                ControlPlaneUnreachable
+            }
+
+            if (failure != null) {
+                setSwarmAgent(agent, QueueFailure("Not stopped. $failure") { stopSwarmAgent(agentId) })
+            }
+        }
+    }
+
+    private fun setSwarmAgent(agent: SwarmAgent, failure: QueueFailure?) {
+        mutableState.update { current ->
+            val swarm = current.swarm ?: return@update current
+            val failures = if (failure == null) current.swarmStopFailures - agent.id else current.swarmStopFailures + (agent.id to failure)
+
+            current.copy(swarm = swarm.copy(agents = swarm.agents.map { if (it.id == agent.id) agent else it }), swarmStopFailures = failures)
+        }
+    }
+
+    suspend fun createOverseer() {
+        val overseer = api.createOverseer()
+
+        mutableState.update { it.copy(assistants = it.assistants + (overseer.id to overseer)) }
+        refreshSwarm()
     }
 
     suspend fun refreshDuty(assistantId: String) {

@@ -177,7 +177,7 @@ private fun electResult(day: JsonObject): PuzzleResult? {
     return PuzzleResult(solved = solved, score = horseSeats, seconds = seconds, drawn = day["outcome"]?.jsonPrimitive?.contentOrNull == "draw")
 }
 
-private fun plural(count: Int, word: String, many: String = "${word}s"): String = "$count ${if (count == 1) word else many}"
+internal fun plural(count: Int, word: String, many: String = "${word}s"): String = "$count ${if (count == 1) word else many}"
 
 fun Puzzle.scoreLabel(result: PuzzleResult): String? {
     val score = result.score

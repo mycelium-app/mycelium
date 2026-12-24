@@ -113,6 +113,10 @@ data class AppState(
     val queues: Map<String, List<QueuedPrompt>> = emptyMap(),
     val queueFailures: Map<String, QueueFailure> = emptyMap(),
     val secretRequestFailures: Map<String, QueueFailure> = emptyMap(),
+    val swarm: mycelium.api.Swarm? = null,
+    val swarmPosts: List<mycelium.api.SwarmPost> = emptyList(),
+    val swarmPostFailure: QueueFailure? = null,
+    val swarmStopFailures: Map<String, QueueFailure> = emptyMap(),
     val moves: Map<String, MoveProgress> = emptyMap(),
     val goals: Map<String, Goal> = emptyMap(),
     val walkthroughs: Map<String, Walkthrough> = emptyMap(),
@@ -213,6 +217,10 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.AssistantActionsChanged -> state
 
     is StreamMessage.DutyChanged -> state
+
+    is StreamMessage.SwarmPosted -> state.copy(swarmPosts = withSwarmPost(state.swarmPosts, message.post))
+
+    is StreamMessage.SwarmChanged -> state
 
     is StreamMessage.ActionProposalChanged -> state.copy(actionProposals = state.actionProposals + (message.proposal.id to message.proposal))
 
@@ -526,3 +534,6 @@ internal fun Map<String, List<Outgoing>>.withoutFirst(conversationId: String, te
 
     return this + (conversationId to current.filterIndexed { position, _ -> position != index })
 }
+
+fun withSwarmPost(posts: List<mycelium.api.SwarmPost>, post: mycelium.api.SwarmPost): List<mycelium.api.SwarmPost> =
+    (listOf(post) + posts.filterNot { it.id == post.id }).sortedByDescending { it.createdAt }

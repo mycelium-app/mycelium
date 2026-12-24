@@ -211,6 +211,8 @@ sealed interface Route {
 
     data object NewTeamAgent : Route
 
+    data object Swarm : Route
+
     data class AssistantSettings(val id: String, val section: AssistantSection = AssistantSection.Identity) : Route
 
     data object Settings : Route
@@ -736,6 +738,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
                     Route.Team, Route.NewTeamAgent -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewTeamAgent) }, creating = route == Route.NewTeamAgent, onCloseNew = { onRoute(Route.Team) }, team = true)
+                    Route.Swarm -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone)
                     is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(Route.Assistants) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(Route.Assistants) }, onBack = { onRoute(Route.Assistant(route.id)) })
                     Route.Activity -> ActivityScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) })
@@ -804,6 +807,7 @@ private fun routeGroup(route: Route, state: AppState, selected: String): String 
 private const val LoadMoreWithinRows = 10
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
+internal const val SwarmMode = "Swarm"
 
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
@@ -824,7 +828,7 @@ private fun rememberSidebarTab(route: Route, state: AppState, onRoute: (Route) -
 
     val highlighted = tab.takeIf { opened != null || route == Route.Empty }
 
-    return SidebarTabChoice(tab, highlighted) { chosen -> tab = chosen; onRoute(lastOpened[chosen] ?: Route.Empty) }
+    return SidebarTabChoice(tab, highlighted) { chosen -> tab = chosen; onRoute(lastOpened[chosen] ?: if (chosen == SwarmMode) Route.Swarm else Route.Empty) }
 }
 
 private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) {
@@ -832,6 +836,7 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     Route.NewChat -> ChatsMode
     Route.New, is Route.NewIn -> WorkspacesMode
     Route.Assistants, is Route.Assistant, Route.NewAssistant, Route.Team, Route.NewTeamAgent, is Route.AssistantSettings -> WorkspacesMode
+    Route.Swarm -> SwarmMode
     else -> null
 }
 
@@ -903,6 +908,12 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
         }
 
         Hairline()
+
+        if (mode == SwarmMode) {
+            SwarmBoard(store, state, scope, onRoute, Modifier.weight(1f).fillMaxWidth())
+
+            return@Column
+        }
 
         val list = rememberLazyListState()
 

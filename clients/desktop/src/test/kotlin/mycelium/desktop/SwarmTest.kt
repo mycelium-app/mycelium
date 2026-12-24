@@ -1,0 +1,281 @@
+package mycelium.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.height
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.runBlocking
+import mycelium.Connection
+import mycelium.DeviceInfo
+import mycelium.Platform
+import mycelium.api.Me
+import mycelium.api.MyceliumApi
+import mycelium.state.Store
+import mycelium.ui.LocalTouch
+import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
+import mycelium.ui.Shell
+import org.junit.After
+import org.junit.Rule
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private const val SlopGroup = """{"id":"g-slop","name":"Slop","created_at":"2026-10-01T10:00:00Z"}"""
+private const val InfraGroup = """{"id":"g-infra","name":"Infrastructure","created_at":"2026-10-02T10:00:00Z"}"""
+private const val PersonalGroup = """{"id":"g-home","name":"Personal","created_at":"2026-10-03T10:00:00Z"}"""
+
+private fun agent(id: String, name: String, group: String?, kind: String = "agent", status: String = "working", doing: String? = null, assistant: String? = null, connection: String? = null) =
+    """{"id":"$id","kind":"$kind","name":"$name",${group?.let { "\"group_id\":\"$it\"," }.orEmpty()}"conversation_id":"c-$id","status":"$status"${doing?.let { ",\"doing\":\"$it\"" }.orEmpty()}${assistant?.let { ",\"assistant_id\":\"$it\"" }.orEmpty()}${connection.orEmpty()}}"""
+
+private val SwarmJson = """{
+  "agents":[
+    ${agent("ov", "Overseer", null, kind = "overseer", assistant = "ov")},
+    ${agent("scout", "Patch scout", "g-slop", doing = "Preparing a patch for #212 on harbour", assistant = "scout")},
+    ${agent("harbour", "Harbour owner", "g-slop", status = "sleeping")},
+    ${agent("ledger", "Ledger owner", "g-slop")},
+    ${agent("rollout", "Rollout agent", "g-infra")},
+    ${agent("dns", "DNS agent", "g-infra", status = "idle")},
+    ${agent("wellness", "Wellness", "g-home", status = "sleeping")},
+    ${agent("manager", "Manager", "g-slop")},
+    ${agent("kestrel", "Kestrel owner", "g-slop")},
+    ${agent("gardener", "Gardener", "g-slop", status = "sleeping")},
+    ${agent("flake", "Flake hunter", "g-slop")},
+    ${agent("backup", "Backup checker", "g-infra", status = "sleeping")},
+    ${agent("infra", "Infrastructure", "g-infra")},
+    ${agent("archivist", "Archivist", "g-home", status = "idle")},
+    ${agent("courier", "Slop to Infrastructure messenger", null, kind = "messenger", status = "sleeping", connection = ",\"connection\":{\"a_group\":\"g-slop\",\"b_group\":\"g-infra\"}")}
+  ],
+  "subagents":[{"id":"sub-1","parent_id":"scout","title":"Run the specs","status":"working"},{"id":"sub-2","parent_id":"scout","title":"Read the logs","status":"working"}],
+  "edges":[{"a":"scout","b":"harbour","messages":14},{"a":"harbour","b":"ledger","messages":3},{"a":"ov","b":"scout","messages":6},{"a":"courier","b":"harbour","messages":4},{"a":"courier","b":"rollout","messages":4},{"a":"rollout","b":"dns","messages":9},{"a":"ov","b":"wellness","messages":1},{"a":"manager","b":"scout","messages":8},{"a":"manager","b":"kestrel","messages":11},{"a":"manager","b":"harbour","messages":7},{"a":"gardener","b":"manager","messages":2},{"a":"flake","b":"ledger","messages":5},{"a":"ov","b":"manager","messages":9},{"a":"ov","b":"infra","messages":6},{"a":"infra","b":"rollout","messages":12},{"a":"infra","b":"backup","messages":3},{"a":"infra","b":"dns","messages":4},{"a":"courier","b":"infra","messages":5},{"a":"wellness","b":"archivist","messages":3}],
+  "groups":[{"id":"g-slop","name":"Slop"},{"id":"g-infra","name":"Infrastructure"},{"id":"g-home","name":"Personal"}],
+  "messages_today":128,
+  "overseer_id":"ov",
+  "cap":{"daily_tokens":5000000,"used_today":1200000}
+}"""
+
+private fun post(id: String, author: String, group: String?, groupName: String?, text: String, at: String, assistant: String? = null) =
+    """{"id":"$id","author_kind":"agent","author_name":"$author",${assistant?.let { "\"assistant_id\":\"$it\"," }.orEmpty()}${group?.let { "\"group_id\":\"$it\",\"group_name\":\"$groupName\"," }.orEmpty()}"text":"$text","created_at":"$at"}"""
+
+private val PostsJson = listOf(
+    post("p3", "Harbour owner", "g-slop", "Slop", "Upload retry fix is live.", "2026-12-24T20:57:00Z"),
+    post("p2", "Overseer", null, null, "Started Flake hunter for ledger: CI failed 6 times this week.", "2026-12-24T20:30:00Z", assistant = "ov"),
+    post("p1", "Rollout agent", "g-infra", "Infrastructure", "harbour 0.4.2 rolled out. readyz 200.", "2026-12-24T20:12:00Z"),
+).joinToString(prefix = "[", postfix = "]")
+
+private const val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","created_at":"2026-10-22T10:00:00Z"}"""
+
+private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the swarm?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started Flake hunter for ledger. 12 agents running, 4 sleeping."}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
+
+private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
+
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }): Store {
+    val plane = FakeControlPlane { method, path, body ->
+        requests += "$method $path" to body
+
+        when {
+            path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
+            path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
+            path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
+            path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
+            path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
+            path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
+            path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
+            path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to OverseerEvents
+            path.endsWith("/conversations/c-ov") -> HttpStatusCode.OK to OverseerChat
+            path.endsWith("/assistants/ov/prompt") -> HttpStatusCode.OK to OverseerChat
+            path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/projects") -> HttpStatusCode.OK to "[]"
+            path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
+            path.endsWith("/goal") || path.endsWith("/walkthrough") -> HttpStatusCode.OK to "null"
+            else -> HttpStatusCode.OK to "{}"
+        }
+    }
+    val store = Store(MyceliumApi(plane.baseUrl, "token"), scopes.create())
+
+    planes += plane
+    runBlocking { store.refresh() }
+    store.start()
+
+    return store
+}
+
+internal class SwarmPlatform : Platform {
+    private val preferences = java.util.concurrent.ConcurrentHashMap<String, String>()
+    override val originUrl: String? = null
+    override val signsInThroughTheBrowser = false
+    override fun loadConnection(): Connection? = null
+    override fun saveConnection(connection: Connection?) = Unit
+    override fun device() = DeviceInfo("Desktop", "host", "linux", "x86_64")
+    override fun approveCode(): String? = null
+    override fun currentPath() = "/"
+    override fun navigate(url: String) = Unit
+    override fun openUrl(url: String) = Unit
+    override fun copyToClipboard(text: String) = Unit
+    override fun loadPreference(key: String): String? = preferences[key]
+    override fun savePreference(key: String, value: String) {
+        preferences[key] = value
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class SwarmTest {
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val planes = mutableListOf<FakeControlPlane>()
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+    private var refusePost = false
+    private var refuseStop = false
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
+    private fun swarm(width: Int = 1280, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop })
+        val platform = SwarmPlatform()
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
+        then(store)
+    }
+
+    @Test
+    fun selectingAnAgentShowsWhatItIsDoingAndEmptySpaceClearsIt() = swarm {
+        onNodeWithContentDescription("Patch scout").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Preparing a patch for #212 on harbour").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Open conversation").assertExists()
+        onNodeWithContentDescription("Stop Patch scout").assertExists()
+
+        onNodeWithContentDescription("Swarm graph").performTouchInput { click(Offset(width - 8f, height - 8f)) }
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun theDockGrowsWhileTalkingToTheOverseerAndTheGraphShrinksToFit() = swarm {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Started Flake hunter for ledger. 12 agents running, 4 sleeping.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val graphBefore = onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height
+        val dockBefore = onNodeWithContentDescription("Overseer conversation").getBoundsInRoot().height
+
+        onNodeWithContentDescription("Message the overseer").performTextInput("Stop the idle agents")
+        onNodeWithContentDescription("Send").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Collapse").fetchSemanticsNodes().isNotEmpty() }
+
+        val graphAfter = onNodeWithContentDescription("Swarm graph").getBoundsInRoot()
+        val dockAfter = onNodeWithContentDescription("Overseer conversation").getBoundsInRoot()
+
+        assertTrue(dockAfter.height > dockBefore, "the dock grew from $dockBefore to ${dockAfter.height}")
+        assertTrue(graphAfter.height < graphBefore, "the graph shrank from $graphBefore to ${graphAfter.height}")
+        assertTrue(graphAfter.bottom <= dockAfter.top, "the dock covers the graph: ${graphAfter.bottom} > ${dockAfter.top}")
+        assertTrue(requests.any { it.first == "POST /api/v1/assistants/ov/prompt" && it.second.contains("Stop the idle agents") }, "the overseer was sent the message")
+
+        onNodeWithContentDescription("Collapse").performClick()
+        waitUntil(timeoutMillis = 5_000) { onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height == graphBefore }
+    }
+
+    @Test
+    fun aPostShowsOnTheBoardAtOnceAndARefusedPostComesBackWithTryAgain() = swarm {
+        refusePost = true
+        onNodeWithText("Post").performClick()
+        onNodeWithContentDescription("Post to the swarm board").performTextInput("Pause the gardener over the holidays")
+        onNodeWithContentDescription("Post to the swarm board").performImeAction()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not posted.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isEmpty(), "the refused post stays off the board")
+
+        refusePost = false
+        onNodeWithText("Try again").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(2, requests.count { it.first == "POST /api/v1/swarm/posts" })
+    }
+
+    @Test
+    fun aRefusedStopBringsTheAgentBackWithTryAgain() = swarm {
+        refuseStop = true
+        onNodeWithContentDescription("Patch scout").performClick()
+        onNodeWithContentDescription("Stop Patch scout").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not stopped.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Stop Patch scout").assertExists()
+        assertTrue(requests.any { it.first == "POST /api/v1/swarm/agents/scout/stop" })
+    }
+
+    @Test
+    fun theGroupPickerFiltersTheGraphAndTheBoard() = swarm {
+        onNodeWithText("Upload retry fix is live.").assertExists()
+        onNodeWithText("All groups").performClick()
+        onAllNodesWithText("Infrastructure").onLast().performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isEmpty() }
+        onNodeWithContentDescription("Rollout agent").assertExists()
+        onNodeWithContentDescription("Slop to Infrastructure messenger").assertExists()
+        assertTrue(onAllNodesWithText("Upload retry fix is live.").fetchSemanticsNodes().isEmpty(), "Slop posts leave the board")
+        onNodeWithText("harbour 0.4.2 rolled out. readyz 200.").assertExists()
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class SwarmRenderTest {
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val planes = mutableListOf<FakeControlPlane>()
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
+    private val texts = listOf("Patch scout", "Rollout agent", "DNS agent")
+
+    private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
+        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
+        val platform = SwarmPlatform()
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        then()
+        saveShot("swarm-$name-$width")
+        textIsWhole(texts)
+    }
+
+    @Test
+    fun theSwarmIsWholeAtDesktopWidth() = render(1280, "graph")
+
+    @Test
+    fun theSwarmGraphIsWholeAtPhoneWidth() = render(360, "graph")
+
+    @Test
+    fun theSwarmBoardIsWholeAtPhoneWidth() = render(360, "board") {
+        onNodeWithText("Board").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Upload retry fix is live.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
+        onNodeWithContentDescription("Patch scout").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open conversation").fetchSemanticsNodes().isNotEmpty() }
+    }
+}

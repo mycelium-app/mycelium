@@ -754,6 +754,22 @@ class MyceliumApi(
 
     suspend fun teamRoleCollections(integrationId: String): List<OutlineCollection> = call("/team-roles/outlines/$integrationId/collections") { client.get(it) { authorise() } }.body()
 
+    suspend fun swarm(): Swarm = call("/swarm") { client.get(it) { authorise() } }.body()
+
+    suspend fun swarmPosts(before: String? = null): List<SwarmPost> = call("/swarm/posts") { client.get(it) { authorise(); before?.let { parameter("before", it) } } }.body()
+
+    suspend fun postToSwarm(request: NewSwarmPost): SwarmPost = call("/swarm/posts") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun stopSwarmAgent(id: String) {
+        call("/swarm/agents/$id/stop") { client.post(it) { authorise() } }
+    }
+
+    suspend fun createOverseer(): Assistant = call("/swarm/overseer") { client.post(it) { authorise() } }.body()
+
+    suspend fun swarmSettings(): SwarmSettings = call("/settings/swarm") { client.get(it) { authorise() } }.body()
+
+    suspend fun putSwarmSettings(request: SwarmSettings): SwarmSettings = call("/settings/swarm") { client.put(it) { authorise(); json(request) } }.body()
+
     suspend fun groups(): List<Group> = call("/groups") { client.get(it) { authorise() } }.body()
 
     suspend fun groupInstructions(id: String): InstructionLayer =
