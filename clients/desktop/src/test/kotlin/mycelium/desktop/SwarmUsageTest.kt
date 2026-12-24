@@ -221,7 +221,7 @@ class SwarmUsageRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun render(width: Int) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
+    private fun render(width: Int, shortened: Set<String> = emptySet()) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
         val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), usage = { usageJson() })
 
         showsUsage(store, SwarmPlatform(), width)
@@ -229,12 +229,15 @@ class SwarmUsageRenderTest {
         waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
         saveShot("swarm-usage-$width")
-        textIsWhole(ByHour + listOf("Swarm today", "5-hour", "No commit in 38 min", "Same tool error 5 times", "Running", "Usage"))
+        textIsWhole(ByHour - shortened + listOf("Swarm today", "5-hour", "No commit in 38 min", "Same tool error 5 times", "Running", "Usage"))
     }
 
     @Test
-    fun theUsageViewIsWholeAtDesktopWidth() = render(1280)
+    fun theUsageViewIsWholeAtTheBoardsWidth() = render(1440)
 
     @Test
-    fun theUsageViewIsWholeAtPhoneWidth() = render(360)
+    fun theUsageViewShortensOnlyTheLongestNameAtDesktopWidth() = render(1280, shortened = setOf("Slop to Infrastructure messenger", "Infrastructure"))
+
+    @Test
+    fun theUsageViewIsWholeAtPhoneWidth() = render(360, shortened = setOf("Flake hunter"))
 }
