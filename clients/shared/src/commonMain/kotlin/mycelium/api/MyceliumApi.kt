@@ -3,6 +3,8 @@ package mycelium.api
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.onUpload
@@ -23,6 +25,8 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.isWebsocket
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -55,6 +59,8 @@ suspend fun <T> reusingIdAfterDroppedConnection(request: suspend () -> T): T =
         request()
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (_: ConnectionLost) {
+        request()
     } catch (rejected: ApiException) {
         throw rejected
     } catch (_: Exception) {
@@ -64,6 +70,8 @@ suspend fun <T> reusingIdAfterDroppedConnection(request: suspend () -> T): T =
 const val ControlPlaneUnreachable = "Could not reach the control plane. Check your connection and try again."
 
 open class ApiException(val status: Int, val code: String, override val message: String) : Exception(message)
+
+class ConnectionLost : ApiException(0, "connection_lost", ControlPlaneUnreachable)
 
 sealed interface DevicePoll {
     data object Pending : DevicePoll
@@ -106,6 +114,11 @@ class MyceliumApi(
     private fun io.ktor.client.HttpClientConfig<*>.configure() {
         install(ContentNegotiation) { json(MyceliumJson) }
         install(HttpTimeout) { connectTimeoutMillis = ConnectTimeoutMillis }
+        install(HttpRequestRetry) {
+            retryIf { _, _ -> false }
+            retryOnExceptionIf(maxRetries = 1) { request, cause -> request.method == HttpMethod.Get && !request.url.protocol.isWebsocket() && cause !is CancellationException && cause !is ConnectTimeoutException }
+            delayMillis { 0L }
+        }
         install(HttpCache)
         install(WebSockets) { pingIntervalMillis = StreamPingMillis }
         acceptCompression()
@@ -146,8 +159,18 @@ class MyceliumApi(
         )
     }
 
-    private suspend fun call(path: String, block: suspend (String) -> HttpResponse): HttpResponse =
-        block("$root/api/v1$path").ensureSuccess()
+    private suspend fun call(path: String, block: suspend (String) -> HttpResponse): HttpResponse {
+        val response =
+            try {
+                block("$root/api/v1$path")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw ConnectionLost()
+            }
+
+        return response.ensureSuccess()
+    }
 
     private suspend fun resent(path: String, block: suspend (String) -> HttpResponse): HttpResponse {
         repeat(InFlightResends) {
