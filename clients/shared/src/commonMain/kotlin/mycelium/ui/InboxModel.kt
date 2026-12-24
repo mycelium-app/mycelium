@@ -26,6 +26,7 @@ import mycelium.state.ThreadItem
 import mycelium.state.ToolStatus
 import mycelium.state.ThreadBuilder
 import mycelium.state.myceliumCall
+import mycelium.state.inSwarm
 import mycelium.state.projectName
 
 sealed interface InboxRequest {
@@ -68,7 +69,7 @@ fun InboxItem.resolved(): InboxItem? = when (request) {
 }
 
 private fun waitsOnPerson(conversation: Conversation) =
-    (conversation.status == ConversationStatus.Input && conversation.managedBy == null) || conversation.flaggedAt != null
+    (conversation.status == ConversationStatus.Input && !conversation.inSwarm) || conversation.flaggedAt != null
 
 fun inboxConversations(state: AppState): List<Conversation> =
     state.conversations.values.filter { conversation -> conversation.archivedAt == null && (waitsOnPerson(conversation) || conversation.actionItems.isNotEmpty()) }

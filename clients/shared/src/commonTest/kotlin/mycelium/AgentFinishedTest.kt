@@ -219,7 +219,7 @@ class AgentFinishedTest {
     }
 
     @Test
-    fun aConversationWhoseManagerIsArchivedNotifiesAgain() = runTest {
+    fun aManagedConversationWhoseManagerIsArchivedStaysQuiet() = runTest {
         val platform = RecordingPlatform()
         val store = storeWith(platform, backgroundScope)
         store.receive(StreamMessage.ConversationChanged(conversation("m1", ConversationStatus.Done).copy(archivedAt = "2026-10-23T10:01:00Z")))
@@ -227,7 +227,7 @@ class AgentFinishedTest {
         store.receive(StreamMessage.ConversationChanged(conversation("c1", ConversationStatus.Working).copy(managedBy = "m1")))
         store.receive(StreamMessage.ConversationChanged(conversation("c1", ConversationStatus.Done).copy(managedBy = "m1")))
 
-        assertEquals(listOf("notify Fix login c1 | Done | c1", "chime"), platform.calls)
+        assertEquals(emptyList(), platform.calls)
     }
 
     @Test

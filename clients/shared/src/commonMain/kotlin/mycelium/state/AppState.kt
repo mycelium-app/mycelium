@@ -416,23 +416,14 @@ fun isWorktree(conversation: Conversation, project: Project?): Boolean {
 }
 
 private fun topLevel(conversations: Collection<Conversation>, filter: String): List<Conversation> {
-    val active = conversations.filter { it.archivedAt == null && it.hasWorkspace && !it.isAssistantSession && !it.readOnly && inGroupFilter(it, filter) }
+    val active = conversations.filter { it.archivedAt == null && it.hasWorkspace && !it.isAssistantSession && !it.inSwarm && !it.readOnly && inGroupFilter(it, filter) }
     val activeIds = active.map { it.id }.toSet()
 
     return active.filter { it.parentId == null || it.parentId !in activeIds }
 }
 
-fun isManaged(conversation: Conversation, conversations: Map<String, Conversation>): Boolean {
-    val manager = conversation.managedBy?.let(conversations::get) ?: return false
-
-    return conversation.flaggedAt == null && manager.archivedAt == null
-}
-
-fun needsInputIn(conversations: Collection<Conversation>, filter: String): Int {
-    val byId = conversations.associateBy { it.id }
-
-    return topLevel(conversations, filter).count { it.status == ConversationStatus.Input && !isManaged(it, byId) }
-}
+fun needsInputIn(conversations: Collection<Conversation>, filter: String): Int =
+    topLevel(conversations, filter).count { it.status == ConversationStatus.Input }
 
 fun pinnedConversations(conversations: Collection<Conversation>, filter: String = AllGroups): List<Conversation> =
     topLevel(conversations, filter).filter { it.pinnedAt != null }.sortedBy { it.pinnedAt }
@@ -440,27 +431,18 @@ fun pinnedConversations(conversations: Collection<Conversation>, filter: String 
 fun snoozedConversations(conversations: Collection<Conversation>, filter: String = AllGroups): List<Conversation> =
     topLevel(conversations, filter).filter { it.pinnedAt == null && it.snoozedUntil != null }.sortedBy { it.snoozedUntil }
 
-fun managedConversations(conversations: Collection<Conversation>, filter: String = AllGroups): List<Conversation> {
-    val byId = conversations.associateBy { it.id }
-
-    return topLevel(conversations, filter).filter { it.pinnedAt == null && it.snoozedUntil == null && isManaged(it, byId) }.sortedByDescending { it.updatedAt }
-}
-
-fun sidebarSections(conversations: Collection<Conversation>, filter: String = AllGroups): List<SidebarSection> {
-    val byId = conversations.associateBy { it.id }
-
-    return topLevel(conversations, filter)
-        .filter { it.pinnedAt == null && it.snoozedUntil == null && !isManaged(it, byId) }
+fun sidebarSections(conversations: Collection<Conversation>, filter: String = AllGroups): List<SidebarSection> =
+    topLevel(conversations, filter)
+        .filter { it.pinnedAt == null && it.snoozedUntil == null }
         .groupBy { if (it.resumeAt != null && it.status == ConversationStatus.Failed) ConversationStatus.Working else it.status }
         .map { (status, rows) -> SidebarSection(status, if (status == ConversationStatus.Done) SettledName else statusSectionName(status), rows.sortedByDescending { it.updatedAt }) }
         .sortedBy { statusRank(it.status) }
-}
 
 data class SidebarRow(val conversation: Conversation, val depth: Int, val sideChats: Int)
 
 fun sidebarRows(parents: List<Conversation>, conversations: Collection<Conversation>, collapsed: Set<String>, depth: Int = 0): List<SidebarRow> =
     parents.flatMap { parent ->
-        val sideChats = conversations.filter { it.archivedAt == null && it.parentId == parent.id && !it.readOnly }.sortedByDescending { it.updatedAt }
+        val sideChats = conversations.filter { it.archivedAt == null && it.parentId == parent.id && !it.inSwarm && !it.readOnly }.sortedByDescending { it.updatedAt }
         val shown = if (parent.id in collapsed) emptyList() else sidebarRows(sideChats, conversations, collapsed, depth + 1)
 
         listOf(SidebarRow(parent, depth, sideChats.size)) + shown
