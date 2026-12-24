@@ -918,7 +918,7 @@ async fn record_harness(tx: &mut sqlx::PgConnection, node_id: Uuid, agent: &str,
                 models = case when $8 then excluded.models else harness_models.models end,
                 default_model = case when $8 then excluded.default_model else harness_models.default_model end,
                 config_options = case when $8 then excluded.config_options else harness_models.config_options end,
-                modes = coalesce(excluded.modes, harness_models.modes), reported_at = now()",
+                modes = coalesce(excluded.modes, harness_models.modes), reported_at = case when $8 then now() else harness_models.reported_at end",
         )
         .bind(node_id)
         .bind(agent)

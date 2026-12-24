@@ -112,6 +112,35 @@ async fn the_models_a_signed_in_agent_offers_before_any_session_are_listed_on_it
 }
 
 #[tokio::test]
+async fn a_report_of_modes_alone_keeps_the_time_the_model_list_was_reported() {
+    let server = Server::start().await;
+    let mut link = server.online_node("willow").await;
+    let models = json!({"currentModelId": "opus", "availableModels": [{"modelId": "opus", "name": "Opus 5.5"}]});
+
+    link.send(NodeToControl::HarnessOffered { agent: AgentId::Claude, modes: None, models: Some(models), config_options: None }).await;
+
+    let user = server.user.clone();
+    let listed = common::eventually("the offered models", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        nodes[0]["harness_models"].as_array().and_then(|reports| reports.iter().find(|report| report["agent"] == "claude").cloned())
+    })
+    .await;
+
+    link.send(NodeToControl::HarnessOffered { agent: AgentId::Claude, modes: Some(json!({"availableModes": [{"id": "plan", "name": "Plan"}]})), models: None, config_options: None }).await;
+
+    let with_modes = common::eventually("the offered modes", || async {
+        let (_, nodes) = user.json(user.get("/api/v1/nodes")).await;
+
+        nodes[0]["harness_models"].as_array().and_then(|reports| reports.iter().find(|report| report["agent"] == "claude" && report["modes"].as_array().is_some_and(|modes| !modes.is_empty())).cloned())
+    })
+    .await;
+
+    assert_eq!(with_modes["models"], json!([{"id": "opus", "name": "Opus 5.5"}]));
+    assert_eq!(with_modes["reported_at"], listed["reported_at"]);
+}
+
+#[tokio::test]
 async fn a_node_icon_can_be_chosen_from_the_set_and_anything_else_is_refused() {
     let server = Server::start().await;
     let (id, _) = server.join("node", "pi").await;
