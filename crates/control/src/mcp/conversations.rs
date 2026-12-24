@@ -409,25 +409,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             }
 
             let place = match (field("project"), field("folder"), field("node")) {
-                (Some(project), _, node) => {
-                    let found = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select id, name, group_id from projects where owner = $1 and (id::text = lower($2) or name = $2) order by created_at, id limit 1").bind(owner).bind(project).fetch_optional(&state.pool).await?;
-
-                    match found {
-                        None => return Ok(nothing(format!("None of the person's projects is {project}."))),
-                        Some((_, _, project_group)) if project_group != Some(target_group) => return Ok(nothing(format!("The project {project} is not in the {target_name} group."))),
-                        Some((project_id, project_name, _)) => {
-                            let node_id = match node {
-                                Some(node_name) => sqlx::query_scalar::<_, Uuid>("select c.node_id from project_checkouts c join nodes n on n.id = c.node_id where c.project_id = $1 and n.created_by = $2 and n.name = $3 and n.revoked_at is null").bind(project_id).bind(owner).bind(node_name).fetch_optional(&state.pool).await?.ok_or(node_name),
-                                None => Ok(sqlx::query_scalar::<_, Uuid>("select c.node_id from project_checkouts c left join conversations v on v.project_id = c.project_id and v.node_id = c.node_id where c.project_id = $1 group by c.id order by max(v.created_at) desc nulls last, c.created_at, c.id limit 1").bind(project_id).fetch_one(&state.pool).await?),
-                            };
-
-                            match node_id {
-                                Ok(node_id) => (node_id, String::new(), Some(project_id)),
-                                Err(node_name) => return Ok(nothing(format!("{project_name} has no checkout on {node_name}. Call create_project to clone it there."))),
-                            }
-                        }
-                    }
-                }
+                (Some(project), _, node) => match project_place(state, owner, project, node, target_group, &target_name).await? {
+                    Ok((node_id, project_id)) => (node_id, String::new(), Some(project_id)),
+                    Err(message) => return Ok(nothing(message)),
+                },
                 (None, Some(folder), Some(node_name)) => {
                     let Some(node_id) = sqlx::query_scalar::<_, Uuid>("select id from nodes where created_by = $1 and name = $2 and revoked_at is null").bind(owner).bind(node_name).fetch_optional(&state.pool).await? else {
                         return Ok(nothing(format!("None of the person's nodes is named {node_name}.")));
@@ -487,17 +472,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 });
             }
 
-            let started = match crate::conversations::start(state, owner, request).await {
+            let started = match start_managed(state, owner, conversation_id, request).await? {
                 Ok(started) => started,
-                Err(error) => return Ok(nothing(error.message().to_string())),
+                Err(message) => return Ok(nothing(message)),
             };
-
-            let managed = crate::conversations::manage(state, owner, conversation_id, started.id).await?;
-            state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
-
-            if managed.status == enum_text(&ConversationStatus::Failed) {
-                crate::watches::conversation_ended(state, started.id, crate::watches::Ending::Failed).await?;
-            }
 
             let node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(started.node_id).fetch_one(&state.pool).await?;
 
@@ -898,10 +876,11 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             match message_proposals::propose(state, conversation_id, target, message, reason).await? {
                 Ok((proposal, delivery, superseded)) => {
                     let message = match delivery {
-                        Some(crate::prompts::Sent::Delivered) => format!("Sent to {} (message {}).", proposal.target_title, proposal.id),
-                        Some(crate::prompts::Sent::QueuedWhileBusy) => format!("Queued for {} (message {}). It is in the middle of a turn, so the message goes when that turn ends.", proposal.target_title, proposal.id),
-                        Some(crate::prompts::Sent::QueuedForOfflineNode) => format!("Queued for {} (message {}). Its node is offline, so the message goes when the node reconnects.", proposal.target_title, proposal.id),
-                        None => {
+                        message_proposals::Delivery::Sent(crate::prompts::Sent::Delivered) => format!("Sent to {} (message {}).", proposal.target_title, proposal.id),
+                        message_proposals::Delivery::Sent(crate::prompts::Sent::QueuedWhileBusy) => format!("Queued for {} (message {}). It is in the middle of a turn, so the message goes when that turn ends.", proposal.target_title, proposal.id),
+                        message_proposals::Delivery::Sent(crate::prompts::Sent::QueuedForOfflineNode) => format!("Queued for {} (message {}). Its node is offline, so the message goes when the node reconnects.", proposal.target_title, proposal.id),
+                        message_proposals::Delivery::Messenger(messenger) => format!("Handed to {messenger}, the messenger between the two groups, to vet for {} (message {}). It passes the message on or holds it back, and the swarm board shows which.", proposal.target_title, proposal.id),
+                        message_proposals::Delivery::Proposed => {
                             let waiting = format!("Waiting for the person to approve sending this to {} (proposal {}).", proposal.target_title, proposal.id);
                             let owner = caller.owner().await?;
                             let (own_group, target_group) = (group_connections::group_of(state, conversation_id).await?, group_connections::group_of(state, proposal.target_id).await?);
@@ -929,4 +908,39 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             }
         }
     })
+}
+
+pub(super) async fn project_place(state: &crate::state::AppState, owner: Uuid, project: &str, node: Option<&str>, target_group: Uuid, target_name: &str) -> ApiResult<Result<(Uuid, Uuid), String>> {
+    let found = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select id, name, group_id from projects where owner = $1 and (id::text = lower($2) or name = $2) order by created_at, id limit 1").bind(owner).bind(project).fetch_optional(&state.pool).await?;
+
+    let (project_id, project_name) = match found {
+        None => return Ok(Err(format!("None of the person's projects is {project}."))),
+        Some((_, _, project_group)) if project_group != Some(target_group) => return Ok(Err(format!("The project {project} is not in the {target_name} group."))),
+        Some((project_id, project_name, _)) => (project_id, project_name),
+    };
+    let node_id = match node {
+        Some(node_name) => sqlx::query_scalar::<_, Uuid>("select c.node_id from project_checkouts c join nodes n on n.id = c.node_id where c.project_id = $1 and n.created_by = $2 and n.name = $3 and n.revoked_at is null").bind(project_id).bind(owner).bind(node_name).fetch_optional(&state.pool).await?.ok_or(node_name),
+        None => Ok(sqlx::query_scalar::<_, Uuid>("select c.node_id from project_checkouts c left join conversations v on v.project_id = c.project_id and v.node_id = c.node_id where c.project_id = $1 group by c.id order by max(v.created_at) desc nulls last, c.created_at, c.id limit 1").bind(project_id).fetch_one(&state.pool).await?),
+    };
+
+    Ok(match node_id {
+        Ok(node_id) => Ok((node_id, project_id)),
+        Err(node_name) => Err(format!("{project_name} has no checkout on {node_name}. Call create_project to clone it there.")),
+    })
+}
+
+pub(super) async fn start_managed(state: &crate::state::AppState, owner: Uuid, manager: Uuid, request: mycelium_proto::api::CreateConversationRequest) -> ApiResult<Result<mycelium_proto::conversation::Conversation, String>> {
+    let started = match crate::conversations::start(state, owner, request).await {
+        Ok(started) => started,
+        Err(error) => return Ok(Err(error.message().to_string())),
+    };
+
+    let managed = crate::conversations::manage(state, owner, manager, started.id).await?;
+    state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
+
+    if managed.status == enum_text(&ConversationStatus::Failed) {
+        crate::watches::conversation_ended(state, started.id, crate::watches::Ending::Failed).await?;
+    }
+
+    Ok(Ok(started))
 }

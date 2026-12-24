@@ -17,7 +17,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::{CreateConversationRequest, PromptRequest, StartWorkspaceRequest, ToolKind};
-use mycelium_proto::conversation::Conversation;
+use mycelium_proto::conversation::{AgentId, Conversation};
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +28,7 @@ const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest";
+const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer";
 
 #[derive(sqlx::FromRow)]
 struct Duty {
@@ -49,6 +49,7 @@ struct Duty {
     wake_detail: Option<String>,
     comment_write_up: bool,
     post_digest: bool,
+    swarm_overseer: bool,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +65,7 @@ pub struct PutDutyRequest {
     branch_prefix: Option<String>,
     comment_write_up: Option<bool>,
     post_digest: Option<bool>,
+    swarm_overseer: Option<bool>,
 }
 
 async fn load(state: &AppState, assistant_id: Uuid) -> ApiResult<Option<Duty>> {
@@ -107,6 +109,7 @@ async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
         "branch_prefix": duty.branch_prefix,
         "comment_write_up": duty.comment_write_up,
         "post_digest": duty.post_digest,
+        "swarm_overseer": duty.swarm_overseer,
         "tokens_today": tokens_today(state, assistant_id).await?,
     }))
 }
@@ -115,6 +118,12 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     assistants::find_owned(&state, id, user.id).await?;
 
     Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swarm_overseer: bool) -> ApiResult<()> {
+    sqlx::query("insert into duties (assistant_id, owner, text, sleep_until, wake_reason, branch_prefix, swarm_overseer) values ($1, $2, $3, now(), 'started', 'team/', $4)").bind(id).bind(owner).bind(text).bind(swarm_overseer).execute(&state.pool).await?;
+    assistants::push_secrets(state, id).await?;
+    changed(state, &[id]).await
 }
 
 pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PutDutyRequest>) -> ApiResult<Json<Value>> {
@@ -152,14 +161,18 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     };
     let default_prefix = format!("{}/", named.split_whitespace().last().map(slug).filter(|word| !word.is_empty()).unwrap_or_else(|| "team".to_string()));
 
+    if request.swarm_overseer == Some(true) {
+        sqlx::query("update duties set swarm_overseer = false where owner = $1 and assistant_id <> $2 and swarm_overseer").bind(user.id).bind(id).execute(&state.pool).await?;
+    }
+
     sqlx::query(
-        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest)
-         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true))
+        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer)
+         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true), $14, coalesce($15, false))
          on conflict (assistant_id) do update set text = excluded.text, role = excluded.role,
              wake_every_seconds = coalesce($4, duties.wake_every_seconds), five_hour_limit = coalesce($5, duties.five_hour_limit),
              weekly_limit = coalesce($6, duties.weekly_limit), daily_token_cap = coalesce($7, duties.daily_token_cap),
              wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix),
-             comment_write_up = coalesce($12, duties.comment_write_up), post_digest = coalesce($13, duties.post_digest), updated_at = now()",
+             comment_write_up = coalesce($12, duties.comment_write_up), post_digest = coalesce($13, duties.post_digest), owner = excluded.owner, swarm_overseer = coalesce($15, duties.swarm_overseer), updated_at = now()",
     )
     .bind(id)
     .bind(text)
@@ -174,6 +187,8 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(default_prefix)
     .bind(request.comment_write_up)
     .bind(request.post_digest)
+    .bind(user.id)
+    .bind(request.swarm_overseer)
     .execute(&state.pool)
     .await?;
     assistants::push_secrets(&state, id).await?;
@@ -209,6 +224,12 @@ pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 
 pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
+    pause_for(&state, id).await?;
+
+    Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn pause_for(state: &AppState, id: Uuid) -> ApiResult<()> {
     sqlx::query(
         "update duties set paused = true, state = case when state = 'working' then state else 'paused' end,
              sleep_until = case when state = 'working' then sleep_until else null end, updated_at = now()
@@ -217,9 +238,7 @@ pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(id)
     .execute(&state.pool)
     .await?;
-    changed(&state, &[id]).await?;
-
-    Ok(Json(shown(&state, id).await?))
+    changed(state, &[id]).await
 }
 
 pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -410,6 +429,7 @@ async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
 
     for (assistant_id, owner) in owners {
         state.publish(Some(owner), StreamMessage::DutyChanged { assistant_id });
+        crate::swarm::changed(state, owner);
         crate::assistants::publish(state, owner, assistant_id).await?;
     }
 
@@ -887,8 +907,9 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         Some(name) => role_text(state, assistant_id, name).await?,
         None => String::new(),
     };
+    let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
     let text = format!(
-        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
         duty.text
     );
 
@@ -923,21 +944,26 @@ async fn quota_shut(state: &AppState, assistant_id: Uuid, duty: &Duty) -> ApiRes
     let Some((node_id, agent, account)) = session.filter(|(_, agent, _)| agent != CHAT_AGENT) else {
         return Ok(None);
     };
-    let windows = account_usage::windows_of(state, node_id, parse_enum(&agent)?, account.as_deref()).await?;
-    let limits = [("5-hour", FIVE_HOUR_WINDOW, duty.five_hour_limit), ("Weekly", WEEKLY_WINDOW, duty.weekly_limit)];
+
+    window_shut(state, node_id, parse_enum(&agent)?, account.as_deref(), duty.five_hour_limit, duty.weekly_limit, "this duty's").await
+}
+
+pub async fn window_shut(state: &AppState, node_id: Uuid, agent: AgentId, account: Option<&str>, five_hour_limit: f64, weekly_limit: f64, whose: &str) -> ApiResult<Option<String>> {
+    let windows = account_usage::windows_of(state, node_id, agent, account).await?;
+    let limits = [("5-hour", FIVE_HOUR_WINDOW, five_hour_limit), ("Weekly", WEEKLY_WINDOW, weekly_limit)];
 
     for (label, name, limit) in limits {
         if let Some(window) = windows.iter().find(|window| window.name == name)
             && window.used_percent >= limit
         {
-            return Ok(Some(format!("{label} window at {}%, over this duty's limit of {}%.", window.used_percent.round(), limit.round())));
+            return Ok(Some(format!("{label} window at {}%, over {whose} limit of {}%.", window.used_percent.round(), limit.round())));
         }
     }
 
     Ok(None)
 }
 
-fn grouped(number: i64) -> String {
+pub fn grouped(number: i64) -> String {
     let digits = number.to_string();
     let mut grouped = String::new();
 

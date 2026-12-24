@@ -18,7 +18,7 @@ async fn call(server: &Server, link: &NodeLink, conversation: Uuid, tool: &str, 
     body["result"].clone()
 }
 
-async fn working_conversation(server: &Server, link: &mut NodeLink, title: &str, folder: &str) -> Uuid {
+pub(crate) async fn working_conversation(server: &Server, link: &mut NodeLink, title: &str, folder: &str) -> Uuid {
     let conversation = server.create_conversation(link.id, Some("Plan the release")).await;
     link.expect_start_session().await;
     link.start_session(conversation.id, &format!("acp-{}", conversation.id)).await;
@@ -28,7 +28,7 @@ async fn working_conversation(server: &Server, link: &mut NodeLink, title: &str,
     conversation.id
 }
 
-async fn queue(server: &Server, conversation: Uuid) -> Vec<Value> {
+pub(crate) async fn queue(server: &Server, conversation: Uuid) -> Vec<Value> {
     let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{conversation}/queue"))).await;
 
     queue.as_array().unwrap().clone()
@@ -44,7 +44,7 @@ async fn propose(server: &Server, link: &NodeLink, from: Uuid, to: Uuid) -> Valu
     call(server, link, from, "send_to_conversation", json!({"conversation": to.to_string(), "message": "The schema is ready", "reason": "You asked for the schema"})).await
 }
 
-async fn group(server: &Server, name: &str, folder: &str) -> Uuid {
+pub(crate) async fn group(server: &Server, name: &str, folder: &str) -> Uuid {
     let (status, created) = server.user.json(server.user.post("/api/v1/groups").json(&json!({"name": name}))).await;
     assert_eq!(status, 201, "{created}");
     let id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
@@ -54,7 +54,7 @@ async fn group(server: &Server, name: &str, folder: &str) -> Uuid {
     id
 }
 
-async fn connect(server: &Server, first: Uuid, second: Uuid) -> (u16, Value) {
+pub(crate) async fn connect(server: &Server, first: Uuid, second: Uuid) -> (u16, Value) {
     server.user.json(server.user.post("/api/v1/group-connections").json(&json!({"source_group_id": first, "target_group_id": second}))).await
 }
 
@@ -332,7 +332,7 @@ async fn a_connection_made_before_directions_existed_is_two_way_after_the_migrat
     assert_eq!((queue(&fleet.server, fleet.immich_chat).await.len(), queue(&fleet.server, fleet.yucca_chat).await.len()), (1, 1));
 }
 
-fn text(result: &Value) -> String {
+pub(crate) fn text(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap().to_string()
 }
 

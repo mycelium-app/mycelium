@@ -1615,6 +1615,8 @@ pub struct GroupConnection {
     pub both_ways: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub messenger_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3604,6 +3606,21 @@ pub struct InboxPost {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InboxFeed {
     pub posts: Vec<InboxPost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SwarmPost {
+    pub id: Uuid,
+    pub author_kind: String,
+    pub author_name: String,
+    pub assistant_id: Option<Uuid>,
+    pub conversation_id: Option<Uuid>,
+    pub group_id: Option<Uuid>,
+    pub group_name: Option<String>,
+    pub project_id: Option<Uuid>,
+    pub project_name: Option<String>,
+    pub text: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

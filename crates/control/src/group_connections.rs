@@ -9,7 +9,7 @@ use mycelium_proto::api::{CreateGroupConnectionRequest, GroupConnection};
 use mycelium_proto::stream::StreamMessage;
 use uuid::Uuid;
 
-const COLUMNS: &str = "c.id, c.source_group_id, c.target_group_id, s.name as source_name, t.name as target_name, c.both_ways, c.created_at, c.revoked_at";
+const COLUMNS: &str = "c.id, c.source_group_id, c.target_group_id, s.name as source_name, t.name as target_name, c.both_ways, c.created_at, c.revoked_at, c.messenger_id";
 const JOINS: &str = "group_connections c join groups s on s.id = c.source_group_id join groups t on t.id = c.target_group_id";
 
 #[derive(sqlx::FromRow)]
@@ -22,6 +22,7 @@ struct ConnectionRow {
     both_ways: bool,
     created_at: chrono::DateTime<chrono::Utc>,
     revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    messenger_id: Option<Uuid>,
 }
 
 impl ConnectionRow {
@@ -35,6 +36,7 @@ impl ConnectionRow {
             both_ways: self.both_ways,
             created_at: self.created_at,
             revoked_at: self.revoked_at,
+            messenger_id: self.messenger_id,
         }
     }
 }
@@ -55,6 +57,13 @@ pub async fn reverse_only(state: &AppState, owner: Uuid, from_group: Uuid, to_gr
     let to_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(to_group).fetch_one(&state.pool).await?;
 
     Ok(Some(format!("{from_name} is not allowed to reach {to_name}. Ask the person to connect it that way in Settings, Agent connections.")))
+}
+
+pub async fn messenger(state: &AppState, owner: Uuid, from_group: Uuid, to_group: Uuid) -> ApiResult<Option<Uuid>> {
+    let messenger = sqlx::query_scalar::<_, Option<Uuid>>("select messenger_id from group_connections where owner = $1 and revoked_at is null and ((source_group_id = $2 and target_group_id = $3) or (both_ways and source_group_id = $3 and target_group_id = $2))")
+        .bind(owner).bind(from_group).bind(to_group).fetch_optional(&state.pool).await?;
+
+    Ok(messenger.flatten())
 }
 
 pub async fn group_of(state: &AppState, conversation: Uuid) -> ApiResult<Option<Uuid>> {
@@ -119,6 +128,29 @@ pub async fn create(
     let connection = connect(&state, user.id, request.source_group_id, request.target_group_id, request.both_ways).await?;
 
     Ok((StatusCode::CREATED, Json(connection)))
+}
+
+#[derive(serde::Deserialize)]
+pub struct MessengerRequest {
+    assistant_id: Option<Uuid>,
+}
+
+pub async fn set_messenger(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<MessengerRequest>) -> ApiResult<Json<GroupConnection>> {
+    user.require_full_access()?;
+
+    if let Some(assistant_id) = request.assistant_id {
+        crate::assistants::find_owned(&state, assistant_id, user.id).await?;
+    }
+
+    let changed = sqlx::query("update group_connections set messenger_id = $3 where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).bind(request.assistant_id).execute(&state.pool).await?;
+
+    if changed.rows_affected() == 0 {
+        return Err(ApiError::not_found("That connection"));
+    }
+
+    crate::swarm::changed(&state, user.id);
+
+    Ok(Json(publish(&state, user.id, id).await?))
 }
 
 pub async fn revoke(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<GroupConnection>> {

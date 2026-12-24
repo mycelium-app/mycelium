@@ -99,6 +99,7 @@ mod todo_enforcement;
 mod token_exchange;
 mod workflows;
 mod stoat;
+mod swarm;
 mod tandoor;
 mod team;
 mod remote_images;

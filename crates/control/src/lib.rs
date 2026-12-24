@@ -147,6 +147,7 @@ mod mention_triggers;
 mod message_paging;
 mod paging;
 mod stoat;
+mod swarm;
 mod tandoor;
 mod team_roles;
 mod web_search;
@@ -689,6 +690,12 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/conversation-connections/{id}", delete(conversation_connections::revoke))
         .route("/api/v1/group-connections", get(group_connections::list).post(group_connections::create))
         .route("/api/v1/group-connections/{id}", delete(group_connections::revoke))
+        .route("/api/v1/group-connections/{id}/messenger", put(group_connections::set_messenger))
+        .route("/api/v1/swarm", get(swarm::graph))
+        .route("/api/v1/swarm/posts", get(swarm::posts).post(swarm::create_post))
+        .route("/api/v1/swarm/agents/{id}/stop", post(swarm::stop))
+        .route("/api/v1/swarm/overseer", post(swarm::create_overseer))
+        .route("/api/v1/settings/swarm", get(swarm::get_settings).put(swarm::put_settings))
         .route("/api/v1/message-proposals/{id}/connect", post(message_proposals::approve_and_connect))
         .route("/api/v1/message-proposals/{id}/connect-groups", post(message_proposals::approve_and_connect_groups))
         .route("/api/v1/message-proposals", get(message_proposals::list))

@@ -25,6 +25,7 @@ mod schedules;
 mod screens;
 mod server_tools;
 mod ssh_access;
+mod swarm;
 pub(crate) mod terminals;
 mod todos;
 pub mod tool_changes;
@@ -117,6 +118,7 @@ pub enum Area {
     Terminals,
     Feed,
     Issues,
+    Swarm,
 }
 
 pub fn area_of(tool: &str) -> Option<Area> {
@@ -147,6 +149,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" | "submit_result" => Some(Area::Issues),
+        "swarm_read" | "swarm_post" | "swarm_start_agent" | "swarm_stop_agent" | "messenger_pass" | "messenger_hold" => Some(Area::Swarm),
         name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
@@ -183,6 +186,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Terminals => terminals::call(call).await,
         Area::Feed => feed::call(call).await,
         Area::Issues => issues::call(call).await,
+        Area::Swarm => Box::pin(swarm::call(call)).await,
     }
 }
 
@@ -242,7 +246,7 @@ async fn with_changes(caller: &Caller<'_>, surface: Surface, mut result: Value) 
     result
 }
 
-const READ_ONLY_TOOLS: [&str; 26] = [
+const READ_ONLY_TOOLS: [&str; 27] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
@@ -269,6 +273,7 @@ const READ_ONLY_TOOLS: [&str; 26] = [
     "list_issues",
     "read_issue",
     "read_issue_image",
+    "swarm_read",
 ];
 
 pub fn tool_definitions() -> Value {
@@ -299,6 +304,7 @@ pub fn tool_definitions() -> Value {
         terminals::definitions(),
         feed::definitions(),
         issues::definitions(),
+        swarm::definitions(),
     ];
 
     Value::Array(areas.into_iter().flat_map(|definitions| definitions.as_array().cloned().unwrap_or_default()).map(annotated).collect())
