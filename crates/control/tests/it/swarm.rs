@@ -45,8 +45,8 @@ impl Swarm {
         (assistant, conversation)
     }
 
-    async fn overseer(&mut self) -> (Uuid, Uuid) {
-        let (assistant, conversation) = self.assistant("Overseer", self.slop, "/work/slop/overseer").await;
+    async fn overseer(&mut self, name: &str) -> (Uuid, Uuid) {
+        let (assistant, conversation) = self.assistant(name, self.slop, "/work/slop/overseer").await;
         let (status, duty) = self.server.user.json(self.server.user.put(&format!("/api/v1/assistants/{assistant}/duty")).json(&json!({"text": "Keep the swarm running", "swarm_overseer": true}))).await;
         assert_eq!(status, 200, "{duty}");
 
@@ -159,7 +159,7 @@ async fn a_swarm_agent_start_over_the_daily_cap_is_refused_and_starts_nothing() 
 async fn the_swarm_graph_lists_agents_by_kind_edges_over_the_last_day_and_workflow_steps_beside_their_parent() {
     let mut swarm = swarm().await;
     let (messenger, _) = swarm.messenger().await;
-    let (overseer, _) = swarm.overseer().await;
+    let (overseer, _) = swarm.overseer("Overseer").await;
     swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 1).await;
     swarm.sent(swarm.infrastructure_chat, swarm.slop_chat, 2).await;
     swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 25).await;
@@ -197,7 +197,7 @@ async fn the_swarm_graph_lists_agents_by_kind_edges_over_the_last_day_and_workfl
 #[tokio::test]
 async fn a_person_post_reaches_the_stream_and_only_the_overseer_may_stop_an_agent_it_did_not_start() {
     let mut swarm = swarm().await;
-    let (_, overseer_chat) = swarm.overseer().await;
+    let (_, overseer_chat) = swarm.overseer("Overseer").await;
     let mut stream = swarm.server.user.stream().await;
 
     let (status, post) = swarm.server.user.json(swarm.server.user.post("/api/v1/swarm/posts").json(&json!({"text": "Hold releases until Friday"}))).await;
@@ -316,7 +316,7 @@ async fn the_overseer_is_set_up_once_and_naming_another_moves_the_role() {
     let (_, duty) = swarm.server.user.json(swarm.server.user.get(&format!("/api/v1/assistants/{}/duty", overseer["id"].as_str().unwrap()))).await;
     assert_eq!((duty["swarm_overseer"].clone(), duty["daily_token_cap"].clone()), (json!(true), json!(3_000_000)));
 
-    let (successor, _) = swarm.overseer().await;
+    let (successor, _) = swarm.overseer("Steward").await;
 
     assert_eq!(swarm.graph().await["overseer_id"], json!(successor));
 }
@@ -348,4 +348,35 @@ async fn a_round_starts_with_the_board_and_the_overseer_also_gets_the_graph() {
 
     assert!(overseen.contains("The swarm:") && overseen.contains("Patch scout (overseer"), "{overseen}");
     assert!(overseen.contains("Rotated the willow certificates"), "{overseen}");
+}
+
+#[tokio::test]
+async fn changing_a_messenger_the_cap_or_the_overseer_and_stopping_an_agent_are_streamed() {
+    let mut swarm = swarm().await;
+    let (_, connection) = connect(&swarm.server, swarm.slop, swarm.infrastructure).await;
+    let (courier, _) = swarm.assistant("Courier", swarm.slop, "/work/slop/courier").await;
+    let user = swarm.server.user.clone();
+    let mut stream = user.stream().await;
+
+    let (status, _) = user.json(user.put(&format!("/api/v1/group-connections/{}/messenger", connection["id"].as_str().unwrap())).json(&json!({"assistant_id": courier}))).await;
+    assert_eq!(status, 200);
+    stream.until(|message| matches!(message, StreamMessage::GroupConnection(connection) if connection.messenger_id == Some(courier)).then_some(())).await;
+    stream.until(|message| matches!(message, StreamMessage::SwarmChanged).then_some(())).await;
+
+    let (status, _) = user.json(user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 1000}))).await;
+    assert_eq!(status, 200);
+    stream.until(|message| matches!(message, StreamMessage::SwarmChanged).then_some(())).await;
+
+    let (status, _) = user.json(user.post("/api/v1/swarm/overseer")).await;
+    assert_eq!(status, 201);
+    stream.until(|message| matches!(message, StreamMessage::SwarmChanged).then_some(())).await;
+
+    let (status, _) = user.json(user.post(&format!("/api/v1/swarm/agents/{}/stop", swarm.infrastructure_chat))).await;
+    assert_eq!(status, 204);
+    let stopped = stream.until(|message| match message {
+        StreamMessage::SwarmPost(post) => Some(post),
+        _ => None,
+    })
+    .await;
+    assert_eq!((stopped.text.as_str(), stopped.author_name.as_str()), ("Stopped Fix billing export.", "Overseer"));
 }

@@ -537,6 +537,8 @@ only the person who owns the conversation or started the sign-in; the rest reach
 
 | Change | Message | To |
 |---|---|---|
+| Swarm board post added | `swarm_post` | owner |
+| Swarm agent started, stopped, managed, flagged, taken over or archived, a turn started or ended, a cross-conversation message sent, a duty, the token cap or a messenger changed | `swarm_changed`, at most once every 2 s | owner |
 | Device code created, approved, denied, expired, exchanged | `device` | everyone |
 | Node credential issued (exchange) | `node` (offline), then `device` consumed | everyone |
 | Node link opened, `hello` (agents), `logins`, link closed or silent for 90s | `node` | everyone |
