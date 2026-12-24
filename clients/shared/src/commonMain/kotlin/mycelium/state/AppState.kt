@@ -112,6 +112,7 @@ data class AppState(
     val completeHistories: Set<String> = emptySet(),
     val queues: Map<String, List<QueuedPrompt>> = emptyMap(),
     val queueFailures: Map<String, QueueFailure> = emptyMap(),
+    val secretRequestFailures: Map<String, QueueFailure> = emptyMap(),
     val moves: Map<String, MoveProgress> = emptyMap(),
     val goals: Map<String, Goal> = emptyMap(),
     val walkthroughs: Map<String, Walkthrough> = emptyMap(),

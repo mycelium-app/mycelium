@@ -141,11 +141,16 @@ private fun QueuedMessage(
         }
 
         if (failure != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                Label(failure.message, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, color = colors.statusFailed)
-                MyButton(failure.retry, text = "Try again", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-            }
+            RefusalLine(failure)
         }
+    }
+}
+
+@Composable
+fun RefusalLine(failure: QueueFailure) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        Label(failure.message, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, Tokens.Type.Meta, color = MyTheme.colors.statusFailed)
+        MyButton(failure.retry, text = "Try again", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
     }
 }
 

@@ -61,6 +61,7 @@ import mycelium.api.ArtifactAccessRequest
 import mycelium.api.CreateArtifactRequest
 import mycelium.api.PatchArtifactRequest
 import mycelium.api.Assistant
+import mycelium.api.AssistantSecret
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.CreateGroupConnectionRequest
@@ -616,6 +617,40 @@ class Store(
 
                 mutableState.update { it.copy(queues = it.queues + (conversationId to before), queueFailures = it.queueFailures + (queueId to QueueFailure("$refused $reason", retry))) }
             }
+        }
+    }
+
+    fun dismissSecretRequest(assistantId: String, name: String) {
+        val key = "$assistantId/$name"
+        val assistant = state.value.assistants[assistantId] ?: return
+        val request = assistant.secrets.firstOrNull { it.name == name } ?: return
+
+        mutableState.update { current ->
+            val latest = current.assistants[assistantId] ?: assistant
+
+            current.copy(assistants = current.assistants + (assistantId to latest.copy(secrets = latest.secrets.filterNot { it.name == name })), secretRequestFailures = current.secretRequestFailures - key)
+        }
+        scope.launch {
+            try {
+                api.deleteAssistantSecret(assistantId, name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (gone: ApiException) {
+                if (gone.status != 404) {
+                    restoreSecretRequest(assistantId, request, "Not dismissed. ${gone.message}")
+                }
+            } catch (_: Exception) {
+                restoreSecretRequest(assistantId, request, "Not dismissed. $ControlPlaneUnreachable")
+            }
+        }
+    }
+
+    private fun restoreSecretRequest(assistantId: String, request: AssistantSecret, reason: String) {
+        mutableState.update { current ->
+            val assistant = current.assistants[assistantId] ?: return@update current
+            val restored = assistant.copy(secrets = assistant.secrets.filterNot { it.name == request.name } + request)
+
+            current.copy(assistants = current.assistants + (assistantId to restored), secretRequestFailures = current.secretRequestFailures + ("$assistantId/${request.name}" to QueueFailure(reason) { dismissSecretRequest(assistantId, request.name) }))
         }
     }
 

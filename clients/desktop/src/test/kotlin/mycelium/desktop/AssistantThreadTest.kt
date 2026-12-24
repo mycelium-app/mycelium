@@ -20,6 +20,11 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import mycelium.api.StreamMessage
+import mycelium.api.parseStreamMessage
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
@@ -42,8 +47,10 @@ import kotlin.test.assertTrue
 private fun session(id: String, title: String) =
     """{"id":"$id","owner":"u","node_id":"n1","agent":"chat","cwd":"","title":"$title","status":"review","assistant_id":"a1","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
 
+private const val WaitingJellyfin = """{"name":"JELLYFIN_KEY","description":"From the dashboard","state":"waiting"}"""
+
 private fun assistant(session: String?) =
-    """{"id":"a1","name":"Stand-up","preferences":{},"state":"idle","session_count":2,${session?.let { "\"conversation_id\":\"$it\"," }.orEmpty()}"secrets":[{"name":"JELLYFIN_KEY","description":"From the dashboard","state":"waiting"}],"created_at":"2026-10-22T10:00:00Z"}"""
+    """{"id":"a1","name":"Stand-up","preferences":{},"state":"idle","session_count":2,${session?.let { "\"conversation_id\":\"$it\"," }.orEmpty()}"secrets":[$WaitingJellyfin],"created_at":"2026-10-22T10:00:00Z"}"""
 
 private object NoonOnTheTwentieth : Clock {
     override fun now(): Instant = Instant.parse("2026-12-20T12:00:00Z")
@@ -82,10 +89,19 @@ class AssistantThreadTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
     private val queries = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
-    private fun shell(current: String?, withEarlier: Boolean = true) {
+    private val pushed = MutableSharedFlow<StreamMessage>(replay = 1)
+
+    private var withdrawn = false
+
+
+    private var refuseDismiss = false
+
+    private fun shell(current: String?, withEarlier: Boolean = true): Store {
         val store = threadStore(current, withEarlier)
 
         rule.setContent { CompositionLocalProvider(LocalClock provides NoonOnTheTwentieth) { MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) } } }
+
+        return store
     }
 
     private val planes = mutableListOf<FakeControlPlane>()
@@ -99,7 +115,7 @@ class AssistantThreadTest {
         val reply = { method: String, path: String ->
             when {
                 path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/assistants") -> "[$held]"
+                path.endsWith("/assistants") -> "[${if (withdrawn) held.replace(WaitingJellyfin, "") else held}]"
                 path.endsWith("/secrets/JELLYFIN_KEY") -> """{"name":"JELLYFIN_KEY","state":"set","set_by":"person"}"""
                 path.endsWith("/assistants/a1/clear") -> assistant(null).also { held = it }
                 path.endsWith("/assistants/a1/prompt") && method == HttpMethod.Post.value -> session("s2", "Today").also { held = assistant("s2") }
@@ -122,10 +138,15 @@ class AssistantThreadTest {
 
                 requests += "${request.method.value} $path" to String(request.body.toByteArray())
                 queries += path to request.url.encodedQuery
+
+                if (refuseDismiss && request.method == HttpMethod.Delete) {
+                    return@MockEngine respond("""{"error":"internal","message":"Something went wrong on the server. Try again in a moment."}""", HttpStatusCode.InternalServerError, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+
                 respond(reply(request.method.value, path), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             })
         }
-        val store = Store(api, scopes.create())
+        val store = if (connected) Store(api, scopes.create()) else Store(api, scopes.create(), stream = { onOpen -> flow { onOpen(); emitAll(pushed) } })
         runBlocking { store.refresh() }
 
         if (connected) {
@@ -239,5 +260,45 @@ class AssistantThreadTest {
         assertEquals("""{"value":"abc123def"}""", requests.last { it.first.startsWith("PUT") }.second)
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Save secret").fetchSemanticsNodes().isEmpty() }
         assertEquals(0, present("abc123def"))
+    }
+
+    @Test
+    fun dismissingAWaitingSecretRemovesTheCardAtOnceAndDeclinesTheRequest() {
+        shell(current = null, withEarlier = false)
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Dismiss the request for JELLYFIN_KEY").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(5_000) { requests.any { it.first == "DELETE /api/v1/assistants/a1/secrets/JELLYFIN_KEY" } }
+    }
+
+    @Test
+    fun aRefusedDismissBringsTheCardBackWithTryAgain() {
+        refuseDismiss = true
+        shell(current = null, withEarlier = false)
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Dismiss the request for JELLYFIN_KEY").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Not dismissed.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("needs JELLYFIN_KEY", substring = true).assertExists()
+        refuseDismiss = false
+        rule.onNodeWithText("Try again").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals(2, requests.count { it.first == "DELETE /api/v1/assistants/a1/secrets/JELLYFIN_KEY" })
+    }
+
+    @Test
+    fun aWithdrawnRequestLeavesTheAssistantPage() {
+        val store = shell(current = null, withEarlier = false)
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        withdrawn = true
+        store.start()
+        pushed.tryEmit(parseStreamMessage(assistant(null).replace(WaitingJellyfin, "").replaceFirst("{", """{"type":"assistant","""))!!)
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 }

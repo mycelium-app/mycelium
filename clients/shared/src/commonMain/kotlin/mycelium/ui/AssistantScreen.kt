@@ -34,6 +34,7 @@ import mycelium.state.modelOptions
 import mycelium.api.Conversation
 import mycelium.api.PutAssistantSecretRequest
 import mycelium.state.AppState
+import mycelium.state.QueueFailure
 import mycelium.state.Delivery
 import mycelium.state.runsOnModel
 import mycelium.state.Store
@@ -75,7 +76,7 @@ fun AssistantScreen(store: Store, state: AppState, id: String, onOpenSettings: (
             DutyPanel(store, state, assistant, onOpenConversation, onOpenIssue)
         }
 
-        AssistantNotices(store, assistant)
+        AssistantNotices(store, state, assistant)
     }
 
     if (conversationId != null) {
@@ -122,14 +123,14 @@ private fun RowScope.AssistantTitle(state: AppState, assistant: Assistant, onBac
 }
 
 @Composable
-private fun AssistantNotices(store: Store, assistant: Assistant) {
+private fun AssistantNotices(store: Store, state: AppState, assistant: Assistant) {
     for (secret in assistant.secrets.filter { it.state == "waiting" }) {
-        WaitingSecret(store, assistant, secret.name, secret.description)
+        WaitingSecret(store, assistant, secret.name, secret.description, state.secretRequestFailures["${assistant.id}/${secret.name}"])
     }
 }
 
 @Composable
-private fun WaitingSecret(store: Store, assistant: Assistant, name: String, description: String?) {
+private fun WaitingSecret(store: Store, assistant: Assistant, name: String, description: String?, dismissFailure: QueueFailure?) {
     var setting by remember(name) { mutableStateOf(false) }
     val runner = rememberAction(name)
 
@@ -137,10 +138,12 @@ private fun WaitingSecret(store: Store, assistant: Assistant, name: String, desc
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             Label("${assistant.name} needs $name${description?.let { ": $it" }.orEmpty()}", Modifier.weight(1f))
 
+            MyButton({ store.dismissSecretRequest(assistant.id, name) }, text = "Dismiss", description = "Dismiss the request for $name", variant = ButtonVariant.Ghost)
             MyButton({ setting = true }, text = "Set secret", description = "Set secret $name", variant = ButtonVariant.Outline)
         }
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
+        dismissFailure?.let { RefusalLine(it) }
 
         if (setting) {
             SecretDialog(name, description, valueRequired = true, onSave = { _, _, value -> runner { store.api.putAssistantSecret(assistant.id, name, PutAssistantSecretRequest(value = value)); setting = false } }, onCancel = { setting = false })
