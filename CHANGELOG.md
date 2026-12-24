@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.186
+
+- A message whose send drops is sent again by itself when the connection comes back, as it was before Mycelium v0.34.184.
+
 ## v0.34.185
 
 - Signing in, signing out, integration sign-in and remote images also show that the control plane could not be reached when a connection drops, instead of risking a crash.
