@@ -190,6 +190,30 @@ class AssistantThreadTest {
     @Test
     fun theSessionsSheetIsWholeAtPhoneWidth() = sessionsMenuIsWhole(360)
 
+    @OptIn(ExperimentalTestApi::class)
+    private fun waitingSecretCardIsWhole(width: Int) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = threadStore("s2", withEarlier = false, connected = true)
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600), LocalClock provides NoonOnTheTwentieth) {
+                MyceliumTheme(true) { Shell(store, ThreadPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Assistant("a1")) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("needs JELLYFIN_KEY", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
+        mainClock.advanceTimeBy(1_500)
+        saveShot("waiting-secret-$width")
+        textIsWhole(listOf("Dismiss", "Set secret"))
+
+        textClearOfTheEdges(width)
+    }
+
+    @Test
+    fun theWaitingSecretCardIsWholeAtDesktopWidth() = waitingSecretCardIsWhole(1280)
+
+    @Test
+    fun theWaitingSecretCardIsWholeAtPhoneWidth() = waitingSecretCardIsWhole(360)
+
     private fun present(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().size
 
     @Test
