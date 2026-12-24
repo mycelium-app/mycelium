@@ -602,9 +602,9 @@ fun UpdateBadge(version: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Dot(color: Color, hollow: Boolean = false) {
+fun Dot(color: Color, hollow: Boolean = false, size: Dp = Tokens.Size.Dot) {
     val shape = RoundedCornerShape(Tokens.Radius.Full)
-    val base = Modifier.size(Tokens.Size.Dot)
+    val base = Modifier.size(size)
 
     Box(if (hollow) base.controlEdge(Tokens.Size.Hairline, color, shape) else base.background(color, shape))
 }

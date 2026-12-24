@@ -114,6 +114,7 @@ data class AppState(
     val queueFailures: Map<String, QueueFailure> = emptyMap(),
     val secretRequestFailures: Map<String, QueueFailure> = emptyMap(),
     val swarm: mycelium.api.Swarm? = null,
+    val swarmUsage: mycelium.api.SwarmUsage? = null,
     val swarmPosts: List<mycelium.api.SwarmPost> = emptyList(),
     val swarmPostFailure: QueueFailure? = null,
     val swarmStopFailures: Map<String, QueueFailure> = emptyMap(),
@@ -221,6 +222,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.SwarmPosted -> state.copy(swarmPosts = withSwarmPost(state.swarmPosts, message.post))
 
     is StreamMessage.SwarmChanged -> state
+
+    is StreamMessage.SwarmUsageChanged -> state
 
     is StreamMessage.ActionProposalChanged -> state.copy(actionProposals = state.actionProposals + (message.proposal.id to message.proposal))
 

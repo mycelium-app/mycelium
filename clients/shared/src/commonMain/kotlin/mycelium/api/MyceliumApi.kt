@@ -764,6 +764,8 @@ class MyceliumApi(
         call("/swarm/agents/$id/stop") { client.post(it) { authorise() } }
     }
 
+    suspend fun swarmUsage(): SwarmUsage = call("/swarm/usage") { client.get(it) { authorise() } }.body()
+
     suspend fun createOverseer(): Assistant = call("/swarm/overseer") { client.post(it) { authorise() } }.body()
 
     suspend fun swarmSettings(): SwarmSettings = call("/settings/swarm") { client.get(it) { authorise() } }.body()
