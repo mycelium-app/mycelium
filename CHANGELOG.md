@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.185
+
+- Signing in, signing out, integration sign-in and remote images also show that the control plane could not be reached when a connection drops, instead of risking a crash.
+
 ## v0.34.184
 
 - The Android and desktop apps no longer crash when the server closes a connection mid-response, such as after a network change. A read is sent again once, and anything else shows that the control plane could not be reached.
