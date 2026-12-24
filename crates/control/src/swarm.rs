@@ -226,14 +226,19 @@ pub fn checked_text(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-pub async fn post_as(state: &AppState, owner: Uuid, conversation_id: Uuid, text: &str) -> ApiResult<SwarmPost> {
+async fn author_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Author> {
     let (assistant_id, name, group_id, project_id) = sqlx::query_as::<_, (Option<Uuid>, String, Option<Uuid>, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
         "select assistant_id, coalesce((select a.name from assistants a where a.id = assistant_id), title), {CONVERSATION_GROUP_SQL}, project_id from conversations where id = $1"
     )))
     .bind(conversation_id)
     .fetch_one(&state.pool)
     .await?;
-    let author = Author { kind: "agent", assistant_id, conversation_id: Some(conversation_id), name: crate::message_proposals::label(conversation_id, &name), group_id, project_id };
+
+    Ok(Author { kind: "agent", assistant_id, conversation_id: Some(conversation_id), name: crate::message_proposals::label(conversation_id, &name), group_id, project_id })
+}
+
+pub async fn post_as(state: &AppState, owner: Uuid, conversation_id: Uuid, text: &str) -> ApiResult<SwarmPost> {
+    let author = author_of(state, conversation_id).await?;
 
     insert_post(state, owner, author, text).await
 }
@@ -329,22 +334,83 @@ pub async fn cap_refusal(state: &AppState, owner: Uuid) -> ApiResult<Option<Stri
     Ok(Some(format!("The swarm's daily token cap of {} is used up ({} today). It resets at 00:00 UTC.", crate::duties::grouped(cap), crate::duties::grouped(used))))
 }
 
+pub async fn start_refused(state: &AppState, owner: Uuid, starter: Uuid, title: &str) -> ApiResult<Option<String>> {
+    let refusal = cap_refusal(state, owner).await?;
+
+    if let Some(refusal) = &refusal {
+        post_as(state, owner, starter, &format!("Could not start {title}: {refusal}")).await?;
+    }
+
+    Ok(refusal)
+}
+
+pub async fn is_swarm_agent(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
+    let member = sqlx::query_scalar::<_, bool>(
+        "select exists (select 1 from conversations c where c.id = $1 and (
+             exists (select 1 from duties d where d.assistant_id = c.assistant_id)
+             or exists (select 1 from group_connections g where g.messenger_id = c.assistant_id and g.revoked_at is null)
+             or (c.flagged_at is null and c.left_swarm_at is null and (c.managed_by is not null or exists (select 1 from swarm_agents s where s.conversation_id = c.id)))))",
+    )
+    .bind(conversation_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(member)
+}
+
 pub async fn started(state: &AppState, owner: Uuid, conversation_id: Uuid, starter: Uuid, title: &str, reason: &str) -> ApiResult<()> {
-    sqlx::query("insert into swarm_agents (conversation_id, owner, started_by_conversation, reason) values ($1, $2, $3, $4)").bind(conversation_id).bind(owner).bind(starter).bind(reason).execute(&state.pool).await?;
-    post_as(state, owner, starter, &format!("Started {title}: {reason}")).await?;
+    let recorded = sqlx::query("insert into swarm_agents (conversation_id, owner, started_by_conversation, reason) values ($1, $2, $3, $4) on conflict do nothing").bind(conversation_id).bind(owner).bind(starter).bind(reason).execute(&state.pool).await?;
+
+    if recorded.rows_affected() == 0 {
+        return Ok(());
+    }
+
+    let group_id = crate::group_connections::group_of(state, starter).await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null, chat_group_id = case when {CONVERSATION_GROUP_SQL} is null then $3 else chat_group_id end where id = $1")))
+        .bind(conversation_id)
+        .bind(starter)
+        .bind(group_id)
+        .execute(&state.pool)
+        .await?;
+    let shown = crate::store::find_owned(&state.pool, conversation_id, owner).await?;
+    state.publish(Some(owner), StreamMessage::Conversation(shown.to_proto()?));
+    let author = author_of(state, starter).await?;
+    let text: String = format!("{} started {title}: {reason}", author.name).chars().take(LONGEST_POST).collect();
+    insert_post(state, owner, author, &text).await?;
     changed(state, owner);
 
     Ok(())
 }
 
-pub async fn may_stop(state: &AppState, stopper: Uuid, conversation_id: Uuid) -> ApiResult<bool> {
+async fn agents_started_by(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<Vec<(Uuid, String, bool)>> {
+    let started = sqlx::query_as::<_, (Uuid, String, bool)>(
+        "with recursive agent as (
+             select c.id, c.title, c.status, c.agent_active, c.created_at, s.started_by_conversation from swarm_agents s join conversations c on c.id = s.conversation_id
+             where s.owner = $1 and c.archived_at is null and c.flagged_at is null and c.left_swarm_at is null
+         ), started as (
+             select agent.* from agent join conversations starter on starter.id = agent.started_by_conversation
+             where starter.id = $2 or starter.assistant_id = (select assistant_id from conversations where id = $2)
+             union
+             select agent.* from agent join started on agent.started_by_conversation = started.id
+         )
+         select id, title, status in ('working', 'input') or agent_active from started where id <> $2 order by created_at, id",
+    )
+    .bind(owner)
+    .bind(conversation_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(started)
+}
+
+pub async fn may_stop(state: &AppState, owner: Uuid, stopper: Uuid, conversation_id: Uuid) -> ApiResult<bool> {
     if is_overseer(state, stopper).await? {
         return Ok(true);
     }
 
-    let started = sqlx::query_scalar::<_, bool>("select exists (select 1 from swarm_agents where conversation_id = $1 and started_by_conversation = $2)").bind(conversation_id).bind(stopper).fetch_one(&state.pool).await?;
+    let started = agents_started_by(state, owner, stopper).await?;
 
-    Ok(started)
+    Ok(started.iter().any(|(id, ..)| *id == conversation_id))
 }
 
 pub async fn stop_agent(state: &AppState, owner: Uuid, id: Uuid, stopper: Option<Uuid>) -> ApiResult<String> {
@@ -364,20 +430,36 @@ pub async fn stop_agent(state: &AppState, owner: Uuid, id: Uuid, stopper: Option
             (crate::message_proposals::label(id, &title), Some(id))
         }
     };
+    let started = match conversation_id {
+        Some(conversation_id) => agents_started_by(state, owner, conversation_id).await?,
+        None => Vec::new(),
+    };
+    let running = started.into_iter().filter(|(_, _, running)| *running).map(|(id, title, _)| (Some(id), crate::message_proposals::label(id, &title)));
+    let mut failure = None;
 
-    if let Some(conversation_id) = conversation_id {
-        crate::prompts::stop(state, owner, conversation_id).await?;
+    for (conversation_id, name) in std::iter::once((conversation_id, name.clone())).chain(running) {
+        if let Some(conversation_id) = conversation_id
+            && let Err(error) = crate::prompts::stop(state, owner, conversation_id).await
+        {
+            failure = failure.or(Some(error));
+
+            continue;
+        }
+
+        let text = format!("Stopped {name}.");
+
+        match stopper {
+            Some(stopper) => post_as(state, owner, stopper, &text).await?,
+            None => post_as_overseer(state, owner, &text).await?,
+        };
     }
 
-    let text = format!("Stopped {name}.");
-
-    match stopper {
-        Some(stopper) => post_as(state, owner, stopper, &text).await?,
-        None => post_as_overseer(state, owner, &text).await?,
-    };
     changed(state, owner);
 
-    Ok(name)
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(name),
+    }
 }
 
 fn agent_status(duty_state: Option<&str>, conversation_status: Option<&str>) -> &'static str {
@@ -490,6 +572,10 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         }
 
         *pairs.entry((from.min(to), from.max(to))).or_default() += count as u64;
+    }
+
+    for (agent, manager) in agents.iter().filter_map(|agent| agent.manager_id.map(|manager| (agent.id, manager))) {
+        pairs.entry((agent.min(manager), agent.max(manager))).or_default();
     }
 
     let edges = pairs.into_iter().map(|((a, b), messages)| Edge { a, b, messages }).collect();

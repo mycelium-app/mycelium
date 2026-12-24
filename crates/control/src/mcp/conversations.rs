@@ -32,7 +32,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "start_conversation",
-            "description": "Start a new conversation in a project of another group and give it a first message. Starting in your own group, or in a group the person has connected yours to in Settings, Agent connections, starts at once. Otherwise the start is proposed and nothing starts until the person approves it on the card; approving does not connect the groups. The new conversation is connected to this one, so it can reply with send_to_conversation, and this one is told each time its turn ends and it has finished, failed or is waiting on the person. This conversation manages it: it stays out of the person's way under Managed by assistant, with no notifications, until you bring it to them with flag_for_person or they take it over. Name the project, or a folder together with its node. To open a worktree the project already has, name the project and give worktree.",
+            "description": "Start a new conversation in a project of another group and give it a first message. Starting in your own group, or in a group the person has connected yours to in Settings, Agent connections, starts at once. Otherwise the start is proposed and nothing starts until the person approves it on the card; approving does not connect the groups. When this conversation is an agent of the swarm, the start goes on the swarm board and counts against the swarm's daily token cap. The new conversation is connected to this one, so it can reply with send_to_conversation, and this one is told each time its turn ends and it has finished, failed or is waiting on the person. This conversation manages it: it stays out of the person's way under Managed by assistant, with no notifications, until you bring it to them with flag_for_person or they take it over. Name the project, or a folder together with its node. To open a worktree the project already has, name the project and give worktree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -461,10 +461,16 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 routing,
                 client_id: None,
             };
+            let in_swarm = crate::swarm::is_swarm_agent(state, conversation_id).await?;
+            let shown_title = request.title.clone().unwrap_or_else(|| format!("A conversation in {target_name}"));
+
+            if in_swarm && let Some(refusal) = crate::swarm::start_refused(state, owner, conversation_id, &shown_title).await? {
+                return Ok(ToolReply::text(&refusal, true));
+            }
+
             if !allowed {
-                let title = request.title.clone().unwrap_or_else(|| format!("A conversation in {target_name}"));
-                let step = json!({"key": "conversation", "title": title, "prompt": request.prompt, "node": request.node_id, "agent": request.agent, "cwd": request.cwd, "project_id": request.project_id, "worktree_path": request.worktree_path, "routing": request.routing});
-                let plan = json!({"title": title, "steps": [step]});
+                let step = json!({"key": "conversation", "title": shown_title, "prompt": request.prompt, "node": request.node_id, "agent": request.agent, "cwd": request.cwd, "project_id": request.project_id, "worktree_path": request.worktree_path, "routing": request.routing, "reason": in_swarm.then_some(reason)});
+                let plan = json!({"title": shown_title, "steps": [step]});
 
                 return Ok(match start_proposals::propose(state, owner, conversation_id, "conversation", plan, Some(target_group)).await? {
                     Ok(proposal) => ToolReply::text(&format!("Waiting for the person to approve starting {} in {target_name} (proposal {}). Nothing has started.", proposal.title, proposal.id), false),
@@ -476,6 +482,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 Ok(started) => started,
                 Err(message) => return Ok(nothing(message)),
             };
+
+            if in_swarm {
+                crate::swarm::started(state, owner, started.id, conversation_id, &shown_title, reason).await?;
+            }
 
             let node_name = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(started.node_id).fetch_one(&state.pool).await?;
 
