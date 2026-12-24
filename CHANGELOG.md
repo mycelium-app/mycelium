@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.187
+
+- A secret an assistant asks for can be dismissed. The assistant is told you declined, and an assistant can withdraw a request it no longer needs.
+
 ## v0.34.186
 
 - A message whose send drops is sent again by itself when the connection comes back, as it was before Mycelium v0.34.184.
