@@ -38,6 +38,11 @@ pub fn definitions() -> Value {
             "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The environment variable name, for example GITHUB_TOKEN."}, "description": {"type": "string", "description": "What the secret is for and where to find it."}}, "required": ["name"]},
         },
         {
+            "name": "assistant_withdraw_secret_request",
+            "description": "Withdraw a secret this assistant asked for with assistant_request_secret that the person has not filled in yet, for example when the plan changed and it is no longer needed. It leaves the person's view. A secret that is already set stays. Only an assistant's own conversation can use it.",
+            "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The environment variable name that was requested."}}, "required": ["name"]},
+        },
+        {
             "name": "assistant_propose_action",
             "description": "Propose a reusable action for this assistant, such as a prompt the person keeps asking for, or a change to one of its existing actions by giving action_id. The person approves or edits it before it is added to, or changed in, the assistant's Actions. Use {input} placeholders in the prompt for anything the person should be asked before it runs. Only an assistant's own conversation can use it.",
             "inputSchema": {
@@ -119,7 +124,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             ToolReply::text(&text, is_error)
         }
-        "assistant_set_secret" | "assistant_request_secret" => {
+        "assistant_set_secret" | "assistant_request_secret" | "assistant_withdraw_secret_request" => {
             let conversation = caller.conversation_id().await?;
             let (text, is_error) = assistants::secret_tool(state, conversation, tool, &arguments).await?;
 

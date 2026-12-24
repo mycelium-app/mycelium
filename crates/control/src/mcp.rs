@@ -126,7 +126,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "recall" | "remember" => Some(Area::Memory),
         "propose_schedule" => Some(Area::Schedules),
         "read_earlier_turns" => Some(Area::EarlierTurns),
-        "assistant_list_files" | "assistant_read_file" | "assistant_write_file" | "assistant_delete_file" | "assistant_set_secret" | "assistant_request_secret" | "assistant_propose_action" | "assistant_list" | "assistant_create" | "assistant_update" | "assistant_use_workspace" => Some(Area::Assistants),
+        "assistant_list_files" | "assistant_read_file" | "assistant_write_file" | "assistant_delete_file" | "assistant_set_secret" | "assistant_request_secret" | "assistant_withdraw_secret_request" | "assistant_propose_action" | "assistant_list" | "assistant_create" | "assistant_update" | "assistant_use_workspace" => Some(Area::Assistants),
         "walkthrough" | "save_reflection" | "propose_exercise" | "note_learned" | "save_exercise_review" => Some(Area::Learning),
         "get_instructions" | "propose_instructions_edit" => Some(Area::Instructions),
         "get_goal" | "report_goal" | "get_account_usage" => Some(Area::GoalAndUsage),

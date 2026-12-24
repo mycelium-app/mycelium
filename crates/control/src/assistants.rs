@@ -672,14 +672,21 @@ pub async fn put_secret(State(state): State<AppState>, user: AuthUser, Path((id,
 pub async fn delete_secret(State(state): State<AppState>, user: AuthUser, Path((id, name)): Path<(Uuid, String)>) -> ApiResult<StatusCode> {
     find_owned(&state, id, user.id).await?;
 
-    let deleted = sqlx::query("delete from assistant_secrets where assistant_id = $1 and name = $2").bind(id).bind(&name).execute(&state.pool).await?;
-
-    if deleted.rows_affected() == 0 {
+    let deleted = sqlx::query_scalar::<_, bool>("delete from assistant_secrets where assistant_id = $1 and name = $2 returning value is null").bind(id).bind(&name).fetch_optional(&state.pool).await?;
+    let Some(was_waiting) = deleted else {
         return Err(ApiError::not_found("That secret"));
-    }
+    };
 
     push_secrets(&state, id).await?;
     publish(&state, user.id, id).await?;
+
+    if was_waiting {
+        let declined = PromptRequest { text: format!("I declined your request for {name}. Do not ask for it again unless I bring it up."), ..Default::default() };
+
+        if let Err(error) = wake(&state, user.id, id, declined, &StartOverrides::default()).await {
+            tracing::warn!("could not tell assistant {id} that its request for {name} was declined: {}", error.into_cause());
+        }
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1049,6 +1056,18 @@ pub async fn secret_tool(state: &AppState, conversation_id: Option<Uuid>, tool: 
         publish(state, owner, id).await?;
 
         return Ok((format!("Stored {name}. It reaches working folder sessions as an environment variable when they start."), false));
+    }
+
+    if tool == "assistant_withdraw_secret_request" {
+        let withdrawn = sqlx::query("delete from assistant_secrets where assistant_id = $1 and name = $2 and value is null").bind(id).bind(&name).execute(&state.pool).await?;
+
+        if withdrawn.rows_affected() == 0 {
+            return Ok((format!("Nothing was withdrawn. {name} is not a request waiting for the person; a secret that is already set stays."), true));
+        }
+
+        publish(state, owner, id).await?;
+
+        return Ok((format!("Withdrew the request for {name}."), false));
     }
 
     let existing = sqlx::query_scalar::<_, bool>("select value is not null from assistant_secrets where assistant_id = $1 and name = $2").bind(id).bind(&name).fetch_optional(&state.pool).await?;

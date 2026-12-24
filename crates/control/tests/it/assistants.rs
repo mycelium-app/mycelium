@@ -1082,3 +1082,85 @@ async fn an_assistant_lists_its_sessions_newest_first_with_their_turns_and_the_c
     let (status, _) = other.json(other.get(&format!("/api/v1/assistants/{id}/sessions"))).await;
     assert_eq!(status, 404);
 }
+
+#[tokio::test]
+async fn dismissing_a_secret_request_removes_it_and_tells_the_assistant() {
+    let server = Server::start().await;
+    let calls = vec![("mcp__mycelium__assistant_request_secret", json!({"name": "JELLYFIN_KEY"}))];
+    let (provider, _) = scripted_provider(&server, calls).await;
+    let assistant = create(&server.user, json!({"name": "Jellyfin"})).await;
+    let id = assistant["id"].as_str().unwrap();
+    let chat = prompt_on(&server.user, id, "Check the library", llama(&provider)).await["id"].as_str().unwrap().to_string();
+
+    allow_calls(&server, &chat, 1).await;
+    finished_turns(&server, &chat, 1).await;
+
+    let dismissed = server.user.delete(&format!("/api/v1/assistants/{id}/secrets/JELLYFIN_KEY")).send().await.unwrap();
+    assert_eq!(dismissed.status(), 204);
+
+    let (_, secrets) = server.user.json(server.user.get(&format!("/api/v1/assistants/{id}/secrets"))).await;
+    assert_eq!(secrets, json!([]));
+
+    common::eventually("the assistant to be told", || async { events_text(&server.events(chat.parse().unwrap()).await).contains("I declined your request for JELLYFIN_KEY").then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn deleting_a_secret_that_was_set_tells_the_assistant_nothing() {
+    let server = Server::start().await;
+    let (provider, _) = scripted_provider(&server, Vec::new()).await;
+    let assistant = create(&server.user, json!({"name": "Jellyfin"})).await;
+    let id = assistant["id"].as_str().unwrap();
+    let chat = prompt_on(&server.user, id, "Check the library", llama(&provider)).await["id"].as_str().unwrap().to_string();
+    finished_turns(&server, &chat, 1).await;
+    let (status, _) = server.user.json(server.user.put(&format!("/api/v1/assistants/{id}/secrets/JELLYFIN_KEY")).json(&json!({"value": "abc123def"}))).await;
+    assert_eq!(status, 200);
+
+    let (status, _) = server.user.json(server.user.put(&format!("/api/v1/assistants/{id}/secrets/PLEX_TOKEN")).json(&json!({}))).await;
+    assert_eq!(status, 200);
+
+    for name in ["JELLYFIN_KEY", "PLEX_TOKEN"] {
+        let deleted = server.user.delete(&format!("/api/v1/assistants/{id}/secrets/{name}")).send().await.unwrap();
+        assert_eq!(deleted.status(), 204);
+    }
+
+    let text = common::eventually("the request for PLEX_TOKEN to be declined", || async { Some(events_text(&server.events(chat.parse().unwrap()).await)).filter(|text| text.contains("I declined your request for PLEX_TOKEN")) }).await;
+    assert!(!text.contains("JELLYFIN_KEY"), "{text}");
+}
+
+#[tokio::test]
+async fn an_assistant_withdraws_its_own_waiting_secret_request() {
+    let server = Server::start().await;
+    let calls = vec![
+        ("mcp__mycelium__assistant_request_secret", json!({"name": "JELLYFIN_KEY"})),
+        ("mcp__mycelium__assistant_withdraw_secret_request", json!({"name": "JELLYFIN_KEY"})),
+    ];
+    let (provider, _) = scripted_provider(&server, calls).await;
+    let assistant = create(&server.user, json!({"name": "Jellyfin"})).await;
+    let id = assistant["id"].as_str().unwrap();
+    let chat = prompt_on(&server.user, id, "Check the library", llama(&provider)).await["id"].as_str().unwrap().to_string();
+
+    allow_calls(&server, &chat, 2).await;
+    finished_turns(&server, &chat, 1).await;
+
+    let (_, secrets) = server.user.json(server.user.get(&format!("/api/v1/assistants/{id}/secrets"))).await;
+    assert_eq!(secrets, json!([]));
+    assert!(events_text(&server.events(chat.parse().unwrap()).await).contains("Withdrew the request for JELLYFIN_KEY"));
+}
+
+#[tokio::test]
+async fn an_assistant_cannot_withdraw_a_secret_the_person_has_set() {
+    let server = Server::start().await;
+    let calls = vec![("mcp__mycelium__assistant_withdraw_secret_request", json!({"name": "JELLYFIN_KEY"}))];
+    let (provider, _) = scripted_provider(&server, calls).await;
+    let assistant = create(&server.user, json!({"name": "Jellyfin"})).await;
+    let id = assistant["id"].as_str().unwrap();
+    let (status, _) = server.user.json(server.user.put(&format!("/api/v1/assistants/{id}/secrets/JELLYFIN_KEY")).json(&json!({"value": "abc123def"}))).await;
+    assert_eq!(status, 200);
+    let chat = prompt_on(&server.user, id, "Check the library", llama(&provider)).await["id"].as_str().unwrap().to_string();
+
+    allow_calls(&server, &chat, 1).await;
+    finished_turns(&server, &chat, 1).await;
+
+    let (_, secrets) = server.user.json(server.user.get(&format!("/api/v1/assistants/{id}/secrets"))).await;
+    assert_eq!(secrets[0]["state"], json!("set"));
+}
