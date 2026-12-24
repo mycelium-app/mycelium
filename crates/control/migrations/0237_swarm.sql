@@ -34,3 +34,5 @@ alter table message_proposals drop constraint message_proposals_state_check;
 alter table message_proposals add constraint message_proposals_state_check check (state in ('proposed', 'sent', 'declined', 'withdrawn', 'superseded', 'held'));
 alter table message_proposals add column held_reason text;
 alter table message_proposals add column messenger_id uuid references assistants(id) on delete set null;
+
+alter table conversations add column left_swarm_at timestamptz;

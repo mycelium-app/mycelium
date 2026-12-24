@@ -174,7 +174,7 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
         return Ok(Err("Nothing was proposed. A subagent chat is read-only. Message the conversation it belongs to instead.".to_string()));
     }
 
-    let superseded_ids = sqlx::query_scalar::<_, Uuid>("update message_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and target_id = $2 and state = 'proposed' returning id").bind(conversation_id).bind(target_id).fetch_all(&state.pool).await?;
+    let superseded_ids = sqlx::query_scalar::<_, Uuid>("update message_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and target_id = $2 and state = 'proposed' and messenger_id is null returning id").bind(conversation_id).bind(target_id).fetch_all(&state.pool).await?;
     let superseded = superseded_ids.len() as u64;
 
     for superseded_id in superseded_ids {
@@ -186,6 +186,7 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
     if let (Some(from_group), Some(to_group)) = groups
         && from_group != to_group
         && let Some(messenger_id) = crate::group_connections::messenger(state, owner, from_group, to_group).await?
+        && !messenger_takes_part(state, messenger_id, conversation_id, target_id).await?
     {
         return Box::pin(hand_to_messenger(state, owner, conversation_id, target_id, messenger_id, message, reason, superseded)).await;
     }
@@ -222,6 +223,13 @@ async fn start_assistant_chat(state: &AppState, owner: Uuid, conversation_id: Uu
         return Ok(Err(format!("Nothing was proposed. The assistant {name} has no chat to hold a message for the person to approve, and its group is not connected to this conversation's. Ask the person to connect the groups in Settings, Agent connections, or to start a chat with {name}.")));
     }
 
+    if let (Some(own), Some(target)) = (own_group, group_id)
+        && own != target
+        && crate::group_connections::messenger(state, owner, own, target).await?.is_some_and(|messenger_id| messenger_id != assistant_id)
+    {
+        return Ok(Err(format!("Nothing was sent. A messenger vets messages between these groups, and {name} has no chat yet for it to pass a message to. Ask the person to start a chat with {name}.")));
+    }
+
     let source = sqlx::query_scalar::<_, String>("select coalesce((select a.name from assistants a where a.conversation_id = s.id), s.title) from conversations s where s.id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
     let text = format!("From {}:\n\n{message}", label(conversation_id, &source));
     let woken = crate::assistants::wake(state, owner, assistant_id, PromptRequest { text, origin: Some(RELAY_ORIGIN.to_string()), ..Default::default() }, &crate::assistants::StartOverrides::default()).await;
@@ -239,6 +247,12 @@ async fn start_assistant_chat(state: &AppState, owner: Uuid, conversation_id: Uu
         .await?;
 
     Ok(Ok((publish(state, owner, find_owned(state, id, owner).await?), Delivery::Sent(prompts::Sent::Delivered), 0)))
+}
+
+async fn messenger_takes_part(state: &AppState, messenger_id: Uuid, conversation_id: Uuid, target_id: Uuid) -> ApiResult<bool> {
+    let takes_part = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations where id in ($1, $2) and assistant_id = $3)").bind(conversation_id).bind(target_id).bind(messenger_id).fetch_one(&state.pool).await?;
+
+    Ok(takes_part)
 }
 
 #[allow(clippy::too_many_arguments)]

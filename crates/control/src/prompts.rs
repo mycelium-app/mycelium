@@ -234,6 +234,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     }
 
     state.publish(Some(owner), StreamMessage::Conversation(row.to_proto()?));
+    crate::swarm::changed(state, owner);
     publish_queue(state, owner, conversation_id).await?;
 
     if from_goal {
@@ -275,10 +276,11 @@ pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .await;
     let sent = idempotency::settle(claim, outcome, |_| None).await?;
 
-    let attended = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set flagged_at = null, flag_reason = null where id = $1 and owner = $2 and flagged_at is not null returning {CONVERSATION_COLUMNS}"))).bind(id).bind(user.id).fetch_optional(&state.pool).await?;
+    let attended = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set managed_by = null, flagged_at = null, flag_reason = null, left_swarm_at = now() where id = $1 and owner = $2 and (managed_by is not null or flagged_at is not null) returning {CONVERSATION_COLUMNS}"))).bind(id).bind(user.id).fetch_optional(&state.pool).await?;
 
     if let Some(attended) = attended {
         state.publish(Some(user.id), StreamMessage::Conversation(attended.to_proto()?));
+        crate::swarm::changed(&state, user.id);
     }
 
     match sent {

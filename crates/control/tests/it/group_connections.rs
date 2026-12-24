@@ -477,7 +477,7 @@ async fn a_started_conversation_is_managed_by_its_starter_and_the_starter_is_not
 }
 
 #[tokio::test]
-async fn the_manager_flags_a_managed_conversation_and_the_flag_clears_when_the_person_writes_in_it() {
+async fn the_manager_flags_a_managed_conversation_and_the_person_takes_it_over_by_writing_in_it() {
     let mut fleet = fleet().await;
     let new_chat = started_chat(&mut fleet).await;
 
@@ -492,7 +492,7 @@ async fn the_manager_flags_a_managed_conversation_and_the_flag_clears_when_the_p
 
     let attended = conversation(&fleet.server, new_chat).await;
     assert_eq!((attended.get("flagged_at"), attended.get("flag_reason")), (None, None));
-    assert_eq!(attended["managed_by"], json!(fleet.yucca_chat.to_string()));
+    assert_eq!(attended.get("managed_by"), None);
 }
 
 #[tokio::test]

@@ -543,6 +543,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             };
             let label = message_proposals::label(flagged.id, &flagged.title);
             state.publish(Some(owner), StreamMessage::Conversation(flagged.to_proto()?));
+            crate::swarm::changed(state, owner);
 
             ToolReply::text(&format!("Flagged {label} ({}) for the person.", flagged.id), false)
         }
