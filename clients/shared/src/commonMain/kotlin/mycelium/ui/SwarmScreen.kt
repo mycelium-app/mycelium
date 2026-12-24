@@ -47,6 +47,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -103,10 +105,10 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             BarTitle("Swarm")
 
             if (!phone && shown != null) {
-                Label(swarmSummary(shown), Modifier.weight(1f, fill = false), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
+                Label(swarmSummary(shown), Modifier.weight(1f), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
+            } else {
+                Spacer(Modifier.weight(1f))
             }
-
-            Spacer(Modifier.weight(1f))
 
             if (phone) {
                 Segmented(listOf(BoardView, GraphView), view, { view = it }, "Swarm view")
@@ -321,7 +323,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.size(NodeTarget, (radius * 2 + 4).dp))
-                Label(agent.name, style = Tokens.Type.Meta, color = colors.text, maxLines = 1)
+                Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Meta.copy(textAlign = TextAlign.Center), colors.text, maxLines = 2)
             }
         }
 
@@ -477,28 +479,23 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                 }
             }
 
-            var draft by rememberSaveable { mutableStateOf("") }
+            var draft by remember { mutableStateOf(TextFieldValue("")) }
+            val source = remember { MutableInteractionSource() }
 
             fun send() {
-                if (draft.isBlank()) {
+                if (draft.text.isBlank()) {
                     return
                 }
 
-                store.promptAssistant(assistant, draft)
-                draft = ""
+                store.promptAssistant(assistant, draft.text)
+                draft = TextFieldValue("")
                 onExpanded(true)
             }
 
-            TextInput(
-                draft,
-                { draft = it },
-                "Message the overseer",
-                Modifier.fillMaxWidth(),
-                placeholder = "Ask the overseer to change the swarm",
-                showLabel = false,
-                onSubmit = ::send,
-                trailing = { MyButton(::send, icon = MyIcon.Send, description = "Send", size = ButtonSize.Sm, muted = true) },
-            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                MessageField(draft, { draft = it }, source, ::send, onPaste = { false }, onKey = { false }, Modifier.weight(1f), placeholder = "Ask the overseer to change the swarm")
+                MyButton(::send, icon = MyIcon.Send, description = "Send", muted = true)
+            }
         }
     }
 }

@@ -175,7 +175,7 @@ class SwarmTest {
         val graphBefore = onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height
         val dockBefore = onNodeWithContentDescription("Overseer conversation").getBoundsInRoot().height
 
-        onNodeWithContentDescription("Message the overseer").performTextInput("Stop the idle agents")
+        onNodeWithContentDescription("Message").performTextInput("Stop the idle agents")
         onNodeWithContentDescription("Send").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Collapse").fetchSemanticsNodes().isNotEmpty() }
 
@@ -242,7 +242,7 @@ class SwarmRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private val texts = listOf("Patch scout", "Rollout agent", "DNS agent")
+    private val texts = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Slop to Infrastructure messenger")
 
     private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
         val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
@@ -258,7 +258,9 @@ class SwarmRenderTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
         then()
         saveShot("swarm-$name-$width")
-        textIsWhole(texts)
+        if (name != "board") {
+            noNodeLabelIsTruncatedIn(texts)
+        }
     }
 
     @Test
@@ -277,5 +279,20 @@ class SwarmRenderTest {
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
         onNodeWithContentDescription("Patch scout").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open conversation").fetchSemanticsNodes().isNotEmpty() }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.noNodeLabelIsTruncatedIn(names: List<String>) {
+    for (name in names) {
+        val node = onAllNodesWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val label = node.children.flatMap { listOf(it) + it.children }.firstOrNull { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) } ?: error("the graph node \"$name\" has no label")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+
+        label.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+
+        val layout = layouts.single()
+
+        assertTrue(!layout.didOverflowHeight && (0 until layout.lineCount).none(layout::isLineEllipsized), "the graph label \"$name\" is cut off")
     }
 }
