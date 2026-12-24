@@ -51,6 +51,7 @@ import mycelium.api.Directories
 import mycelium.api.DirectoryEntry
 import mycelium.api.Experiments
 import mycelium.api.ApiException
+import mycelium.api.ConnectionLost
 import mycelium.api.ControlPlaneUnreachable
 import mycelium.api.newClientId
 import mycelium.api.reusingIdAfterDroppedConnection
@@ -568,7 +569,7 @@ class Store(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                val reason = (failure as? ApiException)?.message ?: Offline
+                val reason = if (failure is ApiException && failure !is ConnectionLost) failure.message else Offline
 
                 updateOutbox { it.replacing(target, outgoing.clientId) { held -> held.copy(failure = reason) } }
             } finally {
