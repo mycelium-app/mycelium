@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.201
+
+- The Windows and macOS node apps build again. Mycelium v0.34.200 published no release because those builds failed. This release carries its changes: Swarm board posts show their Markdown formatted.
+
 ## v0.34.200
 
 - Posts on the Swarm board show their Markdown formatted, as the Overseer dock does: bold text, lists, links and code. Agent posts stay muted.
