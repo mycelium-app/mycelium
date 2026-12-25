@@ -43,8 +43,28 @@ pub fn relayed(places: &Places, env: &[(String, String)]) -> Relayed {
     relayed
 }
 
-fn is_mycelium(name: &str) -> bool {
+pub fn is_mycelium(name: &str) -> bool {
     MYCELIUM_SERVERS.contains(&name)
+}
+
+pub fn relay_mycelium(relay: &str, servers: &mut [Value]) -> HashMap<String, String> {
+    let mut addresses = HashMap::new();
+
+    for server in servers {
+        let (Some(name), Some(address)) = (server["name"].as_str().map(str::to_string), server["url"].as_str().map(str::to_string)) else {
+            continue;
+        };
+        let query = address.split_once('?').map(|(_, query)| format!("?{query}")).unwrap_or_default();
+
+        server["url"] = format!("{}{query}", relay_url(relay, &name)).into();
+        addresses.insert(name, address);
+    }
+
+    addresses
+}
+
+fn relay_url(relay: &str, name: &str) -> String {
+    format!("{relay}/http/{}", percent_encode(name))
 }
 
 pub fn into_environment(agent: AgentId, mut env: Vec<(String, String)>, servers: Map<String, Value>) -> Vec<(String, String)> {
@@ -82,7 +102,7 @@ impl Places<'_> {
     }
 
     fn relay_url(&self, name: &str) -> String {
-        format!("{}/http/{}", self.url, percent_encode(name))
+        relay_url(self.url, name)
     }
 
     fn folders_from_the_top(&self) -> Vec<&Path> {

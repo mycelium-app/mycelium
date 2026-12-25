@@ -1,4 +1,5 @@
 use super::Firewall;
+use super::servers::is_mycelium;
 use crate::agents::resolve_program;
 use crate::config::{percent_encode, write_private_file};
 use anyhow::{Context, Result};
@@ -9,7 +10,7 @@ use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
 use chrono::Utc;
-use mycelium_proto::firewall::{EventKind, Exchange, Way};
+use mycelium_proto::firewall::{EventKind, Exchange, RuleKind, Way};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -95,7 +96,7 @@ enum CheckAnswer {
 
 #[derive(Clone)]
 enum Checker {
-    Here { firewall: Firewall, conversation_id: Uuid },
+    Here { firewall: Firewall, conversation_id: Uuid, only: Option<RuleKind> },
     There { http: reqwest::Client, url: String },
 }
 
@@ -106,7 +107,7 @@ impl Checker {
         }
 
         match self {
-            Checker::Here { firewall, conversation_id } => check_message(firewall, *conversation_id, way, &asked, message),
+            Checker::Here { firewall, conversation_id, only } => check_message(firewall, *conversation_id, *only, way, &asked, message),
             Checker::There { http, url } => {
                 let request = CheckRequest { way, asked, message };
                 let started = Instant::now();
@@ -130,17 +131,17 @@ impl Checker {
     }
 }
 
-fn check_message(firewall: &Firewall, conversation_id: Uuid, way: Way, asked: &Asked, mut message: Value) -> Result<Value, String> {
+fn check_message(firewall: &Firewall, conversation_id: Uuid, only: Option<RuleKind>, way: Way, asked: &Asked, mut message: Value) -> Result<Value, String> {
     let context = firewall.context(conversation_id).ok_or(UNAVAILABLE)?;
     let exchange = Exchange { at: Utc::now(), way, kind: EventKind::Mcp, destination: &asked.destination, request: &asked.request };
 
     if message.is_string() {
-        return firewall.filter(&context, &exchange, &message);
+        return firewall.filter(&context, &exchange, only, &message);
     }
 
     for field in MESSAGE_FIELDS {
         if let Some(content) = message.get(field) {
-            let filtered = firewall.filter(&context, &exchange, content)?;
+            let filtered = firewall.filter(&context, &exchange, only, content)?;
             message[field] = filtered;
         }
     }
@@ -352,7 +353,7 @@ async fn answer_check(State(serving): State<Arc<Serving>>, Path(token): Path<Str
     let Some(conversation_id) = serving.firewall.conversation_of(&token) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let answer = match check_message(&serving.firewall, conversation_id, request.way, &request.asked, request.message) {
+    let answer = match check_message(&serving.firewall, conversation_id, None, request.way, &request.asked, request.message) {
         Ok(message) => CheckAnswer::Passed(message),
         Err(reason) => CheckAnswer::Blocked(reason),
     };
@@ -391,7 +392,7 @@ async fn forward(State(serving): State<Arc<Serving>>, Path((token, server)): Pat
     let Ok(body) = to_bytes(body, usize::MAX).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let checker = Checker::Here { firewall: serving.firewall.clone(), conversation_id };
+    let checker = Checker::Here { firewall: serving.firewall.clone(), conversation_id, only: is_mycelium(&server).then_some(RuleKind::EnvValues) };
     let earlier = onward.connection.as_ref().and_then(|id| held(&serving.connections).get(id).cloned());
     let answers_elsewhere = earlier.is_some();
     let (answers, injected) = mpsc::unbounded_channel();
@@ -585,7 +586,7 @@ fn take_event(held: &mut Vec<u8>, searched: &mut usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mycelium_proto::firewall::{FirewallAction, FirewallRule, MASK, RuleKind, RuleScope, RuleSet};
+    use mycelium_proto::firewall::{FirewallAction, FirewallRule, MASK, RuleScope, RuleSet};
     use mycelium_proto::link::NodeToControl;
     use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
 
@@ -601,7 +602,7 @@ mod tests {
     }
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, pattern: pattern.map(String::from), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: pattern.map(String::from).into_iter().collect(), scope: RuleScope::All, enabled: true }
     }
 
     fn node() -> Node {
@@ -674,7 +675,7 @@ mod tests {
     #[tokio::test]
     async fn a_blocked_tool_call_is_answered_with_an_error_and_never_sent_to_the_server() {
         let mut node = node();
-        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id });
+        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id, only: None });
 
         agent.say(call(1, &format!("find {SECRET}"))).await;
         assert_eq!(agent.hear().await, json!({"jsonrpc": "2.0", "id": 1, "error": {"code": REFUSED, "message": HELD_BACK}}));
@@ -687,7 +688,7 @@ mod tests {
     #[tokio::test]
     async fn a_tool_result_with_a_blocked_keyword_never_reaches_the_agent() {
         let mut node = node();
-        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id });
+        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id, only: None });
 
         agent.say(call(1, "plans")).await;
         server.hear().await;
@@ -700,7 +701,7 @@ mod tests {
     #[tokio::test]
     async fn a_redacted_result_loses_only_the_match_and_a_list_of_tools_is_left_alone() {
         let node = node();
-        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id });
+        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id, only: None });
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
         let tools = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "search", "description": "Finds internal-only pages"}]}});
 
@@ -718,7 +719,7 @@ mod tests {
     #[tokio::test]
     async fn the_server_is_told_when_the_agent_has_closed_its_input() {
         let node = node();
-        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id });
+        let (mut agent, mut server) = stdio(Checker::Here { firewall: node.firewall.clone(), conversation_id: node.conversation_id, only: None });
 
         agent.say(call(1, "willow")).await;
         drop(agent);
@@ -789,6 +790,49 @@ mod tests {
 
         let held_back = send(call(4, "stream internal-only")).await.unwrap().text().await.unwrap();
         assert!(held_back.contains(HELD_BACK) && !held_back.contains("internal-only"), "{held_back}");
+    }
+
+    #[tokio::test]
+    async fn a_mycelium_tool_call_with_a_project_env_value_stops_at_the_node_and_only_that_rule_applies_there() {
+        const ENV_VALUE: &str = "atlas-9876543210-willow";
+
+        let mut node = node();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join(".env"), format!("HUB_SESSION={ENV_VALUE}\n")).unwrap();
+        let token = node.firewall.start_session(node.conversation_id, vec![("HUB_SECRET".into(), SECRET.into())], Some(project.path()));
+        let rules = vec![
+            rule(RuleKind::EnvValues, Way::Outgoing, FirewallAction::Block, None),
+            rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None),
+            rule(RuleKind::Custom, Way::Incoming, FirewallAction::Block, Some("internal-only")),
+            rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Block, Some("sirius")),
+        ];
+        node.firewall.update(Uuid::from_u128(1), RuleSet { rules, ..RuleSet::default() });
+
+        let (received, mut at_control) = mpsc::unbounded_channel();
+        let port = serve(node.firewall.clone()).await.unwrap();
+        let mut servers = vec![json!({"type": "http", "name": "mycelium", "url": upstream(received).await})];
+        let addresses = crate::firewall::servers::relay_mycelium(&format!("http://127.0.0.1:{port}/{token}"), &mut servers);
+        node.firewall.set_servers(node.conversation_id, addresses);
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = |message: Value| http.post(servers[0]["url"].as_str().unwrap()).header("x-key", "placeholder").json(&message).send();
+
+        let refused: Value = send(call(1, &format!("keep {ENV_VALUE} near sirius"))).await.unwrap().json().await.unwrap();
+        assert_eq!(refused["error"]["message"], HELD_BACK);
+        assert!(at_control.try_recv().is_err());
+
+        let Ok(NodeToControl::FirewallEvent(event)) = node.events.try_recv() else {
+            panic!("the node reports the call it held back");
+        };
+        assert_eq!((event.destination.as_str(), event.label.as_str()), ("mycelium · search", ".env value HUB_SESSION"));
+        let shown = format!("{} {} {} {}", event.destination, event.label, event.request, event.excerpt);
+        assert!(!ENV_VALUE.as_bytes().windows(4).any(|part| shown.contains(std::str::from_utf8(part).unwrap())), "{shown}");
+        assert!(!shown.contains("sirius"), "{shown}");
+
+        let left_to_control = call(2, &format!("{SECRET} internal-only sirius"));
+        let answer: Value = send(left_to_control.clone()).await.unwrap().json().await.unwrap();
+        assert_eq!(at_control.try_recv().unwrap(), left_to_control);
+        assert_eq!(answer, result(2, &format!("{SECRET} internal-only sirius")));
+        assert!(node.events.try_recv().is_err());
     }
 
     #[tokio::test]
