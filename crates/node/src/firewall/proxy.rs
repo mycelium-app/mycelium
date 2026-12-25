@@ -922,7 +922,7 @@ mod tests {
     }
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "Agent secrets".into(), way, network_action: action, mcp_action: FirewallAction::Log, pattern: pattern.map(String::from), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "Agent secrets".into(), way, network_action: action, mcp_action: FirewallAction::Log, patterns: pattern.into_iter().map(String::from).collect(), scope: RuleScope::All, enabled: true }
     }
 
     async fn setup(scheme: &str, rules: Vec<FirewallRule>, allowances: Vec<Allowance>, answer: Answer) -> Setup {
@@ -1084,7 +1084,7 @@ mod tests {
         setup.client.post(&setup.address).body("about orion").send().await.unwrap();
 
         assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, "about orion");
-        assert_eq!(setup.event().label, "Keyword orion");
+        assert_eq!(setup.event().label, "Custom string");
     }
 
     #[tokio::test]
