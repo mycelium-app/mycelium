@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.194
+
+- A key or other match in a request to a model provider is masked before it leaves the node, and the turn goes on. The history is masked on every later turn, so one key in a conversation no longer stops it for good. Each match is logged once per conversation, rule and host. Requests to other hosts are still blocked.
+
 ## v0.34.193
 
 - OpenSSL clients such as `curl` and Python trust the HTTPS certificates the node firewall presents. Each certificate named the firewall's authority instead of the host, so OpenSSL reported "self-signed certificate".

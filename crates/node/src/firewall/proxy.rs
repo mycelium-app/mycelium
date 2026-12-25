@@ -105,6 +105,7 @@ enum Treatment {
     Rewrite,
     Keep,
     Refuse,
+    Mask,
 }
 
 struct Part {
@@ -488,7 +489,11 @@ impl Firewall {
 
     fn inspect(&self, context: &SessionContext, exchange: &Exchange<'_>, with_model: bool, parts: &[Part]) -> Result<Vec<String>, String> {
         let mut engine = writing(&self.engine);
-        let treatment = |part: &Part| if with_model { Treatment::Keep } else { part.treatment };
+        let treatment = |part: &Part| match (with_model, exchange.way, part.treatment) {
+            (false, _, own) => own,
+            (true, Way::Outgoing, Treatment::Rewrite) => Treatment::Mask,
+            (true, _, _) => Treatment::Keep,
+        };
         let verdicts: Vec<Verdict> = parts.iter().map(|part| treated(engine.check(context, exchange.way, exchange.kind, exchange.destination, &part.text), treatment(part))).collect();
         let passed: Result<Vec<String>, String> = verdicts.iter().zip(parts).map(|(verdict, part)| mycelium_proto::firewall::apply(verdict, &part.text).map_err(|blocked| blocked.message())).collect();
         let mut reported = HashSet::new();
@@ -533,13 +538,14 @@ impl Firewall {
 }
 
 fn treated(mut verdict: Verdict, treatment: Treatment) -> Verdict {
-    let instead = match treatment {
+    let (from, instead) = match treatment {
         Treatment::Rewrite => return verdict,
-        Treatment::Keep => FirewallAction::Log,
-        Treatment::Refuse => FirewallAction::Block,
+        Treatment::Keep => (FirewallAction::Redact, FirewallAction::Log),
+        Treatment::Refuse => (FirewallAction::Redact, FirewallAction::Block),
+        Treatment::Mask => (FirewallAction::Block, FirewallAction::Redact),
     };
 
-    for found in verdict.matches.iter_mut().filter(|found| found.action == FirewallAction::Redact) {
+    for found in verdict.matches.iter_mut().filter(|found| found.action == from) {
         found.action = instead;
     }
 
@@ -1078,7 +1084,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_email_reaches_a_model_host_byte_for_byte_and_is_logged_once() {
+    async fn an_email_reaches_a_model_host_masked_and_is_logged_once() {
         for host in [MODEL_HOST, "api.anthropic.com"] {
             let mut setup = setup("http", vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None)], vec![], plain()).await;
             setup.proxy.firewall.trust_provider(CONVERSATION, Some(("https://models.example.org/v1", None)));
@@ -1087,11 +1093,11 @@ mod tests {
 
             for _ in 0..2 {
                 setup.client.post(&model).body(body).send().await.unwrap();
-                assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, body);
+                assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, format!("{{\"messages\": [\"write to {MASK}\"]}}"));
             }
 
             let event = setup.event();
-            assert_eq!(event.action, FirewallAction::Log);
+            assert_eq!(event.action, FirewallAction::Redact);
             assert!(event.destination.starts_with(host));
             assert!(setup.events.try_recv().is_err());
 
@@ -1124,17 +1130,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_secret_is_still_refused_on_its_way_to_a_model_host() {
+    async fn a_secret_on_its_way_to_a_model_host_arrives_masked_and_is_logged_once() {
         let mut setup = setup("http", vec![block_secrets()], vec![], plain()).await;
+        let model = setup.address.replace(HOST, "api.anthropic.com");
+        let first = format!("{{\"messages\": [\"use {SECRET}\"]}}");
+        let later = format!("{{\"messages\": [\"use {SECRET}\", \"done\", \"next\"]}}");
 
-        for _ in 0..2 {
-            let answer = setup.client.post(setup.address.replace(HOST, "api.anthropic.com")).body(SECRET).send().await.unwrap();
+        for body in [&first, &later] {
+            let answer = setup.client.post(&model).body(body.clone()).send().await.unwrap();
 
-            assert_eq!(answer.status(), StatusCode::FORBIDDEN);
-            assert_eq!(setup.event().action, FirewallAction::Block);
+            assert_eq!(answer.status(), StatusCode::OK);
+            assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, body.replace(SECRET, MASK));
         }
 
-        assert!(setup.received.lock().unwrap().is_empty());
+        let event = setup.event();
+        assert_eq!(event.action, FirewallAction::Redact);
+        assert!(event.destination.starts_with("api.anthropic.com"));
+        assert!(setup.events.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -1153,16 +1165,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_compressed_body_is_read_before_it_is_sent() {
-        let setup = setup("http", vec![block_secrets()], vec![], plain()).await;
-        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        packed.write_all(SECRET.as_bytes()).unwrap();
-        let answer = setup.client.post(&setup.address).header("content-encoding", "gzip").body(packed.finish().unwrap()).send().await.unwrap();
-
-        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
-    }
-
-    #[tokio::test]
     async fn an_openssl_client_trusts_the_certificate_the_proxy_presents() {
         let setup = setup("https", vec![block_secrets()], vec![], plain()).await;
         let authority = setup.folders[0].path().join("authority.pem");
@@ -1172,6 +1174,16 @@ mod tests {
 
         assert_eq!(String::from_utf8_lossy(&curl.stderr), "");
         assert_eq!(String::from_utf8_lossy(&curl.stdout), "thanks");
+    }
+
+    #[tokio::test]
+    async fn a_compressed_body_is_read_before_it_is_sent() {
+        let setup = setup("http", vec![block_secrets()], vec![], plain()).await;
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        packed.write_all(SECRET.as_bytes()).unwrap();
+        let answer = setup.client.post(&setup.address).header("content-encoding", "gzip").body(packed.finish().unwrap()).send().await.unwrap();
+
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
