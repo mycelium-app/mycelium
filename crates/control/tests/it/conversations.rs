@@ -2161,6 +2161,51 @@ async fn deleting_a_conversation_removes_the_attachments_nothing_else_uses_and_k
 }
 
 #[tokio::test]
+async fn deleting_a_conversation_keeps_an_attachment_used_anywhere_else() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let doomed = started_conversation(&server, &mut link, None).await;
+    let kept = started_conversation(&server, &mut link, None).await;
+    let user = &server.user;
+    let mut attached = Vec::new();
+
+    for place in ["issue", "comment", "draft", "project avatar", "assistant avatar", "drawn artboard", "remote image"] {
+        let (_, attachment) = user.json(user.post(&format!("/api/v1/conversations/{doomed}/attachments")).query(&[("name", "a.png")]).header("content-type", "image/png").body(format!("used as {place}"))).await;
+        attached.push((place, attachment));
+    }
+
+    let sha_of = |wanted: &str| attached.iter().find(|(place, _)| *place == wanted).unwrap().1["sha256"].as_str().unwrap().to_string();
+    let markdown = |place: &str| format!("See ![a.png](/api/v1/attachments/{})", sha_of(place));
+    let (_, group) = user.json(user.post("/api/v1/groups").json(&json!({"name": "slop"}))).await;
+    let (_, issue) = user.json(user.post("/api/v1/group-issues").json(&json!({"group_id": group["id"], "title": "Chips", "body": markdown("issue")}))).await;
+    let (commented, _) = user.json(user.post(&format!("/api/v1/group-issues/{}/comments", issue["id"].as_str().unwrap())).json(&json!({"body": markdown("comment")}))).await;
+    let (drafted, _) = user.json(user.put("/api/v1/group-issue-draft").json(&json!({"group_id": group["id"], "title": "Next", "body": markdown("draft")}))).await;
+    let (_, artifact) = user.json(user.post("/api/v1/artifacts").json(&json!({"kind": "design", "title": "Landing"}))).await;
+    let artifact = artifact["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    assert!(commented < 300 && drafted < 300, "comment {commented}, draft {drafted}");
+    sqlx::query("insert into projects (owner, node_id, name, path, avatar_sha256) select owner, node_id, 'Okapi', '/okapi', $2 from conversations where id = $1").bind(kept).bind(sha_of("project avatar")).execute(&server.pool).await.unwrap();
+    sqlx::query("insert into assistants (owner, name, avatar_sha256) select owner, 'Atlas', $2 from conversations where id = $1").bind(kept).bind(sha_of("assistant avatar")).execute(&server.pool).await.unwrap();
+    sqlx::query("insert into artboard_renders (artifact_id, version, artboard, sha256) values ($1, 1, 'a1', $2)").bind(artifact).bind(sha_of("drawn artboard")).execute(&server.pool).await.unwrap();
+    sqlx::query("insert into remote_images (owner, conversation_id, url, allowed_by, sha256, media_type) select owner, id, 'https://example.com/a.png', 'click', $2, 'image/png' from conversations where id = $1").bind(kept).bind(sha_of("remote image")).execute(&server.pool).await.unwrap();
+    let attachments: Vec<&serde_json::Value> = attached.iter().map(|(_, attachment)| attachment).collect();
+    let (sent, _) = user.json(user.post(&format!("/api/v1/conversations/{doomed}/prompt")).json(&json!({"text": "see", "attachments": attachments}))).await;
+    user.json(user.patch(&format!("/api/v1/conversations/{doomed}")).json(&json!({"archived": true}))).await;
+
+    let (deleted, _) = user.json(user.delete(&format!("/api/v1/conversations/{doomed}"))).await;
+
+    let mut lost = Vec::new();
+
+    for (place, attachment) in &attached {
+        if user.get(&format!("/api/v1/attachments/{}", attachment["sha256"].as_str().unwrap())).send().await.unwrap().status() != 200 {
+            lost.push(*place);
+        }
+    }
+
+    assert_eq!((sent, deleted), (204, 204));
+    assert_eq!(lost, Vec::<&str>::new());
+}
+
+#[tokio::test]
 async fn migration_0033_gives_back_the_predicted_title_only_to_titles_the_user_never_set() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
