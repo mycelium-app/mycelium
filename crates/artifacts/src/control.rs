@@ -9,7 +9,6 @@ use url::Url;
 pub struct Artifact {
     pub kind: String,
     pub title: String,
-    pub public: bool,
     pub media_type: String,
 }
 
@@ -85,7 +84,6 @@ impl ControlClient {
                 Ok(Ok(Artifact {
                     kind,
                     title: text("title").unwrap_or_default(),
-                    public: artifact["public"].as_bool().unwrap_or(false),
                     media_type: text("media_type").or_else(|| body["latest"]["media_type"].as_str().map(str::to_string)).unwrap_or_default(),
                 }))
             }

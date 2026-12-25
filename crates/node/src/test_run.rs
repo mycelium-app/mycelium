@@ -36,7 +36,7 @@ fn number_before(line: &str, word: &str) -> Option<u32> {
 
 pub fn summarise(output: &str) -> Summary {
     let mut summary = Summary::default();
-    let mut add = |field: &mut Option<u32>, count: u32| *field = Some(field.unwrap_or(0) + count);
+    let add = |field: &mut Option<u32>, count: u32| *field = Some(field.unwrap_or(0) + count);
 
     for line in output.lines() {
         let line = line.trim();

@@ -25,10 +25,6 @@ pub fn media_type(kind: ArtifactKind) -> Option<&'static str> {
     }
 }
 
-pub fn is_json_kind(kind: ArtifactKind) -> bool {
-    media_type(kind).is_some_and(|media_type| media_type != TYPST_MEDIA_TYPE)
-}
-
 pub fn default_content(kind: ArtifactKind, title: &str) -> Option<Vec<u8>> {
     let value = match kind {
         ArtifactKind::Drawing => json!({"type": "excalidraw", "version": 2, "source": "mycelium", "elements": [], "appState": {}, "files": {}}),

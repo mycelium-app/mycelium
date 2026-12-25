@@ -993,7 +993,7 @@ async fn a_chat_starts_its_environment_on_the_only_node_that_can_run_one() {
 
 #[tokio::test]
 async fn a_chat_starts_on_the_node_used_last_and_an_explicit_node_wins() {
-    let mut fixture = fixture(Some(capable())).await;
+    let fixture = fixture(Some(capable())).await;
     let mut desktop = second_capable_node(&fixture, "desktop").await;
     make_chat(&fixture).await;
 

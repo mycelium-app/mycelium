@@ -629,7 +629,7 @@ async fn a_credits_refusal_recorded_after_a_fresh_reading_clears_once_that_readi
     let now = chrono::Utc::now();
     let window = |name: &str, used: f64, resets_at: chrono::DateTime<chrono::Utc>| mycelium_proto::conversation::UsageWindow { name: name.into(), used_percent: used, resets_at: Some(resets_at), rate_per_hour: None, runs_out_at: None };
     let codex = mycelium_proto::conversation::LoginInfo { agent: AgentId::Codex, windows: vec![window("five_hour", 0.0, now + chrono::Duration::hours(5)), window("seven_day", 0.0, now + chrono::Duration::days(7))], usage_read_at: Some(now - chrono::Duration::minutes(2)), out_of_credits: Some(true), ..with_usage("alex@example.com", 100) };
-    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    let link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
     sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'codex', 'alex@example.com', null)").bind(link.id).execute(&server.pool).await.unwrap();
 
     let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
@@ -641,7 +641,7 @@ async fn a_credits_refusal_recorded_after_a_fresh_reading_clears_once_that_readi
 async fn a_credits_refusal_still_shows_out_of_credits_while_a_window_is_spent() {
     let server = Server::start().await;
     let codex = reading(AgentId::Codex, "alex@example.com", 100.0, chrono::Duration::hours(4), Some(true));
-    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
+    let link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 90), codex]).await;
     sqlx::query("insert into account_limits (node_id, agent, account, limited_until) values ($1, 'codex', 'alex@example.com', null)").bind(link.id).execute(&server.pool).await.unwrap();
 
     let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;

@@ -401,7 +401,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         .await?;
         payload = json!({"kind": if from_chat { "model" } else { "handoff" }, "agent": CHAT_AGENT, "provider_id": provider.id, "provider_name": provider.name, "model": model, "from": from, "reason": reason});
     } else {
-        let Some((node_id, cwd, node_name, project_id, scratch, restores_scratch)) = handoff else {
+        let Some((node_id, cwd, _, project_id, scratch, restores_scratch)) = handoff else {
             return Err(ApiError::bad_request("folder_required", "Choose a node and folder to continue on."));
         };
 

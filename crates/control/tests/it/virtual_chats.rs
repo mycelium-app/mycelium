@@ -1,4 +1,4 @@
-use crate::common::{self, NodeLink, Server};
+use crate::common::{NodeLink, Server};
 use serde_json::{Value, json};
 use uuid::Uuid;
 

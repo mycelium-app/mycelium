@@ -150,10 +150,6 @@ impl ServerRow {
         self.known_app()?.api.as_ref()
     }
 
-    pub fn is_outline(&self) -> bool {
-        self.known_app().is_some_and(|app| app.id == "outline")
-    }
-
     pub fn key_header(&self) -> &'static str {
         self.known_app().map_or(DEFAULT_KEY_HEADER, |app| app.key_header)
     }

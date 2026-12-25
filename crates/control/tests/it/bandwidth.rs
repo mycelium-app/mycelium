@@ -57,7 +57,7 @@ fn tool_output(lines: usize, seed: usize) -> String {
 }
 
 async fn play_turn(link: &mut NodeLink, conversation: Uuid, mut seq: i64) -> i64 {
-    let mut send = async |link: &mut NodeLink, seq: &mut i64, update: Value| {
+    let send = async |link: &mut NodeLink, seq: &mut i64, update: Value| {
         link.send(NodeToControl::AcpUpdate { conversation_id: conversation, seq: *seq, update }).await;
         *seq += 1;
     };

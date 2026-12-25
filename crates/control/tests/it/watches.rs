@@ -115,7 +115,7 @@ async fn a_watched_turn_end_is_told_exactly_once_when_the_same_turn_is_reported_
     connect(&server, watcher, target).await;
     tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
 
-    say(&mut link, target, 1, "Tagged the release.");
+    say(&mut link, target, 1, "Tagged the release.").await;
     end_turn(&mut link, target, 2).await;
     let first = told(&server, watcher, 1).await;
     assert!(first.contains("finished its turn"), "{first}");
@@ -138,7 +138,7 @@ async fn a_new_turn_of_a_watched_conversation_is_still_told_after_the_queue_drai
     connect(&server, watcher, target).await;
     tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
 
-    say(&mut link, target, 1, "First result.");
+    say(&mut link, target, 1, "First result.").await;
     end_turn(&mut link, target, 2).await;
     let first = told(&server, watcher, 1).await;
     assert!(first.contains("finished its turn"), "{first}");
@@ -146,7 +146,7 @@ async fn a_new_turn_of_a_watched_conversation_is_still_told_after_the_queue_drai
     end_turn(&mut link, watcher, 3).await;
     assert_eq!(prompt(&server, target, "second").await, 204);
     link.expect_prompt().await;
-    say(&mut link, target, 4, "Second result.");
+    say(&mut link, target, 4, "Second result.").await;
     end_turn(&mut link, target, 5).await;
 
     let second = told(&server, watcher, 2).await;
@@ -167,7 +167,7 @@ async fn a_notice_queued_while_the_watcher_works_is_delivered_once_when_the_queu
     connect(&server, watcher, target).await;
     tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
 
-    say(&mut link, target, 1, "Tagged the release.");
+    say(&mut link, target, 1, "Tagged the release.").await;
     end_turn(&mut link, target, 2).await;
 
     let queued = queued_texts(&server, watcher).await;
@@ -201,7 +201,7 @@ async fn a_notice_to_a_busy_chat_watcher_is_queued_once_and_drained_once() {
         (server.conversation(watcher).await["status"] == "working").then_some(())
     }).await;
 
-    say(&mut link, target, 1, "Tagged the release.");
+    say(&mut link, target, 1, "Tagged the release.").await;
     end_turn(&mut link, target, 2).await;
 
     let queued = queued_texts(&server, watcher).await;
