@@ -166,72 +166,73 @@ fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () ->
             return@Dialog
         }
 
-        val shownLocation = location.takeUnless { changingLocation }
+        Column(dialogBody(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+            val shownLocation = location.takeUnless { changingLocation }
 
-        Label(shownLocation?.let { "Roles are documents under Team in ${it.collectionName} on ${it.integrationName}. Add a document there to add a role." } ?: "Roles are documents under Team in an Outline collection. Choose where they live.", style = Tokens.Type.Meta, color = colors.textMuted)
+            Label(shownLocation?.let { "Roles are documents under Team in ${it.collectionName} on ${it.integrationName}. Add a document there to add a role." } ?: "Roles are documents under Team in an Outline collection. Choose where they live.", style = Tokens.Type.Meta, color = colors.textMuted)
 
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            FieldHeading("Role")
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                FieldHeading("Role")
 
-            loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
+                loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
 
-            if (locationRead && shownLocation == null) {
-                RolesLocationPicker(store, location, ::locate)
-            }
+                if (locationRead && shownLocation == null) {
+                    RolesLocationPicker(store, location, ::locate)
+                }
 
-            if (shownLocation != null && roles == null && loading.running) {
-                Label("Reading the roles from Outline", style = Tokens.Type.Meta, color = colors.textMuted)
-            }
+                if (shownLocation != null && roles == null && loading.running) {
+                    Label("Reading the roles from Outline", style = Tokens.Type.Meta, color = colors.textMuted)
+                }
 
-            if (shownLocation != null && roles?.isEmpty() == true) {
-                Label("${shownLocation.collectionName} has no roles yet.", style = Tokens.Type.Meta, color = colors.textMuted)
-                MyButton({ loading { roles = store.api.addBaseTeamRoles() } }, text = "Add the four base roles here", variant = ButtonVariant.Outline)
-            }
+                if (shownLocation != null && roles?.isEmpty() == true) {
+                    Label("${shownLocation.collectionName} has no roles yet.", style = Tokens.Type.Meta, color = colors.textMuted)
+                    MyButton({ loading { roles = store.api.addBaseTeamRoles() } }, text = "Add the four base roles here", variant = ButtonVariant.Outline)
+                }
 
-            for (option in roles.orEmpty()) {
-                RadioRow(role?.name == option.name, { pick(option) }, bordered = true) {
-                    Column(Modifier.weight(1f)) {
-                        Label(option.name)
-                        option.description?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+                for (option in roles.orEmpty()) {
+                    RadioRow(role?.name == option.name, { pick(option) }, bordered = true) {
+                        Column(Modifier.weight(1f)) {
+                            Label(option.name)
+                            option.description?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
+                        }
                     }
+                }
+
+                if (shownLocation != null) {
+                    MyButton({ changingLocation = true }, text = "Change where roles live", muted = true, size = ButtonSize.Sm, flush = true)
                 }
             }
 
-            if (shownLocation != null) {
-                MyButton({ changingLocation = true }, text = "Change where roles live", muted = true, size = ButtonSize.Sm, flush = true)
+            TextInput(name, { name = it; nameError = null }, label = "Name", placeholder = "Patch scout", error = nameError, modifier = Modifier.fillMaxWidth())
+
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                FieldHeading("Group")
+                OptionMenu(
+                    "Group",
+                    groups.map { Choice(it.id, it.name) },
+                    groupId,
+                    { pickedGroup = it },
+                    buttonText = groups.first { it.id == groupId }.name,
+                    variant = ButtonVariant.Outline,
+                )
             }
+
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                FieldHeading("Projects")
+                Label("The repositories it watches and prepares branches in.", style = Tokens.Type.Meta, color = colors.textMuted)
+                OptionMenu(
+                    "Projects",
+                    projectChoices,
+                    null,
+                    { id -> projects = if (id in projects) projects - id else projects + id },
+                    chosen = projects,
+                    buttonText = projectNames(state, projects.toList()).ifEmpty { "Choose projects" },
+                    variant = ButtonVariant.Outline,
+                )
+            }
+
+            TextArea(duty, { duty = it; dutyError = null }, label = "Duty", error = dutyError, minLines = 3)
         }
-
-        TextInput(name, { name = it; nameError = null }, label = "Name", placeholder = "Patch scout", error = nameError, modifier = Modifier.fillMaxWidth())
-
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            FieldHeading("Group")
-            OptionMenu(
-                "Group",
-                groups.map { Choice(it.id, it.name) },
-                groupId,
-                { pickedGroup = it },
-                buttonText = groups.first { it.id == groupId }.name,
-                variant = ButtonVariant.Outline,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            FieldHeading("Projects")
-            Label("The repositories it watches and prepares branches in.", style = Tokens.Type.Meta, color = colors.textMuted)
-            OptionMenu(
-                "Projects",
-                projectChoices,
-                null,
-                { id -> projects = if (id in projects) projects - id else projects + id },
-                chosen = projects,
-                buttonText = projectNames(state, projects.toList()).ifEmpty { "Choose projects" },
-                variant = ButtonVariant.Outline,
-            )
-        }
-
-        TextArea(duty, { duty = it; dutyError = null }, label = "Duty", error = dutyError, minLines = 3)
-
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
