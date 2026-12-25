@@ -144,7 +144,7 @@ private const val GraphView = "Graph"
 private const val UsageView = "Usage"
 private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Accent.Rose)
 internal val Gold = Color(0xFFE2B45F)
-internal val MessengerWhite = Color(0xFFF2F2F2)
+private val MessengerWhite = Color(0xFFF2F2F2)
 
 @Composable
 fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean, creating: Boolean = false, onOpenSettings: () -> Unit = {}) {
@@ -243,7 +243,11 @@ internal fun groupColours(swarm: Swarm?): Map<String?, Color> {
 }
 
 @Composable
+internal fun messengerColour(): Color = if (LocalAppearance.current.dark) MessengerWhite else MyTheme.colors.text
+
+@Composable
 private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
+    val messenger = messengerColour()
     val items: @Composable () -> Unit = {
         for (group in swarm.groups) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +257,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(9.dp)) { drawPath(diamond(Offset(size.width / 2, size.height / 2), size.width / 2), MessengerWhite) }
+            Canvas(Modifier.size(9.dp)) { drawPath(diamond(Offset(size.width / 2, size.height / 2), size.width / 2), messenger) }
             Label("Messenger", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
         }
     }
@@ -400,7 +404,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
 
     val dark = LocalAppearance.current.dark
     val dotColour = if (dark) Color.White else colors.text
-    val messengerEdge = if (dark) MessengerWhite else colors.text
+    val messenger = messengerColour()
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
@@ -470,12 +474,12 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val ends = setOf(kinds[edge.a], kinds[edge.b])
                 val hue = when {
                     OverseerKind in ends -> Gold
-                    MessengerKind in ends -> messengerEdge
+                    MessengerKind in ends -> messenger
                     else -> colors.textFaint
                 }
                 val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
                 val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, now))
-                val dash = if (!dark && hue == messengerEdge) dashes(unit) else null
+                val dash = if (!dark && hue == messenger) dashes(unit) else null
                 val path = Path().apply {
                     moveTo(start.x, start.y)
                     quadraticTo(control.x, control.y, end.x, end.y)
@@ -513,7 +517,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 rings[id]?.takeIf { it > 0f }?.let { fraction ->
                     val reach = radius + RingGap * unit
                     val colour = when (agent.kind) {
-                        MessengerKind -> MessengerWhite
+                        MessengerKind -> messenger
                         OverseerKind -> Gold
                         else -> colours[agent.groupId] ?: colors.textMuted
                     }
@@ -523,7 +527,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 }
 
                 when (agent.kind) {
-                    MessengerKind -> drawPath(diamond(at, radius), MessengerWhite)
+                    MessengerKind -> drawPath(diamond(at, radius), messenger)
                     OverseerKind -> drawCircle(Gold, radius, at)
                     else -> drawCircle(colours[agent.groupId] ?: colors.textMuted, radius, at)
                 }
@@ -638,7 +642,7 @@ private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colo
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Dot(if (agent.kind == MessengerKind) MessengerWhite else colours[agent.groupId] ?: colors.textMuted)
+            Dot(if (agent.kind == MessengerKind) messengerColour() else colours[agent.groupId] ?: colors.textMuted)
             Label(agent.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
         }
 
@@ -937,7 +941,7 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
                 val author = state.swarm?.agents?.firstOrNull { it.id == post.assistantId || (it.conversationId != null && it.conversationId == post.conversationId) }
                 val dot = when {
                     author?.kind == OverseerKind -> Gold
-                    author?.kind == MessengerKind -> MessengerWhite
+                    author?.kind == MessengerKind -> messengerColour()
                     post.authorKind == "person" -> colors.text
                     else -> colours[post.groupId] ?: colors.textMuted
                 }

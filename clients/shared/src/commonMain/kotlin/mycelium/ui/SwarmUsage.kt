@@ -232,7 +232,7 @@ private fun usageCell(row: SwarmUsageRow, column: SwarmUsageColumn, place: (Swar
 
 @Composable
 private fun agentColour(row: SwarmUsageRow, colours: Map<String?, Color>): Color = when (row.kind) {
-    MessengerKind -> MessengerWhite
+    MessengerKind -> messengerColour()
     OverseerKind -> Gold
     else -> colours[row.groupId] ?: MyTheme.colors.textMuted
 }
