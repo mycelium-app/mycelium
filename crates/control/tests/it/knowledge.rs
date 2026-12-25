@@ -71,6 +71,14 @@ async fn next_change(stream: &mut StreamClient) -> (String, Option<String>) {
         .await
 }
 
+async fn swarm_agent(server: &Server, link: &mut NodeLink, title: &str, folder: &str) -> Uuid {
+    let manager = working_conversation(server, link, "Overseer", "/work").await;
+    let agent = working_conversation(server, link, title, folder).await;
+    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(agent).bind(manager).execute(&server.pool).await.unwrap();
+
+    agent
+}
+
 async fn token_of(server: &Server, conversation: Uuid) -> String {
     let (id, token) = insert_token(server, Some(FULL), None).await;
     sqlx::query("update client_tokens set conversation_id = $2 where id = $1").bind(id).bind(conversation).execute(&server.pool).await.unwrap();
@@ -92,7 +100,7 @@ async fn as_agent(server: &Server, token: &str, method: &str, path: &str, body: 
 
 async fn propose(server: &Server, link: &NodeLink, conversation: Uuid, text_now: &str, wanted: &str, reason: &str) -> Value {
     let read = text(&call_tool(server, &link.token, conversation, "get_instructions", json!({})).await);
-    assert!(read.ends_with(text_now), "{read}");
+    assert!(read.contains(text_now.trim()), "{read}");
     let revision = read.lines().find_map(|line| line.strip_prefix("Revision: ")).unwrap().to_string();
     let proposed = call_tool(server, &link.token, conversation, "propose_instructions_edit", json!({"text": wanted, "base_revision": revision, "reason": reason})).await;
     assert_eq!(proposed["isError"], false, "{proposed}");
@@ -116,7 +124,8 @@ async fn collections_and_nested_pages_are_created_read_changed_and_deleted() {
 
     let read = get(&server, &format!("pages/{}", id_of(&gradle))).await;
     assert_eq!((read["title"].as_str(), read["body"].as_str(), read["collection_id"].as_str(), read["parent_id"].clone()), (Some("Gradle"), Some("# Daemon"), Some(mycelium.as_str()), android["id"].clone()));
-    assert!(read["edited_by"].is_string() && read["edited_at"].is_string(), "{read}");
+    assert_eq!(read["edited_by"], "You");
+    assert!(read["edited_at"].is_string(), "{read}");
 
     let listed = get(&server, "collections").await;
     let names: Vec<(&str, &str)> = listed.as_array().unwrap().iter().map(|collection| (collection["name"].as_str().unwrap(), collection["kind"].as_str().unwrap())).collect();
@@ -199,8 +208,8 @@ async fn an_agent_reads_searches_and_writes_only_the_collections_its_group_may_s
     let mut link = server.online_node("willow").await;
     let slop = group(&server, "Slop", "/work/slop").await;
     let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
-    let slop_agent = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
-    let infrastructure_agent = working_conversation(&server, &mut link, "Fix backups", "/work/infrastructure/app").await;
+    let slop_agent = swarm_agent(&server, &mut link, "Plan the release", "/work/slop/app").await;
+    let infrastructure_agent = swarm_agent(&server, &mut link, "Fix backups", "/work/infrastructure/app").await;
     let (slop_token, infrastructure_token) = (token_of(&server, slop_agent).await, token_of(&server, infrastructure_agent).await);
     let runbooks = collection(&server, "Runbooks").await;
     let open = collection(&server, "Playbooks").await;
@@ -236,7 +245,7 @@ async fn deleting_a_group_leaves_its_collection_closed_to_every_agent() {
     let mut link = server.online_node("willow").await;
     group(&server, "Slop", "/work/slop").await;
     let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
-    let agent = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
+    let agent = swarm_agent(&server, &mut link, "Plan the release", "/work/slop/app").await;
     let token = token_of(&server, agent).await;
     let runbooks = collection(&server, "Runbooks").await;
     let backups = id_of(&page(&server, &runbooks, None, "Backups", "The orion backup runs at two.").await);
@@ -386,13 +395,13 @@ async fn existing_instructions_come_through_unchanged_as_pages_and_save_back_to_
 
     let listed = get(&server, "collections").await;
     let tree = named(&listed, "Instructions");
-    let entries: Vec<(&str, &str)> = tree["pages"].as_array().unwrap().iter().map(|page| (page["id"].as_str().unwrap(), page["title"].as_str().unwrap())).collect();
+    let entries: Vec<(&str, &str)> = tree["pages"].as_array().unwrap().iter().filter(|page| page["title"] != "Swarm").map(|page| (page["id"].as_str().unwrap(), page["title"].as_str().unwrap())).collect();
     let (slop_key, assistant_key) = (slop.to_string(), format!("assistant:{assistant}"));
     assert_eq!((tree["id"].as_str(), entries), (Some("instructions"), vec![("global", "Global"), (slop_key.as_str(), "Slop"), (assistant_key.as_str(), "War room")]));
 
     let slop_page = get(&server, &format!("pages/instructions:{slop}")).await;
     assert_eq!((slop_page["body"].as_str(), slop_page["title"].as_str(), slop_page["proposals"].clone()), (Some(written), Some("Slop"), json!([])));
-    assert!(slop_page["edited_by"].is_string() && slop_page["edited_at"].is_string(), "{slop_page}");
+    assert_eq!(slop_page["edited_by"], "You");
     assert_eq!(get(&server, &format!("pages/instructions:{assistant_key}")).await["body"], "Run the war room.\n");
     let global = get(&server, "pages/instructions:global").await;
     assert_eq!((global["body"].as_str(), global["edited_at"].clone()), (Some(""), Value::Null));

@@ -3,12 +3,13 @@ use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::idempotency;
 use crate::instructions::{self, find_layer};
+use crate::knowledge;
 use crate::prompts;
 use crate::state::AppState;
 use crate::store::CONVERSATION_GROUP_SQL;
 use axum::Json;
 use axum::extract::{Path, State};
-use mycelium_proto::api::{DeclineInstructionProposalRequest, InstructionProposal, InstructionProposalState};
+use mycelium_proto::api::{DeclineInstructionProposalRequest, InstructionProposal, InstructionProposalState, KnowledgeProposal};
 use mycelium_proto::stream::StreamMessage;
 use uuid::Uuid;
 
@@ -16,6 +17,7 @@ const LISTED: i64 = 100;
 pub const NO_REVISION: &str = "none";
 
 const PROPOSAL_COLUMNS: &str = "p.id, p.conversation_id, c.title as conversation_title, p.layer, p.layer_name, p.base_revision, p.base_text, p.text, p.reason, p.state, p.note, p.created_at, p.decided_at,
+    coalesce((select a.name from assistants a where a.id = c.assistant_id), nullif(trim(c.title), ''), 'An agent') as author_name,
     coalesce((select v.text from instruction_versions v where v.layer = p.layer order by v.seq desc limit 1), '') as current_text";
 
 #[derive(sqlx::FromRow)]
@@ -34,6 +36,7 @@ struct ProposalRow {
     created_at: chrono::DateTime<chrono::Utc>,
     decided_at: Option<chrono::DateTime<chrono::Utc>>,
     current_text: String,
+    author_name: String,
 }
 
 impl ProposalRow {
@@ -64,6 +67,15 @@ impl ProposalRow {
     }
 }
 
+fn quoted(reason: &str) -> Option<String> {
+    [('“', '”'), ('"', '"')].into_iter().find_map(|(open, close)| {
+        let (_, rest) = reason.split_once(open)?;
+        let (quote, _) = rest.split_once(close)?;
+
+        Some(quote.trim().to_string()).filter(|quote| !quote.is_empty())
+    })
+}
+
 pub struct LayerText {
     pub key: String,
     pub name: String,
@@ -81,9 +93,42 @@ async fn find_owned(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<Propos
     row.ok_or_else(|| ApiError::not_found("That proposal"))
 }
 
+pub async fn waiting_on(state: &AppState, owner: Uuid, layer: &str, current: &str) -> ApiResult<Vec<KnowledgeProposal>> {
+    let rows = sqlx::query_as::<_, ProposalRow>(sqlx::AssertSqlSafe(format!(
+        "select {PROPOSAL_COLUMNS} from instruction_proposals p left join conversations c on c.id = p.conversation_id where p.owner = $1 and p.layer = $2 and p.state = 'proposed' order by p.created_at",
+    )))
+    .bind(owner)
+    .bind(layer)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let merged = instructions::rebase(&row.base_text, current, &row.text);
+            let out_of_date = merged.is_none();
+            let (old_text, new_text) = match merged {
+                Some(merged) => (current.to_string(), merged),
+                None => (row.base_text, row.text),
+            };
+
+            KnowledgeProposal { id: row.id, author_name: row.author_name, created_at: row.created_at, quote: quoted(&row.reason), reason: row.reason, old_text, new_text, out_of_date }
+        })
+        .collect())
+}
+
+pub async fn check_layer(state: &AppState, id: Uuid, owner: Uuid, layer: &str) -> ApiResult<()> {
+    if find_owned(state, id, owner).await?.layer != layer {
+        return Err(ApiError::not_found("That proposal"));
+    }
+
+    Ok(())
+}
+
 fn publish(state: &AppState, owner: Uuid, row: ProposalRow) -> InstructionProposal {
     let proposal = row.to_proto();
     state.publish(Some(owner), StreamMessage::InstructionProposal(proposal.clone()));
+    knowledge::announce_instructions(state, owner, &proposal.layer);
 
     proposal
 }

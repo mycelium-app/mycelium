@@ -37,7 +37,8 @@ const SESSIONS_LISTED: i64 = 500;
 const FOLDER_CHUNK_BYTES: usize = 1024 * 1024;
 const FOLDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SECRET_NAME_LIMIT: usize = 100;
-const ASSISTANT_COLUMNS: &str = "a.id, a.name, a.description, a.group_id, a.builtin_key, a.conversation_id, a.backup, a.pinned_at, a.archived_at, a.icon, a.colour, a.avatar_sha256, a.enforce_todos, a.created_at,
+const OWN_INSTRUCTIONS_UNUSED: &str = "(path = 'AGENTS.md' and exists (select 1 from assistants a where a.id = assistant_files.assistant_id and a.instructions_layer is not null))";
+const ASSISTANT_COLUMNS: &str = "a.id, a.name, a.description, a.group_id, a.builtin_key, a.conversation_id, a.backup, a.pinned_at, a.archived_at, a.icon, a.colour, a.avatar_sha256, a.enforce_todos, a.instructions_layer, a.created_at,
     c.status as current_status,
     (select max(updated_at) from conversations where assistant_id = a.id) as last_active_at,
     (select count(*) from conversations where assistant_id = a.id) as session_count,
@@ -63,6 +64,7 @@ struct AssistantRow {
     colour: Option<String>,
     avatar_sha256: Option<String>,
     enforce_todos: bool,
+    instructions_layer: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
     current_status: Option<String>,
     last_active_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -111,6 +113,7 @@ impl AssistantRow {
             colour: self.colour,
             avatar_sha256: self.avatar_sha256,
             enforce_todos: self.enforce_todos,
+            instructions_layer: self.instructions_layer,
             duty,
             created_at: self.created_at,
         }
@@ -349,6 +352,15 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         return Err(ApiError::bad_request("unknown_colour", format!("{colour} is not a colour Mycelium offers. Choose one of {}.", NODE_COLOURS.join(", "))));
     }
 
+    let instructions_layer = match &request.instructions_layer {
+        Some(Some(key)) => Some(crate::instructions::find_layer(&state, &user, key).await?.key).filter(|key| *key != crate::instructions::assistant_layer(id)),
+        _ => None,
+    };
+
+    if request.instructions_layer.is_some() {
+        user.require_full_access()?;
+    }
+
     let description = request.description.as_deref().map(str::trim);
     let updated = sqlx::query(
         "update assistants set name = coalesce($3, name),
@@ -360,6 +372,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
              avatar_sha256 = case when $9 or $10::text is not null then null else avatar_sha256 end,
              colour = case when $11 then null else coalesce($12, colour) end,
              enforce_todos = coalesce($13, enforce_todos),
+             instructions_layer = case when $14 then $15 else instructions_layer end,
              updated_at = now()
          where id = $1 and owner = $2",
     )
@@ -376,6 +389,8 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(request.clear_colour)
     .bind(request.colour.as_deref())
     .bind(request.enforce_todos)
+    .bind(request.instructions_layer.is_some())
+    .bind(&instructions_layer)
     .execute(&state.pool)
     .await;
 
@@ -383,6 +398,10 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         Ok(_) => {}
         Err(sqlx::Error::Database(cause)) if cause.is_unique_violation() => return Err(name_taken(name.as_deref().unwrap_or_default())),
         Err(cause) => return Err(cause.into()),
+    }
+
+    if instructions_layer != current.instructions_layer && request.instructions_layer.is_some() {
+        crate::instructions::reload_assistant(&state, id).await?;
     }
 
     if let Some(instructions) = &request.instructions {
@@ -766,7 +785,7 @@ pub fn folder_of(id: Uuid) -> String {
 }
 
 pub async fn copy_down(state: &AppState, node_id: Uuid, assistant_id: Uuid) -> ApiResult<()> {
-    let stored = sqlx::query_as::<_, (String, Vec<u8>)>("select path, content from assistant_files where assistant_id = $1 order by path").bind(assistant_id).fetch_all(&state.pool).await?;
+    let stored = sqlx::query_as::<_, (String, Vec<u8>)>(sqlx::AssertSqlSafe(format!("select path, content from assistant_files where assistant_id = $1 and not {OWN_INSTRUCTIONS_UNUSED} order by path"))).bind(assistant_id).fetch_all(&state.pool).await?;
     let root = folder_of(assistant_id);
     let mut chunks: Vec<Vec<FolderFile>> = Vec::new();
     let mut current: Vec<FolderFile> = Vec::new();
@@ -790,7 +809,7 @@ pub async fn copy_down(state: &AppState, node_id: Uuid, assistant_id: Uuid) -> A
         }
     }
 
-    sqlx::query("update assistant_files set folder_sha256 = sha256 where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!("update assistant_files set folder_sha256 = case when {OWN_INSTRUCTIONS_UNUSED} then null else sha256 end where assistant_id = $1"))).bind(assistant_id).execute(&state.pool).await?;
 
     Ok(())
 }
@@ -884,13 +903,13 @@ pub async fn copy_up(state: &AppState, owner: Uuid, node_id: Uuid, assistant_id:
         }
     }
 
-    let newer = sqlx::query_as::<_, (String, Vec<u8>)>("select path, content from assistant_files where assistant_id = $1 and folder_sha256 is distinct from sha256 order by path").bind(assistant_id).fetch_all(&state.pool).await?;
+    let newer = sqlx::query_as::<_, (String, Vec<u8>)>(sqlx::AssertSqlSafe(format!("select path, content from assistant_files where assistant_id = $1 and folder_sha256 is distinct from sha256 and not {OWN_INSTRUCTIONS_UNUSED} order by path"))).bind(assistant_id).fetch_all(&state.pool).await?;
 
     if !newer.is_empty() {
         let files = newer.into_iter().map(|(path, content)| FolderFile { path, data_base64: base64::engine::general_purpose::STANDARD.encode(content) }).collect();
 
         if state.hub.send(node_id, ControlToNode::WriteFolder { root: folder_of(assistant_id), files, replace: false }) {
-            sqlx::query("update assistant_files set folder_sha256 = sha256 where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("update assistant_files set folder_sha256 = sha256 where assistant_id = $1 and not {OWN_INSTRUCTIONS_UNUSED}"))).bind(assistant_id).execute(&state.pool).await?;
         }
     }
 

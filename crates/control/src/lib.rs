@@ -54,6 +54,7 @@ mod forge_sync;
 mod forge_watches;
 mod forges;
 mod imports;
+mod knowledge;
 mod knowledge_access;
 mod learned;
 mod inbox_feed;
@@ -691,6 +692,13 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/instruction-proposals", get(instruction_proposals::list))
         .route("/api/v1/instruction-proposals/{id}/approve", post(instruction_proposals::approve))
         .route("/api/v1/instruction-proposals/{id}/decline", post(instruction_proposals::decline))
+        .route("/api/v1/knowledge/collections", get(knowledge::list_collections).post(knowledge::create_collection))
+        .route("/api/v1/knowledge/collections/{id}", patch(knowledge::patch_collection).delete(knowledge::delete_collection))
+        .route("/api/v1/knowledge/pages", post(knowledge::create_page))
+        .route("/api/v1/knowledge/pages/{id}", get(knowledge::get_page).patch(knowledge::patch_page).delete(knowledge::delete_page))
+        .route("/api/v1/knowledge/pages/{id}/proposals/{proposal_id}/accept", post(knowledge::accept_proposal))
+        .route("/api/v1/knowledge/pages/{id}/proposals/{proposal_id}/decline", post(knowledge::decline_proposal))
+        .route("/api/v1/knowledge/search", get(knowledge::search))
         .route("/api/v1/conversation-connections", get(conversation_connections::list).post(conversation_connections::create))
         .route("/api/v1/conversation-connections/{id}", delete(conversation_connections::revoke))
         .route("/api/v1/group-connections", get(group_connections::list).post(group_connections::create))
