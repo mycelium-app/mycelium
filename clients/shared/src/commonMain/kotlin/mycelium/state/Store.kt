@@ -122,6 +122,7 @@ private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
 private const val StableConnectionMillis = 10_000L
 private const val ProposalDecided = "proposal_not_proposed"
+private const val ChangeDecided = "change_not_proposed"
 private const val RecentConnectAttemptMillis = 5_000L
 private const val RecentlyHeardMillis = 5_000L
 private const val ConcurrentOpens = 3
@@ -1290,6 +1291,45 @@ class Store(
         val changes = orNull { api.assistantChanges() } ?: return
 
         mutableState.update { it.copy(assistantChanges = it.assistantChanges + changes.associateBy { change -> change.id }) }
+    }
+
+    fun approveAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "approved", "Not created.") {
+        api.approveAssistantChange(change.id)
+    }
+
+    fun declineAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "declined", "Not declined.") {
+        api.declineAssistantChange(change.id)
+    }
+
+    private fun decideAssistantChange(change: mycelium.api.AssistantChange, decided: String, refusal: String, decide: suspend () -> mycelium.api.AssistantChange) {
+        setAssistantChange(change.copy(state = decided), failure = null)
+        scope.launch {
+            val failure = try {
+                setAssistantChange(decide(), failure = null)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ApiException) {
+                refused.message.takeIf { refused.code != ChangeDecided }
+            } catch (_: Exception) {
+                ControlPlaneUnreachable
+            }
+
+            if (failure != null) {
+                setAssistantChange(change, QueueFailure("$refusal $failure") { decideAssistantChange(change, decided, refusal, decide) })
+            } else {
+                refreshAssistantChanges()
+                orNull { refreshAssistants() }
+            }
+        }
+    }
+
+    private fun setAssistantChange(change: mycelium.api.AssistantChange, failure: QueueFailure?) {
+        mutableState.update {
+            val failures = if (failure == null) it.assistantChangeFailures - change.id else it.assistantChangeFailures + (change.id to failure)
+
+            it.copy(assistantChanges = it.assistantChanges + (change.id to change), assistantChangeFailures = failures)
+        }
     }
 
     suspend fun createAssistant(request: mycelium.api.CreateAssistantRequest): mycelium.api.Assistant {

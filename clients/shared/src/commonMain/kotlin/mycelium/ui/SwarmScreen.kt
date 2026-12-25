@@ -11,10 +11,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
@@ -63,6 +67,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -77,6 +82,8 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import mycelium.Platform
+import mycelium.api.Assistant
+import mycelium.api.Conversation
 import mycelium.api.EventKinds
 import mycelium.api.Swarm
 import mycelium.api.SwarmAgent
@@ -102,7 +109,10 @@ import mycelium.state.holdSwarm
 import mycelium.state.parsedMarkdown
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
+import mycelium.state.runsOnModel
+import mycelium.state.sessionOptions
 import mycelium.state.settleSwarm
+import mycelium.state.slashCommands
 import mycelium.state.stepSwarm
 import mycelium.state.stoppable
 import mycelium.state.swarmAgentPlace
@@ -196,7 +206,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
                 }
 
-                OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight)
+                OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
             }
         }
     }
@@ -559,14 +569,24 @@ private fun agentStatusText(status: String): String = when (status) {
 }
 
 @Composable
-private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, threadHeight: Dp) {
+private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, threadHeight: Dp, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val overseer = swarm.agents.firstOrNull { it.kind == OverseerKind }
     val assistant = overseer?.assistantId?.let { state.assistants[it] }
     val conversationId = assistant?.conversationId
 
     LaunchedEffect(conversationId) {
-        conversationId?.let { store.load { store.open(it) } }
+        conversationId?.let {
+            store.load {
+                store.loadConversationWithAncestors(it)
+                store.open(it)
+            }
+        }
+    }
+
+    LaunchedEffect(assistant?.id) {
+        assistant?.let { store.load { store.refreshActionProposals(it.id) } }
+        store.load { store.refreshSchedules() }
     }
 
     val events = conversationId?.let { state.events[it] }.orEmpty()
@@ -590,93 +610,171 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             return@Column
         }
 
-        Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            if (expanded) {
-                val list = rememberLazyListState()
+        val requests = conversationRequests(state, target, thread)
+        val proposals = proposalsOf(state, target)
+        val asks = requests.isNotEmpty() || !proposals.isEmpty
 
-                rememberFollowNewest(list, listOf(turns.size, turns.lastOrNull(), waiting.queue, waiting.parked))
-
-                LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = threadHeight).semantics { contentDescription = "Overseer messages" },
-                    list,
-                    contentPadding = PaddingValues(bottom = Tokens.Space.S3),
-                    reverseLayout = true,
-                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
-                ) {
-                    if (waiting.queue.isNotEmpty() || waiting.parked.isNotEmpty()) {
-                        item(key = "queued") {
-                            QueuedMessages(
-                                queue = waiting.queue,
-                                failures = state.queueFailures,
-                                onSendNow = { store.sendQueuedNow(target, it) },
-                                onEdit = null,
-                                onMove = { queueId, index -> store.moveQueued(target, queueId, waiting.undelivered.indexOfFirst { it.id == waiting.queue[index].id }) },
-                                onRemove = { store.removeQueued(target, it) },
-                                parked = waiting.parked,
-                                outbox = outbox,
-                            )
-                        }
-                    }
-
-                    items(turns.asReversed(), key = { it.key }) { turn ->
-                        when (turn) {
-                            is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                Box(Modifier.fillMaxWidth(PersonBubbleShare), contentAlignment = Alignment.CenterEnd) {
-                                    UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, outbox, turn.waiting, fill = false)
-                                }
-                            }
-
-                            is ThreadItem.AgentMessage -> Box(Modifier.fillMaxWidth(OverseerBubbleShare)) {
-                                MessageBubble(colors.bgRaised, Tokens.Space.S1, fill = false) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                                        Dot(Gold)
-                                        Label("Overseer${turn.startedAt?.let { " · ${utcClock(it)} UTC" }.orEmpty()}", style = Tokens.Type.Meta, color = colors.textMuted)
-                                    }
-
-                                    MarkdownBlocks(parsedMarkdown(turn.text), blockSpacing = Tokens.Space.S1_5, fill = false)
-                                }
-                            }
-
-                            else -> Unit
-                        }
-                    }
-                }
-            } else if (reply != null) {
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Expand") { onExpanded(true) }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                    Dot(Gold)
-                    MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
-                }
-            }
-
-            var draft by remember { mutableStateOf(TextFieldValue("")) }
-            val source = remember { MutableInteractionSource() }
-
-            fun send() {
-                if (draft.text.isBlank()) {
-                    return
-                }
-
-                if (conversationId == null) {
-                    store.promptAssistant(assistant, draft.text)
-                } else {
-                    store.send(conversationId, draft.text)
-                }
-
-                draft = TextFieldValue("")
-                onExpanded(true)
-            }
-
-            Row(verticalAlignment = Alignment.Bottom) {
-                MessageField(draft, { draft = it }, source, ::send, onPaste = { false }, onKey = { false }, Modifier.weight(1f), placeholder = "Ask the overseer to change the swarm")
-
+        if (expanded || reply != null || asks) {
+            Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                 if (expanded) {
-                    MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", muted = true)
+                    val list = rememberLazyListState()
+
+                    rememberFollowNewest(list, listOf(turns.size, turns.lastOrNull(), waiting.queue, waiting.parked))
+
+                    LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = threadHeight).semantics { contentDescription = "Overseer messages" },
+                        list,
+                        contentPadding = PaddingValues(bottom = Tokens.Space.S3),
+                        reverseLayout = true,
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
+                    ) {
+                        if (waiting.queue.isNotEmpty() || waiting.parked.isNotEmpty()) {
+                            item(key = "queued") {
+                                QueuedMessages(
+                                    queue = waiting.queue,
+                                    failures = state.queueFailures,
+                                    onSendNow = { store.sendQueuedNow(target, it) },
+                                    onEdit = null,
+                                    onMove = { queueId, index -> store.moveQueued(target, queueId, waiting.undelivered.indexOfFirst { it.id == waiting.queue[index].id }) },
+                                    onRemove = { store.removeQueued(target, it) },
+                                    parked = waiting.parked,
+                                    outbox = outbox,
+                                )
+                            }
+                        }
+
+                        items(turns.asReversed(), key = { it.key }) { turn ->
+                            when (turn) {
+                                is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                    Box(Modifier.fillMaxWidth(PersonBubbleShare), contentAlignment = Alignment.CenterEnd) {
+                                        UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, outbox, turn.waiting, fill = false)
+                                    }
+                                }
+
+                                is ThreadItem.AgentMessage -> Box(Modifier.fillMaxWidth(OverseerBubbleShare)) {
+                                    MessageBubble(if (LocalAppearance.current.dark) colors.bgRaised else colors.bgChrome, Tokens.Space.S1, fill = false) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                            Dot(Gold)
+                                            Label("Overseer${turn.startedAt?.let { " · ${utcClock(it)} UTC" }.orEmpty()}", style = Tokens.Type.Meta, color = colors.textMuted)
+                                        }
+
+                                        MarkdownBlocks(parsedMarkdown(turn.text), blockSpacing = Tokens.Space.S1_5, fill = false)
+                                    }
+                                }
+
+                                else -> Unit
+                            }
+                        }
+                    }
+                } else if (reply != null) {
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Expand") { onExpanded(true) }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                        Dot(Gold)
+                        MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+                    }
                 }
 
-                MyButton(::send, icon = MyIcon.Send, description = "Send", muted = true)
+                if (asks) {
+                    Column(Modifier.heightIn(max = threadHeight).verticalScroll(rememberScrollState()).semantics { contentDescription = "Waiting for your approval" }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                        WaitingProposals(store, state, proposals, onManageActions = { onRoute(Route.AssistantSettings(assistant.id)) })
+
+                        for (request in requests) {
+                            RequestCard(store, state, target, request, onOpenConversation = { onRoute(Route.Chat(it)) })
+                        }
+                    }
+                }
+            }
+        }
+
+        val conversation = conversationId?.let { state.conversations[it] }
+
+        CompositionLocalProvider(LocalComposerPlaceholder provides OverseerPlaceholder) {
+            when {
+                conversation != null -> OverseerComposer(store, state, conversation, expanded, onExpanded, onRoute)
+                conversationId == null -> FirstOverseerMessage(store, assistant, onSent = { onExpanded(true) })
             }
         }
     }
+}
+
+private const val OverseerPlaceholder = "Ask the overseer to change the swarm"
+private val DockControls = setOf(BarControl.Attach, BarControl.Stop, BarControl.Send)
+
+@Composable
+private fun ColumnScope.OverseerComposer(store: Store, state: AppState, conversation: Conversation, expanded: Boolean, onExpanded: (Boolean) -> Unit, onRoute: (Route) -> Unit) {
+    val id = conversation.id
+    val draft = store.composerDrafts[id]
+    val attached = rememberKeptAttachments(store, id)
+    var stopping by remember(id) { mutableStateOf(false) }
+    val working = state.agentIsWorking(id)
+
+    LaunchedEffect(working) {
+        stopping = false
+    }
+
+    Composer(
+        conversation = conversation,
+        modifier = Modifier.align(Alignment.CenterHorizontally),
+        working = working,
+        stopping = stopping,
+        queue = emptyList(),
+        onSend = { text ->
+            store.send(id, text, attached.drafts.map { it.file })
+            attached.clear()
+            onExpanded(true)
+        },
+        onStop = {
+            stopping = true
+            store.act {
+                try {
+                    store.api.cancel(id)
+                } catch (failure: Exception) {
+                    stopping = false
+                    throw failure
+                }
+            }
+        },
+        onEditQueued = {},
+        attachments = attached.controls(),
+        initialText = TextFieldValue(draft.text, TextRange(draft.cursor)),
+        onTextChange = { typed -> store.composerDrafts.update(id) { copy(text = typed.text, cursor = typed.selection.end) } },
+        initialImages = draft.images,
+        onImagesChange = { held -> store.composerDrafts.update(id) { copy(images = held) } },
+        options = remember(conversation, state.events[id], state.sessionUpdates[id]) { sessionOptions(conversation, state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty()) },
+        commands = remember(state.events[id], state.sessionUpdates[id]) { slashCommands(state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty()) },
+        onSetMode = {},
+        onSetModel = {},
+        onSetSetting = { _, _ -> },
+        onSearchFiles = { query -> store.api.files(id, query) },
+        onSideChat = { kind, text -> store.act { onRoute(Route.Chat(store.api.startSideChat(id, if (conversation.runsOnModel) "side" else kind, text.ifEmpty { null }).id)) } },
+        shownControls = DockControls,
+        beforeSend = {
+            if (expanded) {
+                MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", muted = true)
+            }
+        },
+    )
+}
+
+@Composable
+private fun ColumnScope.FirstOverseerMessage(store: Store, assistant: Assistant, onSent: () -> Unit) {
+    var message by remember(assistant.id) { mutableStateOf(TextFieldValue("")) }
+    var problem by remember(assistant.id) { mutableStateOf<String?>(null) }
+
+    ComposerCard(
+        value = message,
+        onValueChange = { message = it },
+        placeholder = OverseerPlaceholder,
+        onSubmit = {
+            if (message.text.isNotBlank()) {
+                store.promptAssistant(assistant, message.text)
+                message = TextFieldValue("")
+                onSent()
+            }
+        },
+        attachments = AttachmentControls(emptyList(), problem, { problem = FirstMessageHasNoFiles }, {}),
+        subject = BarSubject.NewAssistantSession,
+        modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = Tokens.Size.Measure).padding(Tokens.Space.S3),
+    )
 }
 
 @Composable

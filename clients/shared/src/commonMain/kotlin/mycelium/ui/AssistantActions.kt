@@ -28,6 +28,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import mycelium.api.ActionInput
 import mycelium.api.ActionProposal
@@ -570,9 +571,12 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
         Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Page).background(colors.bgPanel, ControlShape).padding(Tokens.Space.S3),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (creating) MyIcon.Plus else MyIcon.Check, colors.textMuted, Tokens.Size.IconSm)
-            Label(if (creating) "Proposed an assistant" else "Updated ${change.name}", Modifier.weight(1f), Tokens.Type.UiStrong)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (creating) MyIcon.Plus else MyIcon.Check, colors.textMuted, Tokens.Size.IconSm)
+                Label(if (creating) "Proposed an assistant" else "Updated ${change.name}", style = Tokens.Type.UiStrong)
+            }
+
             Label(
                 when (change.state) {
                     "approved" -> "Created"
@@ -584,26 +588,28 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
                 style = Tokens.Type.Meta,
                 color = colors.textMuted,
             )
+
+            if (creating && change.state == "proposed") {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    MyButton({ store.approveAssistantChange(change) }, text = "Approve", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                    MyButton({ store.declineAssistantChange(change) }, text = "Decline", muted = true, size = ButtonSize.Sm)
+                }
+            }
         }
+
+        state.assistantChangeFailures[change.id]?.let { RefusalLine(it) }
 
         if (creating) {
             DetailLine("Name", change.name)
             groupName?.let { DetailLine("Group", it) }
             change.description?.let { DetailLine("Description", it) }
-            change.instructions?.let { DetailLine("Instructions", it) }
+            change.instructions?.let { ProposedInstructions(it) }
         } else {
             change.description?.let { Label("Description: $it", color = colors.textMuted) }
             groupName?.let { Label("Group: $it", color = colors.textMuted) }
         }
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
-
-        if (creating && change.state == "proposed") {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                MyButton({ runner { store.api.approveAssistantChange(change.id); store.refreshAssistants() } }, text = "Approve", variant = ButtonVariant.Outline)
-                MyButton({ runner { store.api.declineAssistantChange(change.id) } }, text = "Decline", muted = true)
-            }
-        }
 
         if (!creating && change.state == "applied") {
             Row {
@@ -613,10 +619,50 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
     }
 }
 
+internal val WaitingProposalsHeight = 320.dp
+private const val CollapsedInstructionLines = 6
+
 @Composable
-private fun DetailLine(label: String, value: String) {
+private fun ProposedInstructions(instructions: String) {
+    var expanded by remember(instructions) { mutableStateOf(false) }
+    var cut by remember(instructions) { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+        DetailLine("Instructions", instructions, maxLines = if (expanded) Int.MAX_VALUE else CollapsedInstructionLines, onCut = { cut = it })
+
+        if (cut || expanded) {
+            MyButton({ expanded = !expanded }, text = if (expanded) "Show less" else "Show more", size = ButtonSize.Sm, muted = true)
+        }
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String, maxLines: Int = Int.MAX_VALUE, onCut: (Boolean) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
         Label(label, style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)
-        Label(value)
+        Label(value, maxLines = maxLines, overflow = TextOverflow.Ellipsis, onCut = onCut)
+    }
+}
+
+internal class ConversationProposals(val schedules: List<mycelium.api.Schedule>, val actions: List<ActionProposal>, val changes: List<mycelium.api.AssistantChange>) {
+    val isEmpty: Boolean get() = schedules.isEmpty() && actions.isEmpty() && changes.isEmpty()
+}
+
+internal fun proposalsOf(state: AppState, conversationId: String) = ConversationProposals(
+    state.schedules.values.filter { it.proposed && it.conversationId == conversationId },
+    state.actionProposals.values.filter { it.conversationId == conversationId && it.state == "proposed" }.sortedBy { it.createdAt },
+    state.assistantChanges.values.filter { it.conversationId == conversationId && it.state == "proposed" }.sortedBy { it.createdAt },
+)
+
+@Composable
+internal fun WaitingProposals(store: Store, state: AppState, proposals: ConversationProposals, onManageActions: () -> Unit, modifier: Modifier = Modifier) {
+    if (proposals.isEmpty) {
+        return
+    }
+
+    Column(modifier) {
+        proposals.schedules.forEach { ProposedScheduleCard(store, it, state) }
+        proposals.actions.forEach { ProposedActionCard(store, state, it) }
+        proposals.changes.forEach { AssistantChangeCard(store, state, it, onOpenSettings = onManageActions) }
     }
 }

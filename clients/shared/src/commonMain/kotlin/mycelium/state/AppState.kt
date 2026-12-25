@@ -73,6 +73,7 @@ data class AppState(
     val dutyResults: Map<String, List<mycelium.api.DutyResult>> = emptyMap(),
     val actionProposals: Map<String, mycelium.api.ActionProposal> = emptyMap(),
     val assistantChanges: Map<String, mycelium.api.AssistantChange> = emptyMap(),
+    val assistantChangeFailures: Map<String, QueueFailure> = emptyMap(),
     val feedPosts: List<mycelium.api.InboxPost> = emptyList(),
     val groupIssues: Map<String, mycelium.api.GroupIssue> = emptyMap(),
     val issueEntries: Map<String, List<mycelium.api.IssueEntry>> = emptyMap(),

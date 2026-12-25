@@ -165,6 +165,8 @@ fun Composer(
     assistantActions: AssistantActionControls? = null,
     usage: @Composable () -> Unit = {},
     onSearchReferences: suspend (String) -> List<ForgeReference> = { emptyList() },
+    shownControls: Set<BarControl> = BarControl.entries.toSet(),
+    beforeSend: @Composable () -> Unit = {},
 ) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
@@ -482,7 +484,7 @@ fun Composer(
     val controls = barControls(
         BarSubject.of(conversation),
         HarnessReport(dictation = dictation != null, teachMe = onTeachMe != null, models = options.models.isNotEmpty(), modes = modes.isNotEmpty(), settings = settings.isNotEmpty()),
-    )
+    ).filter { it in shownControls }
 
     var permissionsOpen by remember(conversation.id) { mutableStateOf(false) }
 
@@ -541,7 +543,10 @@ fun Composer(
             } else {
                 MyButton({ if (working) onStop() }, Modifier.keptHidden(!working), icon = MyIcon.Stop, description = "Stop the agent", variant = ButtonVariant.Outline, tooltip = "Stop the agent".takeIf { working })
             }
-            BarControl.Send -> MyButton({ if (queueEdit == null) submit() }, Modifier.keptHidden(queueEdit != null), icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true, tooltip = (if (working) "Queue message" else "Send").takeIf { queueEdit == null })
+            BarControl.Send -> {
+                beforeSend()
+                MyButton({ if (queueEdit == null) submit() }, Modifier.keptHidden(queueEdit != null), icon = MyIcon.Send, description = if (working) "Queue message" else "Send", muted = true, tooltip = (if (working) "Queue message" else "Send").takeIf { queueEdit == null })
+            }
         }
     }
 

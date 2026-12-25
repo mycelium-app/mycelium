@@ -40,6 +40,8 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -55,7 +57,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
@@ -250,13 +251,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     val draft = store.composerDrafts[id]
     var citations by remember(id) { mutableStateOf(listOfNotNull(cite?.takeIf { draft.text.isBlank() })) }
 
-    val attached = rememberAttachmentDrafts(id, draft.attachments)
-
-    LaunchedEffect(id) {
-        snapshotFlow { attached.drafts }.collect { files ->
-            store.composerDrafts.update(id) { copy(attachments = files) }
-        }
-    }
+    val attached = rememberKeptAttachments(store, id)
 
     fun send(text: String) {
         store.send(id, store.withWalkthroughNotes(id, text), attached.drafts.map { it.file })
@@ -876,9 +871,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
                     )
                 }
 
-                state.schedules.values.filter { it.proposed && it.conversationId == id }.forEach { ProposedScheduleCard(store, it, state) }
-                state.actionProposals.values.filter { it.conversationId == id && it.state == "proposed" }.sortedBy { it.createdAt }.forEach { ProposedActionCard(store, state, it) }
-                state.assistantChanges.values.filter { it.conversationId == id && it.state == "proposed" }.sortedBy { it.createdAt }.forEach { AssistantChangeCard(store, state, it, onOpenSettings = onManageActions) }
+                WaitingProposals(store, state, proposalsOf(state, id), onManageActions, Modifier.heightIn(max = WaitingProposalsHeight).verticalScroll(rememberScrollState()))
 
                 val parentId = conversation.parentId
 

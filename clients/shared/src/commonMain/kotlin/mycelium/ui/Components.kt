@@ -171,6 +171,7 @@ fun Label(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = if (maxLines == 1) TextOverflow.Ellipsis else TextOverflow.Clip,
     decoration: LabelDecoration? = null,
+    onCut: (Boolean) -> Unit = {},
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val dots = MyTheme.colors.textMuted
@@ -191,7 +192,10 @@ fun Label(
         text,
         modifier.then(dotted),
         style.themed().copy(color = color, textDecoration = if (decoration == LabelDecoration.Underline) TextDecoration.Underline else null),
-        onTextLayout = { layout = it },
+        onTextLayout = {
+            layout = it
+            onCut(it.hasVisualOverflow)
+        },
         maxLines = maxLines,
         overflow = overflow,
     )

@@ -235,6 +235,8 @@ private fun RunOnMenu(store: Store, state: AppState, place: FirstMessagePlace) {
     }
 }
 
+internal const val FirstMessageHasNoFiles = "Send your first message, then attach files to the next one."
+
 @Composable
 private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: Assistant, place: FirstMessagePlace, onManageActions: () -> Unit) {
     var message by remember(assistant.id) { mutableStateOf(TextFieldValue("")) }
@@ -281,7 +283,7 @@ private fun ColumnScope.StartSession(store: Store, state: AppState, assistant: A
             onValueChange = { message = it; missing = null },
             placeholder = "Message ${assistant.name}",
             onSubmit = ::send,
-            attachments = AttachmentControls(emptyList(), problem, { problem = "Send your first message, then attach files to the next one." }, {}),
+            attachments = AttachmentControls(emptyList(), problem, { problem = FirstMessageHasNoFiles }, {}),
             subject = BarSubject.NewAssistantSession,
             modifier = Modifier.widthIn(max = readingMeasure()),
             error = missing,

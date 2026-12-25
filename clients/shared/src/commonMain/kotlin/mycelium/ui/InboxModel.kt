@@ -36,6 +36,8 @@ sealed interface InboxRequest {
 
     data class Instructions(val proposal: InstructionProposal) : InboxRequest
 
+    data class NewAssistant(val change: mycelium.api.AssistantChange) : InboxRequest
+
     data class Gate(val workflow: Workflow) : InboxRequest
 
     data class Flag(val text: String) : InboxRequest
@@ -66,7 +68,7 @@ private val RunningOrSucceeded = setOf("running", "succeeded")
 fun InboxItem.resolved(): InboxItem? = when (request) {
     is InboxRequest.Approval -> copy(request = InboxRequest.Approval(request.permission.copy(resolved = true)))
     is InboxRequest.Mycelium, is InboxRequest.Gate -> this
-    is InboxRequest.Instructions, is InboxRequest.Flag, is InboxRequest.Join -> null
+    is InboxRequest.Instructions, is InboxRequest.NewAssistant, is InboxRequest.Flag, is InboxRequest.Join -> null
     is InboxRequest.ActionItem -> copy(request = if (request.item.run?.status in RunningOrSucceeded) request.copy(succeeded = true) else request.copy(done = true))
 }
 
@@ -140,7 +142,13 @@ private fun waitingApprovals(state: AppState): List<WaitingApproval> =
         WaitingApproval("artifact-access", request.id, request.conversationId, request.createdAt, approvalCall(request.id, MyceliumCall.RequestArtifactAccess(request.artifactId, request.permission, request.reason, request.id)))
     } + state.instructionProposals.values.filter { it.waiting }.map { proposal ->
         WaitingApproval("instructions", proposal.id, proposal.conversationId, proposal.createdAt, InboxRequest.Instructions(proposal))
+    } + state.assistantChanges.values.filter { it.kind == "create" && it.state == "proposed" }.map { change ->
+        WaitingApproval("assistant", change.id, change.conversationId, change.createdAt, InboxRequest.NewAssistant(change))
     }
+
+fun conversationRequests(state: AppState, conversationId: String, thread: List<ThreadItem>): List<InboxRequest> =
+    waitingApprovals(state).filter { it.conversationId == conversationId && it.request !is InboxRequest.NewAssistant }.sortedBy { it.createdAt }.map { it.request } +
+        pendingRequests(thread, state).map { it.request }.filterIsInstance<InboxRequest.Approval>()
 
 fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mutableMapOf()): List<InboxItem> {
     val threadOf = { id: String -> builders.getOrPut(id) { ThreadBuilder() }.build(state.events[id].orEmpty()) }
@@ -214,10 +222,11 @@ fun rememberInbox(store: Store, state: AppState): List<InboxItem> {
         attempt { store.refreshSshAccessRequests() }
         attempt { store.refreshArtifactAccessRequests() }
         attempt { store.refreshInstructionProposals() }
+        attempt { store.refreshAssistantChanges() }
         attempt { store.refreshPendingJoins() }
     }
 
-    return remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
+    return remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.assistantChanges, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
 }
 
 data class TokenSample(val at: Instant, val total: Long, val conversations: Map<String, Long>)

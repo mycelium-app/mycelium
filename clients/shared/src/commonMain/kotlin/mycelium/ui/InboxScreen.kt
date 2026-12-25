@@ -218,7 +218,7 @@ private fun InboxItemRow(store: Store, state: AppState, item: InboxItem, resolve
             }
         }
 
-        val mayHaveContext = conversation != null && (item.request is InboxRequest.Approval || item.request is InboxRequest.Mycelium || item.request is InboxRequest.Instructions)
+        val mayHaveContext = conversation != null && (item.request is InboxRequest.Approval || item.request is InboxRequest.Mycelium || item.request is InboxRequest.Instructions || item.request is InboxRequest.NewAssistant)
 
         if (mayHaveContext || item.context != null) {
             Box {
@@ -254,6 +254,7 @@ fun RequestCard(store: Store, state: AppState, conversationId: String, request: 
         is InboxRequest.Approval -> ToolApprovalCard(request.permission, onAnswer = { requestId, option -> store.act { store.api.answerPermission(conversationId, requestId, option) } })
         is InboxRequest.Mycelium -> MyceliumCard(request.call, request.parsed)
         is InboxRequest.Instructions -> ProposalCard(store, state.instructionProposals[request.proposal.id] ?: request.proposal)
+        is InboxRequest.NewAssistant -> AssistantChangeCard(store, state, state.assistantChanges[request.change.id] ?: request.change)
         is InboxRequest.Gate -> {
             val workflow = state.workflows[request.workflow.id] ?: request.workflow
             val workflows = ConversationWorkflows(listOf(workflow), null, onControl = { workflowId, control -> store.act { store.controlWorkflow(workflowId, control) } })

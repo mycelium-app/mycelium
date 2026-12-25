@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -11,10 +13,12 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -24,6 +28,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -45,7 +52,11 @@ import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
 import mycelium.api.QueuedPrompt
 import mycelium.api.StreamMessage
+import mycelium.state.PickedFile
 import mycelium.state.Store
+import mycelium.ui.Accent
+import mycelium.ui.Appearance
+import mycelium.ui.LocalAppearance
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
@@ -117,7 +128,14 @@ private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }): Store {
+private val PastedSha = "a".repeat(64)
+
+private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: read the next change." }
+
+internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
+
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }): Store {
+    var proposed = changes
     var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
@@ -125,6 +143,14 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
 
         when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
+            path.contains("/assistant-changes/") -> if (refuseDecision()) {
+                HttpStatusCode.InternalServerError to """{"error":"internal","message":"The control plane had a problem."}"""
+            } else {
+                proposed = proposed.replace("\"proposed\"", if (path.endsWith("/approve")) "\"approved\"" else "\"declined\"")
+                HttpStatusCode.OK to proposed.removeSurrounding("[", "]")
+            }
+            path.endsWith("/assistant-changes") -> HttpStatusCode.OK to proposed
+            path.endsWith("/attachments") && method == "POST" -> HttpStatusCode.Created to """{"sha256":"$PastedSha","name":"pasted-image.png","media_type":"image/png","size":64}"""
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
@@ -155,7 +181,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
     return store
 }
 
-internal class SwarmPlatform : Platform {
+internal class SwarmPlatform(private val clipboard: List<PickedFile> = emptyList()) : Platform {
     private val preferences = java.util.concurrent.ConcurrentHashMap<String, String>()
     override val originUrl: String? = null
     override val signsInThroughTheBrowser = false
@@ -167,6 +193,7 @@ internal class SwarmPlatform : Platform {
     override fun navigate(url: String) = Unit
     override fun openUrl(url: String) = Unit
     override fun copyToClipboard(text: String) = Unit
+    override fun clipboardFiles(): List<PickedFile> = clipboard
     override fun loadPreference(key: String): String? = preferences[key]
     override fun savePreference(key: String, value: String) {
         preferences[key] = value
@@ -183,17 +210,18 @@ class SwarmTest {
     private var refusePost = false
     private var refuseStop = false
     private var refusePrompt = false
+    private var refuseDecision = false
 
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun swarm(width: Int = 1280, reply: String = PlainReply, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt })
-        val platform = SwarmPlatform()
+    private fun swarm(width: Int = 1280, reply: String = PlainReply, changes: String = "[]", clipboard: List<PickedFile> = emptyList(), dark: Boolean = true, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt }, changes = changes, refuseDecision = { refuseDecision })
+        val platform = SwarmPlatform(clipboard)
 
         setContent {
-            CompositionLocalProvider(LocalTouch provides (width < 600)) {
-                MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
+            CompositionLocalProvider(LocalTouch provides (width < 600), LocalAppearance provides Appearance(dark, Accent.Neutral, emptyList(), {})) {
+                MyceliumTheme(dark) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
             }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
@@ -374,7 +402,7 @@ class SwarmTest {
     private fun ComposeUiTest.sendToTheOverseer(text: String) {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithContentDescription("Message").performTextInput(text)
-        onNodeWithContentDescription("Send").performClick()
+        onNode(hasContentDescription("Send") or hasContentDescription("Queue message")).performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -481,6 +509,103 @@ class SwarmTest {
         waitForIdle()
         onNodeWithText("Line 90").assertIsNotDisplayed()
         assertEquals(before.value, onNodeWithText("Line 50").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    private fun ComposeUiTest.pasteAnImage() = onNodeWithContentDescription("Message").performKeyInput {
+        keyDown(Key.CtrlLeft)
+        pressKey(Key.V)
+        keyUp(Key.CtrlLeft)
+    }
+
+    private fun ComposeUiTest.pastedImages() = onAllNodesWithText("Image · pasted-image.png", substring = true).fetchSemanticsNodes().size
+
+    @Test
+    fun anImagePastedIntoTheDockCanBePreviewedRemovedAndSentToTheOverseer() = swarm(clipboard = listOf(PickedFile("pasted-image.png", "image/png", testPng()))) { store ->
+        waitUntil(timeoutMillis = 5_000) { "c-ov" in store.state.value.conversations }
+        onNodeWithContentDescription("Message").performClick()
+
+        pasteAnImage()
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 1 }
+        onNodeWithContentDescription("Message").performMouseInput { moveTo(Offset(20f, centerY)) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Image preview").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Message").performMouseInput { exit() }
+
+        onNodeWithContentDescription("Message").performKeyInput { pressKey(Key.Backspace) }
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 0 }
+
+        pasteAnImage()
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 1 }
+        onNodeWithContentDescription("Send").performClick()
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first == "POST /api/v1/conversations/c-ov/prompt" } }
+
+        assertTrue(requests.single { it.first == "POST /api/v1/conversations/c-ov/prompt" }.second.contains(PastedSha), "the message carries no image")
+        assertEquals(1, requests.count { it.first == "POST /api/v1/attachments" })
+    }
+
+    private fun ComposeUiTest.assertReplyStandsOn(expected: Color) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+
+        val pixels = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText(PlainReply)), useUnmergedTree = true).captureToImage().toPixelMap()
+
+        assertEquals(expected, pixels[pixels.width / 2, 3])
+    }
+
+    @Test
+    fun theOverseersReplyStandsOutFromTheDockInLight() = swarm(dark = false) { assertReplyStandsOn(Tokens.Light.bgChrome) }
+
+    @Test
+    fun theOverseersReplyStandsOutFromTheDockInDark() = swarm { assertReplyStandsOn(Tokens.Dark.bgRaised) }
+
+    private fun ComposeUiTest.waitForTheProposal(shown: Boolean) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isNotEmpty() == shown }
+
+    @Test
+    fun aProposedAssistantDeclinedInTheDockLeavesTheInboxToo() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        onNodeWithText("Approve").assertIsDisplayed()
+        onNodeWithText("Decline").assertIsDisplayed()
+
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForTheProposal(true)
+        onNodeWithContentDescription("Swarm").performClick()
+        waitForTheProposal(true)
+
+        onNodeWithText("Decline").performClick()
+        waitForTheProposal(false)
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForIdle()
+
+        assertTrue(onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty(), "the declined assistant still waits in the Inbox")
+        assertEquals(1, requests.count { it.first == "POST /api/v1/assistant-changes/ch1/decline" })
+    }
+
+    @Test
+    fun aProposedAssistantDeclinedInTheInboxLeavesTheDockToo() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForTheProposal(true)
+
+        onNodeWithText("Decline").performClick()
+        waitForTheProposal(false)
+        onNodeWithContentDescription("Swarm").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
+
+        assertTrue(onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty(), "the declined assistant still waits in the dock")
+    }
+
+    @Test
+    fun aRefusedDeclineBringsTheProposalBackWithTryAgain() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        refuseDecision = true
+        onNodeWithText("Decline").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not declined.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Proposed an assistant").assertExists()
+
+        refuseDecision = false
+        onNodeWithText("Try again").performClick()
+        waitForTheProposal(false)
+        assertEquals(2, requests.count { it.first == "POST /api/v1/assistant-changes/ch1/decline" })
     }
 
     @Test
