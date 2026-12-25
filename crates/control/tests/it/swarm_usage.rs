@@ -461,7 +461,8 @@ async fn an_agent_near_its_limit_moves_to_codex_when_the_other_claude_account_ha
 
     swarm.accounts(95.0, 70.0, 40.0).await;
 
-    swarm.posted("Moved Fix billing export to Codex: Claude 1 is at 95% of its 5-hour window.").await;
+    let posts = crate::common::eventually("the move on the board", || async { Some(swarm.posts().await).filter(|posts| !posts.is_empty()) }).await;
+    assert_eq!(posts, [("Overseer".to_string(), "Moved Fix billing export to Codex: Claude 1 is at 95% of its 5-hour window.".to_string())]);
     let moved = swarm.server.conversation(billing).await;
     assert_eq!((moved["agent"].clone(), moved["account"].clone()), (json!("codex"), json!("alex@example.org")));
 }
