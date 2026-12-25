@@ -296,7 +296,7 @@ pub(crate) fn write_private_file_at(path: &Path, bytes: &[u8], new: bool) -> std
     Ok(())
 }
 
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut encoded = String::new();
 
     for byte in text.bytes() {
@@ -384,20 +384,27 @@ pub fn agent_env(agent: AgentId) -> Vec<(String, String)> {
     }
 }
 
-pub fn with_developer_instructions(mut env: Vec<(String, String)>, instructions: &str) -> Vec<(String, String)> {
+pub fn with_codex_config(mut env: Vec<(String, String)>, change: impl FnOnce(&mut Value)) -> Vec<(String, String)> {
     let position = env.iter().position(|(name, _)| name == "CODEX_CONFIG");
     let held = position.map(|position| env.remove(position).1).or_else(|| std::env::var("CODEX_CONFIG").ok());
-    let mut config = held.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    let earlier = config["developer_instructions"].as_str().filter(|text| !text.trim().is_empty());
-    let combined = match earlier {
-        Some(earlier) => format!("{earlier}\n\n{instructions}"),
-        None => instructions.to_string(),
-    };
+    let mut config = held.and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
 
-    config["developer_instructions"] = serde_json::Value::String(combined);
+    change(&mut config);
     env.push(("CODEX_CONFIG".to_string(), config.to_string()));
 
     env
+}
+
+pub fn with_developer_instructions(env: Vec<(String, String)>, instructions: &str) -> Vec<(String, String)> {
+    with_codex_config(env, |config| {
+        let earlier = config["developer_instructions"].as_str().filter(|text| !text.trim().is_empty());
+        let combined = match earlier {
+            Some(earlier) => format!("{earlier}\n\n{instructions}"),
+            None => instructions.to_string(),
+        };
+
+        config["developer_instructions"] = Value::String(combined);
+    })
 }
 
 #[cfg(test)]
