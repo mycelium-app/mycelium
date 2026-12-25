@@ -41,6 +41,7 @@ import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.NoGroup
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.ago
 import mycelium.state.formatSize
 import mycelium.state.displayName
@@ -161,7 +162,7 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
     val runner = rememberAction(assistant.id)
     val builtIn = assistant.builtinKey != null
     val groupName = state.groups[group]?.name
-    val groupChoices = state.groups.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
+    val groupChoices = state.joinableGroups.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
 
     fun reset() {
         name = assistant.name
@@ -210,7 +211,12 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label("Group", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-            OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group, width = Tokens.Size.AccountControl, loading = loadingGroups)
+
+            if (state.groups[assistant.groupId]?.builtinKey != null) {
+                Label("$groupName. The overseer always belongs to this group.", color = colors.textMuted)
+            } else {
+                OptionMenu("Group", groupChoices, group, { group = it }, title = "Group", icon = MyIcon.Group, width = Tokens.Size.AccountControl, loading = loadingGroups)
+            }
         }
 
         SectionActions(
