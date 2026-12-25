@@ -456,7 +456,7 @@ class SwarmTest {
 
     @Test
     fun theOpenDockFollowsAGrowingReplyUntilThePersonScrollsUp() = swarm { store ->
-        fun stream(seq: Long, lines: IntRange) = store.receive(StreamMessage.EventAppended(Event("c-ov", seq, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"${lines.joinToString("") { "Line $it\\n\\n" }}"}}}"""))))
+        fun stream(seq: Long, lines: IntRange) = store.receive(StreamMessage.EventAppended(Event("c-ov", seq, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"${lines.joinToString("") { "Line $it\\n\\n" }}"}}}"""), "2026-12-24T20:31:00Z")))
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
         store.receive(StreamMessage.EventAppended(Event("c-ov", 4, "user_message", MyceliumJson.parseToJsonElement("""{"text":"List them all"}"""))))
