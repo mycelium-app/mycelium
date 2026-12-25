@@ -283,6 +283,20 @@ async fn a_message_a_messenger_passes_is_delivered_and_the_board_records_it_with
 }
 
 #[tokio::test]
+async fn a_message_the_messenger_sends_itself_is_delivered_without_vetting() {
+    let mut swarm = swarm().await;
+    let (_, messenger_chat) = swarm.messenger().await;
+
+    let sent = swarm.call(messenger_chat, "send_to_conversation", json!({"conversation": swarm.infrastructure_chat.to_string(), "message": "The willow notes are ready", "reason": "You asked for them"})).await;
+
+    assert_eq!(sent["isError"], false, "{sent}");
+    assert!(!text(&sent).contains("Handed to"), "{sent}");
+    let waiting = queue(&swarm.server, swarm.infrastructure_chat).await;
+    assert!(waiting.iter().any(|prompt| prompt.to_string().contains("The willow notes are ready")), "{waiting:?}");
+    assert!(queue(&swarm.server, messenger_chat).await.is_empty());
+}
+
+#[tokio::test]
 async fn a_verdict_too_long_for_the_board_is_refused_and_the_message_still_waits_for_the_messenger() {
     let mut swarm = swarm().await;
     let (_, messenger_chat) = swarm.messenger().await;
