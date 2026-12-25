@@ -627,16 +627,20 @@ pub enum ControlToNode {
         take_over: bool,
     },
     FirewallRules {
+        owner: Uuid,
         rules: Vec<FirewallRule>,
         mycelium_key_prefixes: Vec<String>,
         allowances: Vec<Allowance>,
     },
     FirewallAgent {
         conversation_id: Uuid,
+        owner: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         assistant_id: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group_id: Option<Uuid>,
+        #[serde(default)]
+        secret_names: Vec<String>,
     },
     ErrorReporting {
         #[serde(default, skip_serializing_if = "Option::is_none")]

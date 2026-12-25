@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -113,11 +113,21 @@ pub struct FirewallRule {
     pub kind: RuleKind,
     pub name: String,
     pub way: Way,
-    pub action: FirewallAction,
+    pub network_action: FirewallAction,
+    pub mcp_action: FirewallAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<String>,
     pub scope: RuleScope,
     pub enabled: bool,
+}
+
+impl FirewallRule {
+    pub fn action_on(&self, kind: EventKind) -> FirewallAction {
+        match kind {
+            EventKind::Network => self.network_action,
+            EventKind::Mcp => self.mcp_action,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,14 +144,14 @@ pub struct Allowance {
 }
 
 impl Allowance {
-    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, destination: &str) -> bool {
+    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, destination: &str, stored_destination: &str) -> bool {
         let names_agent = self.assistant_id.is_some() || self.conversation_id.is_some();
 
         names_agent
             && self.rule_id == rule_id
             && self.assistant_id.is_none_or(|id| context.assistant_id == Some(id))
             && self.conversation_id.is_none_or(|id| context.conversation_id == id)
-            && self.destination.as_deref().is_none_or(|allowed| allowed == destination)
+            && self.destination.as_deref().is_none_or(|allowed| allowed == destination || allowed == stored_destination)
     }
 }
 
@@ -161,6 +171,58 @@ pub struct FirewallEvent {
     pub action: FirewallAction,
     pub request: String,
     pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListedAllowance {
+    #[serde(flatten)]
+    pub allowance: Allowance,
+    pub agent_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FirewallRules {
+    pub rules: Vec<FirewallRule>,
+    pub allowances: Vec<ListedAllowance>,
+    pub today: BTreeMap<Uuid, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateFirewallRuleRequest {
+    pub name: String,
+    pub way: Way,
+    pub network_action: FirewallAction,
+    pub mcp_action: FirewallAction,
+    pub pattern: String,
+    pub scope: RuleScope,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateFirewallRuleRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_action: Option<FirewallAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_action: Option<FirewallAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<RuleScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FirewallEvents {
+    pub events: Vec<FirewallEvent>,
+    pub today: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AllowFirewallEventRequest {
+    pub once: bool,
 }
 
 #[derive(Clone, Default)]
@@ -229,7 +291,7 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    pub fn check(&self, context: &SessionContext, way: Way, destination: &str, text: &str) -> Verdict {
+    pub fn check(&self, context: &SessionContext, way: Way, kind: EventKind, destination: &str, text: &str) -> Verdict {
         let mut matches = Vec::new();
         let mut allowances: Vec<Uuid> = Vec::new();
 
@@ -240,12 +302,13 @@ impl RuleSet {
                 continue;
             }
 
-            let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, destination)).collect();
+            let stored_destination = self.masked(context, destination);
+            let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, destination, &stored_destination)).collect();
 
             match applying.iter().find(|allowance| !allowance.once).or(applying.first()) {
                 Some(allowance) if allowance.once => allowances.push(allowance.id),
                 Some(_) => {}
-                None => matches.extend(found.into_iter().map(|(label, range)| Match { rule_id: rule.id, rule_name: rule.name.clone(), label, action: rule.action, range })),
+                None => matches.extend(found.into_iter().map(|(label, range)| Match { rule_id: rule.id, rule_name: rule.name.clone(), label, action: rule.action_on(kind), range })),
             }
         }
 
@@ -281,7 +344,7 @@ impl RuleSet {
         let mut allowances: Vec<Uuid> = Vec::new();
         let mut blocked = None;
         let filtered = rewrite(value, &mut |text: &str| {
-            let verdict = self.check(context, exchange.way, exchange.destination, text);
+            let verdict = self.check(context, exchange.way, exchange.kind, exchange.destination, text);
 
             for found in &verdict.matches {
                 if !reported.iter().any(|event| event.rule_id == found.rule_id && event.label == found.label) {
@@ -520,7 +583,7 @@ mod tests {
     const SECRET: &str = "ghp_0123456789abcdef";
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, action, pattern: pattern.map(String::from), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, pattern: pattern.map(String::from), scope: RuleScope::All, enabled: true }
     }
 
     fn rules(rules: Vec<FirewallRule>) -> RuleSet {
@@ -562,8 +625,8 @@ mod tests {
         let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None)]);
         let context = SessionContext { secrets: vec![("PHRASE".into(), "wil\"low/42".into())], ..session() };
 
-        assert_eq!(rules.check(&context, Way::Outgoing, "example.com", r#"{"a":"wil\"low/42"}"#).action, Some(FirewallAction::Block));
-        assert_eq!(rules.check(&context, Way::Outgoing, "example.com", "?a=wil%22low%2F42").action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.com", r#"{"a":"wil\"low/42"}"#).action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.com", "?a=wil%22low%2F42").action, Some(FirewallAction::Block));
     }
 
     #[test]
@@ -575,11 +638,25 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_acts_on_network_traffic_and_tool_calls_as_each_is_set() {
+        let mut emails = rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None);
+        emails.mcp_action = FirewallAction::Log;
+        let rules = rules(vec![emails]);
+        let sent = json!({"to": ["grace@example.com"]});
+
+        let called = rules.filter(&session(), &exchange(Way::Outgoing), &sent);
+        let requested = rules.filter(&session(), &Exchange { kind: EventKind::Network, ..exchange(Way::Outgoing) }, &sent);
+
+        assert_eq!((called.outcome, called.events[0].action), (Ok(sent), FirewallAction::Log));
+        assert_eq!((requested.outcome, requested.events[0].action), (Ok(json!({"to": [MASK]})), FirewallAction::Redact));
+    }
+
+    #[test]
     fn a_mycelium_key_matches_by_its_prefix_and_body() {
         let rules = rules(vec![rule(RuleKind::MyceliumKeys, Way::Outgoing, FirewallAction::Block, None)]);
 
-        assert_eq!(rules.check(&session(), Way::Outgoing, "example.com", "Bearer myc_client_0123456789abcdef").action, Some(FirewallAction::Block));
-        assert_eq!(rules.check(&session(), Way::Outgoing, "example.com", "tokens start with myc_client_").action, None);
+        assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", "Bearer myc_client_0123456789abcdef").action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", "tokens start with myc_client_").action, None);
     }
 
     #[test]
@@ -589,9 +666,9 @@ mod tests {
         keyword.scope = RuleScope::Only { assistants: vec![context.assistant_id.unwrap()], groups: Vec::new() };
         let rules = rules(vec![keyword]);
 
-        assert_eq!(rules.check(&context, Way::Incoming, "Atlas", "internal-only").action, Some(FirewallAction::Block));
-        assert_eq!(rules.check(&session(), Way::Incoming, "Atlas", "internal-only").action, None);
-        assert_eq!(rules.check(&context, Way::Outgoing, "Atlas", "internal-only").action, None);
+        assert_eq!(rules.check(&context, Way::Incoming, EventKind::Mcp, "Atlas", "internal-only").action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&session(), Way::Incoming, EventKind::Mcp, "Atlas", "internal-only").action, None);
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Mcp, "Atlas", "internal-only").action, None);
     }
 
     #[test]
@@ -603,12 +680,12 @@ mod tests {
         let mut rules = rules(vec![secret, keyword]);
         rules.allowances = vec![allowance.clone()];
 
-        let through = rules.check(&context, Way::Outgoing, "example.com", SECRET);
+        let through = rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.com", SECRET);
         assert_eq!((through.action, through.allowances), (None, vec![allowance.id]));
 
-        let held = rules.check(&context, Way::Outgoing, "example.com", &format!("{SECRET} internal-only"));
+        let held = rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.com", &format!("{SECRET} internal-only"));
         assert_eq!((held.action, held.allowances), (Some(FirewallAction::Block), Vec::new()));
-        assert_eq!(rules.check(&context, Way::Outgoing, "example.org", SECRET).action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.org", SECRET).action, Some(FirewallAction::Block));
     }
 
     #[test]

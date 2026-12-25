@@ -46,6 +46,8 @@ pub enum StreamMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_id: Option<String>,
     },
+    FirewallEvent(crate::firewall::FirewallEvent),
+    FirewallRulesChanged,
     GroupIssue(GroupIssue),
     GroupIssueRemoved {
         issue_id: Uuid,

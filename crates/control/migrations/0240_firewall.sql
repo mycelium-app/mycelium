@@ -1,0 +1,53 @@
+create table firewall_rules (
+    id uuid primary key default gen_random_uuid(),
+    owner uuid not null references users(id) on delete cascade,
+    kind text not null check (kind in ('mycelium_keys', 'agent_secrets', 'env_values', 'emails', 'custom')),
+    name text not null check (length(name) between 1 and 80),
+    way text not null check (way in ('outgoing', 'incoming')),
+    network_action text not null check (network_action in ('block', 'redact', 'log')),
+    mcp_action text not null check (mcp_action in ('block', 'redact', 'log')),
+    pattern text,
+    all_agents boolean not null default true,
+    assistant_ids uuid[] not null default '{}',
+    group_ids uuid[] not null default '{}',
+    enabled boolean not null default true,
+    created_at timestamptz not null default now(),
+    check ((kind = 'custom') = (pattern is not null))
+);
+
+create unique index firewall_rules_one_of_each_kind on firewall_rules (owner, kind) where kind <> 'custom';
+create index firewall_rules_owner on firewall_rules (owner, created_at);
+
+create table firewall_events (
+    id uuid primary key,
+    owner uuid not null references users(id) on delete cascade,
+    at timestamptz not null,
+    way text not null check (way in ('outgoing', 'incoming')),
+    conversation_id uuid not null,
+    assistant_id uuid,
+    destination text not null,
+    kind text not null check (kind in ('network', 'mcp')),
+    rule_id uuid not null,
+    rule_name text not null,
+    label text not null,
+    action text not null check (action in ('block', 'redact', 'log')),
+    request text not null,
+    excerpt text not null
+);
+
+create index firewall_events_owner on firewall_events (owner, at desc, id desc);
+
+create table firewall_allowances (
+    id uuid primary key default gen_random_uuid(),
+    owner uuid not null references users(id) on delete cascade,
+    rule_id uuid not null references firewall_rules(id) on delete cascade,
+    assistant_id uuid references assistants(id) on delete cascade,
+    conversation_id uuid references conversations(id) on delete cascade,
+    destination text,
+    once boolean not null,
+    created_at timestamptz not null default now(),
+    used_at timestamptz,
+    check ((assistant_id is null) <> (conversation_id is null))
+);
+
+create index firewall_allowances_open on firewall_allowances (owner) where used_at is null;

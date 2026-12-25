@@ -1026,6 +1026,7 @@ pub async fn push_secrets(state: &AppState, assistant_id: Uuid) -> ApiResult<()>
 
         let env = secret_env(state, conversation_id).await?;
         state.hub.mark_secrets_stale(conversation_id);
+        crate::firewall::introduce(state, node_id, conversation_id).await?;
         state.hub.send(node_id, ControlToNode::SecretsChanged { conversation_id, env });
     }
 

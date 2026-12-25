@@ -38,6 +38,7 @@ use tracing::Instrument;
 use crate::error::{ApiError, ApiResult};
 use crate::auth::AuthUser;
 use crate::mcp_tokens::SESSION_TOKEN_PREFIX;
+use crate::firewall::ToolGuard;
 use crate::learned;
 use crate::state::{AppState, hash_token};
 use axum::Json;
@@ -48,6 +49,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use call::{Caller, ToolCall, ToolReply};
 use futures_util::StreamExt;
+use mycelium_proto::firewall::Way;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -530,6 +532,18 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
 
             match (called.as_deref(), area) {
                 (Some(tool), Some(area)) => {
+                    let guard = match caller.conversation_id.filter(|_| !matches!(area, Area::ServerTools) && tool != "assistant_set_secret") {
+                        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, "Mycelium", tool).await?),
+                        None => None,
+                    };
+
+                    if let Some(guard) = &guard {
+                        arguments = match guard.check(Way::Outgoing, &arguments).await? {
+                            Ok(arguments) => arguments,
+                            Err(refusal) => return Ok(reply(&id, tool_text(&refusal, true))),
+                        };
+                    }
+
                     let span = tracing::info_span!("mcp_tool", tool = tool, error = tracing::field::Empty, owner = tracing::field::Empty);
 
                     if let Ok(owner) = caller.owner().await {
@@ -541,7 +555,18 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
                     let outcome = outcome?;
 
                     match outcome {
-                        ToolReply::Text { text, is_error } => reply(&id, with_changes(&caller, surface, tool_text(&text, is_error)).await),
+                        ToolReply::Text { text, is_error } => {
+                            let checked = match &guard {
+                                Some(guard) => guard.check_text(Way::Incoming, text).await?,
+                                None => Ok(text),
+                            };
+                            let (text, is_error) = match checked {
+                                Ok(text) => (text, is_error),
+                                Err(refusal) => (refusal, true),
+                            };
+
+                            reply(&id, with_changes(&caller, surface, tool_text(&text, is_error)).await)
+                        }
                         ToolReply::Image { data, media_type } => reply(&id, with_changes(&caller, surface, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})).await),
                         ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
                     }
