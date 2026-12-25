@@ -43,7 +43,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val LoadedText = mapOf(SettingsSection.Team to "Outline account", SettingsSection.ErrorReporting to "This Mycelium", SettingsSection.Agents to "Default mode", SettingsSection.Indexing to "No nodes.")
+private val LoadedText = mapOf(SettingsSection.ErrorReporting to "This Mycelium", SettingsSection.Agents to "Default mode", SettingsSection.Indexing to "No nodes.")
 
 private const val Archivist = """{"id":"archivist","name":"Archivist","state":"idle","session_count":1,"conversation_id":"c-archivist","created_at":"2026-10-22T10:00:00Z"}"""
 

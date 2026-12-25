@@ -151,7 +151,6 @@ import mycelium.state.snoozedConversations
 import mycelium.state.projectName
 import mycelium.state.resetBefore
 import mycelium.state.sidebarAssistants
-import mycelium.state.sidebarTeamAgents
 import mycelium.state.sidebarClosedLine
 import mycelium.state.sidebarRows
 import mycelium.state.sidebarSections
@@ -210,11 +209,9 @@ sealed interface Route {
 
     data object NewAssistant : Route
 
-    data object Team : Route
-
-    data object NewTeamAgent : Route
-
     data object Swarm : Route
+
+    data object NewAgent : Route
 
     data class AssistantSettings(val id: String, val section: AssistantSection = AssistantSection.Identity) : Route
 
@@ -738,10 +735,9 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
                     is Route.InstructionsPage -> InstructionsPage(store, state, route.layerKey, onOpenConversation = { onRoute(Route.Chat(it)) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
-                    Route.Team, Route.NewTeamAgent -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewTeamAgent) }, creating = route == Route.NewTeamAgent, onCloseNew = { onRoute(Route.Team) }, team = true)
-                    Route.Swarm -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone)
-                    is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(Route.Assistants) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
-                    is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(Route.Assistants) }, onBack = { onRoute(Route.Assistant(route.id)) })
+                    Route.Swarm, Route.NewAgent -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone, creating = route == Route.NewAgent, onOpenSettings = { settingsStart = SettingsSection.Swarm; onRoute(Route.Settings) })
+                    is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(assistantList(route.id, state)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
+                    is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(assistantList(route.id, state)) }, onBack = { onRoute(Route.Assistant(route.id)) })
                     Route.Activity -> ActivityScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) })
                     Route.UsageHistory -> UsageHistoryScreen(store)
                     Route.Settings -> CompositionLocalProvider(LocalOpenConversation provides { onRoute(Route.Chat(it)) }) { key(settingsRequest) { SettingsScreen(store, me, store.api.baseUrl, startOn = settingsStart, startGroup = settingsGroup, startGroupTab = settingsGroupTab, startIntegration = settingsIntegration, startNode = settingsNode, onSignOut = onSignOut) } }
@@ -767,6 +763,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
                 "privacy", "voice" -> "dictation"
                 "providers" -> if (parts.getOrNull(2) in setOf(SpeechAnchor, AddSpeechProviderAnchor)) "chat-models" else "accounts-and-nodes"
                 "accounts", "nodes" -> "accounts-and-nodes"
+                "team" -> "swarm"
                 else -> argument
             }
 
@@ -841,8 +838,10 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     is Route.Chat -> state.conversations[route.id]?.let { if (it.inSwarm) SwarmMode else if (it.hasWorkspace) WorkspacesMode else ChatsMode }
     Route.NewChat -> ChatsMode
     Route.New, is Route.NewIn -> WorkspacesMode
-    Route.Assistants, is Route.Assistant, Route.NewAssistant, Route.Team, Route.NewTeamAgent, is Route.AssistantSettings -> WorkspacesMode
-    Route.Swarm -> SwarmMode
+    is Route.Assistant -> assistantTab(route.id, state)
+    is Route.AssistantSettings -> assistantTab(route.id, state)
+    Route.Assistants, Route.NewAssistant -> WorkspacesMode
+    Route.Swarm, Route.NewAgent -> SwarmMode
     else -> null
 }
 
@@ -852,6 +851,10 @@ private fun pageTabOf(route: Route): String? = when (route) {
     Route.Archive -> HistoryTab
     else -> null
 }
+
+private fun assistantList(id: String, state: AppState): Route = if (assistantTab(id, state) == SwarmMode) Route.Swarm else Route.Assistants
+
+private fun assistantTab(id: String, state: AppState): String = if (state.assistants[id]?.duty != null) SwarmMode else WorkspacesMode
 
 @Composable
 private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, tab: SidebarTabChoice, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
@@ -969,8 +972,6 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                 } else {
                     if (!everythingClosed) {
                         sidebarAssistantItems(store, state, sidebarAssistants(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1)
-
-                        sidebarAssistantItems(store, state, sidebarTeamAgents(state.assistants.values, scope), route, onRoute, showGroup = chosenGroups(scope).size != 1, team = true)
 
                         item(key = "conversations-label") {
                             Label("Conversations", Modifier.padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, colors.textMuted)

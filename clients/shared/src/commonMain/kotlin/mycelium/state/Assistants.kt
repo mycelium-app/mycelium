@@ -25,12 +25,6 @@ fun sidebarAssistants(assistants: Collection<Assistant>, groupFilter: String): L
         .sortedWith(compareByDescending<Assistant> { it.pinnedAt != null }.thenByDescending { it.state != "idle" }.thenByDescending(::mostRecent))
         .take(SidebarAssistantLimit)
 
-fun sidebarTeamAgents(assistants: Collection<Assistant>, groupFilter: String): List<Assistant> =
-    assistants
-        .filter { it.archivedAt == null && inGroup(it.groupId, groupFilter) && it.duty != null }
-        .sortedWith(compareByDescending<Assistant> { it.pinnedAt != null }.thenBy { it.name.lowercase() })
-        .take(SidebarAssistantLimit)
-
 fun dutyLine(duty: AssistantDuty, now: Instant = Clock.System.now()): String = when {
     duty.state == "working" -> duty.activity ?: "Working on a round"
     duty.paused -> "Paused"

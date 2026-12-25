@@ -3,8 +3,12 @@ package mycelium.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -24,64 +27,79 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
 import mycelium.Platform
 import mycelium.api.EventKinds
-import mycelium.api.MyceliumJson
 import mycelium.api.Swarm
 import mycelium.api.SwarmAgent
 import mycelium.state.AppState
 import mycelium.state.MessengerKind
 import mycelium.state.OverseerKind
 import mycelium.state.Store
+import mycelium.state.SubagentOrbit
+import mycelium.state.SwarmBody
+import mycelium.state.SwarmBox
 import mycelium.state.SwarmPoint
+import mycelium.state.SwarmScene
+import mycelium.state.SwarmShape
 import mycelium.state.ThreadItem
 import mycelium.state.buildThread
+import mycelium.state.dutyLine
+import mycelium.state.holdSwarm
+import mycelium.state.releaseSwarm
+import mycelium.state.reshapeSwarm
+import mycelium.state.settleSwarm
+import mycelium.state.stepSwarm
 import mycelium.state.stoppable
 import mycelium.state.swarmAgentPlace
 import mycelium.state.swarmIn
-import mycelium.state.swarmLayout
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
 import mycelium.state.utcClock
 
-private const val PositionsPreference = "swarm-positions"
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
 private const val UsageView = "Usage"
@@ -90,7 +108,7 @@ internal val Gold = Color(0xFFE2B45F)
 internal val MessengerWhite = Color(0xFFF2F2F2)
 
 @Composable
-fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean) {
+fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean, creating: Boolean = false, onOpenSettings: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         store.load { store.refreshSwarm() }
         store.load { store.refreshSwarmPosts() }
@@ -101,6 +119,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
     var view by rememberSaveable { mutableStateOf(GraphView) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var usageSort by remember { mutableStateOf(loadSwarmUsageSort(platform)) }
+    val motion = remember { mutableStateOf(SwarmScene()) }
     val shown = swarm?.let { swarmIn(it, groupFilter) }
     val colours = groupColours(swarm)
 
@@ -120,6 +139,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                 Spacer(Modifier.weight(1f))
             }
 
+            MyButton({ onRoute(Route.NewAgent) }, text = "New agent".takeUnless { phone }, icon = MyIcon.Plus, description = "New agent", variant = if (phone) ButtonVariant.Ghost else ButtonVariant.Outline)
+
             if (phone) {
                 Segmented(listOf(BoardView, GraphView, UsageView), view, { view = it }, "Swarm view")
             } else if (view == UsageView) {
@@ -127,6 +148,10 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             } else if (swarm != null) {
                 Legend(swarm, colours)
             }
+        }
+
+        if (creating && swarm != null) {
+            NewAgentDialog(store, state, swarm, onOpenSettings = onOpenSettings, onDismiss = { onRoute(Route.Swarm) }, onCreated = { onRoute(Route.Assistant(it.id)) })
         }
 
         if (phone && view == BoardView) {
@@ -154,7 +179,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
 
                     else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                        SwarmGraph(store, state, platform, swarm, shown, colours, selectedId, { selectedId = it }, onRoute)
+                        SwarmGraph(store, state, motion, shown, colours, selectedId, { selectedId = it }, onRoute)
                     }
                 }
 
@@ -198,41 +223,73 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
 }
 
 @Composable
-private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm: Swarm, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, onRoute: (Route) -> Unit) {
+private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<SwarmScene>, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
-    val saved = remember { loadPositions(platform) }
-    val structure = remember(swarm.agents.map { it.id }, swarm.edges) { swarm }
-    val positions = remember(structure) {
-        swarmLayout(structure, saved).also { laidOut ->
-            saved.putAll(laidOut)
-            savePositions(platform, saved)
-        }
-    }
-    val select by rememberUpdatedState(onSelect)
+    val reducedMotion = LocalReducedMotion.current
+    val measurer = rememberTextMeasurer()
+    var scene by motion
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var area by remember { mutableStateOf(IntSize.Zero) }
-    val chosen = shown.agents.firstOrNull { it.id == selectedId }
-    val shownPoints = shown.agents.mapNotNull { agent -> positions[agent.id]?.let { agent.id to it } }.toMap()
-    val measurer = rememberTextMeasurer()
-    val labelStyle = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
-    val labelHalves = shown.agents.filter { it.id in shownPoints }.map { agent ->
-        val text = measurer.measure(agent.name, labelStyle, constraints = Constraints(maxWidth = with(density) { NodeTarget.roundToPx() }), maxLines = 2)
-
-        shownPoints.getValue(agent.id) to (text.size.width / 2f + with(density) { Tokens.Space.S1.toPx() })
+    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer) {
+        area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, density, it) }
     }
-    val fit = fitOf(labelHalves, area, density.density)
-    val scale = fit.scale * zoom
+    val drawnIds by remember { derivedStateOf { scene.bodies.keys } }
+    val moving by remember { derivedStateOf { scene.moving } }
+    val known = remember { mutableMapOf<String, SwarmAgent>() }
+    val chosen = shown.agents.firstOrNull { it.id == selectedId }
+    val select by rememberUpdatedState(onSelect)
 
-    fun screen(point: SwarmPoint): Offset = Offset(area.width / 2f + (point.x - fit.centre.x) * scale + pan.x, area.height / 2f + (point.y - fit.centre.y) * scale + pan.y)
+    known.putAll(shown.agents.associateBy { it.id })
 
+    LaunchedEffect(shape, reducedMotion) {
+        if (shape != null) {
+            scene = reshapeSwarm(scene, shape).let { if (reducedMotion) settleSwarm(it) else it }
+        }
+    }
+
+    LaunchedEffect(moving, reducedMotion) {
+        if (!moving || reducedMotion) {
+            return@LaunchedEffect
+        }
+
+        var last = withFrameNanos { it }
+
+        while (scene.moving) {
+            val now = withFrameNanos { it }
+            val steps = ((now - last) / StepNanos).toInt()
+
+            last += steps * StepNanos
+            repeat(steps.coerceAtMost(StepsPerFrame)) { scene = stepSwarm(scene) }
+        }
+    }
+
+    fun scale(): Float = zoom / (shape?.spread ?: 1f)
+
+    fun markScale(): Float = min(scale(), 1f)
+
+    fun screen(body: SwarmBody): Offset = Offset(area.width / 2f, area.height / 2f) + pan + Offset(body.x, body.y) * (scale() * density.density)
+
+    fun world(at: Offset): SwarmPoint = ((at - pan - Offset(area.width / 2f, area.height / 2f)) / (scale() * density.density)).let { SwarmPoint(it.x, it.y) }
+
+    fun agentAt(at: Offset): String? = shape?.boxes?.lastOrNull { box ->
+        val from = scene.bodies[box.id]?.let { at - screen(it) } ?: return@lastOrNull false
+        val unit = markScale() * density.density
+
+        from.x in -box.halfWidth * unit..box.halfWidth * unit && from.y in -box.above * unit..box.below * unit
+    }?.id
+
+    val nodeAt by rememberUpdatedState(::agentAt)
+    val place by rememberUpdatedState(::world)
+    val stillMotion by rememberUpdatedState(reducedMotion)
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
     Box(
         Modifier
             .fillMaxSize()
+            .clipToBounds()
             .onSizeChanged { area = it }
             .pointerInput(Unit) { detectTapGestures { select(null) } }
             .pointerInput(Unit) { detectTransformGestures { centroid, move, factor, _ -> zoom = (zoom * factor).coerceIn(0.3f, 4f); pan += move + (centroid - Offset(area.width / 2f, area.height / 2f) - pan) * (1 - factor) } }
@@ -255,12 +312,35 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                     }
                 }
             }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val id = nodeAt(down.position) ?: return@awaitEachGesture
+                    val body = scene.bodies[id] ?: return@awaitEachGesture
+                    val grip = place(down.position).let { Offset(body.x - it.x, body.y - it.y) }
+                    val hold = { change: PointerInputChange ->
+                        val at = place(change.position)
+
+                        scene = holdSwarm(scene, id, SwarmPoint(at.x + grip.x, at.y + grip.y))
+                        change.consume()
+                    }
+                    val start = awaitTouchSlopOrCancellation(down.id) { change, _ -> hold(change) } ?: return@awaitEachGesture
+
+                    try {
+                        drag(start.id) { hold(it) }
+                    } finally {
+                        scene = releaseSwarm(scene).let { if (stillMotion) settleSwarm(it) else it }
+                    }
+                }
+            }
             .semantics { contentDescription = "Swarm graph" },
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            val unit = markScale() * density.density
+
             for (edge in shown.edges) {
-                val a = shownPoints[edge.a] ?: continue
-                val b = shownPoints[edge.b] ?: continue
+                val a = scene.bodies[edge.a] ?: continue
+                val b = scene.bodies[edge.b] ?: continue
                 val start = screen(a)
                 val end = screen(b)
                 val middle = (start + end) / 2f
@@ -278,27 +358,26 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                     quadraticTo(control.x, control.y, end.x, end.y)
                 }
 
-                drawPath(path, tint, style = Stroke(width * density.density))
+                drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit))
             }
 
             val byParent = shown.subagents.groupBy { it.parentId }
 
             for ((parentId, children) in byParent) {
-                val parent = shownPoints[parentId] ?: continue
-                val colour = colours[shown.agents.firstOrNull { it.id == parentId }?.groupId] ?: colors.textMuted
+                val parent = scene.bodies[parentId] ?: continue
+                val colour = colours[known[parentId]?.groupId] ?: colors.textMuted
 
                 for (index in children.indices) {
                     val around = swarmSubagentPoint(SwarmPoint(0f, 0f), index, children.size)
-                    val at = screen(parent) + Offset(around.x, around.y) * density.density
 
-                    drawCircle(colour, 3.5f * density.density, at)
+                    drawCircle(colour, 3.5f * unit, screen(parent) + Offset(around.x, around.y) * unit, alpha = parent.presence)
                 }
             }
 
-            for (agent in shown.agents) {
-                val point = shownPoints[agent.id] ?: continue
-                val at = screen(point)
-                val radius = nodeRadius(agent) * density.density
+            for ((id, body) in scene.bodies) {
+                val agent = known[id] ?: continue
+                val at = screen(body)
+                val radius = nodeRadius(agent) * unit * body.presence
 
                 when (agent.kind) {
                     MessengerKind -> drawPath(diamond(at, radius), MessengerWhite)
@@ -306,39 +385,50 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                     else -> drawCircle(colours[agent.groupId] ?: colors.textMuted, radius, at)
                 }
 
-                if (agent.id == selectedId) {
-                    drawCircle(colors.text, radius + 3 * density.density, at, style = Stroke(1.5f * density.density))
+                if (id == selectedId) {
+                    drawCircle(colors.text, radius + 3 * unit, at, style = Stroke(1.5f * unit))
                 }
             }
         }
 
-        for (agent in shown.agents) {
-            val point = shownPoints[agent.id] ?: continue
-            val at = screen(point)
-            val radius = nodeRadius(agent)
-            val on = agent.id == selectedId
-            val offset = with(density) { IntOffset((at.x - NodeTarget.toPx() / 2).roundToInt(), (at.y - radius.dp.toPx()).roundToInt()) }
+        for (agent in drawnIds.mapNotNull { known[it] }) {
+            key(agent.id) {
+                val radius = nodeRadius(agent)
+                val on = agent.id == selectedId
+                val listed = agent.id in kinds
 
-            Column(
-                Modifier
-                    .offset { offset }
-                    .widthIn(max = NodeTarget)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = "Select") {
-                        if (agent.kind == OverseerKind && agent.assistantId != null) {
-                            onRoute(Route.Assistant(agent.assistantId))
-                        } else {
-                            onSelect(agent.id)
+                Column(
+                    Modifier
+                        .graphicsLayer {
+                            val body = scene.bodies[agent.id] ?: return@graphicsLayer
+                            val at = screen(body)
+
+                            translationX = at.x - size.width / 2
+                            translationY = at.y - radius.dp.toPx() * markScale()
+                            scaleX = markScale()
+                            scaleY = markScale()
+                            alpha = body.presence
+                            transformOrigin = TransformOrigin(0.5f, 0f)
                         }
-                    }
-                    .semantics {
-                        contentDescription = agent.name
-                        selected = on
-                        stateDescription = agent.status
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Spacer(Modifier.size(NodeTarget, (radius * 2 + 4).dp))
-                Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Meta.copy(textAlign = TextAlign.Center), colors.text, maxLines = 2)
+                        .widthIn(max = NodeTarget)
+                        .then(
+                            if (listed) {
+                                Modifier
+                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = "Select") { onSelect(agent.id) }
+                                    .semantics {
+                                        contentDescription = agent.name
+                                        selected = on
+                                        stateDescription = agent.status
+                                    }
+                            } else {
+                                Modifier.clearAndSetSemantics {}
+                            },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Spacer(Modifier.size((radius * 2).dp, (radius * 2 + LabelGap).dp))
+                    Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Meta.copy(textAlign = TextAlign.Center), colors.text, maxLines = 2)
+                }
             }
         }
 
@@ -349,10 +439,24 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
 }
 
 private val NodeTarget = 140.dp
-private const val MinScale = 0.85f
-private const val LabelAbove = 12f
-private const val LabelBelow = 64f
-private val OpeningZooms = listOf(1f, 1.05f, 1.1f, 1.15f, 1.2f, 1.25f, 1.3f)
+private const val LabelGap = 4f
+private const val StepNanos = 1_000_000_000L / 60
+private const val StepsPerFrame = 4
+
+private fun swarmShape(shown: Swarm, measurer: TextMeasurer, density: Density, area: IntSize): SwarmShape {
+    val parents = shown.subagents.map { it.parentId }.toSet()
+    val textWidth = with(density) { (NodeTarget - Tokens.Space.S1 * 2).roundToPx() }
+
+    val boxes = shown.agents.map { agent ->
+        val text = measurer.measure(agent.name, Tokens.Type.Meta.copy(textAlign = TextAlign.Center), constraints = Constraints(maxWidth = textWidth), maxLines = 2).size
+        val radius = nodeRadius(agent)
+        val reach = if (agent.id in parents) max(radius, SubagentOrbit) else radius
+
+        SwarmBox(agent.id, agent.groupId, max(text.width / density.density / 2 + Tokens.Space.S1.value, reach), reach, radius + LabelGap + text.height / density.density)
+    }
+
+    return SwarmShape(boxes, shown.edges, area.width / density.density, area.height / density.density)
+}
 
 private fun nodeRadius(agent: SwarmAgent): Float = when (agent.kind) {
     OverseerKind -> 22f
@@ -368,87 +472,11 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
     close()
 }
 
-private class Fit(val scale: Float, val centre: SwarmPoint)
-
-private fun fitOf(labels: List<Pair<SwarmPoint, Float>>, area: IntSize, density: Float): Fit {
-    val points = labels.map { it.first }
-
-    if (points.isEmpty() || area.width == 0) {
-        return Fit(density, SwarmPoint(0f, 0f))
-    }
-
-    val minX = points.minOf { it.x }
-    val maxX = points.maxOf { it.x }
-    val minY = points.minOf { it.y }
-    val maxY = points.maxOf { it.y }
-    val margin = 70f * density
-    val width = max(maxX - minX, 1f)
-    val height = max(maxY - minY, 1f)
-    val fitting = min((area.width - 2 * margin) / width, (area.height - 2 * margin) / height)
-    val scale = fitting.coerceIn(MinScale * density, 1.6f * density)
-
-    val above = LabelAbove * density
-    val below = LabelBelow * density
-
-    val widest = labels.maxOf { it.second }
-
-    if (width * scale + 2 * widest <= area.width && height * scale + above + below <= area.height) {
-        return Fit(scale, SwarmPoint((minX + maxX) / 2, (minY + maxY) / 2))
-    }
-
-    val mass = SwarmPoint(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)
-
-    return OpeningZooms.map { zoom ->
-        val trial = scale * zoom
-        val (shiftX, cutsX) = leastCuttingShift(labels.map { (point, half) -> area.width / 2f + (point.x - mass.x) * trial - half to area.width / 2f + (point.x - mass.x) * trial + half }, area.width.toFloat())
-        val (shiftY, cutsY) = leastCuttingShift(points.map { area.height / 2f + (it.y - mass.y) * trial - above to area.height / 2f + (it.y - mass.y) * trial + below }, area.height.toFloat())
-
-        (cutsX + cutsY) to Fit(trial, SwarmPoint(mass.x - shiftX / trial, mass.y - shiftY / trial))
-    }.minBy { it.first }.second
-}
-
-private fun leastCuttingShift(spans: List<Pair<Float, Float>>, edge: Float): Pair<Float, Int> {
-    fun cuts(shift: Float): Int = spans.count { (from, to) ->
-        val start = from + shift
-        val end = to + shift
-
-        (start < 0f && end > 0f) || (start < edge && end > edge)
-    }
-
-    val reach = edge / 2
-    var best = 0f
-    var bestCuts = cuts(0f)
-    var step = 2f
-
-    while (step <= reach && bestCuts > 0) {
-        for (shift in listOf(step, -step)) {
-            val count = cuts(shift)
-
-            if (count < bestCuts) {
-                best = shift
-                bestCuts = count
-            }
-        }
-
-        step += 2f
-    }
-
-    return best to bestCuts
-}
-
-private fun loadPositions(platform: Platform): MutableMap<String, SwarmPoint> = platform.loadPreference(PositionsPreference)
-    ?.let { runCatching { MyceliumJson.decodeFromString(MapSerializer(String.serializer(), SwarmPoint.serializer()), it) }.getOrNull() }
-    .orEmpty()
-    .toMutableMap()
-
-private fun savePositions(platform: Platform, positions: Map<String, SwarmPoint>) {
-    platform.savePreference(PositionsPreference, MyceliumJson.encodeToString(MapSerializer(String.serializer(), SwarmPoint.serializer()), positions))
-}
-
 @Composable
 private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, onRoute: (Route) -> Unit, modifier: Modifier) {
     val colors = MyTheme.colors
     val names = state.groups.mapValues { it.value.name }
+    val duty = state.assistants[agent.assistantId]?.duty?.takeIf { it.state != "working" }
 
     Column(
         modifier
@@ -464,13 +492,15 @@ private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colo
         }
 
         Label(swarmAgentPlace(agent, names), style = Tokens.Type.Meta, color = colors.textMuted)
-        Label(agent.doing ?: agentStatusText(agent.status), style = Tokens.Type.Ui)
+        Label(duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status), style = Tokens.Type.Ui)
 
         state.swarmStopFailures[agent.id]?.let { RefusalLine(it) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            agent.conversationId?.let { id ->
-                MyButton({ onRoute(if (agent.assistantId != null) Route.Assistant(agent.assistantId) else Route.Chat(id)) }, text = "Open conversation", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            val opens = agent.assistantId?.let { Route.Assistant(it) } ?: agent.conversationId?.let { Route.Chat(it) }
+
+            if (opens != null) {
+                MyButton({ onRoute(opens) }, text = "Open", description = "Open ${agent.name}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             }
 
             if (stoppable(agent)) {

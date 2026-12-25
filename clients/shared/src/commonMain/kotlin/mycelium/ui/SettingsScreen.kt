@@ -61,14 +61,13 @@ enum class SettingsSection(val label: String, val icon: MyIcon) {
     Forges("Forges", MyIcon.Forge),
     ErrorReporting("Error reporting", MyIcon.Alert),
     Indexing("Indexing", MyIcon.Search),
-    Team("Team", MyIcon.Agent),
     Swarm("Swarm", MyIcon.Swarm),
     Account("Account", MyIcon.Settings),
 }
 
 internal val SettingsGroups = listOf(
     "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides, SettingsSection.Shortcuts),
-    "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Team, SettingsSection.Swarm, SettingsSection.Schedules, SettingsSection.Connections),
+    "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Swarm, SettingsSection.Schedules, SettingsSection.Connections),
     "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing),
     "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges, SettingsSection.ErrorReporting),
     "Your account" to listOf(SettingsSection.Sessions, SettingsSection.Account),
@@ -234,7 +233,6 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
                 DecisionsSettings(store)
             }
             SettingsSection.Agents -> AgentsSettings(store)
-            SettingsSection.Team -> TeamSettings(store)
             SettingsSection.Swarm -> SwarmSettingsSection(store)
             SettingsSection.Import -> ImportSettings(store)
             SettingsSection.Groups -> GroupsSettings(store, openGroup, onOpenGroup, links.tab, links.openTimeAndFocus)

@@ -133,15 +133,11 @@ internal fun AssistantMenuItems(store: Store, state: AppState, assistant: Assist
     MenuItem("Archive", onClick = { close(); store.act { store.patchAssistant(assistant, PatchAssistantRequest(archived = true)) } }, leading = MyIcon.Archive)
 }
 
-internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, assistants: List<Assistant>, route: Route, onRoute: (Route) -> Unit, showGroup: Boolean, team: Boolean = false) {
-    item(key = if (team) "team-label" else "assistants-label") {
+internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, assistants: List<Assistant>, route: Route, onRoute: (Route) -> Unit, showGroup: Boolean) {
+    item(key = "assistants-label") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Label(if (team) "Team" else "Assistants", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, MyTheme.colors.textMuted)
-            MyButton({ onRoute(if (team) Route.Team else Route.Assistants) }, text = "Show all", size = ButtonSize.Sm, muted = true, description = if (team) "Show all team agents" else "Show all assistants")
-
-            if (team) {
-                MyButton({ onRoute(Route.NewTeamAgent) }, icon = MyIcon.Plus, size = ButtonSize.Sm, muted = true, description = "New team agent")
-            }
+            Label("Assistants", Modifier.weight(1f).padding(horizontal = Tokens.Space.S2, vertical = Tokens.Space.S1).semantics { heading() }, Tokens.Type.Meta, MyTheme.colors.textMuted)
+            MyButton({ onRoute(Route.Assistants) }, text = "Show all", size = ButtonSize.Sm, muted = true, description = "Show all assistants")
         }
     }
 
@@ -153,40 +149,35 @@ internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, 
         val shownName = listOfNotNull(groupName, assistant.name).joinToString(" ")
         val pingHeld = store.wellness.holdsPings(LocalHoursView.current?.closed(assistant.groupId) == true)
         val unread = state.conversations[assistant.conversationId]?.unread == true && !pingHeld
-        val line = assistant.duty?.let { dutyLine(it) }
 
         Box(Modifier.fillMaxWidth().rowContextMenu(menu), contentAlignment = Alignment.CenterStart) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = rowHeight())
-                    .pressable({ onRoute(Route.Assistant(assistant.id)) }, description = "$shownName${if (unread) ", unread" else ""}, ${line ?: assistantStateName(assistant.state)}${if (assistant.pinnedAt != null) ", pinned" else ""}", selected = route == Route.Assistant(assistant.id) || menu.open, shape = BlockShape)
+                    .pressable({ onRoute(Route.Assistant(assistant.id)) }, description = "$shownName${if (unread) ", unread" else ""}, ${assistantStateName(assistant.state)}${if (assistant.pinnedAt != null) ", pinned" else ""}", selected = route == Route.Assistant(assistant.id) || menu.open, shape = BlockShape)
                     .padding(horizontal = Tokens.Space.S2),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AssistantAvatar(assistant)
 
-                Column(Modifier.weight(1f).padding(vertical = if (line == null) 0.dp else Tokens.Space.S1)) {
-                    BasicText(
-                        buildAnnotatedString {
-                            if (groupName != null) {
-                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(groupName) }
-                                append(" ")
-                            }
+                BasicText(
+                    buildAnnotatedString {
+                        if (groupName != null) {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(groupName) }
+                            append(" ")
+                        }
 
-                            append(assistant.name)
-                        },
-                        style = Tokens.Type.Ui.themed().copy(color = MyTheme.colors.text, fontWeight = if (unread) FontWeight.SemiBold else null),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    line?.let { Label(it, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted) }
-                }
+                        append(assistant.name)
+                    },
+                    modifier = Modifier.weight(1f),
+                    style = Tokens.Type.Ui.themed().copy(color = MyTheme.colors.text, fontWeight = if (unread) FontWeight.SemiBold else null),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
 
                 when {
-                    line != null -> if (unread) UnreadDot()
                     assistant.state == "working" -> Icon(MyIcon.Working, MyTheme.colors.statusWorking, Tokens.Size.IconSm)
                     assistant.state == "input" -> Icon(MyIcon.Alert, MyTheme.colors.statusAttention, Tokens.Size.IconSm)
                     else -> if (unread) UnreadDot() else assistant.lastActiveAt?.let { Label(ago(it), style = Tokens.Type.Meta, color = MyTheme.colors.textFaint, maxLines = 1) }
@@ -210,7 +201,7 @@ internal fun LazyListScope.sidebarAssistantItems(store: Store, state: AppState, 
 private const val AssistantsList = "assistants"
 
 @Composable
-fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit, onSettings: (Assistant) -> Unit, onNew: () -> Unit, creating: Boolean = false, onCloseNew: () -> Unit = {}, team: Boolean = false) {
+fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit, onSettings: (Assistant) -> Unit, onNew: () -> Unit, creating: Boolean = false, onCloseNew: () -> Unit = {}) {
     val colors = MyTheme.colors
     val sidebarGroup = LocalGroupFilter.current
     var query by remember { mutableStateOf("") }
@@ -227,6 +218,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
 
     LaunchedEffect(Unit) {
         load()
+        store.load { store.refreshSwarm() }
     }
 
     LaunchedEffect(showing) {
@@ -236,22 +228,20 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
     }
 
     val groupChoices = listOf(Choice(AllGroups, "All groups")) + state.joinableGroups.filter { it.id !in closedGroups }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
-    val noun = if (team) "team agent" else "assistant"
-    val newLabel = "New $noun"
-    val listed = (archived.associateBy { it.id } + state.assistants).values.filter { (it.duty != null) == team }
+    val listed = (archived.associateBy { it.id } + state.assistants).values.filter { it.duty == null || it.archivedAt != null || state.swarm?.agents?.none { agent -> agent.assistantId == it.id } == true }
     val sections = assistantRows(listed, state.groups, query, groupScope(group, closedGroups), showing, groupBy)
 
     Column(Modifier.fillMaxSize()) {
         Bar {
             OpenListButton()
-            BarTitle(if (team) "Team" else "Assistants")
+            BarTitle("Assistants")
             Box(Modifier.weight(1f))
-            MyButton(onNew, text = newLabel, icon = MyIcon.Plus, variant = ButtonVariant.Outline)
+            MyButton(onNew, text = "New assistant", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
         }
 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                ListSearch(query, { query = it }, if (team) "team agents" else "assistants")
+                ListSearch(query, { query = it }, "assistants")
                 OptionMenu("Group", groupChoices, group, { group = it }, title = "Show", icon = MyIcon.Group, buttonText = groupNames(group, state.groups))
                 OptionMenu("State", StateChoices, showing, { showing = it }, title = "State")
                 OptionMenu("Group by", GroupByChoices, groupBy, { groupBy = it }, title = "Group by")
@@ -260,7 +250,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
             if (sections.isEmpty() && AssistantsList in loadFailures && state.assistants.isEmpty()) {
                 LoadFailedState("assistants", load)
             } else if (sections.isEmpty()) {
-                EmptyState(if (listed.isEmpty()) "No ${noun}s." else "No $noun matches.")
+                EmptyState(if (listed.isEmpty()) "No assistants." else "No assistant matches.")
             }
 
             for (section in sections) {
@@ -322,10 +312,6 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
     }
 
     if (creating) {
-        if (team) {
-            NewTeamAgentDialog(store, state, onDismiss = onCloseNew, onCreated = { created -> onCloseNew(); onOpen(created) })
-        } else {
-            NewAssistantDialog(store, state, onDismiss = onCloseNew, onCreated = { created -> onCloseNew(); onOpen(created) })
-        }
+        NewAssistantDialog(store, state, onDismiss = onCloseNew, onCreated = { created -> onCloseNew(); onOpen(created) })
     }
 }
