@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, EnvironmentWindow, ModelProviderKind};
 use crate::conversation::{AgentId, AgentInfo, LoginInfo, SessionPosition};
-use crate::firewall::{Allowance, FirewallEvent, FirewallRule};
+use crate::firewall::{Allowance, FirewallEvent, FirewallRule, KnownSecret};
 
 pub const REPLACED_CLOSE_CODE: u16 = 4000;
 pub const MAX_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
@@ -326,6 +326,10 @@ pub enum NodeToControl {
     AllowanceUsed {
         id: Uuid,
     },
+    FirewallKnownSecrets {
+        conversation_id: Uuid,
+        variables: Vec<KnownSecret>,
+    },
     Pong,
 }
 
@@ -630,6 +634,8 @@ pub enum ControlToNode {
         owner: Uuid,
         rules: Vec<FirewallRule>,
         mycelium_key_prefixes: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        control_host: Option<String>,
         allowances: Vec<Allowance>,
     },
     FirewallAgent {

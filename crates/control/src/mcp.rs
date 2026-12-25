@@ -533,7 +533,7 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
             match (called.as_deref(), area) {
                 (Some(tool), Some(area)) => {
                     let guard = match caller.conversation_id.filter(|_| !matches!(area, Area::ServerTools) && tool != "assistant_set_secret") {
-                        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, "Mycelium", tool).await?),
+                        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, None, tool).await?),
                         None => None,
                     };
 

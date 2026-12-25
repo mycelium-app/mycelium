@@ -649,6 +649,7 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 
     state.hub.mcp_sessions.forget(id);
     state.hub.tools_changed(user.id);
+    crate::firewall::changed(&state, user.id).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

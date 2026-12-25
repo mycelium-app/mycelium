@@ -30,6 +30,7 @@ create table firewall_events (
     rule_id uuid not null,
     rule_name text not null,
     label text not null,
+    variable text,
     action text not null check (action in ('block', 'redact', 'log')),
     request text not null,
     excerpt text not null
@@ -44,10 +45,18 @@ create table firewall_allowances (
     assistant_id uuid references assistants(id) on delete cascade,
     conversation_id uuid references conversations(id) on delete cascade,
     destination text,
+    variable text,
     once boolean not null,
+    automatic boolean not null default false,
+    forge_id uuid references forges(id) on delete cascade,
+    server_id uuid references chat_tool_servers(id) on delete cascade,
     created_at timestamptz not null default now(),
     used_at timestamptz,
-    check ((assistant_id is null) <> (conversation_id is null))
+    removed_at timestamptz,
+    check (automatic or (assistant_id is null) <> (conversation_id is null)),
+    check (not automatic or (not once and variable is not null and destination is not null))
 );
 
-create index firewall_allowances_open on firewall_allowances (owner) where used_at is null;
+create unique index firewall_allowances_automatic on firewall_allowances (owner, rule_id, assistant_id, variable, destination) nulls not distinct where automatic;
+
+create index firewall_allowances_open on firewall_allowances (owner) where used_at is null and removed_at is null;
