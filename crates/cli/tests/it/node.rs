@@ -343,6 +343,40 @@ async fn a_prompt_streams_updates_then_turn_end_and_keeps_reading_the_late_updat
 }
 
 #[tokio::test]
+async fn claude_codex_and_vibe_start_with_the_firewalls_proxy_and_certificates() {
+    let mut control = ControlServer::start().await;
+    let mut fixture = Fixture::new(&control.url);
+    let command = vec!["sh".to_string(), "-c".to_string(), format!("env > agent-environment; exec '{}'", fake_acp())];
+    fixture.options.agent_commands = Arc::new(move |_| command.clone());
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let mut proxies = Vec::new();
+
+    for (number, agent) in [AgentId::Claude, AgentId::Codex, AgentId::Vibe].into_iter().enumerate() {
+        connection.send(ControlToNode::StartSession { conversation_id: Uuid::from_u128(60 + number as u128), agent, cwd: "demo".into(), resume: None, fork: false, account: None, instructions: None, reload: false, env: vec![("HTTPS_PROXY".into(), "http://example.org:1".into())], model: None, mcp_token: String::new(), tool_fingerprints: None, provider: None, sandboxed: false });
+        connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
+
+        let printed = std::fs::read_to_string(fixture.root.path().join("projects/demo/agent-environment")).unwrap();
+        let value = |name: &str| printed.lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("{agent:?} has no {name}")).to_string();
+
+        for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+            assert!(value(name).starts_with("http://agent:") && value(name).contains("@127.0.0.1:"), "{agent:?} {name}");
+        }
+
+        for name in ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"] {
+            assert!(std::fs::read_to_string(value(name)).unwrap().contains("BEGIN CERTIFICATE"), "{agent:?} {name}");
+        }
+
+        assert!(value("NO_PROXY").contains("localhost"));
+        proxies.push(value("HTTPS_PROXY"));
+    }
+
+    proxies.sort();
+    proxies.dedup();
+    assert_eq!(proxies.len(), 3);
+}
+
+#[tokio::test]
 async fn a_permission_request_is_forwarded_and_the_answer_reaches_the_agent() {
     let mut control = ControlServer::start().await;
     let fixture = Fixture::new(&control.url);

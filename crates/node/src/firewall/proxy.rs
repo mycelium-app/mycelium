@@ -454,7 +454,7 @@ impl Firewall {
         let host = provider.and_then(|(address, _)| reqwest::Url::parse(address).ok()).and_then(|url| url.host_str().map(str::to_string));
 
         self.change(conversation_id, |session| {
-            let held = session.secrets.iter().chain(&session.env_values);
+            let held = session.environment.iter().chain(&session.env_values);
             session.own_credentials = match (provider, host) {
                 (Some((_, key)), Some(host)) => held.filter(|(_, value)| value.trim() == key).map(|(name, _)| (name.clone(), host.clone())).collect(),
                 _ => Vec::new(),
@@ -476,7 +476,7 @@ impl Firewall {
 
     fn inspect(&self, context: &SessionContext, exchange: &Exchange<'_>, parts: &[Part]) -> Result<Vec<String>, String> {
         let mut engine = writing(&self.engine);
-        let verdicts: Vec<Verdict> = parts.iter().map(|part| treated(engine.rules.check(context, exchange.way, exchange.kind, exchange.destination, &part.text), part.treatment)).collect();
+        let verdicts: Vec<Verdict> = parts.iter().map(|part| treated(engine.check(context, exchange.way, exchange.kind, exchange.destination, &part.text), part.treatment)).collect();
         let passed: Result<Vec<String>, String> = verdicts.iter().zip(parts).map(|(verdict, part)| mycelium_proto::firewall::apply(verdict, &part.text).map_err(|blocked| blocked.message())).collect();
         let mut reported = HashSet::new();
 
@@ -488,7 +488,7 @@ impl Firewall {
                     let start = part.text.floor_char_boundary(found.range.start.saturating_sub(OVERLAP));
                     let end = part.text.ceil_char_boundary(found.range.end + OVERLAP);
                     let near = Match { range: found.range.start - start..found.range.end - start, ..found.clone() };
-                    let mut event = engine.rules.event(context, exchange, &near, &part.text[start..end]);
+                    let mut event = engine.event(context, exchange, &near, &part.text[start..end]);
                     event.request = event.request.chars().take(LONGEST_REQUEST).collect();
 
                     let _ = self.out.send(NodeToControl::FirewallEvent(event));
@@ -530,7 +530,7 @@ impl Inspector {
     }
 
     fn before_a_match(&self, text: &str, cut: usize) -> usize {
-        let verdict = reading(&self.firewall.engine).rules.check(&self.context, self.way, EventKind::Network, &self.destination, text);
+        let verdict = reading(&self.firewall.engine).check(&self.context, self.way, EventKind::Network, &self.destination, text);
 
         verdict.matches.iter().filter(|found| found.range.start < cut && found.range.end > cut).map(|found| found.range.start).min().unwrap_or(cut)
     }
@@ -898,6 +898,7 @@ mod tests {
 
     const SECRET: &str = "ghp_0123456789abcdef";
     const CONVERSATION: Uuid = Uuid::from_u128(1);
+    const OWNER: Uuid = Uuid::from_u128(2);
     const HOST: &str = "atlas.example.com";
 
     #[derive(Clone, Default)]
@@ -935,7 +936,8 @@ mod tests {
 
         let (out, events) = mpsc::unbounded_channel();
         let firewall = Firewall::open(folders[0].path(), out);
-        firewall.update(RuleSet { rules, mycelium_key_prefixes: vec!["myc_session_".into()], allowances });
+        firewall.update(OWNER, RuleSet { rules, mycelium_key_prefixes: vec!["myc_session_".into()], allowances });
+        firewall.set_agent(CONVERSATION, OWNER, None, None, vec!["HUB_SECRET".into(), "ANTHROPIC_API_KEY".into()]);
         let token = firewall.start_session(CONVERSATION, vec![("HUB_SECRET".into(), SECRET.into())], None);
 
         let trusted = reqwest::Certificate::from_pem(site.certificate().as_bytes()).unwrap();
@@ -1122,6 +1124,22 @@ mod tests {
 
         assert_eq!(names("models.example.org"), ["ANTHROPIC_API_KEY"]);
         assert_eq!(names("example.org"), ["ANTHROPIC_API_KEY", "HUB_SECRET"]);
+    }
+
+    #[test]
+    fn the_agents_environment_names_the_proxy_the_certificates_and_what_goes_direct() {
+        let given = variables("http://agent:token@127.0.0.1:7000", Some("mycelium.example.com"), "/state/ca-bundle.pem");
+        let value = |wanted: &str| given.iter().find(|(name, _)| name == wanted).map(|(_, value)| value.as_str());
+
+        for name in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+            assert_eq!(value(name), Some("http://agent:token@127.0.0.1:7000"), "{name}");
+        }
+
+        for name in ["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"] {
+            assert_eq!(value(name), Some("/state/ca-bundle.pem"), "{name}");
+        }
+
+        assert_eq!(value("NO_PROXY"), Some("localhost,127.0.0.1,::1,mycelium.example.com"));
     }
 
     #[test]
