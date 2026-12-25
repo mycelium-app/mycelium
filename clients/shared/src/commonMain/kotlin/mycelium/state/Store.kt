@@ -570,7 +570,7 @@ class Store(
     private fun deliver(target: String, outgoing: Outgoing, settled: () -> Unit = {}) {
         var takingOver = state.value.conversations[target]?.takeIf { it.managedBy != null }
 
-        takingOver?.let { managed -> mutableState.update { it.copy(conversations = it.conversations + (target to managed.copy(managedBy = null, flaggedAt = null, flagReason = null))) } }
+        takingOver?.let { managed -> mutableState.update { it.copy(conversations = it.conversations + (target to managed.copy(managedBy = null, swarmMember = false, flaggedAt = null, flagReason = null))) } }
         scope.launch {
             try {
                 if (takingOver != null) {
@@ -601,7 +601,7 @@ class Store(
                     mutableState.update { current ->
                         val latest = current.conversations[target] ?: managed
 
-                        current.copy(conversations = current.conversations + (target to latest.copy(managedBy = managed.managedBy, flaggedAt = managed.flaggedAt, flagReason = managed.flagReason)))
+                        current.copy(conversations = current.conversations + (target to latest.copy(managedBy = managed.managedBy, swarmMember = managed.swarmMember, flaggedAt = managed.flaggedAt, flagReason = managed.flagReason)))
                     }
                 }
 

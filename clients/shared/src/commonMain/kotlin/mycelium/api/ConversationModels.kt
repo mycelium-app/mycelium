@@ -219,6 +219,7 @@ data class Conversation(
     @SerialName("resume_at") val resumeAt: String? = null,
     @SerialName("snoozed_until") val snoozedUntil: String? = null,
     @SerialName("managed_by") val managedBy: String? = null,
+    @SerialName("in_swarm") val swarmMember: Boolean? = null,
     @SerialName("flagged_at") val flaggedAt: String? = null,
     @SerialName("flag_reason") val flagReason: String? = null,
     @SerialName("action_items") val actionItems: List<ActionItem> = emptyList(),
