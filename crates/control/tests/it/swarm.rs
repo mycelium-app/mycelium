@@ -484,6 +484,27 @@ async fn a_start_from_a_conversation_the_person_works_in_waits_on_a_card_and_joi
 }
 
 #[tokio::test]
+async fn a_subagent_started_by_an_agent_shows_in_the_swarm_not_in_workspaces_and_its_starter_can_archive_it() {
+    let mut swarm = swarm().await;
+    swarm.call(swarm.slop_chat, "start_subagent", json!({"step": {"title": "Review the schema", "prompt": "Read the schema", "agent": "claude", "node": "willow", "cwd": "/work/slop/app"}})).await;
+    let card = swarm.cards().await[0]["id"].as_str().unwrap().to_string();
+    let (status, approved) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/start-proposals/{card}/approve"))).await;
+    assert_eq!(status, 200, "{approved}");
+
+    let subagent = swarm.link.expect_start_session().await;
+
+    eventually("the subagent to be managed by its starter", || async { (swarm.server.conversation(subagent).await["managed_by"] == json!(swarm.slop_chat)).then_some(()) }).await;
+    let graph = swarm.graph().await;
+    assert!(graph["agents"].as_array().unwrap().iter().any(|shown| shown["id"] == json!(subagent) && shown["manager_id"] == json!(swarm.slop_chat)), "{graph}");
+    assert_eq!(graph["subagents"], json!([]));
+
+    let archived = swarm.call(swarm.slop_chat, "archive_conversation", json!({"conversation": subagent.to_string()})).await;
+
+    assert_eq!(archived["isError"], false, "{archived}");
+    assert!(swarm.server.conversation(subagent).await["archived_at"].is_string());
+}
+
+#[tokio::test]
 async fn a_swarm_agent_start_waits_while_the_usage_window_is_over_the_limit() {
     let mut swarm = swarm().await;
     team::report_windows(&mut swarm.link, 80.0, 10.0).await;

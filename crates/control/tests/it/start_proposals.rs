@@ -415,6 +415,19 @@ async fn a_native_subagent_that_finishes_tells_its_parent_only_through_the_workf
 }
 
 #[tokio::test]
+async fn a_conversation_without_a_group_can_archive_the_subagent_it_started() {
+    let server = fast().await;
+    let mut link = server.online_node("laptop").await;
+    let parent = caller(&server, &mut link).await;
+    let started = started_subagent(&server, &mut link, parent).await;
+
+    let archived = call(&server, &link, parent, "archive_conversation", json!({"conversation": started.to_string()})).await;
+
+    assert_eq!(archived["isError"], false, "{archived}");
+    assert!(server.conversation(started).await["archived_at"].is_string());
+}
+
+#[tokio::test]
 async fn a_native_subagent_waiting_for_an_answer_accepts_a_reply() {
     let server = fast().await;
     let mut link = server.online_node("laptop").await;

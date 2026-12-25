@@ -433,7 +433,7 @@ pub async fn approve_for(state: &AppState, owner: Uuid, id: Uuid, request: Appro
                 sqlx::query("update start_proposals set started_conversation_id = $2 where id = $1").bind(id).bind(conversation.id).execute(&state.pool).await?;
                 let managed = match found.connect {
                     true => crate::conversations::manage(state, owner, source, conversation.id).await?,
-                    false => crate::conversations::set_manager(state, owner, source, conversation.id).await?,
+                    false => crate::conversations::set_manager(state, owner, source, conversation.id, false).await?,
                 };
                 state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
 

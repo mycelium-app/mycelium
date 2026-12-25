@@ -20,6 +20,8 @@ const COLUMNS: &str = "id,owner,parent_id,conversation_id,title,status,plan,step
 
 const AGENT_RUN: &str = "agent_run";
 
+pub const SUBAGENT_STEP: &str = "subagent";
+
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
@@ -552,24 +554,31 @@ async fn link_native(
     parent: Option<Uuid>,
     conversation: Uuid,
     workflow: Uuid,
+    plan: &WorkflowPlan,
     step: &WorkflowStep,
 ) -> ApiResult<()> {
     if let Some(parent) = parent {
+        let subagent = matches!(plan.steps.as_slice(), [only] if only.key == SUBAGENT_STEP);
         sqlx::query("update conversations set parent_id=$2,side_kind='side' where id=$1")
             .bind(conversation)
             .bind(parent)
             .execute(&state.pool)
             .await?;
-        let linked = crate::store::find_owned(&state.pool, conversation, owner).await?;
+        let linked = if subagent {
+            conversations::set_manager(state, owner, parent, conversation, true).await?
+        } else {
+            crate::watches::watch_conversation(state, owner, parent, conversation, true).await?;
+            crate::store::find_owned(&state.pool, conversation, owner).await?
+        };
         state.publish(
             Some(owner),
             mycelium_proto::stream::StreamMessage::Conversation(linked.to_proto()?),
         );
-        crate::watches::watch_conversation(state, owner, parent, conversation, true).await?;
 
         let connect = sqlx::query_scalar::<_, bool>("select exists (select 1 from start_proposals where workflow_id = $1 and connect)").bind(workflow).fetch_one(&state.pool).await?;
+        let ungrouped = crate::group_connections::group_of(state, conversation).await?.is_none();
 
-        if connect {
+        if connect || (subagent && ungrouped) {
             let connected = crate::conversation_connections::connect(state, owner, parent, conversation).await;
 
             if let Err(error) = connected {
@@ -813,7 +822,7 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
                     conversation.id
                 }
             };
-            link_native(state, row.owner, row.conversation_id, conversation, id, spec).await?;
+            link_native(state, row.owner, row.conversation_id, conversation, id, &plan, spec).await?;
             steps[index].conversation_id = Some(conversation);
             begin(&mut steps[index], "running");
         } else {
@@ -853,7 +862,7 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
                     conversation.id
                 }
             };
-            link_native(state, row.owner, row.conversation_id, conversation, id, spec).await?;
+            link_native(state, row.owner, row.conversation_id, conversation, id, &plan, spec).await?;
             steps[index].conversation_id = Some(conversation);
             begin(&mut steps[index], "starting");
         }
