@@ -133,18 +133,29 @@ async fn swarm_usage_sums_each_agents_reported_turns_over_five_minutes_an_hour_a
 }
 
 #[tokio::test]
-async fn swarm_usage_gives_the_tokens_a_minute_written_by_turns_that_ended_in_the_last_minute() {
+async fn swarm_usage_gives_the_output_tokens_an_agent_wrote_in_the_last_minute_while_its_turn_runs() {
+    use base64::Engine;
     let mut swarm = Swarm::start().await;
+    let line = |seconds_ago: i64, message: &str, output: i64| format!("{}\n", json!({"timestamp": (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339(), "type": "assistant", "message": {"id": message, "usage": {"input_tokens": 90_000, "output_tokens": output}}}));
+    let count = |seconds_ago: i64, total: i64, output: i64| format!("{}\n", json!({"timestamp": (Utc::now() - chrono::Duration::seconds(seconds_ago)).to_rfc3339(), "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"total_tokens": total}, "last_token_usage": {"total_tokens": total, "output_tokens": output}}}}));
     let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
     let triage = swarm.agent("Triage atlas", "/work/slop/atlas").await;
-    swarm.used(billing, 0, 9_000).await;
-    swarm.used(triage, 3, 9_000).await;
-    sqlx::query("update usage_turns set output_tokens = 3720, working_ms = 180000").execute(&swarm.server.pool).await.unwrap();
+    let quiet = swarm.agent("Tidy orion", "/work/slop/orion").await;
+    let (claude, codex) = (Uuid::new_v4(), Uuid::new_v4());
+    let transcripts = [
+        (billing, claude, format!(".claude/projects/-work-slop-billing/{claude}.jsonl"), [line(90, "m1", 5_000), line(20, "m2", 40), line(19, "m2", 1_000), line(5, "m3", 240)].concat()),
+        (triage, codex, format!(".codex/sessions/2026/12/25/rollout-2026-12-25T10-00-00-{codex}.jsonl"), [count(10, 9_000, 300), count(9, 9_000, 300), count(4, 9_500, 50)].concat()),
+    ];
 
-    let (writing, quiet) = (swarm.row(billing).await, swarm.row(triage).await);
+    for (conversation, session, path, text) in transcripts {
+        sqlx::query("update conversations set acp_session_id = $2 where id = $1").bind(conversation).bind(session.to_string()).execute(&swarm.server.pool).await.unwrap();
+        swarm.link.send(NodeToControl::Transcript { path, offset: 0, data: base64::engine::general_purpose::STANDARD.encode(&text), size: Some(text.len() as i64) }).await;
+        swarm.link.barrier(conversation, 20).await;
+    }
 
-    assert_eq!((writing["tokens_per_minute"].clone(), quiet["tokens_per_minute"].clone()), (json!(1_240), json!(0)));
-    assert!(writing["last_turn_at"].is_string(), "{writing}");
+    assert_eq!(swarm.row(billing).await["tokens_per_minute"], 1_240);
+    assert_eq!(swarm.row(triage).await["tokens_per_minute"], 350);
+    assert_eq!(swarm.row(quiet).await["tokens_per_minute"], 0);
 }
 
 #[tokio::test]
