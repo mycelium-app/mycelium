@@ -75,7 +75,7 @@ class TabSidebarsTest {
                 path.endsWith("/usage/history") -> HistoryAccounts
                 path.endsWith("/activity") -> ActivityJson
                 path.endsWith("/wellness/overview") -> WellnessOverviewJson
-                path.endsWith("/wellness/settings") -> WellnessSettingsJson
+                path.endsWith("/wellness/settings") -> WellnessSettingsJson.replace("\"always_open\":false", "\"always_open\":true")
                 path.endsWith("/wellness/puzzles") -> WellnessPuzzlesJson
                 path.endsWith("/wellness/activity/day") -> ActivityTodayJson
                 path.endsWith("/wellness/activity/hours") -> ActivityHoursJson
