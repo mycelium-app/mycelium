@@ -567,7 +567,7 @@ async fn a_window_limit_outside_1_to_100_percent_is_refused_and_changes_nothing(
 
     let (status, refused) = swarm.server.user.json(swarm.server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 1_000, "weekly_limit": 101}))).await;
 
-    assert_eq!((status.as_u16(), refused["error"].clone()), (400, json!("weekly_limit_invalid")), "{refused}");
+    assert_eq!((status, refused["error"].clone()), (400, json!("weekly_limit_invalid")), "{refused}");
     let (_, settings) = swarm.server.user.json(swarm.server.user.get("/api/v1/settings/swarm")).await;
     assert_eq!((settings["daily_token_cap"].clone(), settings["weekly_limit"].clone()), (json!(5_000_000), json!(70.0)));
 }
