@@ -31,7 +31,7 @@ fun swarmPostsIn(posts: List<SwarmPost>, filter: String): List<SwarmPost> = post
 
 fun swarmSummary(shown: Swarm): String {
     val agents = shown.agents.size
-    val groups = shown.agents.mapNotNull { it.groupId }.toSet().size
+    val groups = shown.agents.filter { it.kind != OverseerKind }.mapNotNull { it.groupId }.toSet().size
 
     return "${plural(agents, "agent")} · ${plural(groups, "group")} · ${plural(shown.messagesToday.toInt(), "message")} today"
 }

@@ -125,12 +125,10 @@ class KnowledgeStore(private val api: MyceliumApi, private val scope: CoroutineS
     }
 
     fun changed(pageId: String?) {
-        if (mutableState.value.collections == null && pageId !in mutableState.value.pages) {
-            return
-        }
-
         scope.launch {
-            refresh()
+            if (mutableState.value.collections != null) {
+                refresh()
+            }
 
             if (pageId != null && pageId in mutableState.value.pages) {
                 attemptPage(pageId)

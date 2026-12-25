@@ -11,12 +11,14 @@ import androidx.compose.ui.unit.Density
 import mycelium.ui.Accent
 import mycelium.ui.Appearance
 import mycelium.ui.Display
+import mycelium.ui.InboxSection
 import mycelium.ui.LocalAppearance
 import mycelium.ui.TextSize
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,6 +49,7 @@ import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
 
+import mycelium.ui.inboxMemory
 import mycelium.ui.tokenRate
 import mycelium.ui.tokenSample
 import org.junit.Rule
@@ -92,7 +95,7 @@ class InboxTest {
 
     private val deletes = java.util.concurrent.CopyOnWriteArrayList<String>()
 
-    private fun show(status: String, feed: String = NoFeed, textSize: TextSize = TextSize.Default, density: Float = 1f, events: String? = null, actionItems: List<Pair<String, String>> = emptyList(), startProposals: String = "[]", assistantId: String? = null, assistants: String = "[]", messageProposals: String = "[]"): Store {
+    private fun show(status: String, feed: String = NoFeed, textSize: TextSize = TextSize.Default, density: Float = 1f, events: String? = null, actionItems: List<Pair<String, String>> = emptyList(), startProposals: String = "[]", assistantId: String? = null, assistants: String = "[]", messageProposals: String = "[]", section: InboxSection = if (actionItems.isNotEmpty()) InboxSection.ToDo else if (feed != NoFeed) InboxSection.Feed else InboxSection.NeedsYou): Store {
         val open = actionItems.toMutableList()
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -123,6 +126,7 @@ class InboxTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
 
         runBlocking { store.refresh() }
+        inboxMemory(store).section = section
         rule.setContent { CompositionLocalProvider(LocalDensity provides Density(density), LocalAppearance provides Appearance(true, Accent.Neutral, emptyList(), {}, display = Display(textSize = textSize))) { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } } }
 
         return store
@@ -133,7 +137,7 @@ class InboxTest {
         show("input")
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Approve pnpm db:migrate").fetchSemanticsNodes().isNotEmpty() }
 
-        assertTrue(rule.onAllNodesWithText("Bump the UI kit").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("harbour Bump the UI kit").fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Approve").performClick()
 
         rule.waitUntil(5_000) { posts.any { it.first.endsWith("/conversations/c1/permission") } }
@@ -147,7 +151,7 @@ class InboxTest {
 
         val left = rule.onNodeWithText("harbour Bump the UI kit", useUnmergedTree = true).getUnclippedBoundsInRoot().left
 
-        assertEquals(rule.onNodeWithText("Needs you", useUnmergedTree = true).getUnclippedBoundsInRoot().left, left)
+        assertEquals(rule.onNode(hasText("Needs you") and isHeading(), useUnmergedTree = true).getUnclippedBoundsInRoot().left, left)
     }
 
     @Test
@@ -167,7 +171,7 @@ class InboxTest {
         show("working", startProposals = "[$StartProposalJson]")
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Proposed a subagent: Review the schema").fetchSemanticsNodes().isNotEmpty() }
 
-        assertTrue(rule.onAllNodesWithText("Bump the UI kit").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("harbour Bump the UI kit").fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Waiting for approval").assertExists()
         rule.onNodeWithText("Create").assertExists()
         rule.onNodeWithText("Don't create").assertExists()
@@ -250,7 +254,7 @@ class InboxTest {
         rule.mainClock.advanceTimeBy(5_000)
         rule.waitForIdle()
 
-        rule.onNodeWithText("Nothing needs you").assertExists()
+        rule.onNodeWithText("Nothing to do").assertExists()
     }
 
     @Test
@@ -396,8 +400,8 @@ class InboxTest {
         show("done", """{"posts":[${feedPost("p1", "[[project:harbour]] The copy is out.")}, ${feedPost("p2", "The guide is out.", project = "atlas")}]}""")
 
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Project: harbour").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("harbour").assertDoesNotExist()
-        rule.onNodeWithText("atlas").assertExists()
+        rule.onAllNodesWithText("harbour").assertCountEquals(1)
+        rule.onAllNodesWithText("atlas").assertCountEquals(2)
     }
 
     @Test
@@ -413,7 +417,7 @@ class InboxTest {
 
     @Test
     fun anEmptyFeedSaysNoPostsYet() {
-        show("done")
+        show("done", section = InboxSection.Feed)
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("No posts yet").fetchSemanticsNodes().isNotEmpty() }
     }

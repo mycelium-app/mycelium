@@ -24,7 +24,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.Group
-import mycelium.api.InstructionLayer
+import mycelium.api.KnowledgePageRef
+import mycelium.state.instructionsPages
 import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.OpeningMinutes
@@ -56,7 +57,7 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
     var newIcon by remember { mutableStateOf("group") }
     var renamedIcon by remember { mutableStateOf("group") }
     var deleting by remember { mutableStateOf<String?>(null) }
-    var layer by remember { mutableStateOf<InstructionLayer?>(null) }
+    var instructionsPage by remember { mutableStateOf<KnowledgePageRef?>(null) }
     var newFolder by remember { mutableStateOf("") }
     var folderNode by remember { mutableStateOf<String?>(null) }
     var addingFolder by remember { mutableStateOf(false) }
@@ -74,10 +75,10 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
     }
 
     LaunchedEffect(open?.id) {
-        layer = null
+        instructionsPage = null
 
         if (open != null) {
-            runner { layer = store.api.groupInstructions(open.id) }
+            runner { instructionsPage = instructionsPages(store.api.knowledgeCollections()).firstOrNull { it.id == open.id } }
         }
     }
 
@@ -97,12 +98,14 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                     val projectCount = state.projects.values.count { it.groupId == open.id }
 
                     Label(open.name, Modifier.semantics { heading() }, Tokens.Type.Title)
-                    Label(listOf(if (projectCount == 1) "1 project" else "$projectCount projects", groupStatusText(view, open, platform)).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    Label(if (open.builtinKey != null) "Built in" else listOf(if (projectCount == 1) "1 project" else "$projectCount projects", groupStatusText(view, open, platform)).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
                 }
 
-                RowMenu("${open.name} group") { close ->
-                    MenuItem("Rename group", onClick = { close(); renaming = open.id; renamed = open.name; renamedIcon = open.icon ?: "group"; deleting = null })
-                    MenuItem("Delete group", onClick = { close(); deleting = open.id; renaming = null })
+                if (open.builtinKey == null) {
+                    RowMenu("${open.name} group") { close ->
+                        MenuItem("Rename group", onClick = { close(); renaming = open.id; renamed = open.name; renamedIcon = open.icon ?: "group"; deleting = null })
+                        MenuItem("Delete group", onClick = { close(); deleting = open.id; renaming = null })
+                    }
                 }
             }
         }
@@ -158,6 +161,10 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                                 Row(Modifier.pressable({ onOpenGroup(group.id) }, role = Role.Button, description = "Open the ${group.name} group", shape = BlockShape).padding(vertical = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(groupIcon(group.icon), colors.textMuted, Tokens.Size.IconSm)
                                     Label(group.name, maxLines = 1)
+
+                                    if (group.builtinKey != null) {
+                                        Tag("Built in")
+                                    }
                                 }
                             }
 
@@ -170,9 +177,11 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                             2 -> TableCell.Text(state.projects.values.count { it.groupId == group.id }.toString(), color = colors.textMuted)
                             3 -> TableCell.Text(hoursSummary(group.hours), color = colors.textMuted)
                             else -> TableCell.Slot {
-                                RowMenu("${group.name} group") { close ->
-                                    MenuItem("Rename", onClick = { close(); renaming = group.id; renamed = group.name; renamedIcon = group.icon ?: "group"; deleting = null })
-                                    MenuItem("Delete", onClick = { close(); deleting = group.id; renaming = null })
+                                if (group.builtinKey == null) {
+                                    RowMenu("${group.name} group") { close ->
+                                        MenuItem("Rename", onClick = { close(); renaming = group.id; renamed = group.name; renamedIcon = group.icon ?: "group"; deleting = null })
+                                        MenuItem("Delete", onClick = { close(); deleting = group.id; renaming = null })
+                                    }
                                 }
                             }
                         }
@@ -204,26 +213,13 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                 }
             }
         } else {
-            var tab by remember(open.id) { mutableStateOf(startTab?.takeIf { it in GroupTabs } ?: GroupTabs.first()) }
+            val tabs = if (open.builtinKey != null) GroupTabs.take(1) else GroupTabs
+            var tab by remember(open.id) { mutableStateOf(startTab?.takeIf { it in tabs } ?: tabs.first()) }
 
-            TabRow(GroupTabs, tab, { tab = it }, groupLabel = "Group sections")
+            TabRow(tabs, tab, { tab = it }, groupLabel = "Group sections")
 
             if (tab == GroupTabs[0]) {
-                InstructionProposals(store, layer = open.id)
-
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-                    Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-
-                    layer?.let { held ->
-                        InstructionsEditor(
-                            layer = held,
-                            file = held.path ?: "Stored in Mycelium",
-                            saveLabel = if (held.path != null) "Save and commit" else "Save",
-                            onSave = { text -> runner { layer = store.api.saveGroupInstructions(open.id, text) } },
-                        )
-                    }
-                }
-
+                instructionsPage?.let { page -> InstructionsPageCard(page, onOpen = { store.openScreen("instructions/${page.id}") }) }
             }
 
             if (tab == GroupTabs[1]) {

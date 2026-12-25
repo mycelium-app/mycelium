@@ -41,6 +41,11 @@ pub enum StreamMessage {
     SwarmPost(SwarmPost),
     SwarmChanged,
     SwarmUsageChanged,
+    KnowledgeChanged {
+        collection_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+    },
     GroupIssue(GroupIssue),
     GroupIssueRemoved {
         issue_id: Uuid,

@@ -30,6 +30,7 @@ import mycelium.api.SyncMegabyteBytes
 import mycelium.state.AppState
 import mycelium.state.ColumnAlign
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.checkedOutBranch
 
 private val ProjectPageMeasure = 960.dp
@@ -228,7 +229,7 @@ fun ProjectPage(store: Store, state: AppState, projectId: String, onBack: () -> 
                                     MenuLabel("Group of ${project.name}")
                                     MenuItem(NoGroupName, onClick = { changingGroup = false; store.act { store.setProjectGroup(project.id, null) } }, checked = project.groupId == null)
 
-                                    for (group in state.groups.values.sortedBy { it.name.lowercase() }) {
+                                    for (group in state.joinableGroups) {
                                         MenuItem(group.name, onClick = { changingGroup = false; store.act { store.setProjectGroup(project.id, group.id) } }, checked = project.groupId == group.id)
                                     }
                                 }

@@ -57,6 +57,7 @@ import mycelium.state.groupChoiceOf
 import mycelium.state.groupNames
 import mycelium.state.groupScope
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.assistantRows
 import mycelium.state.assistantStateName
 import mycelium.state.ago
@@ -234,7 +235,7 @@ fun AssistantsScreen(store: Store, state: AppState, onOpen: (Assistant) -> Unit,
         }
     }
 
-    val groupChoices = listOf(Choice(AllGroups, "All groups")) + state.groups.values.filter { it.id !in closedGroups }.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
+    val groupChoices = listOf(Choice(AllGroups, "All groups")) + state.joinableGroups.filter { it.id !in closedGroups }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
     val noun = if (team) "team agent" else "assistant"
     val newLabel = "New $noun"
     val listed = (archived.associateBy { it.id } + state.assistants).values.filter { (it.duty != null) == team }

@@ -21,6 +21,7 @@ pub struct GroupRow {
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub always_open: bool,
     pub icon: Option<String>,
+    pub builtin_key: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -40,7 +41,7 @@ impl GroupRow {
         let opened_until = wellness::group_opened_until(state, owner, self.id).await?;
         let status = wellness::status_of(&app, Some(&hours), opened_until, zone, Utc::now());
 
-        Ok(Group { id: self.id, name: self.name, folders, created_at: self.created_at, hours, open_now: status.open_now, closes_at: status.closes_at, opens_at: status.opens_at, opened_until: status.opened_until, icon: self.icon })
+        Ok(Group { id: self.id, name: self.name, folders, created_at: self.created_at, hours, open_now: status.open_now, closes_at: status.closes_at, opens_at: status.opens_at, opened_until: status.opened_until, icon: self.icon, builtin_key: self.builtin_key })
     }
 }
 
@@ -49,9 +50,19 @@ async fn folders_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<FolderRow>> 
 }
 
 pub async fn find_owned(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<GroupRow> {
-    let row = sqlx::query_as::<_, GroupRow>("select id, name, created_at, always_open, icon from groups where id = $1 and owner = $2").bind(id).bind(owner).fetch_optional(&state.pool).await?;
+    let row = sqlx::query_as::<_, GroupRow>("select id, name, created_at, always_open, icon, builtin_key from groups where id = $1 and owner = $2").bind(id).bind(owner).fetch_optional(&state.pool).await?;
 
     row.ok_or_else(|| ApiError::not_found("That group"))
+}
+
+pub async fn find_joinable(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<GroupRow> {
+    let row = find_owned(state, id, owner).await?;
+
+    if row.builtin_key.is_some() {
+        return Err(ApiError::conflict("group_built_in", format!("{} is a built-in group for the Overseer, so it cannot be renamed, deleted or changed, and nothing else can join it.", row.name)));
+    }
+
+    Ok(row)
 }
 
 fn valid_name(request: &GroupRequest) -> ApiResult<String> {
@@ -81,7 +92,7 @@ fn exists() -> ApiError {
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<Group>>> {
-    let rows = sqlx::query_as::<_, GroupRow>("select id, name, created_at, always_open, icon from groups where owner = $1 order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
+    let rows = sqlx::query_as::<_, GroupRow>("select id, name, created_at, always_open, icon, builtin_key from groups where owner = $1 order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
 
     let folders = folders_of(&state, user.id).await?;
 
@@ -97,7 +108,7 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
 pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request): Json<GroupRequest>) -> ApiResult<(StatusCode, Json<Group>)> {
     let name = valid_name(&request)?;
     let icon = valid_icon(&request)?;
-    let inserted = sqlx::query_as::<_, GroupRow>("insert into groups (owner, name, icon) values ($1, $2, $3) returning id, name, created_at, always_open, icon").bind(user.id).bind(&name).bind(&icon).fetch_one(&state.pool).await;
+    let inserted = sqlx::query_as::<_, GroupRow>("insert into groups (owner, name, icon) values ($1, $2, $3) returning id, name, created_at, always_open, icon, builtin_key").bind(user.id).bind(&name).bind(&icon).fetch_one(&state.pool).await;
 
     match inserted {
         Ok(row) => Ok((StatusCode::CREATED, Json(row.to_proto(&state, user.id, &[]).await?))),
@@ -107,9 +118,11 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 }
 
 pub async fn rename(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<GroupRequest>) -> ApiResult<Json<Group>> {
+    find_joinable(&state, id, user.id).await?;
+
     let name = valid_name(&request)?;
     let icon = valid_icon(&request)?;
-    let updated = sqlx::query_as::<_, GroupRow>("update groups set name = $3, icon = $4 where id = $1 and owner = $2 returning id, name, created_at, always_open, icon").bind(id).bind(user.id).bind(&name).bind(&icon).fetch_optional(&state.pool).await;
+    let updated = sqlx::query_as::<_, GroupRow>("update groups set name = $3, icon = $4 where id = $1 and owner = $2 returning id, name, created_at, always_open, icon, builtin_key").bind(id).bind(user.id).bind(&name).bind(&icon).fetch_optional(&state.pool).await;
 
     match updated {
         Ok(Some(row)) => Ok(Json(row.to_proto(&state, user.id, &folders_of(&state, user.id).await?).await?)),
@@ -120,7 +133,7 @@ pub async fn rename(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 }
 
 pub async fn save_hours(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<Hours>) -> ApiResult<Json<Group>> {
-    find_owned(&state, id, user.id).await?;
+    find_joinable(&state, id, user.id).await?;
 
     let mut tx = state.pool.begin().await?;
 
@@ -173,6 +186,8 @@ pub async fn close_now(State(state): State<AppState>, user: AuthUser, Path(id): 
 }
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    find_joinable(&state, id, user.id).await?;
+
     let deleted = sqlx::query("delete from groups where id = $1 and owner = $2").bind(id).bind(user.id).execute(&state.pool).await?;
 
     if deleted.rows_affected() == 0 {
@@ -183,7 +198,7 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 }
 
 pub async fn add_folder(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<GroupFolderRequest>) -> ApiResult<(StatusCode, Json<GroupFolder>)> {
-    find_owned(&state, id, user.id).await?;
+    find_joinable(&state, id, user.id).await?;
 
     let prefix = request.prefix.trim().trim_end_matches('/');
 

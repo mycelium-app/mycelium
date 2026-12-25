@@ -114,7 +114,7 @@ fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, f
 
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Artefacts sections")
             BarTitle(if (filter == AllArtifacts) "Artefacts" else "$filter artefacts")
             Box(Modifier.weight(1f))
             MyButton({ creating = true }, text = "New artefact", icon = MyIcon.Plus, variant = ButtonVariant.Outline)

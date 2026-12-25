@@ -116,7 +116,7 @@ class PopOutTest {
     @Test
     fun theSidebarRowMenuOpensTheChatInItsOwnWindow() = runDesktopComposeUiTest(width = 1440, height = 900) {
         val platform = WindowsPlatform()
-        show(platform, Route.Inbox)
+        show(platform, Route.Empty)
 
         onAllNodesWithText("Uploads survive a 503 retry").onFirst().performMouseInput { rightClick() }
         onNodeWithText("Open in new window").performClick()
@@ -128,7 +128,7 @@ class PopOutTest {
     fun closingAChatWindowShowsThatChatInTheMainWindow() = runDesktopComposeUiTest(width = 1440, height = 900) {
         val platform = WindowsPlatform()
         platform.open.value = setOf("c2")
-        show(platform, Route.Inbox)
+        show(platform, Route.Empty)
 
         platform.closeChatWindow("c2")
 
@@ -150,7 +150,7 @@ class PopOutTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
 
         runBlocking { store.refresh() }
-        setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Bump the UI kit to 0.31.2").fetchSemanticsNodes().isNotEmpty() }
 
         onAllNodesWithText("Uploads survive a 503 retry").assertCountEquals(0)

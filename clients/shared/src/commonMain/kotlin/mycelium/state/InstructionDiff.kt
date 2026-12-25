@@ -44,9 +44,3 @@ fun proposalDiff(baseText: String, text: String): List<DiffEntry> {
 
     return entries
 }
-
-fun waitingProposals(proposals: Collection<mycelium.api.InstructionProposal>): List<mycelium.api.InstructionProposal> =
-    proposals.filter { it.waiting }.sortedByDescending { it.createdAt }
-
-fun decidedProposals(proposals: Collection<mycelium.api.InstructionProposal>): List<mycelium.api.InstructionProposal> =
-    proposals.filter { !it.waiting }.sortedByDescending { it.decidedAt ?: it.createdAt }

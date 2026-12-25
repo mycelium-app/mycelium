@@ -521,11 +521,11 @@ fun Bar(
 }
 
 @Composable
-fun OpenListButton() {
+fun OpenListButton(description: String = "Conversations") {
     val openList = LocalOpenList.current ?: return
 
     if (LocalTouch.current) {
-        MyButton(openList, icon = MyIcon.Menu, description = "Conversations", muted = true)
+        MyButton(openList, icon = MyIcon.Menu, description = description, muted = true)
     } else {
         MyButton(openList, icon = MyIcon.PanelLeft, description = "Show the sidebar", tooltip = "Show the sidebar (Ctrl or Cmd+B)", muted = true)
     }

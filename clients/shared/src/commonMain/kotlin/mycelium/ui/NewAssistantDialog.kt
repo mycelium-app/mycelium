@@ -28,6 +28,7 @@ import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.NoGroup
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 
 @Composable
 fun NewAssistantDialog(store: Store, state: AppState, onDismiss: () -> Unit, onCreated: (mycelium.api.Assistant) -> Unit) {
@@ -39,7 +40,7 @@ fun NewAssistantDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
     val runner = rememberAction()
     val source = remember { MutableInteractionSource() }
     val focused = source.collectIsFocusedAsState()
-    val groupChoices = state.groups.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
+    val groupChoices = state.joinableGroups.map { Choice(it.id, it.name) } + Choice(NoGroup, "No group")
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }

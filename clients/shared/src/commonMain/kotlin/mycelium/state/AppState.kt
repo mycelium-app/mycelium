@@ -332,6 +332,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
         state.copy(environmentActions = state.environmentActions + (message.conversationId to (listOf(message.action) + state.environmentActions[message.conversationId].orEmpty()).take(EnvironmentActionLimit)))
 }
 
+val AppState.joinableGroups: List<Group> get() = groups.values.filter { it.builtinKey == null }.sortedBy { it.name.lowercase() }
+
 fun AppState.conversationTitle(id: String?): String? = id?.let { conversations[it]?.title }
 
 fun AppState.hasOlderEvents(id: String): Boolean {

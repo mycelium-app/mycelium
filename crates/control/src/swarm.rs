@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::mcp::knowledge::round_pages;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, CONVERSATION_GROUP_SQL, ConversationRow, turn_has_ended_of};
 use axum::Json;
@@ -22,6 +23,7 @@ const OVERSEER_POSTS: i64 = 30;
 const LONGEST_POST: usize = 4000;
 const LONGEST_COMMAND: usize = 300;
 const TURN_EVENTS_READ: i64 = 500;
+const LATEST_RESULT_CHARACTERS: i32 = 1000;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
 const OVERSEER_NAME: &str = "Overseer";
@@ -68,12 +70,12 @@ impl PostRow {
     }
 }
 
-struct Author {
+pub struct Author {
     kind: &'static str,
     assistant_id: Option<Uuid>,
     conversation_id: Option<Uuid>,
-    name: String,
-    group_id: Option<Uuid>,
+    pub name: String,
+    pub group_id: Option<Uuid>,
     project_id: Option<Uuid>,
 }
 
@@ -120,6 +122,8 @@ pub struct Stall {
     pub unmerged_commits: Option<i64>,
     pub silent_seconds: Option<i64>,
     pub running_command: Option<String>,
+    pub latest_result: Option<String>,
+    pub has_wake: bool,
 }
 
 impl Stall {
@@ -130,14 +134,20 @@ impl Stall {
             self.running_command.as_ref().map(|command| format!("running: {command}")),
             self.uncommitted_files.map(|files| format!("uncommitted files: {files}")),
             self.unmerged_commits.map(|commits| format!("unmerged commits: {commits}")),
+            self.idle_seconds.map(|_| match self.has_wake {
+                true => "wake-up pending".to_string(),
+                false => "no watch or wake-up".to_string(),
+            }),
         ]
         .into_iter()
         .flatten()
         .collect();
 
+        let latest = self.latest_result.as_deref().map(|text| format!(" latest result: {}", text.split_whitespace().collect::<Vec<_>>().join(" "))).unwrap_or_default();
+
         match known.is_empty() {
-            true => String::new(),
-            false => format!(" [{}]", known.join(", ")),
+            true => latest,
+            false => format!(" [{}]{latest}", known.join(", ")),
         }
     }
 }
@@ -236,8 +246,8 @@ pub fn changed(state: &AppState, owner: Uuid) {
     });
 }
 
-async fn insert_post(state: &AppState, owner: Uuid, author: Author, text: &str) -> ApiResult<SwarmPost> {
-    let id = sqlx::query_scalar::<_, Uuid>("insert into swarm_posts (owner, author_kind, assistant_id, conversation_id, author_name, group_id, project_id, text) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
+pub async fn insert_post(state: &AppState, owner: Uuid, author: Author, text: &str) -> ApiResult<SwarmPost> {
+    let id = sqlx::query_scalar::<_, Uuid>("insert into swarm_posts (owner, author_kind, assistant_id, conversation_id, author_name, group_id, project_id, text) values ($1, $2, $3, $4, $5, (select id from groups where id = $6 and builtin_key is null), $7, $8) returning id")
         .bind(owner)
         .bind(author.kind)
         .bind(author.assistant_id)
@@ -269,7 +279,7 @@ pub fn checked_text(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-async fn author_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Author> {
+pub async fn author_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Author> {
     let (assistant_id, name, group_id, project_id) = sqlx::query_as::<_, (Option<Uuid>, String, Option<Uuid>, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
         "select assistant_id, coalesce((select a.name from assistants a where a.id = assistant_id), title), {CONVERSATION_GROUP_SQL}, project_id from conversations where id = $1"
     )))
@@ -339,7 +349,7 @@ async fn board_section(state: &AppState, owner: Uuid, reader: Reader) -> ApiResu
     })
 }
 
-pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<Option<String>> {
+pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id: Uuid, asked: &str) -> ApiResult<Option<String>> {
     let assistant_chat = sqlx::query_scalar::<_, bool>("select assistant_id is not null from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
 
     if assistant_chat || !is_swarm_agent(state, conversation_id).await? {
@@ -348,10 +358,13 @@ pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id:
 
     let reader = reader_of(state, conversation_id).await?;
 
-    Ok(Some(board_section(state, owner, reader).await?))
+    let pages = round_pages(state, owner, crate::knowledge_access::reader_of(state, conversation_id).await?, asked).await?;
+    let board = board_section(state, owner, reader).await?;
+
+    Ok(Some(format!("{pages}{}", board.trim_start())))
 }
 
-pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, overseer: bool) -> ApiResult<String> {
+pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, overseer: bool) -> ApiResult<Option<String>> {
     let group_id = sqlx::query_scalar::<_, Option<Uuid>>("select group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
     let enabled = match group_id {
         Some(group_id) => enabled_groups(state, owner).await?.contains(&group_id),
@@ -359,26 +372,26 @@ pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, over
     };
 
     if !overseer && !enabled {
-        return Ok(String::new());
+        return Ok(None);
     }
 
     let board = board_section(state, owner, Reader { sees_all: overseer, group_id }).await?;
 
     if !overseer {
-        return Ok(board);
+        return Ok(Some(board));
     }
 
     let graph = graph_of(state, owner).await?;
     let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}{}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"), agent.stall.described())).collect();
 
-    Ok(format!(
-        "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent.{agents}{board}",
+    Ok(Some(format!(
+        "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent. An agent idle 15 minutes or more, with work named in its latest result and no watch or wake-up, is resumed in this round with swarm_resume_agent, and the resume is posted on the board.{agents}{board}",
         graph.agents.len(),
         graph.groups.len(),
         graph.messages_today,
         crate::duties::grouped(graph.cap.used_today),
         crate::duties::grouped(graph.cap.daily_tokens)
-    ))
+    )))
 }
 
 pub async fn daily_cap(state: &AppState, owner: Uuid) -> ApiResult<i64> {
@@ -411,6 +424,31 @@ pub async fn start_refused(state: &AppState, owner: Uuid, starter: Uuid, title: 
     }
 
     Ok(refusal)
+}
+
+pub async fn built_in_group(state: &AppState, owner: Uuid) -> ApiResult<Uuid> {
+    let group = sqlx::query_scalar::<_, Uuid>("select id from groups where owner = $1 and builtin_key = 'swarm'").bind(owner).fetch_one(&state.pool).await?;
+
+    Ok(group)
+}
+
+pub async fn settle_overseer(tx: &mut sqlx::PgConnection, owner: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "update assistants a set group_id = a.group_before_swarm, group_before_swarm = null from groups g
+         where g.owner = $1 and g.builtin_key = 'swarm' and a.group_id = g.id and not exists (select 1 from duties d where d.assistant_id = a.id and d.swarm_overseer)",
+    )
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "update assistants a set group_before_swarm = a.group_id, group_id = g.id from groups g, duties d
+         where g.owner = $1 and g.builtin_key = 'swarm' and d.assistant_id = a.id and d.owner = $1 and d.swarm_overseer and a.group_id is distinct from g.id",
+    )
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+
+    Ok(())
 }
 
 pub async fn enabled_groups(state: &AppState, owner: Uuid) -> ApiResult<Vec<Uuid>> {
@@ -449,7 +487,7 @@ pub async fn started(state: &AppState, owner: Uuid, conversation_id: Uuid, start
     }
 
     let group_id = crate::group_connections::group_of(state, starter).await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null, chat_group_id = case when {CONVERSATION_GROUP_SQL} is null then $3 else chat_group_id end where id = $1")))
+    sqlx::query(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null, chat_group_id = case when {CONVERSATION_GROUP_SQL} is null then (select id from groups where id = $3 and builtin_key is null) else chat_group_id end where id = $1")))
         .bind(conversation_id)
         .bind(starter)
         .bind(group_id)
@@ -582,6 +620,8 @@ struct StallRow {
     command: Option<Value>,
     uncommitted_files: Option<i64>,
     unmerged_commits: Option<i64>,
+    latest_result: Option<String>,
+    has_wake: bool,
 }
 
 fn command_line(command: &Value) -> Option<String> {
@@ -611,7 +651,9 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                         group by recent.item->>'toolCallId'
                     ) called where called.finished is not true and called.command is not null order by called.seq desc limit 1
                 ) end as command,
-                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits
+                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits,
+                (select left(s.text, $3) from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq where s.conversation_id = c.id and e.kind <> 'user_message' order by s.seq desc limit 1) as latest_result,
+                exists (select 1 from watches w where w.watcher_id = c.id) as has_wake
          from conversations c
          left join lateral (select e.seq, e.created_at from events e where e.conversation_id = c.id and e.kind in ('turn_end', 'error') order by e.seq desc limit 1) ended on true
          cross join lateral (select c.agent_active or not ({turn_has_ended}) as running) turn
@@ -620,6 +662,7 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
     )))
     .bind(conversation_ids)
     .bind(TURN_EVENTS_READ)
+    .bind(LATEST_RESULT_CHARACTERS)
     .fetch_all(&state.pool)
     .await?;
     let now = (state.config.clock)();
@@ -635,6 +678,8 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                 unmerged_commits: row.unmerged_commits.filter(|_| online),
                 silent_seconds: row.last_output_at.map(seconds_since),
                 running_command: row.command.as_ref().and_then(command_line),
+                latest_result: row.latest_result,
+                has_wake: row.has_wake,
             };
 
             (row.id, stall)
@@ -807,13 +852,14 @@ pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(re
     }
 
     for group_id in request.enabled_groups.iter().flatten() {
-        crate::groups::find_owned(&state, *group_id, user.id).await?;
+        crate::groups::find_joinable(&state, *group_id, user.id).await?;
     }
 
     sqlx::query("insert into user_settings (owner, swarm_daily_token_cap) values ($1, $2) on conflict (owner) do update set swarm_daily_token_cap = excluded.swarm_daily_token_cap").bind(user.id).bind(request.daily_token_cap).execute(&state.pool).await?;
 
     if let Some(enabled) = &request.enabled_groups {
         let switched = sqlx::query_scalar::<_, Uuid>("update groups set in_swarm = not in_swarm where owner = $1 and in_swarm <> (id = any($2)) returning id").bind(user.id).bind(enabled).fetch_all(&state.pool).await?;
+        crate::group_connections::publish_swarm_connections(&state, user.id, &switched).await?;
         let moved = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_COLUMNS} from conversations where owner = $1 and managed_by is not null and archived_at is null and {CONVERSATION_GROUP_SQL} = any($2)"))).bind(user.id).bind(&switched).fetch_all(&state.pool).await?;
 
         for conversation in moved {

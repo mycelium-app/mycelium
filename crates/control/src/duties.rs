@@ -8,6 +8,8 @@ use crate::conversations;
 use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
 use crate::goals::{FIVE_HOUR_WINDOW, WEEKLY_WINDOW};
+use crate::knowledge_access::Reader;
+use crate::mcp::knowledge::round_pages;
 use crate::projects;
 use crate::state::AppState;
 use crate::store::parse_enum;
@@ -133,6 +135,7 @@ pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swa
         false => Vec::new(),
     };
     sqlx::query("insert into duties (assistant_id, owner, text, sleep_until, wake_reason, branch_prefix, swarm_overseer) values ($1, $2, $3, now(), 'started', 'team/', $4)").bind(id).bind(owner).bind(text).bind(swarm_overseer).execute(&mut *tx).await?;
+    crate::swarm::settle_overseer(&mut tx, owner).await?;
     tx.commit().await?;
     affected.push(id);
     assistants::push_secrets(state, id).await?;
@@ -206,6 +209,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.swarm_overseer)
     .execute(&mut *tx)
     .await?;
+    crate::swarm::settle_overseer(&mut tx, user.id).await?;
     tx.commit().await?;
     affected.push(id);
     assistants::push_secrets(&state, id).await?;
@@ -216,7 +220,10 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     assistants::find_owned(&state, id, user.id).await?;
-    sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&mut *tx).await?;
+    crate::swarm::settle_overseer(&mut tx, user.id).await?;
+    tx.commit().await?;
     assistants::push_secrets(&state, id).await?;
     changed(&state, &[id]).await?;
 
@@ -907,7 +914,7 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
     }
 
     sqlx::query("update duties set reason = null, wake_detail = null where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
-    let owner = sqlx::query_scalar::<_, Uuid>("select owner from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
+    let (owner, group_id) = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
     let why = match wake_reason {
         Some("started") => "Duty started.".to_string(),
         Some("run_now") => "Run now.".to_string(),
@@ -930,12 +937,17 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         None => String::new(),
     };
     let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
+    let pages = match &board {
+        Some(_) => round_pages(state, owner, Reader { sees_all: false, group_id }, &duty.text).await?,
+        None => String::new(),
+    };
+    let board = board.unwrap_or_default();
     let usage = match duty.swarm_overseer {
         true => crate::swarm_usage::overseer_summary(state, owner).await?,
         false => String::new(),
     };
     let text = format!(
-        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        "{pages}A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
         duty.text
     );
 

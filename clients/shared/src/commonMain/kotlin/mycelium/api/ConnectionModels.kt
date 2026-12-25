@@ -32,6 +32,7 @@ data class GroupConnection(
     @SerialName("created_at") val createdAt: String,
     @SerialName("revoked_at") val revokedAt: String? = null,
     @SerialName("both_ways") val bothWays: Boolean = true,
+    @SerialName("from_swarm") val fromSwarm: Boolean = false,
 )
 
 @Serializable

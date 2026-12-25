@@ -38,6 +38,7 @@ import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.IssueComposerView
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.chosenGroups
 
 private val NewIssueSide = 240.dp
@@ -131,7 +132,7 @@ private fun draftGroupId(state: AppState): String? = state.issueDraft.groupId?.t
 @Composable
 private fun IssueComposer(store: Store, state: AppState, stacked: Boolean, onOpened: (String) -> Unit, onCancel: (() -> Unit)?) {
     val colors = MyTheme.colors
-    val groups = state.groups.values.sortedBy { it.name.lowercase() }
+    val groups = state.joinableGroups
     val single = chosenGroups(LocalGroupFilter.current).singleOrNull()?.takeIf { it in state.groups }
     val draft = state.issueDraft
     val groupId = draftGroupId(state)

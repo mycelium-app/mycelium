@@ -118,7 +118,7 @@ class KnowledgeTest {
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
     private fun knowledgeStore(): Store {
-        val plane = FakeControlPlane(uris) { method, path, body ->
+        val plane = FakeControlPlane(uris = uris) { method, path, body ->
             requests += "$method ${path.removePrefix("/api/v1")}" to body
 
             when {
@@ -212,8 +212,8 @@ class KnowledgeTest {
         awaitDescription("Global")
         onNodeWithContentDescription("Global").performClick()
 
-        waitUntil(timeoutMillis = 5_000) { !shown("New artefact") }
-        assertTrue(sent("GET /knowledge/pages").isEmpty())
+        waitUntil(timeoutMillis = 5_000) { sent("GET /knowledge/pages/instructions:global").isNotEmpty() }
+        assertFalse(shown("New artefact"))
     }
 
     @Test
@@ -466,7 +466,7 @@ class KnowledgeTest {
     fun theSearchAtPhoneWidth() = renderSearch(360)
 
     private fun ComposeUiTest.openDrawer() {
-        onNodeWithContentDescription("Conversations").performClick()
+        onNodeWithContentDescription("Artefacts sections").performClick()
         waitForIdle()
     }
 

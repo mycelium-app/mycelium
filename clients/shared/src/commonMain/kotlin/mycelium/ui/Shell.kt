@@ -105,6 +105,7 @@ import mycelium.Platform
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.Me
+import mycelium.state.GlobalLayer
 import mycelium.state.conversationPullRequestText
 import mycelium.state.hiddenRows
 import mycelium.state.withoutConversations
@@ -125,6 +126,7 @@ import mycelium.state.NoGroup
 import mycelium.state.PinnedName
 import mycelium.state.SidebarSection
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.agentName
 import mycelium.state.chatSections
 import mycelium.state.clockTime
@@ -477,7 +479,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
         store.wellness.presence = activityTargetOf(route, state)
     }
     var drawerOpen by remember { mutableStateOf(false) }
-    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = false }
+    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = it != Route.Swarm }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
@@ -670,10 +672,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
         val conversation = (route as? Route.Chat)?.let { state.conversations[it.id] }
         val group = reviewedGroup(layer, state.groups.values, conversation?.groupId)
 
-        settingsStart = if (group != null) SettingsSection.Groups else SettingsSection.Instructions
-        settingsGroup = group?.id
-        settingsGroupTab = if (group != null) GroupInstructionsTab else null
-        onRoute(Route.Settings)
+        onRoute(Route.InstructionsPage(group?.id ?: GlobalLayer))
     }
 
     val ides = if (platform.opensIdes) remember(platform) { IdeLauncher(store, platform) { settingsStart = SettingsSection.Ides; onRoute(Route.Settings) } } else null
@@ -706,7 +705,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
-                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
+                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
                     is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
@@ -742,10 +741,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     is Route.App -> AppPage(store, state, platform, route.uuid, route.tab, route.deployment, onBack = { onRoute(Route.Apps) }, onOpenConversation = { onRoute(Route.Chat(it)) }, startViewing = route.viewing, onOpenNodes = { openNodes(null) })
                     is Route.Artifacts -> ArtifactsScreen(store, state, me, platform, route.filter, onOpen = { onRoute(Route.Artefact(it)) })
                     is Route.KnowledgePage -> KnowledgePageScreen(store, state, route.id, onRoute)
-                    is Route.InstructionsPage -> Bar {
-                        OpenListButton()
-                        BarTitle("Instructions")
-                    }
+                    is Route.InstructionsPage -> InstructionsPage(store, state, route.layerKey, onOpenConversation = { onRoute(Route.Chat(it)) }, onRoute)
                     Route.KnowledgeSearch -> KnowledgeSearchScreen(store, state, onOpenPage = { onRoute(Route.KnowledgePage(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenMemories = { settingsStart = SettingsSection.Memories; onRoute(Route.Settings) })
                     is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts()) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
@@ -798,6 +794,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "archive" -> Route.Archive to null
         "artifacts" -> Route.Artifacts() to null
         "page" -> argument?.let { Route.KnowledgePage(it) to null }
+        "instructions" -> argument?.let { Route.InstructionsPage(it) to null }
         "activity" -> Route.Activity to null
         "usage" -> Route.UsageHistory to null
         else -> null
@@ -806,7 +803,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
 
 internal fun settingsKey(section: SettingsSection): String = section.label.lowercase().replace(' ', '-')
 
-private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes
+private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes && this !is Route.InstructionsPage
 
 private val HoursExemptRoutes = setOf(Route.Settings, Route.Wellness, Route.Activity, Route.UsageHistory)
 
@@ -821,7 +818,11 @@ private const val LoadMoreWithinRows = 10
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 internal const val SwarmMode = "Swarm"
-internal const val ArtefactsMode = "Artefacts"
+
+private const val InboxTab = "Inbox"
+private const val IssuesTab = "Issues"
+private const val HistoryTab = "History"
+internal const val ArtefactsTab = "Artefacts"
 
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
@@ -851,7 +852,14 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     Route.New, is Route.NewIn -> WorkspacesMode
     Route.Assistants, is Route.Assistant, Route.NewAssistant, Route.Team, Route.NewTeamAgent, is Route.AssistantSettings -> WorkspacesMode
     Route.Swarm -> SwarmMode
-    is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsMode
+    else -> null
+}
+
+internal fun pageTabOf(route: Route): String? = when (route) {
+    Route.Inbox -> InboxTab
+    Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
+    Route.Archive -> HistoryTab
+    is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsTab
     else -> null
 }
 
@@ -874,7 +882,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val openChats = if (appClosed) emptyList() else state.conversations.values.filterNot { hours.closed(it.groupId) }
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
-    val mode = tab.value
+    val mode = pageTabOf(route) ?: tab.value
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
@@ -887,12 +895,12 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
 
     Column(modifier.background(colors.bgPanel)) {
-        if (mode != ChatsMode && state.groups.isNotEmpty()) {
-            val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds && (mode != SwarmMode || state.swarm?.enabledGroups?.contains(it.id) != false) }
+        if (mode != ChatsMode && state.joinableGroups.isNotEmpty()) {
+            val openGroups = state.joinableGroups.filter { it.id !in hours.closedGroupIds && (mode != SwarmMode || state.swarm?.enabledGroups?.contains(it.id) != false) }
             val chosen = chosenGroups(groupsShown)
             val chosenNames = groupNames(groupsShown, state.groups)
             val choices = listOf(Choice(AllGroups, "All groups")) +
-                openGroups.sortedBy { it.name.lowercase() }.map { group ->
+                openGroups.map { group ->
                     val waiting = needsInputIn(state.conversations.values, group.id)
 
                     Choice(group.id, group.name, if (waiting > 0) "$waiting needs input" else null)
@@ -928,8 +936,16 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             return@Column
         }
 
-        if (mode == ArtefactsMode) {
-            ArtefactsSidebar(store, state, scope, route, onRoute, Modifier.weight(1f).fillMaxWidth())
+        if (pageTabOf(route) != null) {
+            val fill = Modifier.weight(1f).fillMaxWidth()
+
+            when (mode) {
+                InboxTab -> InboxSidebar(store, state, scope, onRoute, fill)
+                IssuesTab -> IssuesSidebar(store, state, scope, onRoute, fill)
+                HistoryTab -> HistorySidebar(store, state, onRoute, fill)
+                ArtefactsTab -> ArtefactsSidebar(store, state, scope, route, onRoute, fill)
+            }
+
             BreakReminder(store)
 
             return@Column

@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 
 @Composable
 fun SwarmSettingsSection(store: Store) {
@@ -38,7 +39,7 @@ fun SwarmSettingsSection(store: Store) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             SectionTitle("Groups")
 
-            for (group in state.groups.values.sortedBy { it.name.lowercase() }) {
+            for (group in state.joinableGroups) {
                 val on = group.id in settings.enabledGroups
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {

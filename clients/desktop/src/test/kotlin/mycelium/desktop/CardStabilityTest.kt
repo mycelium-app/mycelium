@@ -1,5 +1,6 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -52,7 +53,8 @@ import mycelium.ui.ArtifactAccessDialog
 import mycelium.ui.ConversationWorkflows
 import mycelium.ui.GateChoice
 import mycelium.ui.GateDecisionDialog
-import mycelium.ui.InstructionProposals
+import mycelium.ui.InboxRequest
+import mycelium.ui.RequestCard
 import mycelium.ui.LimitActions
 import mycelium.ui.LocalApiAccessRequests
 import mycelium.ui.LocalAppDeployments
@@ -64,7 +66,9 @@ import mycelium.ui.LocalStartProposals
 import mycelium.ui.MyTheme
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
+import mycelium.ui.InboxSection
 import mycelium.ui.Shell
+import mycelium.ui.inboxMemory
 import mycelium.ui.SubagentCards
 import mycelium.ui.ThreadSubagents
 import mycelium.ui.ThreadView
@@ -113,14 +117,6 @@ private fun instructionJson(id: String, state: String) =
 
 private const val InputConversation = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work","title":"Tidy the merged branches","status":"input",
 "acp_session_id":null,"mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:05:00Z","archived_at":null}"""
-
-private val UsageNodes = """[{"id":"n1","name":"laptop","hostname":"laptop","os":"linux","arch":"x86_64","version":"v0.1.13","online":true,"draining":false,
-"agents":[{"agent":"claude","version":"2.1.308","available":true}],
-"logins":[{"agent":"claude","account":"work@example.com","method":"oauth_token","state":"signed_in","usage_read_at":"2099-01-01T10:00:00Z",
-  "windows":[${listOf("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps", "daily", "weekly", "monthly").joinToString(",") { """{"name":"$it","used_percent":40.0,"resets_at":"2099-01-05T10:00:00Z"}""" }}]}],
-"sessions":[]}]"""
-
-private const val TodayActivity = """{"range":"today","totals":{"key":"total","name":"Total","input_tokens":1234567,"output_tokens":7654321}}"""
 
 private const val WalkChat = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/app","title":"Strings","status":"done","acp_session_id":"s","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
 
@@ -196,6 +192,7 @@ class CardStabilityTest {
 
     private fun showInbox(store: Store) {
         runBlocking { store.refresh() }
+        inboxMemory(store).section = if (store.state.value.conversations.values.any { it.actionItems.isNotEmpty() }) InboxSection.ToDo else InboxSection.NeedsYou
         rule.setContent { MyceliumTheme(true) { Shell(store, AppsPlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } }
     }
 
@@ -359,33 +356,6 @@ class CardStabilityTest {
     }
 
     @Test
-    fun theStatsStripKeepsNeedsYouInPlaceWhenTheStatsLoad() {
-        val loaded = CompletableDeferred<Unit>()
-        var nodes = "[]"
-        val store = store(inboxAnswer(commandConversation(commandItemJson())) { path ->
-            when {
-                path.endsWith("/nodes") -> nodes
-                path.endsWith("/activity") -> {
-                    loaded.await()
-                    TodayActivity
-                }
-                else -> null
-            }
-        })
-        showInbox(store)
-        waitForText("All stats")
-
-        val heading = rule.onNodeWithText("Needs you").place()
-        nodes = UsageNodes
-        loaded.complete(Unit)
-        runBlocking { store.refresh() }
-        waitForText("tokens today", substring = true)
-        rule.waitForIdle()
-
-        assertSamePlace(heading, rule.onNodeWithText("Needs you").place(), "the Needs you heading")
-    }
-
-    @Test
     fun contextArrivingForAnInboxItemKeepsItsCardInPlace() {
         val store = store(inboxAnswer(InputConversation) { path -> if (path.endsWith("/api-access-requests")) "[${apiJson("requested", Narrow)}]" else null })
         showInbox(store)
@@ -437,8 +407,12 @@ class CardStabilityTest {
                 else -> "{}"
             }
         }
-        runBlocking { store.refreshExperiments() }
-        rule.setContent { MyceliumTheme(true) { InstructionProposals(store) } }
+        runBlocking { store.refreshExperiments(); store.refreshInstructionProposals() }
+        rule.setContent {
+            val state by store.state.collectAsState()
+
+            MyceliumTheme(true) { Column { for (held in state.instructionProposals.values.filter { it.waiting }) { RequestCard(store, state, "c1", InboxRequest.Instructions(held), onOpenConversation = {}) } } }
+        }
         val decline = "Decline the proposed edit to the Global instructions"
         waitForDescription(decline)
 
@@ -450,26 +424,6 @@ class CardStabilityTest {
         assertEquals(before.left.value, after.left.value, 0.5f, "the confirming Decline moved sideways")
         assertEquals(before.top.value, after.top.value, 0.5f, "the confirming Decline moved up or down")
         assertTrue(rule.onNodeWithContentDescription("Note to the agent (optional)").place().top >= after.bottom, "the note sits below the buttons")
-    }
-
-    @Test
-    fun showingDecidedProposalsKeepsTheToggleTheSameWidth() {
-        val store = store { _, path ->
-            when {
-                path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/instruction-proposals") -> "[${instructionJson("p1", "proposed")},${instructionJson("p2", "approved")}]"
-                else -> "{}"
-            }
-        }
-        runBlocking { store.refreshExperiments() }
-        rule.setContent { MyceliumTheme(true) { InstructionProposals(store) } }
-        waitForText("Show decided (1)")
-
-        val toggle = rule.onNodeWithText("Show decided (1)").place()
-        rule.onNodeWithText("Show decided (1)").performClick()
-        waitForText("Hide decided")
-
-        assertSamePlace(toggle, rule.onNodeWithText("Hide decided").place(), "the decided toggle")
     }
 
     @Test

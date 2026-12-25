@@ -168,6 +168,7 @@ private fun boardApi(extra: Map<String, String> = emptyMap()) = fakeApi(
         "/schedule-runs" to BoardScheduleRuns,
         "/sessions" to BoardSessions,
         "/instructions" to BoardInstructions,
+        "/knowledge/collections" to InstructionsCollectionJson,
         "/worktrees" to BoardWorktrees,
         "/issues" to BoardIssues,
         "/model-providers" to BoardProviders,

@@ -138,7 +138,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     };
     let board = match text.starts_with('/') {
         true => None,
-        false => Box::pin(crate::swarm::managed_round_board(state, owner, conversation_id)).await?,
+        false => Box::pin(crate::swarm::managed_round_board(state, owner, conversation_id, &text)).await?,
     };
     let round_text = match board {
         Some(board) => format!("{}\n\n{text}", board.trim_start()),

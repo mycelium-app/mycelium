@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import mycelium.api.Hours
 import mycelium.api.HoursDay
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.WeekdayNames
 import mycelium.state.hoursSummary
 
@@ -88,7 +89,7 @@ private fun TimeField(label: String, saved: String, onValid: (String) -> Unit) {
 @Composable
 fun GroupHoursTable(store: Store, onOpenGroup: (String) -> Unit) {
     val state by store.state.collectAsState()
-    val groups = state.groups.values.sortedBy { it.name.lowercase() }
+    val groups = state.joinableGroups
     val muted = MyTheme.colors.textMuted
     val faint = MyTheme.colors.textFaint
 

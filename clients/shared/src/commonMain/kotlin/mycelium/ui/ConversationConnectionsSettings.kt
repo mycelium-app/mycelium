@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import mycelium.api.CreateGroupConnectionRequest
 import mycelium.state.Choice
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 
 @Composable
 fun ConversationConnectionsSettings(store: Store) {
@@ -59,7 +60,7 @@ fun ConversationConnectionsSettings(store: Store) {
 private fun GroupConnectionsBlock(store: Store) {
     val state by store.state.collectAsState()
     val connections = state.groupConnections.values.sortedBy { it.createdAt }
-    val groups = state.groups.values.sortedBy { it.name.lowercase() }
+    val groups = state.joinableGroups
     var connecting by remember { mutableStateOf(false) }
     var first by remember { mutableStateOf("") }
     var second by remember { mutableStateOf("") }
@@ -82,7 +83,8 @@ private fun GroupConnectionsBlock(store: Store) {
                 connection.sourceName,
                 connection.targetName,
                 "${connection.sourceName} and ${connection.targetName}",
-                note = choices.first { it.id == current }.name,
+                note = listOfNotNull(choices.first { it.id == current }.name, "From the Swarm settings".takeIf { connection.fromSwarm }).joinToString(" · "),
+                onRevoke = if (connection.fromSwarm) null else ({ store.act { store.revokeGroupConnection(connection.id) } }),
                 menuExtra = { close ->
                     MenuLabel("Direction")
 
@@ -98,9 +100,7 @@ private fun GroupConnectionsBlock(store: Store) {
 
                     Hairline(Modifier.padding(vertical = Tokens.Space.S1))
                 },
-            ) {
-                store.act { store.revokeGroupConnection(connection.id) }
-            }
+            )
         }
 
         if (groups.size < 2) {
@@ -158,7 +158,7 @@ private fun directedRequest(first: String, second: String, direction: String) = 
 }
 
 @Composable
-private fun ConnectionRow(first: String, second: String, menuLabel: String, note: String? = null, menuExtra: (@Composable (close: () -> Unit) -> Unit)? = null, onRevoke: () -> Unit) {
+private fun ConnectionRow(first: String, second: String, menuLabel: String, note: String? = null, menuExtra: (@Composable (close: () -> Unit) -> Unit)? = null, onRevoke: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Column(Modifier.weight(1f)) {
             Label(first)
@@ -169,13 +169,15 @@ private fun ConnectionRow(first: String, second: String, menuLabel: String, note
             }
         }
 
-        RowMenu(menuLabel) { close ->
-            menuExtra?.invoke(close)
+        if (onRevoke != null) {
+            RowMenu(menuLabel) { close ->
+                menuExtra?.invoke(close)
 
-            MenuItem("Revoke", {
-                close()
-                onRevoke()
-            })
+                MenuItem("Revoke", {
+                    close()
+                    onRevoke()
+                })
+            }
         }
     }
 

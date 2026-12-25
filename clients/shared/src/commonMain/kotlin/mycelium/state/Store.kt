@@ -804,7 +804,7 @@ class Store(
         wellness.reload()
     }
 
-    fun hoursView(now: Instant = Clock.System.now()): HoursView = hoursViewOf(wellness.state.value.settings, state.value.groups.values, now, localTimeOf(platform, now))
+    fun hoursView(now: Instant = Clock.System.now()): HoursView = hoursViewOf(wellness.state.value.settings, state.value.joinableGroups, now, localTimeOf(platform, now))
 
     suspend fun refreshMemoryBanks() {
         val banks = orNull { api.memoryBanks() } ?: return

@@ -294,7 +294,7 @@ private fun MyceliumBody(parsed: MyceliumCall) {
             Label(parsed.reason, style = Tokens.Type.Ui, maxLines = ExcerptLines)
 
             if (review != null) {
-                MyButton({ review(parsed.layer) }, text = "Review", variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Review the proposed instructions edit in Settings")
+                MyButton({ review(parsed.layer) }, text = "Review", variant = ButtonVariant.Outline, size = ButtonSize.Sm, description = "Review the proposed instructions edit")
             }
         }
 

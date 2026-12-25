@@ -39,6 +39,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import mycelium.Platform
 import mycelium.api.KnowledgePage
 import mycelium.state.AppState
 import mycelium.state.ArtefactImagePrefix
@@ -84,7 +85,7 @@ internal fun KnowledgePageScreen(store: Store, state: AppState, id: String, onRo
 
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Artefacts sections")
             BarTitle("Page")
         }
 
@@ -123,15 +124,9 @@ private fun PageView(store: Store, state: AppState, page: KnowledgePage, save: P
 
     fun newPage(parentId: String?) = store.knowledge.createPage(page.collectionId, parentId) { onRoute(Route.KnowledgePage(it)) }
 
-    fun openLink(url: String) = when {
-        url.startsWith(PageLinkPrefix) -> onRoute(Route.KnowledgePage(url.removePrefix(PageLinkPrefix)))
-        url.startsWith(ArtefactImagePrefix) -> onRoute(Route.Artefact(url.removePrefix(ArtefactImagePrefix).substringBefore('#')))
-        else -> openWebLink(platform, url)
-    }
-
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Artefacts sections")
             BarTitle(shownTitle, Modifier.weight(1f))
             Label(
                 when (save) {
@@ -181,7 +176,7 @@ private fun PageView(store: Store, state: AppState, page: KnowledgePage, save: P
                     Label("Edited ${editedStamp(editedAt, now)}${page.editedBy?.let { " by $it" }.orEmpty()}", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
-                KnowledgeEditor(page.body, { store.knowledge.editPage(page.id, body = it) }, "Page text", ::openLink, Modifier.heightIn(min = PageMinHeight), placeholder = "Write in Markdown", focus = body)
+                KnowledgeEditor(page.body, { store.knowledge.editPage(page.id, body = it) }, "Page text", { openKnowledgeLink(it, platform, onRoute) }, Modifier.heightIn(min = PageMinHeight), placeholder = "Write in Markdown", focus = body)
             }
         }
     }
@@ -199,6 +194,12 @@ private fun PageView(store: Store, state: AppState, page: KnowledgePage, save: P
             },
         )
     }
+}
+
+internal fun openKnowledgeLink(url: String, platform: Platform?, onRoute: (Route) -> Unit) = when {
+    url.startsWith(PageLinkPrefix) -> onRoute(Route.KnowledgePage(url.removePrefix(PageLinkPrefix)))
+    url.startsWith(ArtefactImagePrefix) -> onRoute(Route.Artefact(url.removePrefix(ArtefactImagePrefix).substringBefore('#')))
+    else -> openWebLink(platform, url)
 }
 
 @Composable

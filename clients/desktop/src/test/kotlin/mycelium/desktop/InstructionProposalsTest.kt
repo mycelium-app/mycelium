@@ -1,10 +1,9 @@
 package mycelium.desktop
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -22,7 +21,8 @@ import io.ktor.http.headersOf
 import mycelium.api.MyceliumApi
 import mycelium.api.parseStreamMessage
 import mycelium.state.Store
-import mycelium.ui.InstructionProposals
+import mycelium.ui.InboxRequest
+import mycelium.ui.RequestCard
 import mycelium.ui.LocalOpenConversation
 import mycelium.ui.MyceliumTheme
 import org.junit.Rule
@@ -65,8 +65,12 @@ class InstructionProposalsTest {
             respond(body, HttpStatusCode.OK, json)
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
-        kotlinx.coroutines.runBlocking { store.refreshExperiments() }
-        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalOpenConversation provides { opened += it }) { InstructionProposals(store) } } }
+        kotlinx.coroutines.runBlocking { store.refreshExperiments(); store.refreshInstructionProposals() }
+        rule.setContent {
+            val state by store.state.collectAsState()
+
+            MyceliumTheme(true) { CompositionLocalProvider(LocalOpenConversation provides { opened += it }) { Column { for (held in state.instructionProposals.values.filter { it.waiting }) { RequestCard(store, state, "c1", InboxRequest.Instructions(held), onOpenConversation = {}) } } } }
+        }
 
         return store
     }
@@ -91,21 +95,6 @@ class InstructionProposalsTest {
 
         requestTo(HttpMethod.Post, "/instruction-proposals/p1/approve")
         rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithContentDescription("Proposed edit to the Global instructions").fetchSemanticsNodes().isEmpty() }
-        rule.onNodeWithText("Show decided (1)").performClick()
-        rule.onNodeWithText("Approved: Global instructions").assertExists()
-    }
-
-    @Test
-    fun decidedProposalsAreHiddenUntilShowDecidedIsPressed() {
-        show(proposal("p1", Edited, state = "approved") + "," + proposal("p2", Edited))
-
-        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Show decided (1)").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, rule.onAllNodesWithText("Approved: Global instructions").fetchSemanticsNodes().size)
-        rule.onNodeWithContentDescription("Proposed edit to the Global instructions").assertExists()
-
-        rule.onNodeWithText("Show decided (1)").performClick()
-
-        rule.onNodeWithText("Approved: Global instructions").assertExists()
     }
 
     @Test
@@ -144,21 +133,5 @@ class InstructionProposalsTest {
         rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithContentDescription("Proposed edit to the Global instructions").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Open the conversation that proposed this edit").performClick()
         assertEquals(listOf("c1"), opened)
-    }
-}
-
-class InstructionProposalsRenderTest {
-    @get:Rule
-    val scopes = TestScopes()
-    @Test
-    fun theProposalsListRendersWithAMarkedDiff() {
-        val listed = "[${proposal("p1", Edited)},${proposal("p2", Edited, outOfDate = true)},${proposal("p3", Edited, state = "declined", note = "Too broad")}]"
-        val store = Store(fakeApi(extra = mapOf("/experiments" to EnabledExperiments, "/instruction-proposals" to listed)), scopes.create())
-        kotlinx.coroutines.runBlocking { store.refreshExperiments(); store.refreshInstructionProposals() }
-
-        for (phone in listOf(false, true)) {
-            val file = renderAt("instruction-proposals", true, phone) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(mycelium.ui.MyTheme.colors.bgContent).padding(16.dp)) { InstructionProposals(store) } }
-            assertTrue(file.length() > 5_000)
-        }
     }
 }

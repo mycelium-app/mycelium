@@ -53,9 +53,6 @@ data class Instructions(
 )
 
 @Serializable
-data class SaveInstructionsRequest(val text: String)
-
-@Serializable
 data class SetInstructionSourceRequest(
     @SerialName("forge_id") val forgeId: String,
     val repository: String,

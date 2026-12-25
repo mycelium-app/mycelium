@@ -20,6 +20,7 @@ import mycelium.ui.ConversationConnectionsSettings
 import mycelium.ui.MyceliumTheme
 import org.junit.Rule
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val Yucca = """{"id":"g1","name":"yucca","folders":[],"created_at":"2026-10-22T10:00:00Z"}"""
@@ -31,6 +32,10 @@ private const val Connected = """{"id":"gc1","source_group_id":"g1","target_grou
 private const val Home = """{"id":"g3","name":"Home","folders":[],"created_at":"2026-10-22T10:00:00Z"}"""
 
 private const val Studio = """{"id":"g4","name":"Studio","folders":[],"created_at":"2026-10-22T10:00:00Z"}"""
+
+private const val SwarmGroup = """{"id":"g9","name":"Swarm","folders":[],"created_at":"2026-10-22T10:00:00Z","builtin_key":"swarm"}"""
+
+private const val SwarmToYucca = """{"id":"g1","source_group_id":"g9","target_group_id":"g1","source_name":"Swarm","target_name":"yucca","created_at":"2026-10-24T10:00:00Z","both_ways":false,"from_swarm":true}"""
 
 private const val HomeToStudio = """{"id":"gc2","source_group_id":"g3","target_group_id":"g4","source_name":"Home","target_name":"Studio","created_at":"2026-10-24T10:00:00Z","both_ways":false}"""
 
@@ -148,6 +153,21 @@ class GroupConnectionsTest {
         rule.waitUntil(5_000) { calls.any { it.startsWith("DELETE /api/v1/group-connections/gc1") } }
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("No groups are connected.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aConnectionFromTheSwarmSettingsIsReadOnlyAndTheSwarmGroupCannotBeConnectedByHand() {
+        show(EnabledExperiments, groups = "[$Yucca,$Immich,$SwarmGroup]", connections = "[$SwarmToYucca,$Connected]", shown = "Swarm")
+
+        rule.onNodeWithText("Only Swarm may reach yucca · From the Swarm settings").assertExists()
+        rule.onNodeWithContentDescription("More for Swarm and yucca").assertDoesNotExist()
+        rule.onNodeWithContentDescription("More for yucca and Immich").assertExists()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Connect groups").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Connect groups").performClick()
+        rule.onNodeWithContentDescription("Second group: yucca").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.waitForIdle()
+        assertEquals(1, rule.onAllNodesWithText("Swarm").fetchSemanticsNodes().size)
     }
 
     @Test

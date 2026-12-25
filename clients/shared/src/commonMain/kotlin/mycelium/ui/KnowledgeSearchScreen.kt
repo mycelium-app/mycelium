@@ -130,7 +130,7 @@ internal fun KnowledgeSearchScreen(store: Store, state: AppState, onOpenPage: (S
 
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Bar {
-            OpenListButton()
+            OpenListButton("Artefacts sections")
             BarTitle("Search")
         }
 
