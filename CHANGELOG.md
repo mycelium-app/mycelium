@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.197
+
+- A design stores each artboard on its own, so a design can grow past 20 MB: the limit applies to one artboard, and an artboard over it is refused by name. An artboard that has not changed is stored once, however many versions hold it. Designs saved before this read as they did, and are split on their next save.
+- Deleting a conversation keeps a file that a design uses as an artboard.
+
 ## v0.34.196
 
 - The firewall checks each string of a JSON request body on its own and encodes it again when it masks or redacts part of it, so the body stays valid JSON. Before, an email or secret right after a line break could leave a broken escape, and the model host refused every later turn of that conversation.
