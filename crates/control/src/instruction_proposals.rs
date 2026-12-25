@@ -1,6 +1,7 @@
 use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::idempotency;
 use crate::instructions::{self, find_layer};
 use crate::prompts;
 use crate::state::AppState;
@@ -214,20 +215,35 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
     Ok(Json(rows.into_iter().map(ProposalRow::to_proto).collect()))
 }
 
+fn already_decided() -> ApiError {
+    ApiError::conflict("proposal_not_proposed", "This proposal has already been decided.")
+}
+
 pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<InstructionProposal>> {
     let found = find_owned(&state, id, user.id).await?;
 
-    let layer = find_layer(&state, &user, &found.layer).await?;
-    let mut claim = state.pool.begin().await?;
-    let held = sqlx::query_scalar::<_, String>("select state from instruction_proposals where id = $1 for update").bind(id).fetch_one(&mut *claim).await?;
-
-    if held != "proposed" {
-        return Err(ApiError::conflict("proposal_not_proposed", "This proposal has already been decided."));
+    if found.state != "proposed" {
+        return Err(already_decided());
     }
 
-    instructions::apply(&state, &user, &layer, &found.base_text, &found.text).await?;
-    sqlx::query("update instruction_proposals set state = 'approved', decided_at = now() where id = $1").bind(id).execute(&mut *claim).await?;
-    claim.commit().await?;
+    let layer = find_layer(&state, &user, &found.layer).await?;
+    let claim = match idempotency::enter(&state, id, Some(id)).await? {
+        idempotency::Entry::Repeat(_) => return Err(already_decided()),
+        idempotency::Entry::InFlight => return Err(idempotency::in_flight()),
+        idempotency::Entry::Fresh(claim) => claim,
+    };
+    let outcome = async {
+        if find_owned(&state, id, user.id).await?.state != "proposed" {
+            return Err(already_decided());
+        }
+
+        instructions::apply(&state, &user, &layer, &found.base_text, &found.text).await?;
+        sqlx::query("update instruction_proposals set state = 'approved', decided_at = now() where id = $1").bind(id).execute(&state.pool).await?;
+
+        Ok(())
+    }
+    .await;
+    idempotency::settle(claim, outcome, |_| None).await?;
 
     Ok(Json(publish(&state, user.id, find_owned(&state, id, user.id).await?)))
 }
@@ -237,7 +253,7 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     let found = find_owned(&state, id, user.id).await?;
 
     if found.state != "proposed" {
-        return Err(ApiError::conflict("proposal_not_proposed", "This proposal has already been decided."));
+        return Err(already_decided());
     }
 
     let note = request.note.as_deref().map(str::trim).filter(|note| !note.is_empty());

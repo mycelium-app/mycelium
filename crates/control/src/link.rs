@@ -938,6 +938,7 @@ async fn record_harness(tx: &mut sqlx::PgConnection, node_id: Uuid, agent: &str,
 async fn harness_offered(state: &AppState, node_id: Uuid, agent: AgentId, modes: Option<Value>, models: Option<Value>, config_options: Option<Value>) -> ApiResult<()> {
     let mut connection = state.pool.acquire().await?;
     let reports = record_harness(&mut *connection, node_id, &enum_text(&agent), "", modes.as_ref(), models.as_ref(), config_options.as_ref()).await?;
+    drop(connection);
 
     if reports {
         publish_node(state, node_id).await?;

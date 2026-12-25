@@ -346,8 +346,8 @@ pub async fn serve() -> Result<()> {
 pub async fn rotate_secrets() -> Result<()> {
     let config = Config::from_env()?;
     let ring = secrets::retire_current_key(&config)?;
-    let pool = sqlx::PgPool::connect(&config.database_url).await?;
-    let changed = secrets::reseal(&pool, &ring).await?;
+    let mut connection = <sqlx::PgConnection as sqlx::Connection>::connect(&config.database_url).await?;
+    let changed = secrets::reseal(&mut connection, &ring).await?;
 
     println!("Re-encrypted {changed} stored secrets under the current key.");
 
@@ -362,26 +362,28 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     install_tracing();
     let state = boot::new_state(config)?;
 
-    traces::store_regularly(state.clone());
+    let background = boot::background_state(&state)?;
+
     tokio::spawn(boot::migrate_until_ready(state.clone()));
-    tokio::spawn(versions::refresh_regularly(state.clone()));
-    tokio::spawn(model_providers::relist_regularly(state.clone()));
-    tokio::spawn(schedules::run_regularly(state.clone()));
-    tokio::spawn(workflows::run_regularly(state.clone()));
-    tokio::spawn(usage_limits::resume_regularly(state.clone()));
-    tokio::spawn(activity_sweep::sweep_regularly(state.clone()));
-    tokio::spawn(error_reporting::recheck_regularly(state.clone()));
-    tokio::spawn(database_waits::watch_regularly(state.clone()));
-    tokio::spawn(goals::nudge_regularly(state.clone()));
-    tokio::spawn(duties::run_regularly(state.clone()));
-    tokio::spawn(duties::watch_forges_regularly(state.clone()));
-    tokio::spawn(duties::watch_dependencies_regularly(state.clone()));
-    tokio::spawn(duties::post_digests_regularly(state.clone()));
-    tokio::spawn(conversations::wake_regularly(state.clone()));
-    tokio::spawn(watches::deliver_regularly(state.clone()));
-    tokio::spawn(forge_sync::sync_regularly(state.clone()));
-    tokio::spawn(mention_triggers::listen_regularly(state.clone()));
-    tokio::spawn(wellness::announce_boundaries(state.clone()));
+    traces::store_regularly(background.clone());
+    tokio::spawn(versions::refresh_regularly(background.clone()));
+    tokio::spawn(model_providers::relist_regularly(background.clone()));
+    tokio::spawn(schedules::run_regularly(background.clone()));
+    tokio::spawn(workflows::run_regularly(background.clone()));
+    tokio::spawn(usage_limits::resume_regularly(background.clone()));
+    tokio::spawn(activity_sweep::sweep_regularly(background.clone()));
+    tokio::spawn(error_reporting::recheck_regularly(background.clone()));
+    tokio::spawn(database_waits::watch_regularly(background.clone()));
+    tokio::spawn(goals::nudge_regularly(background.clone()));
+    tokio::spawn(duties::run_regularly(background.clone()));
+    tokio::spawn(duties::watch_forges_regularly(background.clone()));
+    tokio::spawn(duties::watch_dependencies_regularly(background.clone()));
+    tokio::spawn(duties::post_digests_regularly(background.clone()));
+    tokio::spawn(conversations::wake_regularly(background.clone()));
+    tokio::spawn(watches::deliver_regularly(background.clone()));
+    tokio::spawn(forge_sync::sync_regularly(background.clone()));
+    tokio::spawn(mention_triggers::listen_regularly(background.clone()));
+    tokio::spawn(wellness::announce_boundaries(background.clone()));
     axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>()).await?;
 
     Ok(())

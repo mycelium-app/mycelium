@@ -260,8 +260,8 @@ async fn deliver(state: &AppState, owner: Uuid, conversation_id: Uuid, text: &st
     announce(state, owner, conversation_id).await
 }
 
-pub async fn sending(state: &AppState, conversation_id: Uuid) -> ApiResult<(i32, Option<String>)> {
-    let sending = sqlx::query_as::<_, (i32, Option<String>)>("select nudges, why from goals where conversation_id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+pub async fn sending(executor: impl sqlx::PgExecutor<'_>, conversation_id: Uuid) -> ApiResult<(i32, Option<String>)> {
+    let sending = sqlx::query_as::<_, (i32, Option<String>)>("select nudges, why from goals where conversation_id = $1").bind(conversation_id).fetch_optional(executor).await?;
 
     Ok(sending.unwrap_or((0, None)))
 }

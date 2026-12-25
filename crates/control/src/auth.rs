@@ -107,7 +107,7 @@ impl FromRequestParts<AppState> for AuthUser {
 
             sqlx::query(
                 "update client_tokens set last_used_at = now(), address = $2
-                 where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute' or address is distinct from $2)",
+                 where id = (select id from client_tokens where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute' or address is distinct from $2) for no key update skip locked)",
             )
             .bind(token.session)
             .bind(&address)
@@ -132,7 +132,7 @@ impl FromRequestParts<AppState> for AuthUser {
         if let Some((_, _, _, session)) = &row {
             sqlx::query(
                 "update web_sessions set last_used_at = now(), address = $2, user_agent = $3
-                 where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute')",
+                 where id = (select id from web_sessions where id = $1 and (last_used_at is null or last_used_at < now() - interval '1 minute') for no key update skip locked)",
             )
             .bind(session)
             .bind(&address)

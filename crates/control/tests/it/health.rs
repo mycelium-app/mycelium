@@ -273,6 +273,7 @@ async fn readiness_waits_for_startup_recovery_before_accepting_new_work() {
     let database_url = server.database_url.clone();
     let restart = tokio::spawn(async move {
         Server::start_on(database_url, |config| {
+            config.database_pool_size = 5;
             config.database_url.push_str("?application_name=startup_recovery_test");
             started.send(config.public_url.clone()).unwrap();
         }).await

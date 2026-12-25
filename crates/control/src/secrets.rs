@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
-use sqlx::{Decode, Encode, PgPool, Postgres, Type};
+use sqlx::{Connection, Decode, Encode, PgConnection, Postgres, Type};
 use std::io::Write;
 use std::ops::Deref;
 use std::os::unix::fs::OpenOptionsExt;
@@ -189,11 +189,11 @@ pub fn installed_ring() -> Result<KeyRing> {
     installed().map_err(|error| anyhow::anyhow!("{error}"))
 }
 
-pub async fn reseal(pool: &PgPool, ring: &KeyRing) -> Result<u64> {
+pub async fn reseal(connection: &mut PgConnection, ring: &KeyRing) -> Result<u64> {
     let mut changed = 0;
 
     for (table, read, write) in SEALED_COLUMNS {
-        let mut transaction = pool.begin().await?;
+        let mut transaction = connection.begin().await?;
         let rows = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(format!("select ctid::text, {read} from {table} where {read} is not null for update"))).fetch_all(&mut *transaction).await?;
 
         for (row, stored) in rows {

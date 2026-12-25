@@ -414,12 +414,18 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
         row = crate::prompts::prepare_retry(&mut tx, id, true).await?.0;
     }
 
-    if managed.is_some() && !from_chat && state.hub.has_session(before.node_id, id) {
+    let closed_session = managed.is_some() && !from_chat && state.hub.has_session(before.node_id, id);
+
+    if closed_session {
         state.hub.send(before.node_id, ControlToNode::CloseSession { conversation_id: id });
-        state.remove_session(before.node_id, id).await?;
+        state.hub.remove_session(before.node_id, id);
     }
 
     tx.commit().await?;
+
+    if closed_session {
+        crate::store::publish_node(state, before.node_id).await?;
+    }
 
     if let Some(((node_id, _), folder)) = moved.zip(scratch_folder.clone()) {
         assistants::copy_between_nodes(state, before.node_id, node_id, &folder).await?;
