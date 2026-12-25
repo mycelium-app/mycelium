@@ -283,13 +283,17 @@ impl StreamClient {
     }
 
     pub async fn until<T>(&mut self, mut pick: impl FnMut(StreamMessage) -> Option<T>) -> T {
-        loop {
-            let message = self.next().await;
+        let found = async {
+            loop {
+                let message = self.next().await;
 
-            if let Some(found) = pick(message) {
-                return found;
+                if let Some(found) = pick(message) {
+                    return found;
+                }
             }
-        }
+        };
+
+        tokio::time::timeout(WAIT, found).await.expect("timed out waiting for the expected stream message")
     }
 
     pub async fn conversation_with_status(&mut self, status: &str) -> Conversation {
