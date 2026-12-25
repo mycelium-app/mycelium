@@ -6,15 +6,17 @@ use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi};
 use crate::instruction_proposals;
 use crate::groups::{self, GroupRow};
+use crate::knowledge;
 use crate::projects::valid_repository;
 use crate::state::AppState;
-use crate::store::{CONVERSATION_GROUP_SQL, publish_node};
+use crate::store::{publish_node, text_without_nul};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use mycelium_proto::api::{Extensions, InstructionLayer, InstructionSource, InstructionVersion, Instructions, SaveInstructionsRequest, SetInstructionSourceRequest};
 use mycelium_proto::link::ControlToNode;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const GLOBAL: &str = "global";
@@ -74,6 +76,20 @@ impl Layer {
     }
 }
 
+pub struct LayerSummary {
+    pub key: String,
+    pub name: String,
+    pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+pub struct LayerPage {
+    pub key: String,
+    pub name: String,
+    pub text: String,
+    pub edited_by: Option<String>,
+    pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 async fn source(state: &AppState) -> ApiResult<Option<SourceRow>> {
     Ok(sqlx::query_as::<_, SourceRow>("select forge_id, repository, path from instruction_source").fetch_optional(&state.pool).await?)
 }
@@ -127,6 +143,39 @@ pub async fn find_layer(state: &AppState, user: &AuthUser, key: &str) -> ApiResu
     Ok(Layer::of_group(groups::find_owned(state, id, user.id).await?))
 }
 
+pub async fn pages_of(state: &AppState, user: &AuthUser) -> ApiResult<Vec<LayerSummary>> {
+    let assistants = sqlx::query_as::<_, (Uuid, String)>("select id, name from assistants where owner = $1 and archived_at is null order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
+    let layers: Vec<Layer> = layers_of(state, user).await?.into_iter().chain(assistants.into_iter().map(|(id, name)| Layer::of_assistant(id, name))).collect();
+    let keys: Vec<String> = layers.iter().map(|layer| layer.key.clone()).collect();
+    let edited: HashMap<String, chrono::DateTime<chrono::Utc>> =
+        sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>("select layer, max(created_at) from instruction_versions where layer = any($1) group by layer").bind(keys).fetch_all(&state.pool).await?.into_iter().collect();
+
+    Ok(layers.into_iter().map(|layer| LayerSummary { edited_at: edited.get(&layer.key).copied(), key: layer.key, name: layer.name }).collect())
+}
+
+pub async fn page_of(state: &AppState, user: &AuthUser, key: &str) -> ApiResult<LayerPage> {
+    let layer = find_layer(state, user, key).await?;
+    let version = latest(state, &layer.key).await?;
+    let edited_by = sqlx::query_scalar::<_, String>("select u.name from instruction_versions v join users u on u.id = v.author where v.id = $1").bind(version.as_ref().map(|version| version.id.as_str())).fetch_optional(&state.pool).await?;
+    let edited_at = version.as_ref().map(|version| version.created_at);
+    let text = match layer.assistant_id {
+        Some(assistant_id) => assistants::instructions_of(state, assistant_id).await?,
+        None => version.map(|version| version.text).unwrap_or_default(),
+    };
+
+    Ok(LayerPage { key: layer.key, name: layer.name, text, edited_by, edited_at })
+}
+
+pub async fn save_page(state: &AppState, user: &AuthUser, key: &str, base: &str, text: &str) -> ApiResult<()> {
+    let layer = find_layer(state, user, key).await?;
+
+    if let Some(assistant_id) = layer.assistant_id {
+        record_assistant_version(state, assistant_id, &assistants::instructions_of(state, assistant_id).await?).await?;
+    }
+
+    apply(state, user, &layer, base, &text_without_nul(text)).await
+}
+
 async fn describe(state: &AppState, user: &AuthUser) -> ApiResult<Instructions> {
     let source = source(state).await?;
     let mut layers = Vec::new();
@@ -173,6 +222,7 @@ async fn record(state: &AppState, owner: Uuid, layer: &Layer, text: &str, forge_
         .execute(&state.pool)
         .await?;
     instruction_proposals::republish_layer(state, &layer.key).await?;
+    knowledge::announce_instructions(state, owner, &layer.key);
 
     Ok(())
 }
@@ -215,29 +265,32 @@ async fn push_to_every_node(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
+pub async fn reload_assistant(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
+    sqlx::query("update conversations set instructions_revision = null where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+
+    Ok(())
+}
+
 async fn conversation_layers(state: &AppState, conversation_id: Uuid, with_global: bool) -> ApiResult<Vec<String>> {
     let global = match with_global {
         true => latest(state, GLOBAL).await?.map(|version| version.text),
         false => None,
     };
-    let group = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
-        "select v.text from conversations c
-         join instruction_versions v on v.layer = ({CONVERSATION_GROUP_SQL})::text
-         where c.id = $1 order by v.seq desc limit 1"
-    )))
-    .bind(conversation_id)
-    .fetch_optional(&state.pool)
-    .await?;
-    let assistant = sqlx::query_scalar::<_, Vec<u8>>(
-        "select f.content from conversations c join assistant_files f on f.assistant_id = c.assistant_id and f.path = $2 where c.id = $1",
-    )
-    .bind(conversation_id)
-    .bind(INSTRUCTIONS_PATH)
-    .fetch_optional(&state.pool)
-    .await?
-    .map(|content| String::from_utf8_lossy(&content).into_owned());
+    let group = crate::group_connections::group_of(state, conversation_id).await?.map(|group_id| group_id.to_string());
+    let group_text = match &group {
+        Some(key) => latest(state, key).await?.map(|version| version.text),
+        None => None,
+    };
+    let assistant = sqlx::query_as::<_, (Uuid, Option<String>)>("select a.id, a.instructions_layer from conversations c join assistants a on a.id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+    let assistant_key = assistant.map(|(id, layer)| layer.unwrap_or_else(|| assistant_layer(id))).filter(|key| key != GLOBAL && Some(key) != group.as_ref());
+    let assistant_id = assistant_key.as_deref().and_then(|key| key.strip_prefix(ASSISTANT_PREFIX)).and_then(|id| id.parse::<Uuid>().ok());
+    let assistant_text = match (&assistant_key, assistant_id) {
+        (_, Some(id)) => Some(assistants::instructions_of(state, id).await?),
+        (Some(key), None) => latest(state, key).await?.map(|version| version.text),
+        (None, None) => None,
+    };
 
-    Ok(global.into_iter().chain(group).chain(assistant).filter(|text| !text.trim().is_empty()).collect())
+    Ok(global.into_iter().chain(group_text).chain(assistant_text).filter(|text| !text.trim().is_empty()).collect())
 }
 
 const TEACH_ME_INSTRUCTIONS: &str = "Teach me mode is on for this conversation. The person wants to learn, not to receive finished code. Answer with hints, explanations and questions that lead them to the solution, and show at most a short fragment where it clarifies a point. Do not edit, create or delete files, and do not run commands that change anything. If they ask you to just do it, offer to explain the approach first and tell them they can switch Teach me off. When they show they have understood something, call note_learned once with a sentence naming it.";
