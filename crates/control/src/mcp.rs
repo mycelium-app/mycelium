@@ -26,6 +26,7 @@ mod screens;
 mod server_tools;
 mod ssh_access;
 mod swarm;
+mod swarm_usage;
 pub(crate) mod terminals;
 mod todos;
 pub mod tool_changes;
@@ -119,6 +120,7 @@ pub enum Area {
     Feed,
     Issues,
     Swarm,
+    SwarmUsage,
 }
 
 pub fn area_of(tool: &str) -> Option<Area> {
@@ -150,6 +152,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" | "submit_result" => Some(Area::Issues),
         "swarm_read" | "swarm_post" | "swarm_start_agent" | "swarm_stop_agent" | "messenger_pass" | "messenger_hold" => Some(Area::Swarm),
+        "swarm_usage" | "swarm_move_agent" | "swarm_pause_agent" => Some(Area::SwarmUsage),
         name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,
@@ -187,6 +190,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::Feed => feed::call(call).await,
         Area::Issues => issues::call(call).await,
         Area::Swarm => Box::pin(swarm::call(call)).await,
+        Area::SwarmUsage => Box::pin(swarm_usage::call(call)).await,
     }
 }
 
@@ -246,7 +250,7 @@ async fn with_changes(caller: &Caller<'_>, surface: Surface, mut result: Value) 
     result
 }
 
-const READ_ONLY_TOOLS: [&str; 27] = [
+const READ_ONLY_TOOLS: [&str; 28] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
@@ -274,6 +278,7 @@ const READ_ONLY_TOOLS: [&str; 27] = [
     "read_issue",
     "read_issue_image",
     "swarm_read",
+    "swarm_usage",
 ];
 
 pub fn tool_definitions() -> Value {
@@ -305,6 +310,7 @@ pub fn tool_definitions() -> Value {
         feed::definitions(),
         issues::definitions(),
         swarm::definitions(),
+        swarm_usage::definitions(),
     ];
 
     Value::Array(areas.into_iter().flat_map(|definitions| definitions.as_array().cloned().unwrap_or_default()).map(annotated).collect())

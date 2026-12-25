@@ -237,7 +237,7 @@ pub async fn post_as(state: &AppState, owner: Uuid, conversation_id: Uuid, text:
     insert_post(state, owner, author, text).await
 }
 
-async fn post_as_overseer(state: &AppState, owner: Uuid, text: &str) -> ApiResult<SwarmPost> {
+pub async fn post_as_overseer(state: &AppState, owner: Uuid, text: &str) -> ApiResult<SwarmPost> {
     let overseer = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, Option<Uuid>)>("select a.id, a.name, a.conversation_id, a.group_id from duties d join assistants a on a.id = d.assistant_id where d.owner = $1 and d.swarm_overseer").bind(owner).fetch_optional(&state.pool).await?;
     let author = match overseer {
         Some((assistant_id, name, conversation_id, group_id)) => Author { kind: "agent", assistant_id: Some(assistant_id), conversation_id, name, group_id, project_id: None },

@@ -48,8 +48,10 @@ pub struct ManagedSwitch {
 
 #[derive(Deserialize, Serialize)]
 struct PendingRunner {
-    manager: Uuid,
+    manager: Option<Uuid>,
     request: ManagedSwitch,
+    #[serde(default)]
+    swarm_reason: Option<String>,
 }
 
 pub async fn request(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ContinueRequest>) -> ApiResult<Json<Conversation>> {
@@ -96,21 +98,34 @@ pub async fn continue_with(state: &AppState, owner: Uuid, id: Uuid, target: Targ
 }
 
 pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uuid, request: ManagedSwitch) -> ApiResult<Value> {
+    switch_runner(state, owner, id, PendingRunner { manager: Some(manager), request, swarm_reason: None }).await
+}
+
+pub async fn switch_swarm_agent(state: &AppState, owner: Uuid, id: Uuid, runner: crate::swarm_usage::SwarmRunner, reason: &str) -> ApiResult<Value> {
+    let manager = find_owned(&state.pool, id, owner).await?.managed_by;
+    let request = ManagedSwitch { _conversation: id.to_string(), agent: runner.agent, account: runner.account, provider_id: None, model: None, resume: true };
+
+    switch_runner(state, owner, id, PendingRunner { manager, request, swarm_reason: Some(reason.to_string()) }).await
+}
+
+async fn switch_runner(state: &AppState, owner: Uuid, id: Uuid, pending: PendingRunner) -> ApiResult<Value> {
+    let PendingRunner { manager, request, swarm_reason } = pending;
+
     if request.provider_id.is_some() && (request.agent.is_some() || request.account.is_some()) {
         return Err(ApiError::bad_request("runner_required", "Choose either a model provider or an agent account."));
     }
 
     let mut current = find_owned(&state.pool, id, owner).await?;
 
-    if current.managed_by == Some(manager) && matches!(current.status.as_str(), "working" | "input") && crate::usage_limits::held_until(state, &current, None).await?.is_some() {
+    if current.managed_by == manager && matches!(current.status.as_str(), "working" | "input") && crate::usage_limits::held_until(state, &current, None).await?.is_some() {
         crate::prompts::interrupt(state, owner, id).await?;
         current = find_owned(&state.pool, id, owner).await?;
     }
 
     let busy = !matches!(current.status.as_str(), "review" | "done" | "failed") || current.agent_active || state.hub.is_moving(id);
 
-    if current.managed_by == Some(manager) && current.archived_at.is_none() && current.side_kind.as_deref() != Some("subagent") && busy {
-        sqlx::query("update conversations set pending_runner = $2 where id = $1").bind(id).bind(sqlx::types::Json(PendingRunner { manager, request })).execute(&state.pool).await?;
+    if current.managed_by == manager && current.archived_at.is_none() && current.side_kind.as_deref() != Some("subagent") && busy {
+        sqlx::query("update conversations set pending_runner = $2 where id = $1").bind(id).bind(sqlx::types::Json(PendingRunner { manager, request, swarm_reason })).execute(&state.pool).await?;
 
         return Ok(json!({"conversation": id, "switched": false, "pending": true}));
     }
@@ -131,6 +146,14 @@ pub async fn switch_managed(state: &AppState, owner: Uuid, manager: Uuid, id: Uu
         cwd: None,
     };
     let (row, switched) = continue_target(state, owner, id, target, Some("managed_switch"), json!({}), None, Some((manager, request.resume))).await?;
+
+    if let Some(reason) = swarm_reason.filter(|_| switched)
+        && let Err(error) = crate::swarm_usage::moved(state, owner, id, &reason).await
+    {
+        let cause = error.into_cause();
+        tracing::warn!("could not post that {id} moved to the swarm board: {cause}");
+    }
+
     let mut result = json!({
         "conversation": id, "node_id": row.node_id, "agent": row.agent, "account": row.account,
         "provider_id": row.provider_id, "model": row.model, "switched": switched, "resume": "not_requested",
@@ -184,19 +207,25 @@ pub async fn apply_pending_runner(state: &AppState, owner: Uuid, id: Uuid) {
         }
     };
 
-    let Err(error) = switch_managed(state, owner, pending.manager, id, pending.request).await else {
+    let manager = pending.manager;
+    let Err(error) = switch_runner(state, owner, id, pending).await else {
+        return;
+    };
+    let Some(manager) = manager else {
+        tracing::warn!("could not switch {id} to the runner the swarm asked for: {}", error.message());
+
         return;
     };
     let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1").bind(id).fetch_one(&state.pool).await.unwrap_or_default();
     let text = format!("Mycelium could not switch {title} ({id}) to the runner this conversation asked for when its turn ended, so it stays on its current runner: {}", error.message());
 
-    if let Err(told) = crate::watches::tell(state, owner, pending.manager, text).await {
+    if let Err(told) = crate::watches::tell(state, owner, manager, text).await {
         let cause = told.into_cause();
-        tracing::warn!("could not tell {} that {id} did not switch runner: {}", pending.manager, cause);
+        tracing::warn!("could not tell {} that {id} did not switch runner: {}", manager, cause);
     }
 }
 
-async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>, managed: Option<(Uuid, bool)>) -> ApiResult<(ConversationRow, bool)> {
+async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Target, reason: Option<&str>, detail: Value, routing: Option<Routing>, managed: Option<(Option<Uuid>, bool)>) -> ApiResult<(ConversationRow, bool)> {
     let before = crate::store::find_owned(&state.pool, id, owner).await?;
     let scratch_folder = before.scratch.then(|| before.cwd.clone());
     let from_chat = chats::is_chat(&before);
@@ -204,7 +233,7 @@ async fn continue_target(state: &AppState, owner: Uuid, id: Uuid, mut target: Ta
     let mut switched = true;
 
     if let Some((manager, _)) = managed {
-        if before.managed_by != Some(manager) || before.archived_at.is_some() || before.side_kind.as_deref() == Some("subagent") {
+        if before.managed_by != manager || before.archived_at.is_some() || before.side_kind.as_deref() == Some("subagent") {
             return Err(ApiError::conflict("managed_required", "Only an active, writable conversation you manage can switch runners."));
         }
 

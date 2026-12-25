@@ -34,3 +34,15 @@ alter table message_proposals drop constraint message_proposals_state_check;
 alter table message_proposals add constraint message_proposals_state_check check (state in ('proposed', 'sent', 'declined', 'withdrawn', 'superseded', 'held'));
 alter table message_proposals add column held_reason text;
 alter table message_proposals add column messenger_id uuid references assistants(id) on delete set null;
+
+create table swarm_group_budgets (
+    owner uuid not null references users(id) on delete cascade,
+    group_id uuid not null references groups(id) on delete cascade,
+    daily_tokens bigint not null check (daily_tokens > 0),
+    primary key (owner, group_id)
+);
+
+create table swarm_holds (
+    conversation_id uuid primary key references conversations(id) on delete cascade,
+    held_at timestamptz not null default now()
+);

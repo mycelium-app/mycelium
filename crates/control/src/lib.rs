@@ -379,6 +379,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(duties::watch_forges_regularly(state.clone()));
     tokio::spawn(duties::watch_dependencies_regularly(state.clone()));
     tokio::spawn(duties::post_digests_regularly(state.clone()));
+    tokio::spawn(swarm_usage::guard_regularly(state.clone()));
     tokio::spawn(conversations::wake_regularly(state.clone()));
     tokio::spawn(watches::deliver_regularly(state.clone()));
     tokio::spawn(forge_sync::sync_regularly(state.clone()));
@@ -697,7 +698,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/swarm/usage", get(swarm_usage::get))
         .route("/api/v1/swarm/agents/{id}/stop", post(swarm::stop))
         .route("/api/v1/swarm/overseer", post(swarm::create_overseer))
-        .route("/api/v1/settings/swarm", get(swarm::get_settings).put(swarm::put_settings))
+        .route("/api/v1/settings/swarm", get(swarm_usage::get_settings).put(swarm_usage::put_settings))
         .route("/api/v1/message-proposals/{id}/connect", post(message_proposals::approve_and_connect))
         .route("/api/v1/message-proposals/{id}/connect-groups", post(message_proposals::approve_and_connect_groups))
         .route("/api/v1/message-proposals", get(message_proposals::list))
