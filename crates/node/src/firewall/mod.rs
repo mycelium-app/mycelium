@@ -101,10 +101,12 @@ impl Session {
 
         for (rule_kind, variables) in [(RuleKind::AgentSecrets, self.secrets()), (RuleKind::EnvValues, self.env_values.clone())] {
             for (variable, _) in variables {
-                let hosts: Vec<String> = known_hosts(&variable).iter().map(ToString::to_string).collect();
+                let Some(service) = known_hosts(&variable) else {
+                    continue;
+                };
 
-                if !hosts.is_empty() && !known.iter().any(|secret| secret.rule_kind == rule_kind && secret.variable == variable) {
-                    known.push(KnownSecret { rule_kind, variable, hosts });
+                if !known.iter().any(|secret| secret.rule_kind == rule_kind && secret.variable == variable) {
+                    known.push(KnownSecret { rule_kind, variable, hosts: service.hosts.iter().map(ToString::to_string).collect(), forge: service.forge });
                 }
             }
         }
@@ -428,19 +430,20 @@ mod tests {
     #[test]
     fn a_session_reports_the_secrets_whose_own_service_is_known_by_name_only() {
         let folder = tempfile::tempdir().unwrap();
-        std::fs::write(folder.path().join(".env"), "TELEGRAM_BOT_TOKEN=0123456789:willow-atlas\nHUB_TOKEN=orion-0123456789\n").unwrap();
+        std::fs::write(folder.path().join(".env"), "TELEGRAM_BOT_TOKEN=0123456789:willow-atlas\nGITLAB_TOKEN=placeholder-gitlab\nHUB_TOKEN=orion-0123456789\n").unwrap();
         let (out, mut sent) = mpsc::unbounded_channel();
         let firewall = Firewall::open(folder.path(), out);
         let conversation_id = Uuid::from_u128(7);
-        let known = |rule_kind, variable: &str, host: &[&str]| KnownSecret { rule_kind, variable: variable.into(), hosts: host.iter().map(ToString::to_string).collect() };
+        let known = |rule_kind, variable: &str, host: &[&str]| KnownSecret { rule_kind, variable: variable.into(), hosts: host.iter().map(ToString::to_string).collect(), forge: host.is_empty() };
         let github = known(RuleKind::AgentSecrets, "GITHUB_TOKEN", &["github.com", "api.github.com"]);
         let telegram = known(RuleKind::EnvValues, "TELEGRAM_BOT_TOKEN", &["api.telegram.org"]);
+        let gitlab = known(RuleKind::EnvValues, "GITLAB_TOKEN", &[]);
         let names = || vec!["GITHUB_TOKEN".to_string(), "HUB_SECRET".to_string()];
         let environment = vec![("GITHUB_TOKEN".to_string(), SECRET.to_string()), ("HUB_SECRET".to_string(), "willow-secret".to_string()), ("GH_TOKEN".to_string(), "a-plain-setting".to_string())];
 
         firewall.set_agent(conversation_id, OWNER, None, None, names());
         firewall.start_session(conversation_id, environment, Some(folder.path()));
-        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github.clone(), telegram.clone()] });
+        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github.clone(), telegram.clone(), gitlab.clone()] });
 
         firewall.set_agent(conversation_id, OWNER, None, None, names());
         assert!(sent.try_recv().is_err());
@@ -448,7 +451,7 @@ mod tests {
         firewall.set_agent(conversation_id, OWNER, None, None, vec!["NOTION_TOKEN".into()]);
         firewall.add_environment(conversation_id, &[("NOTION_TOKEN".into(), "placeholder-notion".into())]);
         let notion = known(RuleKind::AgentSecrets, "NOTION_TOKEN", &["api.notion.com"]);
-        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github, notion, telegram] });
+        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github, notion, telegram, gitlab] });
     }
 
     #[test]
