@@ -1,8 +1,10 @@
 pub mod authority;
 pub mod proxy;
+pub mod relay;
+pub mod servers;
 
 use crate::config::{create_private_directory, write_private_file_at};
-use mycelium_proto::firewall::{Allowance, Exchange, Filtered, FirewallEvent, Match, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
+use mycelium_proto::firewall::{Allowance, EventKind, Exchange, Filtered, FirewallEvent, Match, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,49 +14,63 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-const RULES_FILE: &str = "rules.json";
+const RULES_PREFIX: &str = "rules-";
 const ENV_FILES: [&str; 2] = [".env", ".env.local"];
 
 #[derive(Debug, Default)]
 pub struct Engine {
-    rules: RuleSet,
+    rules: HashMap<Uuid, RuleSet>,
+    owners: HashMap<Uuid, Uuid>,
     used: HashSet<Uuid>,
 }
 
 impl Engine {
-    pub fn update(&mut self, rules: RuleSet) {
+    pub fn update(&mut self, owner: Uuid, rules: RuleSet) {
         let allowances: Vec<Allowance> = rules.allowances.into_iter().filter(|allowance| !self.used.contains(&allowance.id)).collect();
 
-        self.rules = RuleSet { allowances, ..rules };
+        self.rules.insert(owner, RuleSet { allowances, ..rules });
     }
 
-    pub fn check(&self, context: &SessionContext, way: Way, destination: &str, text: &str) -> Verdict {
-        self.rules.check(context, way, destination, text)
+    pub fn check(&self, context: &SessionContext, way: Way, kind: EventKind, destination: &str, text: &str) -> Verdict {
+        self.rules_for(context).map(|rules| rules.check(context, way, kind, destination, text)).unwrap_or_default()
     }
 
     pub fn event(&self, context: &SessionContext, exchange: &Exchange<'_>, found: &Match, text: &str) -> FirewallEvent {
-        self.rules.event(context, exchange, found, text)
+        self.rules_for(context).unwrap_or(&RuleSet::default()).event(context, exchange, found, text)
     }
 
     pub fn filter(&self, context: &SessionContext, exchange: &Exchange<'_>, value: &Value) -> Filtered {
-        self.rules.filter(context, exchange, value)
+        self.rules_for(context).unwrap_or(&RuleSet::default()).filter(context, exchange, value)
     }
 
     pub fn use_allowance(&mut self, id: Uuid) -> bool {
-        let held = self.rules.allowances.len();
-        self.rules.allowances.retain(|allowance| allowance.id != id);
+        let mut spent = false;
+
+        for rules in self.rules.values_mut() {
+            let held = rules.allowances.len();
+            rules.allowances.retain(|allowance| allowance.id != id);
+            spent |= rules.allowances.len() < held;
+        }
+
         self.used.insert(id);
 
-        self.rules.allowances.len() < held
+        spent
+    }
+
+    fn rules_for(&self, context: &SessionContext) -> Option<&RuleSet> {
+        self.rules.get(self.owners.get(&context.conversation_id)?)
     }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Session {
     token: String,
+    owner: Uuid,
     assistant_id: Option<Uuid>,
     group_id: Option<Uuid>,
-    secrets: Vec<(String, String)>,
+    #[serde(default)]
+    secret_names: Vec<String>,
+    environment: Vec<(String, String)>,
     env_values: Vec<(String, String)>,
     #[serde(default)]
     own_credentials: Vec<(String, String)>,
@@ -81,10 +97,12 @@ fn writing<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 impl Firewall {
     pub fn open(state_dir: &Path, out: mpsc::UnboundedSender<NodeToControl>) -> Firewall {
         let firewall = Firewall { engine: Arc::default(), sessions: Arc::default(), dir: state_dir.join("firewall"), out };
-        let kept = std::fs::read(firewall.dir.join(RULES_FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        let files = std::fs::read_dir(&firewall.dir).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(RULES_PREFIX));
 
-        if let Some(ControlToNode::FirewallRules { rules, mycelium_key_prefixes, allowances }) = kept {
-            writing(&firewall.engine).update(RuleSet { rules, mycelium_key_prefixes, allowances });
+        for kept in files.filter_map(|entry| std::fs::read(entry.path()).ok()).filter_map(|text| serde_json::from_slice(&text).ok()) {
+            if let ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, allowances } = kept {
+                writing(&firewall.engine).update(owner, RuleSet { rules, mycelium_key_prefixes, allowances });
+            }
         }
 
         firewall
@@ -94,20 +112,20 @@ impl Firewall {
         &self.dir
     }
 
-    pub fn update(&self, rules: RuleSet) {
+    pub fn update(&self, owner: Uuid, rules: RuleSet) {
         let without_once = rules.allowances.iter().filter(|allowance| !allowance.once).cloned().collect();
-        let kept = ControlToNode::FirewallRules { rules: rules.rules.clone(), mycelium_key_prefixes: rules.mycelium_key_prefixes.clone(), allowances: without_once };
+        let kept = ControlToNode::FirewallRules { owner, rules: rules.rules.clone(), mycelium_key_prefixes: rules.mycelium_key_prefixes.clone(), allowances: without_once };
 
-        writing(&self.engine).update(rules);
-        self.keep(RULES_FILE, &kept);
+        writing(&self.engine).update(owner, rules);
+        self.keep(&format!("{RULES_PREFIX}{owner}.json"), &kept);
     }
 
-    pub fn start_session(&self, conversation_id: Uuid, secrets: Vec<(String, String)>, folder: Option<&Path>) -> String {
+    pub fn start_session(&self, conversation_id: Uuid, environment: Vec<(String, String)>, folder: Option<&Path>) -> String {
         let token = Uuid::new_v4().simple().to_string();
 
         self.change(conversation_id, |session| {
             session.token = token.clone();
-            session.secrets = secrets;
+            session.environment = environment;
             session.env_values = folder.map(env_values).unwrap_or_default();
             session.servers.clear();
         });
@@ -119,21 +137,27 @@ impl Firewall {
         let kept = std::fs::read(self.dir.join(session_file(conversation_id))).ok().and_then(|text| serde_json::from_slice::<Session>(&text).ok());
 
         if let Some(session) = kept {
+            writing(&self.engine).owners.insert(conversation_id, session.owner);
             writing(&self.sessions).insert(conversation_id, session);
         }
     }
 
-    pub fn set_agent(&self, conversation_id: Uuid, assistant_id: Option<Uuid>, group_id: Option<Uuid>) {
+    pub fn set_agent(&self, conversation_id: Uuid, owner: Uuid, assistant_id: Option<Uuid>, group_id: Option<Uuid>, secret_names: Vec<String>) {
+        writing(&self.engine).owners.insert(conversation_id, owner);
         self.change(conversation_id, |session| {
+            session.owner = owner;
             session.assistant_id = assistant_id;
             session.group_id = group_id;
+            session.secret_names.extend(secret_names);
+            session.secret_names.sort();
+            session.secret_names.dedup();
         });
     }
 
-    pub fn add_secrets(&self, conversation_id: Uuid, secrets: &[(String, String)]) {
+    pub fn add_environment(&self, conversation_id: Uuid, environment: &[(String, String)]) {
         self.change(conversation_id, |session| {
-            let added: Vec<(String, String)> = secrets.iter().filter(|secret| !session.secrets.contains(secret)).cloned().collect();
-            session.secrets.extend(added);
+            let added: Vec<(String, String)> = environment.iter().filter(|variable| !session.environment.contains(variable)).cloned().collect();
+            session.environment.extend(added);
         });
     }
 
@@ -143,6 +167,7 @@ impl Firewall {
 
     pub fn end_session(&self, conversation_id: Uuid) {
         writing(&self.sessions).remove(&conversation_id);
+        writing(&self.engine).owners.remove(&conversation_id);
         let _ = std::fs::remove_file(self.dir.join(session_file(conversation_id)));
     }
 
@@ -151,7 +176,7 @@ impl Firewall {
             conversation_id,
             assistant_id: session.assistant_id,
             group_id: session.group_id,
-            secrets: session.secrets.clone(),
+            secrets: session.environment.iter().filter(|(name, _)| session.secret_names.contains(name)).cloned().collect(),
             env_values: session.env_values.clone(),
         })
     }
@@ -254,13 +279,20 @@ fn parse_env(text: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mycelium_proto::firewall::{EventKind, FirewallAction, FirewallRule, RuleKind, RuleScope};
+    use mycelium_proto::firewall::{FirewallAction, FirewallRule, RuleKind, RuleScope};
     use serde_json::json;
 
     const SECRET: &str = "ghp_0123456789abcdef";
+    const OWNER: Uuid = Uuid::from_u128(5);
 
     fn secrets_rule() -> FirewallRule {
-        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, action: FirewallAction::Block, pattern: None, scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, network_action: FirewallAction::Block, mcp_action: FirewallAction::Block, pattern: None, scope: RuleScope::All, enabled: true }
+    }
+
+    fn start(firewall: &Firewall, conversation_id: Uuid) -> String {
+        firewall.set_agent(conversation_id, OWNER, Some(Uuid::from_u128(3)), None, vec!["HUB_SECRET".into()]);
+
+        firewall.start_session(conversation_id, vec![("HUB_SECRET".into(), SECRET.into()), ("LANGUAGE".into(), "British English".into())], None)
     }
 
     fn send(firewall: &Firewall, conversation_id: Uuid) -> Result<Value, String> {
@@ -277,12 +309,12 @@ mod tests {
         let conversation_id = Uuid::from_u128(7);
         let once = Allowance { id: Uuid::from_u128(2), rule_id: secrets_rule().id, assistant_id: None, conversation_id: Some(conversation_id), destination: Some("Atlas · search".into()), once: true };
         let rules = RuleSet { rules: vec![secrets_rule()], mycelium_key_prefixes: Vec::new(), allowances: vec![once.clone()] };
-        firewall.start_session(conversation_id, vec![("HUB_SECRET".into(), SECRET.into())], None);
-        firewall.update(rules.clone());
+        start(&firewall, conversation_id);
+        firewall.update(OWNER, rules.clone());
 
         assert!(send(&firewall, conversation_id).is_ok());
         assert_eq!(send(&firewall, conversation_id).unwrap_err(), "Mycelium's firewall held back this call: Agent secrets.");
-        firewall.update(rules);
+        firewall.update(OWNER, rules);
         assert!(send(&firewall, conversation_id).is_err());
 
         let used = std::iter::from_fn(|| sent.try_recv().ok()).filter(|message| *message == NodeToControl::AllowanceUsed { id: once.id }).count();
@@ -295,9 +327,8 @@ mod tests {
         let conversation_id = Uuid::from_u128(7);
         let (out, _sent) = mpsc::unbounded_channel();
         let before = Firewall::open(folder.path(), out.clone());
-        before.update(RuleSet { rules: vec![secrets_rule()], ..RuleSet::default() });
-        before.set_agent(conversation_id, Some(Uuid::from_u128(3)), None);
-        let token = before.start_session(conversation_id, vec![("HUB_SECRET".into(), SECRET.into())], None);
+        before.update(OWNER, RuleSet { rules: vec![secrets_rule()], ..RuleSet::default() });
+        let token = start(&before, conversation_id);
 
         let after = Firewall::open(folder.path(), out);
         after.restore_session(conversation_id);
@@ -311,6 +342,22 @@ mod tests {
         assert!(!folder.path().join("firewall").join(session_file(conversation_id)).exists());
     }
 
+    #[test]
+    fn each_person_on_a_node_has_their_own_rules_and_plain_settings_are_not_secrets() {
+        let folder = tempfile::tempdir().unwrap();
+        let (out, _sent) = mpsc::unbounded_channel();
+        let firewall = Firewall::open(folder.path(), out);
+        let (theirs, mine) = (Uuid::from_u128(7), Uuid::from_u128(8));
+        firewall.update(OWNER, RuleSet { rules: vec![secrets_rule()], ..RuleSet::default() });
+        start(&firewall, theirs);
+        start(&firewall, mine);
+        firewall.set_agent(mine, Uuid::from_u128(6), None, None, Vec::new());
+
+        assert!(send(&firewall, theirs).is_err());
+        assert!(send(&firewall, mine).is_ok());
+        assert_eq!(firewall.context(theirs).unwrap().secrets, [("HUB_SECRET".to_string(), SECRET.to_string())]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_kept_session_is_readable_by_its_owner_only() {
@@ -319,7 +366,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let (out, _sent) = mpsc::unbounded_channel();
         let firewall = Firewall::open(folder.path(), out);
-        firewall.start_session(Uuid::from_u128(7), vec![("HUB_SECRET".into(), SECRET.into())], None);
+        start(&firewall, Uuid::from_u128(7));
 
         let mode = std::fs::metadata(firewall.dir().join(session_file(Uuid::from_u128(7)))).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);

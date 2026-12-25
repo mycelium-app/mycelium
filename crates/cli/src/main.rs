@@ -56,6 +56,13 @@ enum Command {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    #[command(hide = true)]
+    McpRelay {
+        #[arg(long)]
+        server: String,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Internal: carry one SSH connection to a node through the control plane
     SshProxy {
         node: String,
@@ -193,6 +200,7 @@ async fn main() -> Result<()> {
         }
         #[cfg(windows)]
         Command::KeeperChild { command } => std::process::exit(mycelium_keeper::windows::run_child(command)?),
+        Command::McpRelay { server, command } => std::process::exit(mycelium_node::firewall::relay::run_stdio(server, command).await?),
         Command::SshProxy { node, token_file, control_plane } => mycelium_node::ssh_proxy::run(node, token_file, control_plane).await,
         Command::Version => {
             println!("{VERSION}");
