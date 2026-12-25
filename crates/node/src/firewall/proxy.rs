@@ -328,14 +328,18 @@ impl Proxy {
             Gathered::Whole(bytes) => Some(readable(whole.as_deref().unwrap_or(bytes))),
             Gathered::More(..) => None,
         };
-        let form_parts = body_text.as_ref().filter(|part| is_form && part.treatment == Treatment::Rewrite).map(|part| encoded_parts(&part.text, true)).unwrap_or_default();
+        let (body_parts, encode): (Vec<(String, String)>, fn(&str) -> String) = match body_text.as_ref().filter(|part| part.treatment == Treatment::Rewrite) {
+            Some(part) if is_form => (encoded_parts(&part.text, true), crate::config::percent_encode),
+            Some(part) => (json_parts(&part.text), json_encode),
+            None => (Vec::new(), json_encode),
+        };
         let original_body = body_text.as_ref().map(|part| part.text.clone());
 
-        if form_parts.is_empty() {
+        if body_parts.is_empty() {
             checked.extend(body_text);
         } else {
-            checked.extend(form_parts.iter().map(|(_, decoded)| Part { text: decoded.clone(), treatment: Treatment::Rewrite }));
-            checked.extend(body_text.map(|part| Part { treatment: Treatment::Keep, ..part }));
+            checked.extend(body_parts.iter().map(|(_, decoded)| Part { text: decoded.clone(), treatment: Treatment::Rewrite }));
+            checked.extend(body_text.filter(|_| is_form).map(|part| Part { treatment: Treatment::Keep, ..part }));
         }
 
         let passed = match inspector.inspect(&checked) {
@@ -343,15 +347,15 @@ impl Proxy {
             Err(message) => return said(StatusCode::FORBIDDEN, message),
         };
 
-        let target = rejoined(&target_parts, &passed[target_at..]);
+        let target = rejoined(&target_parts, &passed[target_at..], crate::config::percent_encode);
 
         for (index, (_, value)) in headers.iter_mut().enumerate() {
             replace_value(value, &checked[headers_at + index], &passed[headers_at + index]);
         }
 
-        let changed_body = match form_parts.is_empty() {
+        let changed_body = match body_parts.is_empty() {
             true => passed.get(body_at).filter(|text| Some(*text) != original_body.as_ref()).cloned(),
-            false => Some(rejoined(&form_parts, &passed[body_at..])).filter(|text| Some(text) != original_body.as_ref()),
+            false => Some(rejoined(&body_parts, &passed[body_at..], encode)).filter(|text| Some(text) != original_body.as_ref()),
         };
         let refusal: Arc<Mutex<Option<String>>> = Arc::default();
         let has_body = length.is_some() || parts.headers.contains_key(header::TRANSFER_ENCODING);
@@ -834,8 +838,48 @@ fn encoded_parts(text: &str, form: bool) -> Vec<(String, String)> {
         .collect()
 }
 
-fn rejoined(parts: &[(String, String)], passed: &[String]) -> String {
-    parts.iter().zip(passed).map(|((raw, decoded), after)| if decoded == after { raw.clone() } else { crate::config::percent_encode(after) }).collect()
+fn json_parts(text: &str) -> Vec<(String, String)> {
+    if serde_json::from_str::<serde_json::Value>(text).is_err() {
+        return Vec::new();
+    }
+
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut gap = 0;
+    let mut at = 0;
+
+    while at < bytes.len() {
+        if bytes[at] != b'"' {
+            at += 1;
+            continue;
+        }
+
+        let open = at;
+        at += 1;
+
+        while bytes[at] != b'"' {
+            at += if bytes[at] == b'\\' { 2 } else { 1 };
+        }
+
+        at += 1;
+        let literal = &text[open..at];
+        parts.push((text[gap..open].to_string(), text[gap..open].to_string()));
+        parts.push((literal.to_string(), serde_json::from_str::<String>(literal).unwrap_or_default()));
+        gap = at;
+    }
+
+    parts.push((text[gap..].to_string(), text[gap..].to_string()));
+    parts.retain(|(raw, _)| !raw.is_empty());
+
+    parts
+}
+
+fn json_encode(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+fn rejoined(parts: &[(String, String)], passed: &[String], encode: fn(&str) -> String) -> String {
+    parts.iter().zip(passed).map(|((raw, decoded), after)| if decoded == after { raw.clone() } else { encode(after) }).collect()
 }
 
 fn percent_decoded(text: &str, plus_is_space: bool) -> Option<String> {
@@ -1105,6 +1149,21 @@ mod tests {
 
             assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, format!("{{\"messages\": [\"write to {MASK}\"]}}"));
             assert_eq!(setup.event().action, FirewallAction::Redact);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_email_after_an_escaped_line_break_arrives_masked_in_valid_json() {
+        for host in ["api.anthropic.com", HOST] {
+            let setup = setup("http", vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None)], vec![], plain()).await;
+            let body = "{\"messages\": [\"line one\\nsam@example.org\"], \"system\": \"keep\\tthis\"}";
+
+            setup.client.post(setup.address.replace(HOST, host)).body(body).send().await.unwrap();
+
+            let received = setup.received.lock().unwrap().pop().unwrap().body;
+            let sent: serde_json::Value = serde_json::from_str(&received).unwrap();
+            assert_eq!(sent["messages"][0], format!("line one\n{MASK}"));
+            assert_eq!(sent["system"], "keep\tthis");
         }
     }
 
