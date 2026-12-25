@@ -23,6 +23,7 @@ const OVERSEER_POSTS: i64 = 30;
 const LONGEST_POST: usize = 4000;
 const LONGEST_COMMAND: usize = 300;
 const TURN_EVENTS_READ: i64 = 500;
+const LATEST_RESULT_CHARACTERS: i32 = 1000;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
 const OVERSEER_NAME: &str = "Overseer";
@@ -121,6 +122,8 @@ pub struct Stall {
     pub unmerged_commits: Option<i64>,
     pub silent_seconds: Option<i64>,
     pub running_command: Option<String>,
+    pub latest_result: Option<String>,
+    pub has_wake: bool,
 }
 
 impl Stall {
@@ -131,14 +134,20 @@ impl Stall {
             self.running_command.as_ref().map(|command| format!("running: {command}")),
             self.uncommitted_files.map(|files| format!("uncommitted files: {files}")),
             self.unmerged_commits.map(|commits| format!("unmerged commits: {commits}")),
+            self.idle_seconds.map(|_| match self.has_wake {
+                true => "wake-up pending".to_string(),
+                false => "no watch or wake-up".to_string(),
+            }),
         ]
         .into_iter()
         .flatten()
         .collect();
 
+        let latest = self.latest_result.as_deref().map(|text| format!(" latest result: {}", text.split_whitespace().collect::<Vec<_>>().join(" "))).unwrap_or_default();
+
         match known.is_empty() {
-            true => String::new(),
-            false => format!(" [{}]", known.join(", ")),
+            true => latest,
+            false => format!(" [{}]{latest}", known.join(", ")),
         }
     }
 }
@@ -376,7 +385,7 @@ pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, over
     let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}{}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"), agent.stall.described())).collect();
 
     Ok(Some(format!(
-        "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent.{agents}{board}",
+        "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent. An agent idle 15 minutes or more, with work named in its latest result and no watch or wake-up, is resumed in this round with swarm_resume_agent, and the resume is posted on the board.{agents}{board}",
         graph.agents.len(),
         graph.groups.len(),
         graph.messages_today,
@@ -586,6 +595,8 @@ struct StallRow {
     command: Option<Value>,
     uncommitted_files: Option<i64>,
     unmerged_commits: Option<i64>,
+    latest_result: Option<String>,
+    has_wake: bool,
 }
 
 fn command_line(command: &Value) -> Option<String> {
@@ -615,7 +626,9 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                         group by recent.item->>'toolCallId'
                     ) called where called.finished is not true and called.command is not null order by called.seq desc limit 1
                 ) end as command,
-                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits
+                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits,
+                (select left(s.text, $3) from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq where s.conversation_id = c.id and e.kind <> 'user_message' order by s.seq desc limit 1) as latest_result,
+                exists (select 1 from watches w where w.watcher_id = c.id) as has_wake
          from conversations c
          left join lateral (select e.seq, e.created_at from events e where e.conversation_id = c.id and e.kind in ('turn_end', 'error') order by e.seq desc limit 1) ended on true
          cross join lateral (select c.agent_active or not ({turn_has_ended}) as running) turn
@@ -624,6 +637,7 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
     )))
     .bind(conversation_ids)
     .bind(TURN_EVENTS_READ)
+    .bind(LATEST_RESULT_CHARACTERS)
     .fetch_all(&state.pool)
     .await?;
     let now = (state.config.clock)();
@@ -639,6 +653,8 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                 unmerged_commits: row.unmerged_commits.filter(|_| online),
                 silent_seconds: row.last_output_at.map(seconds_since),
                 running_command: row.command.as_ref().and_then(command_line),
+                latest_result: row.latest_result,
+                has_wake: row.has_wake,
             };
 
             (row.id, stall)

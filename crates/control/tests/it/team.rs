@@ -14,7 +14,7 @@ const SANDBOXING_NODE: &str = "0.34.170";
 pub(crate) struct TeamAgent {
     pub(crate) id: String,
     pub(crate) conversation: Uuid,
-    token: String,
+    pub(crate) token: String,
 }
 
 pub(crate) async fn fast_server() -> Server {
