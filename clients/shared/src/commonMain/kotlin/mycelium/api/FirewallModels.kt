@@ -56,6 +56,7 @@ data class FirewallAllowance(
     @SerialName("assistant_id") val assistantId: String? = null,
     @SerialName("conversation_id") val conversationId: String? = null,
     val destination: String? = null,
+    val variable: String? = null,
     val once: Boolean,
     @SerialName("agent_name") val agentName: String = "",
     @SerialName("created_at") val createdAt: String? = null,

@@ -22,7 +22,9 @@ const val FirewallMask = "••••••••••••"
 
 const val FirewallEventPage = 100
 
-private val NamedMatches = listOf("Secret ", ".env value ", "Email ", "Keyword ", "Custom ")
+private val VariableMatches = listOf("Secret ", ".env value ")
+
+private val NamedMatches = VariableMatches + "Email "
 
 data class FirewallFilter(val way: String? = null, val action: String? = null)
 
@@ -54,8 +56,11 @@ fun FirewallState.eventsFor(filter: FirewallFilter): List<FirewallEvent> {
 }
 
 fun FirewallState.allowanceFor(event: FirewallEvent): FirewallAllowance? = allowances
-    .filter { it.ruleId == event.ruleId && it.destination == event.destination && if (event.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
+    .filter { it.ruleId == event.ruleId && it.destination == event.destination && (it.variable == null || it.variable == event.variable) }
+    .filter { if (it.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
     .minByOrNull { it.once }
+
+val FirewallEvent.variable: String? get() = VariableMatches.firstOrNull { label.startsWith(it) }?.let { label.removePrefix(it) }
 
 val FirewallAllowance.saved: Boolean get() = !id.startsWith(PendingPrefix)
 
@@ -151,7 +156,7 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
     }
 
     fun allow(event: FirewallEvent, once: Boolean) {
-        val shown = FirewallAllowance(PendingPrefix + newClientId(), event.ruleId, event.assistantId, event.conversationId.takeIf { event.assistantId == null }, event.destination, once)
+        val shown = FirewallAllowance(PendingPrefix + newClientId(), event.ruleId, event.assistantId, event.conversationId.takeIf { event.assistantId == null }, event.destination, event.variable, once)
 
         rowActions.run(RowVerb.Allow, mapOf(event.id to event.label), noun = "event") {
             mutableState.update { it.copy(allowances = it.allowances + shown) }

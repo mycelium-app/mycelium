@@ -94,11 +94,12 @@ private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allo
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2_5), itemVerticalAlignment = Alignment.CenterVertically) {
             Label("Allowed", style = Tokens.Type.Meta, color = colors.textMuted)
             AgentName(agent, colours)
+            allowance.variable?.let { Label(it, style = Tokens.Type.Code) }
             Label(listOfNotNull(allowance.destination, since).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
         if (allowance.saved) {
-            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = listOfNotNull("Remove ${agent.name} from ${rule.name}", allowance.destination).joinToString(), size = ButtonSize.Sm, muted = true)
+            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = listOfNotNull("Remove ${agent.name} from ${rule.name}", allowance.variable, allowance.destination).joinToString(), size = ButtonSize.Sm, muted = true)
         }
     }
 }
