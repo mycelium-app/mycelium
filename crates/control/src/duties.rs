@@ -908,8 +908,12 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         None => String::new(),
     };
     let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
+    let usage = match duty.swarm_overseer {
+        true => crate::swarm_usage::overseer_summary(state, owner).await?,
+        false => String::new(),
+    };
     let text = format!(
-        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
         duty.text
     );
 

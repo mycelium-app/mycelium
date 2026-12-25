@@ -38,3 +38,15 @@ alter table message_proposals add column messenger_id uuid references assistants
 alter table conversations add column left_swarm_at timestamptz;
 
 alter table groups add column in_swarm boolean not null default false;
+
+create table swarm_group_budgets (
+    owner uuid not null references users(id) on delete cascade,
+    group_id uuid not null references groups(id) on delete cascade,
+    daily_tokens bigint not null check (daily_tokens > 0),
+    primary key (owner, group_id)
+);
+
+create table swarm_holds (
+    conversation_id uuid primary key references conversations(id) on delete cascade,
+    held_at timestamptz not null default now()
+);

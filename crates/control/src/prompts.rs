@@ -36,6 +36,7 @@ struct LockedTurn {
     owner: Uuid,
     node_id: Uuid,
     archived: bool,
+    held: bool,
     idle: bool,
     agent: String,
     cwd: String,
@@ -78,7 +79,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     }
 
     let lock_turn = format!(
-        "select owner, node_id, archived_at is not null as archived,
+        "select owner, node_id, archived_at is not null as archived, exists (select 1 from swarm_holds h where h.conversation_id = conversations.id) as held,
                 (acp_session_id is not null or exists (select 1 from events where conversation_id = conversations.id and kind = 'continued' and payload->>'kind' not in ('any_node', 'scratch'))) and (status in ('review', 'done') or (status in ('working', 'input') and {TURN_HAS_ENDED})) as idle,
                 agent, cwd, acp_session_id, account, model, (select max(seq) from events where conversation_id = $1 and kind = 'continued') as continuation
          from conversations where id = $1 for update",
@@ -92,10 +93,10 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     let Some(locked) = locked else {
         return Ok(Pumped::Done);
     };
-    let LockedTurn { owner, node_id, archived, idle, agent, .. } = &locked;
+    let LockedTurn { owner, node_id, archived, held, idle, agent, .. } = &locked;
     let (owner, node_id) = (*owner, *node_id);
 
-    if *archived || !(*idle || first_start) || agent == chats::CHAT_AGENT {
+    if *archived || *held || !(*idle || first_start) || agent == chats::CHAT_AGENT {
         return Ok(Pumped::Done);
     }
 
@@ -270,6 +271,7 @@ pub async fn prompt(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         let declared = client_tools::checked(declared)?;
 
         client_tools::declare(&state, user.id, id, &declared).await?;
+        crate::swarm_usage::release(&state, user.id, id).await?;
 
         send(&state, user.id, id, request).await
     }
@@ -679,6 +681,7 @@ pub async fn remove_queued(State(state): State<AppState>, user: AuthUser, Path((
 }
 
 pub async fn send_now(State(state): State<AppState>, user: AuthUser, Path((id, queue_id)): Path<(Uuid, Uuid)>) -> ApiResult<StatusCode> {
+    crate::swarm_usage::release(&state, user.id, id).await?;
     send_queued_now(&state, user.id, id, queue_id).await?;
 
     Ok(StatusCode::NO_CONTENT)
@@ -827,6 +830,7 @@ async fn record_injected(state: &AppState, owner: Uuid, id: Uuid, queue_id: Uuid
 
 pub async fn send_all_now(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let row = find_owned(&state.pool, id, user.id).await?;
+    crate::swarm_usage::release(&state, user.id, id).await?;
     let paused = resumable(&state, user.id, &row).await?;
 
     let mut tx = state.pool.begin().await?;

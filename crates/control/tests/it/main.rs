@@ -100,6 +100,7 @@ mod token_exchange;
 mod workflows;
 mod stoat;
 mod swarm;
+mod swarm_usage;
 mod tandoor;
 mod team;
 mod remote_images;
