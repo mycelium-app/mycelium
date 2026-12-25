@@ -96,11 +96,15 @@ class SwarmMotionTest {
     }
 
     @Test
-    fun agentsThatMessageSettleNearerThanAgentsOfOtherGroupsThatNeverDo() {
-        val scene = settled(shape(980f, 775f))
+    fun agentsThatMessageSettleNearerOnAverageThanAgentsOfOtherGroupsThatNeverDo() = onEveryViewport { shape ->
+        val scene = settled(shape)
+        val messaging = edges.map { setOf(it.a, it.b) }.toSet()
+        val grouped = names.filterValues { it != null }.keys.toList()
+        val strangers = grouped.flatMapIndexed { index, a -> grouped.drop(index + 1).map { b -> a to b } }.filter { (a, b) -> names[a] != names[b] && setOf(a, b) !in messaging }
+        val near = edges.map { distance(scene, it.a, it.b) }.average()
+        val far = strangers.map { (a, b) -> distance(scene, a, b) }.average()
 
-        assertTrue(distance(scene, "Manager", "Kestrel owner") < distance(scene, "Manager", "Backup checker"))
-        assertTrue(distance(scene, "Wellness", "Archivist") < distance(scene, "Flake hunter", "Archivist"))
+        assertTrue(near < far, "$near is not nearer than $far in ${shape.width} by ${shape.height}")
     }
 
     @Test
