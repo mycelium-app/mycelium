@@ -198,6 +198,14 @@ class GroupsSettingsTest {
     }
 
     @Test
+    fun aPersonWithOnlyTheSwarmGroupIsToldTheyHaveNoGroupsAndCanStillOpenIt() {
+        show(BuiltInSwarmGroup)
+
+        rule.onNodeWithText("No groups.").assertExists()
+        rule.onNodeWithContentDescription("Open the Swarm group").assertExists()
+    }
+
+    @Test
     fun theSwarmGroupIsLabelledBuiltInAndOffersOnlyItsInstructions() {
         show("$SlopGroup,$BuiltInSwarmGroup")
 

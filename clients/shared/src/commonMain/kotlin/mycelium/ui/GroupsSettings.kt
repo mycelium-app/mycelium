@@ -29,6 +29,7 @@ import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.OpeningMinutes
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.groupStatusText
 import mycelium.state.hoursSummary
 
@@ -131,17 +132,19 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
         }
 
         if (open == null) {
-            if (state.groups.isNotEmpty()) {
+            if (state.joinableGroups.isNotEmpty()) {
                 ListSearch(query, { query = it }, "groups")
             }
 
             if (state.groups.isEmpty() && GroupsList in loadFailures) {
                 LoadFailedState("groups", load)
-            } else if (state.groups.isEmpty()) {
+            } else if (state.joinableGroups.isEmpty()) {
                 Label("No groups.", color = MyTheme.colors.textMuted)
             } else if (groups.isEmpty()) {
                 Label("No group matches.", color = MyTheme.colors.textMuted)
-            } else {
+            }
+
+            if (groups.isNotEmpty()) {
                 Table(
                     listOf(
                         Col("Group", 140.dp, weight = 1f),

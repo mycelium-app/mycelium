@@ -45,6 +45,8 @@ import kotlin.test.assertTrue
 
 private val LoadedText = mapOf(SettingsSection.Team to "Outline account", SettingsSection.ErrorReporting to "This Mycelium", SettingsSection.Agents to "Default mode", SettingsSection.Indexing to "No nodes.")
 
+private const val OnlyTheSwarmGroup = """[{"id":"g-swarm","name":"Swarm","folders":[],"created_at":"2026-10-22T10:00:00Z","builtin_key":"swarm"}]"""
+
 private const val Archivist = """{"id":"archivist","name":"Archivist","state":"idle","session_count":1,"conversation_id":"c-archivist","created_at":"2026-10-22T10:00:00Z"}"""
 
 private object SubtitlePlatform : Platform {
@@ -184,7 +186,7 @@ class SubtitleScreensRenderTest {
         for (width in listOf(360, 1280)) {
             for (section in SettingsSection.entries) {
                 runDesktopComposeUiTest(width = width, height = 900) {
-                    val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(Archivist), { "[]" })
+                    val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(Archivist), { "[]" }, answer = { if (it.endsWith("/api/v1/groups")) OnlyTheSwarmGroup else null })
                     val appearance = Appearance(true, Accent.Neutral, Accent.entries.filter { it != Accent.System }, {})
 
                     setContent {
