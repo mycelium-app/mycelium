@@ -775,7 +775,6 @@ async fn guard_swarm(state: &AppState, owner: Uuid) -> ApiResult<()> {
     let now = (state.config.clock)();
     let resets_at = (now.date_naive() + Days::new(1)).and_time(NaiveTime::MIN).and_utc();
     let over_budget: Vec<GroupBudget> = budgets_of(state, owner, now).await?.into_iter().filter(|budget| budget.used_today >= budget.daily_tokens).collect();
-    let accounts = accounts_of(state, owner).await?;
 
     for agent in agents_of(state, owner).await?.into_iter().filter(|agent| !agent.paused) {
         let budget = over_budget.iter().find(|budget| agent.group_id == Some(budget.group_id));
@@ -785,7 +784,7 @@ async fn guard_swarm(state: &AppState, owner: Uuid) -> ApiResult<()> {
 
                 pause_agent(state, owner, agent.conversation_id, &reason, Some(resets_at)).await.map(|_| ())
             }
-            _ => move_near_limit(state, owner, &agent, &accounts).await,
+            _ => move_near_limit(state, owner, &agent).await,
         };
 
         if let Err(error) = guarded {
@@ -797,7 +796,7 @@ async fn guard_swarm(state: &AppState, owner: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
-async fn move_near_limit(state: &AppState, owner: Uuid, agent: &SwarmAgent, accounts: &[Account]) -> ApiResult<()> {
+async fn move_near_limit(state: &AppState, owner: Uuid, agent: &SwarmAgent) -> ApiResult<()> {
     if agent.agent != AgentId::Claude.as_str() || agent.moving {
         return Ok(());
     }
@@ -826,7 +825,8 @@ async fn move_near_limit(state: &AppState, owner: Uuid, agent: &SwarmAgent, acco
     let Some((runner, account)) = chosen else {
         return Ok(());
     };
-    let reason = format!("{} is at {}% of its 5-hour window.", account_label(accounts, &agent.agent, agent.account.as_deref()), used.round());
+    let accounts = accounts_of(state, owner).await?;
+    let reason = format!("{} is at {}% of its 5-hour window.", account_label(&accounts, &agent.agent, agent.account.as_deref()), used.round());
     move_agent(state, owner, agent.conversation_id, SwarmRunner { agent: Some(runner), account: Some(account) }, &reason).await?;
 
     Ok(())
