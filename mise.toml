@@ -34,14 +34,12 @@ done
 """
 
 [tasks.test-clients]
-description = "Client tests across JVM forks, plus the web and Android compiles; compiles first so the run fits a 5 GB build limit"
+description = "Client tests across JVM forks, plus the web and Android compiles; each Gradle run compiles in its own JVM and exits with it, so the run fits a 5 GB build limit and frees its memory when it ends"
 dir = "clients"
 run = [
-    "./gradlew --max-workers=1 :shared:compileTestKotlinJvm :desktop:compileTestKotlin",
-    "./gradlew --stop",
-    "./gradlew --max-workers=2 :shared:jvmTest :desktop:test --continue",
-    "./gradlew --stop",
-    "./gradlew :web:compileKotlinWasmJs :androidApp:compileDebugKotlin",
+    "./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx4g --max-workers=1 :shared:compileTestKotlinJvm :desktop:compileTestKotlin",
+    "./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process --max-workers=2 :shared:jvmTest :desktop:test --continue",
+    "./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs=-Xmx4g :web:compileKotlinWasmJs :androidApp:compileDebugKotlin",
 ]
 
 [tasks.test-editor]
