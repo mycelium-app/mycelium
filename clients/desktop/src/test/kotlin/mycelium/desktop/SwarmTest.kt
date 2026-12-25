@@ -118,7 +118,7 @@ private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
 internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }): Store {
-    var settings = """{"daily_token_cap":5000000,"enabled_groups":["g-slop"],"group_budgets":[]}"""
+    var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
@@ -703,6 +703,15 @@ class SwarmSettingsTest {
         onNodeWithContentDescription("Infrastructure").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
         waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") && it.second.contains("g-infra") } }
         onNodeWithContentDescription("Slop").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
+    }
+
+    @Test
+    fun changingTheFiveHourLimitSavesItAndKeepsTheWeeklyOne() = settings {
+        onNodeWithContentDescription("Five-hour limit", substring = true).performScrollTo().performClick()
+        onNodeWithText("90%").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") && it.second.contains("\"five_hour_limit\":90") && it.second.contains("\"weekly_limit\":70") } }
+        onNodeWithContentDescription("Five-hour limit: 90%").assertExists()
     }
 
     @Test

@@ -49,6 +49,19 @@ private val FiveHourLimits = listOf(30, 50, 70, 90).map { Choice(it.toString(), 
 private val WeeklyLimits = listOf(50, 70, 90).map { Choice(it.toString(), "$it%") }
 private val TokenCaps = listOf(1_000_000L, 3_000_000L, 5_000_000L, 10_000_000L).map { Choice(it.toString(), tokens(it)) }
 
+@Composable
+internal fun WindowLimits(fiveHour: Double, onFiveHour: (Double) -> Unit, weekly: Double, onWeekly: (Double) -> Unit) {
+    FlowRow(Modifier.heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
+        Label("Only spare quota: pause while the 5-hour window is above")
+        OptionMenu("Five-hour limit", FiveHourLimits, fiveHour.toInt().toString(), { onFiveHour(it.toDouble()) }, size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+    }
+
+    FlowRow(Modifier.heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
+        Label("Pause while the weekly window is above")
+        OptionMenu("Weekly limit", WeeklyLimits, weekly.toInt().toString(), { onWeekly(it.toDouble()) }, size = ButtonSize.Sm, variant = ButtonVariant.Outline)
+    }
+}
+
 private fun hours(seconds: Int): String = if (seconds < 3600) "${seconds / 60} min" else "${seconds / 3600} h"
 
 private fun tokens(count: Long): String = "${count / 1_000_000}M"
@@ -70,7 +83,7 @@ private fun CheckLine(checked: Boolean, label: String, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun FieldHeading(text: String) {
+internal fun FieldHeading(text: String) {
     Label(text, Modifier.semantics { heading() }, Tokens.Type.MetaStrong, MyTheme.colors.textMuted)
 }
 
@@ -311,15 +324,7 @@ fun DutySettings(store: Store, state: AppState, assistant: Assistant) {
         Column {
             FieldHeading("Spend")
 
-            FlowRow(Modifier.heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
-                Label("Only spare quota: pause while the 5-hour window is above")
-                OptionMenu("Five-hour limit", FiveHourLimits, fiveHour.toInt().toString(), { fiveHour = it.toDouble() }, size = ButtonSize.Sm, variant = ButtonVariant.Outline)
-            }
-
-            FlowRow(Modifier.heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
-                Label("Pause while the weekly window is above")
-                OptionMenu("Weekly limit", WeeklyLimits, weekly.toInt().toString(), { weekly = it.toDouble() }, size = ButtonSize.Sm, variant = ButtonVariant.Outline)
-            }
+            WindowLimits(fiveHour, { fiveHour = it }, weekly, { weekly = it })
 
             FlowRow(Modifier.heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
                 Label("At most")

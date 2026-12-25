@@ -23,7 +23,7 @@ fn windows(five_hour: f64, weekly: f64) -> Vec<UsageWindow> {
     vec![window("five_hour", five_hour), window("seven_day", weekly)]
 }
 
-fn account(agent: AgentId, name: &str, five_hour: f64, weekly: f64) -> LoginInfo {
+pub(crate) fn account(agent: AgentId, name: &str, five_hour: f64, weekly: f64) -> LoginInfo {
     LoginInfo { agent, windows: windows(five_hour, weekly), usage_read_at: Some(chrono::Utc::now()), ..with_usage(name, 100 - five_hour as u8) }
 }
 

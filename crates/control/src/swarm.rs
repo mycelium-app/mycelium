@@ -26,6 +26,7 @@ const TURN_EVENTS_READ: i64 = 500;
 const LATEST_RESULT_CHARACTERS: i32 = 1000;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
+pub const DEFAULT_WINDOW_LIMITS: (f64, f64) = (50.0, 70.0);
 const OVERSEER_NAME: &str = "Overseer";
 const OVERSEER_DUTY: &str = "Keep the swarm running: start agents where work is waiting, stop idle ones, and post each start and stop on the board.\nAn idle agent with open work, or a turn with no output for a long time, is a stall to act on: resume it, stop the turn, or flag the person.";
 const POST_SELECT: &str = "select p.id, p.author_kind, p.author_name, p.assistant_id, p.conversation_id, p.group_id, g.name as group_name, p.project_id, pr.name as project_name, p.text, p.created_at from swarm_posts p left join groups g on g.id = p.group_id left join projects pr on pr.id = p.project_id";
@@ -202,12 +203,18 @@ pub struct CreatePostRequest {
 #[derive(Serialize)]
 pub struct SwarmSettings {
     daily_token_cap: i64,
+    five_hour_limit: Option<f64>,
+    weekly_limit: Option<f64>,
     enabled_groups: Vec<Uuid>,
 }
 
 #[derive(Deserialize)]
 pub struct SwarmSettingsRequest {
     daily_token_cap: i64,
+    #[serde(default)]
+    five_hour_limit: Option<f64>,
+    #[serde(default)]
+    weekly_limit: Option<f64>,
     #[serde(default)]
     enabled_groups: Option<Vec<Uuid>>,
 }
@@ -398,6 +405,12 @@ pub async fn daily_cap(state: &AppState, owner: Uuid) -> ApiResult<i64> {
     let cap = sqlx::query_scalar::<_, i64>("select swarm_daily_token_cap from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
 
     Ok(cap.unwrap_or(DEFAULT_DAILY_TOKEN_CAP))
+}
+
+pub async fn window_limits(state: &AppState, owner: Uuid) -> ApiResult<Option<(f64, f64)>> {
+    let limits = sqlx::query_as::<_, (f64, f64)>("select d.five_hour_limit, d.weekly_limit from duties d join assistants a on a.id = d.assistant_id where d.owner = $1 and d.swarm_overseer and a.archived_at is null").bind(owner).fetch_optional(&state.pool).await?;
+
+    Ok(limits)
 }
 
 pub async fn tokens_today(state: &AppState, owner: Uuid) -> ApiResult<i64> {
@@ -843,7 +856,9 @@ pub async fn stop(State(state): State<AppState>, user: AuthUser, Path(id): Path<
 }
 
 pub async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<SwarmSettings>> {
-    Ok(Json(SwarmSettings { daily_token_cap: daily_cap(&state, user.id).await?, enabled_groups: enabled_groups(&state, user.id).await? }))
+    let (five_hour_limit, weekly_limit) = window_limits(&state, user.id).await?.unzip();
+
+    Ok(Json(SwarmSettings { daily_token_cap: daily_cap(&state, user.id).await?, five_hour_limit, weekly_limit, enabled_groups: enabled_groups(&state, user.id).await? }))
 }
 
 pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(request): Json<SwarmSettingsRequest>) -> ApiResult<Json<SwarmSettings>> {
@@ -851,11 +866,32 @@ pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(re
         return Err(ApiError::bad_request("daily_token_cap_invalid", "Enter a daily token cap of 1 or more."));
     }
 
+    if request.five_hour_limit.is_some_and(|percent| !(1.0..=100.0).contains(&percent)) {
+        return Err(ApiError::bad_request("five_hour_limit_invalid", "Enter a 5-hour window limit between 1 and 100 percent."));
+    }
+
+    if request.weekly_limit.is_some_and(|percent| !(1.0..=100.0).contains(&percent)) {
+        return Err(ApiError::bad_request("weekly_limit_invalid", "Enter a weekly window limit between 1 and 100 percent."));
+    }
+
     for group_id in request.enabled_groups.iter().flatten() {
         crate::groups::find_joinable(&state, *group_id, user.id).await?;
     }
 
     sqlx::query("insert into user_settings (owner, swarm_daily_token_cap) values ($1, $2) on conflict (owner) do update set swarm_daily_token_cap = excluded.swarm_daily_token_cap").bind(user.id).bind(request.daily_token_cap).execute(&state.pool).await?;
+
+    if request.five_hour_limit.is_some() || request.weekly_limit.is_some() {
+        let limited = sqlx::query_scalar::<_, Uuid>(
+            "update duties set five_hour_limit = coalesce($2, five_hour_limit), weekly_limit = coalesce($3, weekly_limit), updated_at = now()
+             where owner = $1 and swarm_overseer and (five_hour_limit, weekly_limit) is distinct from (coalesce($2, five_hour_limit), coalesce($3, weekly_limit)) returning assistant_id",
+        )
+        .bind(user.id)
+        .bind(request.five_hour_limit)
+        .bind(request.weekly_limit)
+        .fetch_all(&state.pool)
+        .await?;
+        crate::duties::changed(&state, &limited).await?;
+    }
 
     if let Some(enabled) = &request.enabled_groups {
         let switched = sqlx::query_scalar::<_, Uuid>("update groups set in_swarm = not in_swarm where owner = $1 and in_swarm <> (id = any($2)) returning id").bind(user.id).bind(enabled).fetch_all(&state.pool).await?;
@@ -869,5 +905,5 @@ pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(re
 
     changed(&state, user.id);
 
-    Ok(Json(SwarmSettings { daily_token_cap: request.daily_token_cap, enabled_groups: enabled_groups(&state, user.id).await? }))
+    get_settings(State(state), user).await
 }

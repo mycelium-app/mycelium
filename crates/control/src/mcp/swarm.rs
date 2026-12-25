@@ -6,9 +6,6 @@ use mycelium_proto::conversation::AgentId;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const FIVE_HOUR_LIMIT: f64 = 50.0;
-const WEEKLY_LIMIT: f64 = 70.0;
-
 pub fn definitions() -> Value {
     json!([
         {
@@ -174,12 +171,28 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let Ok(agent) = crate::store::parse_enum::<AgentId>(field("agent").unwrap_or(&caller_agent)) else {
                 return Ok(nothing("The agent is claude, codex, vibe or opencode.".to_string()));
             };
-            let limits = sqlx::query_as::<_, (f64, f64)>("select d.five_hour_limit, d.weekly_limit from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
-            let (five_hour_limit, weekly_limit) = limits.unwrap_or((FIVE_HOUR_LIMIT, WEEKLY_LIMIT));
+            let limits = swarm::window_limits(state, owner).await?.unwrap_or(swarm::DEFAULT_WINDOW_LIMITS);
+            let routing = crate::routing::for_agent_start(state, owner, place.0, None, None, field("agent").map(|_| agent)).await?;
+            let picked = match routing {
+                Some(routing) => {
+                    let mut options = crate::routing::start_options(state, owner, place.0, routing, field("model")).await?;
+                    let left_out = crate::swarm_usage::leave_out_accounts_over(state, owner, limits, &mut options).await?;
+                    let picked = crate::routing::first_start(&options);
 
-            if let Some(reason) = crate::duties::window_shut(state, place.0, agent, None, five_hour_limit, weekly_limit, "the swarm's").await? {
-                return Ok(nothing(format!("{reason} Start it once the window resets.")));
-            }
+                    if picked.is_none() && !left_out.is_empty() {
+                        return Ok(nothing(format!("Every account this agent could start on is over its limit. {}. Start it once a window resets.", left_out.join(". "))));
+                    }
+
+                    picked
+                }
+                None => {
+                    if let Some(reason) = crate::duties::window_shut(state, place.0, agent, None, limits.0, limits.1, "the swarm's").await? {
+                        return Ok(nothing(format!("{reason} Start it once the window resets.")));
+                    }
+
+                    None
+                }
+            };
 
             if !swarm::is_swarm_agent(state, conversation_id).await? {
                 let place_group = sqlx::query_scalar::<_, Option<Uuid>>("select conversation_group($1, $2, $3, $4)").bind(&place.1).bind(place.0).bind(place.2).bind(owner).fetch_one(&state.pool).await?;
@@ -197,13 +210,16 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 });
             }
 
-            let routing = crate::routing::for_agent_start(state, owner, place.0, None, None, field("agent").map(|_| agent)).await?;
+            let (agent, account, model) = match picked {
+                Some(picked) => (picked.agent, Some(picked.account), field("model").map(String::from).or(picked.model)),
+                None => (agent, None, field("model").map(String::from)),
+            };
             let request = mycelium_proto::api::CreateConversationRequest {
                 mode: None,
                 config: None,
                 node_id: place.0,
                 agent,
-                account: None,
+                account,
                 cwd: place.1,
                 project_id: place.2,
                 branch: None,
@@ -212,7 +228,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 prompt: Some(format!("From {}:\n\n{prompt}", message_proposals::label(conversation_id, &caller_title))),
                 parent_id: None,
                 side_kind: None,
-                model: field("model").map(String::from),
+                model,
                 routing,
                 client_id: None,
             };

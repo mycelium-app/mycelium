@@ -36,6 +36,18 @@ fun SwarmSettingsSection(store: Store) {
             store.updateSwarmSettings { it.copy(dailyTokenCap = cap.toLong()) }
         }
 
+        if (settings.fiveHourLimit != null && settings.weeklyLimit != null) {
+            Column {
+                FieldHeading("Spend")
+                WindowLimits(
+                    settings.fiveHourLimit,
+                    { limit -> store.updateSwarmSettings { it.copy(fiveHourLimit = limit) } },
+                    settings.weeklyLimit,
+                    { limit -> store.updateSwarmSettings { it.copy(weeklyLimit = limit) } },
+                )
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             SectionTitle("Groups")
 

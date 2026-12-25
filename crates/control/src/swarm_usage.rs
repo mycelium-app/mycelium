@@ -1,8 +1,8 @@
 use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
-use crate::duties::grouped;
+use crate::duties::{grouped, windows_over};
 use crate::error::{ApiError, ApiResult};
-use crate::routing::{Candidate, candidates, most_left, usage_of};
+use crate::routing::{Candidate, StartOption, candidates, most_left, usage_of};
 use crate::state::AppState;
 use crate::store::{CONVERSATION_GROUP_SQL, parse_enum, turn_has_ended_of};
 use axum::Json;
@@ -451,6 +451,44 @@ async fn accounts_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<Account>> {
     }
 
     Ok(accounts)
+}
+
+pub async fn leave_out_accounts_over(state: &AppState, owner: Uuid, (five_hour_limit, weekly_limit): (f64, f64), options: &mut [StartOption]) -> ApiResult<Vec<String>> {
+    let accounts = accounts_of(state, owner).await?;
+    let now = Utc::now();
+    let resets = |at: Option<DateTime<Utc>>| at.map(|at| format!(", resets {}", at.format("%-d %b %H:%M UTC"))).unwrap_or_default();
+    let mut left_out = Vec::new();
+
+    for option in options {
+        let agent = option.agent;
+
+        option.found.retain(|candidate| {
+            let windows: Vec<UsageWindow> = accounts
+                .iter()
+                .find(|account| account.agent == agent && account.account == candidate.account)
+                .map(|account| account.windows.iter().filter(|window| window.resets_at.is_none_or(|reset| reset > now)).cloned().collect())
+                .unwrap_or_default();
+            let mut over: Vec<String> = windows_over(&windows, five_hour_limit, weekly_limit, "the swarm's").into_iter().map(|(window, over)| format!("{over}{}", resets(window.resets_at))).collect();
+
+            if over.is_empty() && candidate.usage.limited {
+                over.push(format!("at its usage limit{}", resets(candidate.usage.frees_at)));
+            }
+
+            if over.is_empty() {
+                return true;
+            }
+
+            let line = format!("{}: {}", account_label(&accounts, agent.as_str(), Some(&candidate.account)), over.join("; "));
+
+            if !left_out.contains(&line) {
+                left_out.push(line);
+            }
+
+            false
+        });
+    }
+
+    Ok(left_out)
 }
 
 fn short_name(agent: AgentId) -> &'static str {

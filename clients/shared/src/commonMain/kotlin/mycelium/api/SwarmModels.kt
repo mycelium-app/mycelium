@@ -80,6 +80,8 @@ data class NewSwarmPost(
 @Serializable
 data class SwarmSettings(
     @SerialName("daily_token_cap") val dailyTokenCap: Long,
+    @SerialName("five_hour_limit") val fiveHourLimit: Double? = null,
+    @SerialName("weekly_limit") val weeklyLimit: Double? = null,
     @SerialName("enabled_groups") val enabledGroups: List<String> = emptyList(),
     @SerialName("group_budgets") val groupBudgets: List<SwarmGroupBudget> = emptyList(),
 )

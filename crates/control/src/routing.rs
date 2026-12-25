@@ -246,11 +246,16 @@ pub struct Start {
     pub model: Option<String>,
 }
 
-pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: Routing, model: Option<&str>) -> ApiResult<Start> {
-    let entries = entries_of(state, owner, routing).await?;
-    let mut exhausted: Option<Start> = None;
+pub struct StartOption {
+    pub agent: AgentId,
+    pub model: Option<String>,
+    pub found: Vec<Candidate>,
+}
 
-    for entry in &entries {
+pub async fn start_options(state: &AppState, owner: Uuid, node_id: Uuid, routing: Routing, model: Option<&str>) -> ApiResult<Vec<StartOption>> {
+    let mut options = Vec::new();
+
+    for entry in entries_of(state, owner, routing).await? {
         let Some(agent) = entry.agent else {
             continue;
         };
@@ -261,16 +266,23 @@ pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: R
             found.retain(|candidate| &candidate.account == account);
         }
 
-        if let Some(chosen) = best(&found) {
-            return Ok(Start { agent, account: chosen.account.clone(), model: entry.model.clone() });
-        }
-
-        if exhausted.is_none() && let Some(chosen) = most_left(found.iter()) {
-            exhausted = Some(Start { agent, account: chosen.account.clone(), model: entry.model.clone() });
-        }
+        options.push(StartOption { agent, model: entry.model, found });
     }
 
-    exhausted.ok_or_else(|| match routing.agent() {
+    Ok(options)
+}
+
+pub fn first_start(options: &[StartOption]) -> Option<Start> {
+    let start = |option: &StartOption, chosen: &Candidate| Start { agent: option.agent, account: chosen.account.clone(), model: option.model.clone() };
+    let with_room = options.iter().find_map(|option| best(&option.found).map(|chosen| start(option, chosen)));
+
+    with_room.or_else(|| options.iter().find_map(|option| most_left(option.found.iter()).map(|chosen| start(option, chosen))))
+}
+
+pub async fn start_pick(state: &AppState, owner: Uuid, node_id: Uuid, routing: Routing, model: Option<&str>) -> ApiResult<Start> {
+    let options = start_options(state, owner, node_id, routing, model).await?;
+
+    first_start(&options).ok_or_else(|| match routing.agent() {
         Some(agent) => ApiError::conflict("no_routing_choice", format!("No {} account is signed in on this node. Sign in to one in Settings, Accounts and nodes, or choose another node.", agent.display_name())),
         None => ApiError::conflict("no_routing_choice", "Nothing in your Any model list can start on this node. Sign in to an account it lists, or edit the list in Settings, Agents."),
     })
