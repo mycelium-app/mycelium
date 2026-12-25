@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct Fake {
-    requests: Mutex<Vec<Value>>,
+    pub(crate) requests: Mutex<Vec<Value>>,
     calls: Mutex<VecDeque<(&'static str, Value)>>,
     issued: AtomicUsize,
 }
