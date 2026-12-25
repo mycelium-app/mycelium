@@ -595,11 +595,20 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     items(turns, key = { it.key }) { turn ->
                         when (turn) {
-                            is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(Tokens.Space.S2)) {
-                                MarkdownBlocks(parsedMarkdown(turn.text))
+                            is ThreadItem.UserMessage -> Box(Modifier.padding(start = Tokens.Space.S8)) {
+                                UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, waiting = turn.waiting)
                             }
 
-                            is ThreadItem.AgentMessage -> MarkdownBlocks(parsedMarkdown(turn.text))
+                            is ThreadItem.AgentMessage -> Row(Modifier.padding(end = Tokens.Space.S8), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                                Box(Modifier.padding(top = Tokens.Space.S4).semantics { contentDescription = "From the Overseer" }) {
+                                    Dot(Gold)
+                                }
+
+                                Box(Modifier.weight(1f)) {
+                                    MessageBubble { MarkdownBlocks(parsedMarkdown(turn.text)) }
+                                }
+                            }
+
                             else -> Unit
                         }
                     }

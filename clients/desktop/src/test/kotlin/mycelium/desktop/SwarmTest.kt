@@ -6,9 +6,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -94,6 +99,8 @@ private val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","
 private const val PlainReply = "Started Flake hunter for ledger. 12 agents running, 4 sleeping."
 
 private const val MarkdownReply = """## **Done**: 12 agents running\n\nStarted **Flake hunter** for `ledger`.\n\n- *Harbour owner* is sleeping\n- Manager is working\n\n| Agent | State |\n| --- | --- |\n| Gardener | Sleeping |"""
+
+private val LongReply = "## Done" + (1..40).joinToString("") { "\\n\\nLine $it is **ready**" }
 
 private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the **swarm**?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$reply"}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
 
@@ -334,6 +341,19 @@ class SwarmTest {
         for (mark in listOf("**", "##", "- Manager", "| ---", "`ledger`")) {
             assertTrue(onAllNodesWithText(mark, substring = true).fetchSemanticsNodes().isEmpty(), "the dock shows \"$mark\"")
         }
+    }
+
+    @Test
+    fun aLongReplyShowsInFullInsideItsOwnBubble() = swarm(reply = LongReply) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Done", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("UTC: Done", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 40 is ready").fetchSemanticsNodes().isNotEmpty() }
+
+        val reply = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText("Line 40 is ready")), useUnmergedTree = true)
+
+        reply.assert(hasAnyDescendant(hasText("Done")) and hasAnyDescendant(hasText("Line 1 is ready")) and !hasAnyDescendant(hasText("How busy is the swarm?")))
+        onNodeWithText("Line 40 is ready").performScrollTo().assertIsDisplayed()
+        onNodeWithContentDescription("From the Overseer").assertExists()
     }
 
     @Test

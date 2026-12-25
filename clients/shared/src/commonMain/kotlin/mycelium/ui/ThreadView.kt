@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.widthIn
@@ -72,6 +73,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import kotlin.time.Clock
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
@@ -454,57 +456,64 @@ private fun SwitchLine(text: String, why: String, icon: MyIcon = MyIcon.Refresh)
 }
 
 @Composable
-internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false) {
-    val colors = MyTheme.colors
-    val platform = LocalPlatform.current
-
+internal fun MessageBubble(color: Color = MyTheme.colors.bgPanel, spacing: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
     Annotatable {
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, BlockShape)
+                .testTag("message-bubble")
+                .background(color, BlockShape)
                 .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
-            verticalArrangement = Arrangement.spacedBy(if (delivery != null) Tokens.Space.S1_5 else 0.dp),
-        ) {
-            Column(Modifier.alpha(if (delivery != null || waiting) OutgoingAlpha else 1f)) {
-                if (goalSentAt != null) {
-                    val sentAt = clockTime(goalSentAt) { millis -> platform?.localDateTime(millis) }
-                    val sender = if (goalNudge == null) "Goal" else "Nudge $goalNudge"
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
+    }
+}
 
-                    Label("$sender from Mycelium to ${agentName(agent)} at $sentAt", style = Tokens.Type.Meta, color = colors.textMuted)
-                }
+@Composable
+internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false) {
+    val colors = MyTheme.colors
+    val platform = LocalPlatform.current
 
-                if (spoken) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(MyIcon.Microphone, colors.textMuted, Tokens.Size.IconSm)
-                        Label(if (spokenAt != null) "Spoken at ${clockTime(spokenAt) { millis -> platform?.localDateTime(millis) }}" else "Spoken", style = Tokens.Type.Meta, color = colors.textMuted)
-                    }
-                }
+    MessageBubble(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, if (delivery != null) Tokens.Space.S1_5 else 0.dp) {
+        Column(Modifier.alpha(if (delivery != null || waiting) OutgoingAlpha else 1f)) {
+            if (goalSentAt != null) {
+                val sentAt = clockTime(goalSentAt) { millis -> platform?.localDateTime(millis) }
+                val sender = if (goalNudge == null) "Goal" else "Nudge $goalNudge"
 
-                for (segment in remember(text) { parsePasted(text) }) {
-                    when (segment) {
-                        is PastedSegment.Plain -> if (segment.text.isNotBlank()) {
-                            MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')))
-                        }
-                        is PastedSegment.Pasted -> PastedMessageBlock(segment)
-                    }
-                }
+                Label("$sender from Mycelium to ${agentName(agent)} at $sentAt", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
 
-                val inline = remember(text) { inlineAttachmentShas(text) }
-                val trailingFiles = files.filterNot { it.sha256 in inline }
-                val trailingImages = images.filterNot { it.sha256 in inline }
-
-                if (trailingFiles.isNotEmpty() || trailingImages.isNotEmpty()) {
-                    MessageAttachments(trailingFiles, trailingImages)
-                }
-
-                if (goalSentAt != null && !goalWhy.isNullOrBlank()) {
-                    Label("Why now: $goalWhy", style = Tokens.Type.Meta, color = colors.textMuted)
+            if (spoken) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MyIcon.Microphone, colors.textMuted, Tokens.Size.IconSm)
+                    Label(if (spokenAt != null) "Spoken at ${clockTime(spokenAt) { millis -> platform?.localDateTime(millis) }}" else "Spoken", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
             }
 
-            delivery?.let { DeliveryLine(it, outbox) }
+            for (segment in remember(text) { parsePasted(text) }) {
+                when (segment) {
+                    is PastedSegment.Plain -> if (segment.text.isNotBlank()) {
+                        MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')))
+                    }
+                    is PastedSegment.Pasted -> PastedMessageBlock(segment)
+                }
+            }
+
+            val inline = remember(text) { inlineAttachmentShas(text) }
+            val trailingFiles = files.filterNot { it.sha256 in inline }
+            val trailingImages = images.filterNot { it.sha256 in inline }
+
+            if (trailingFiles.isNotEmpty() || trailingImages.isNotEmpty()) {
+                MessageAttachments(trailingFiles, trailingImages)
+            }
+
+            if (goalSentAt != null && !goalWhy.isNullOrBlank()) {
+                Label("Why now: $goalWhy", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
         }
+
+        delivery?.let { DeliveryLine(it, outbox) }
     }
 }
 
