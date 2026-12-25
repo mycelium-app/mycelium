@@ -92,7 +92,7 @@ impl Authority {
 
         let start = OffsetDateTime::from_unix_timestamp(now.timestamp())?;
         let mut params = CertificateParams::new(vec![host.clone()])?;
-        params.distinguished_name = named(AUTHORITY_NAME);
+        params.distinguished_name = named(&host);
         params.not_before = start - Duration::days(1);
         params.not_after = start + Duration::days(HOST_CERTIFICATE_DAYS);
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];

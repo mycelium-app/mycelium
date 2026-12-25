@@ -944,6 +944,7 @@ mod tests {
         events: mpsc::UnboundedReceiver<NodeToControl>,
         received: Arc<Mutex<Vec<Received>>>,
         address: String,
+        proxy_address: String,
         folders: [tempfile::TempDir; 2],
     }
 
@@ -971,11 +972,12 @@ mod tests {
         let http = [HOST, MODEL_HOST, "api.anthropic.com", "api.github.com", "api.telegram.org", "example.org", CONTROL_HOST].into_iter().fold(http, |http, host| http.resolve(host, (Ipv4Addr::LOCALHOST, port).into()));
         let authority = Authority::open(folders[0].path(), None).unwrap();
         let proxy = Proxy::start(firewall, authority, http, &format!("https://{CONTROL_HOST}"), false).await.unwrap();
-        let through = reqwest::Proxy::all(proxy.url("127.0.0.1", &token)).unwrap();
+        let proxy_address = proxy.url("127.0.0.1", &token);
+        let through = reqwest::Proxy::all(&proxy_address).unwrap();
         let node = reqwest::Certificate::from_pem(proxy.certificate().as_bytes()).unwrap();
         let client = reqwest::Client::builder().proxy(through).tls_certs_only([node]).build().unwrap();
 
-        Setup { proxy, client, events, received, address: format!("{scheme}://{HOST}:{port}"), folders }
+        Setup { proxy, client, events, received, address: format!("{scheme}://{HOST}:{port}"), proxy_address, folders }
     }
 
     async fn serve_site(listener: TcpListener, tls: Option<TlsAcceptor>, received: Arc<Mutex<Vec<Received>>>, answer: Answer) {
@@ -1158,6 +1160,18 @@ mod tests {
         let answer = setup.client.post(&setup.address).header("content-encoding", "gzip").body(packed.finish().unwrap()).send().await.unwrap();
 
         assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn an_openssl_client_trusts_the_certificate_the_proxy_presents() {
+        let setup = setup("https", vec![block_secrets()], vec![], plain()).await;
+        let authority = setup.folders[0].path().join("authority.pem");
+        std::fs::write(&authority, setup.proxy.certificate()).unwrap();
+
+        let curl = tokio::process::Command::new("curl").args(["-sS", "--proxy", &setup.proxy_address, "--cacert"]).arg(&authority).arg(format!("{}/notes", setup.address)).output().await.unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&curl.stderr), "");
+        assert_eq!(String::from_utf8_lossy(&curl.stdout), "thanks");
     }
 
     #[tokio::test]
