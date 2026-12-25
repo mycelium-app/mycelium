@@ -228,7 +228,7 @@ class TeamAgentsTest {
         waitForText("Prepares a tested patch and a write-up for open issues")
         rule.onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick()
         rule.onNodeWithContentDescription("Name").performTextReplacement("Issue triager")
-        rule.onNodeWithText("Create").performScrollTo().performClick()
+        rule.onNodeWithText("Create").performClick()
         rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/assistants/new/duty" } }
     }
 

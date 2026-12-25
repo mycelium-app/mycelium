@@ -265,7 +265,10 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         }
     }
 
-    fun scale(): Float = zoom / (shape?.spread ?: 1f)
+    val currentShape by rememberUpdatedState(shape)
+    val stillMotion by rememberUpdatedState(reducedMotion)
+
+    fun scale(): Float = zoom / (currentShape?.spread ?: 1f)
 
     fun markScale(): Float = min(scale(), 1f)
 
@@ -273,16 +276,13 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
 
     fun world(at: Offset): SwarmPoint = ((at - pan - Offset(area.width / 2f, area.height / 2f)) / (scale() * density.density)).let { SwarmPoint(it.x, it.y) }
 
-    fun agentAt(at: Offset): String? = shape?.boxes?.lastOrNull { box ->
+    fun agentAt(at: Offset): String? = currentShape?.boxes?.lastOrNull { box ->
         val from = scene.bodies[box.id]?.let { at - screen(it) } ?: return@lastOrNull false
         val unit = markScale() * density.density
 
         from.x in -box.halfWidth * unit..box.halfWidth * unit && from.y in -box.above * unit..box.below * unit
     }?.id
 
-    val nodeAt by rememberUpdatedState(::agentAt)
-    val place by rememberUpdatedState(::world)
-    val stillMotion by rememberUpdatedState(reducedMotion)
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
@@ -315,11 +315,11 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val id = nodeAt(down.position) ?: return@awaitEachGesture
+                    val id = agentAt(down.position) ?: return@awaitEachGesture
                     val body = scene.bodies[id] ?: return@awaitEachGesture
-                    val grip = place(down.position).let { Offset(body.x - it.x, body.y - it.y) }
+                    val grip = world(down.position).let { Offset(body.x - it.x, body.y - it.y) }
                     val hold = { change: PointerInputChange ->
-                        val at = place(change.position)
+                        val at = world(change.position)
 
                         scene = holdSwarm(scene, id, SwarmPoint(at.x + grip.x, at.y + grip.y))
                         change.consume()
