@@ -1,6 +1,7 @@
 use super::call::{ToolCall, ToolReply, data_block};
 use crate::error::{ApiError, ApiResult};
-use crate::knowledge::{collections_for, create_for, read_for, search_for, update_for};
+use crate::instruction_proposals;
+use crate::knowledge::{collections_for, create_for, is_role, read_for, search_for, update_for};
 use crate::knowledge_access::{Reader, reader_of};
 use crate::memories::any_word;
 use crate::state::AppState;
@@ -43,7 +44,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "knowledge_write",
-            "description": "Add a page to the knowledge base, or replace the title and text of an existing one, for what other agents and the person will need again. Search first, and edit the page that already covers the topic rather than adding a second one. To edit a page, read it with knowledge_read, then send its complete new text with the base_edited_at you read. The write shows on the swarm board. Instructions pages cannot be written with this: use propose_instructions_edit.",
+            "description": "Add a page to the knowledge base, or replace the title and text of an existing one, for what other agents and the person will need again. Search first, and edit the page that already covers the topic rather than adding a second one. To edit a page, read it with knowledge_read, then send its complete new text with the base_edited_at you read. The write shows on the swarm board. An edit to the role of a team agent, a page under Team in the Swarm collection, waits for the person to approve it: give the reason, and leave its title and place as they are. Instructions pages cannot be written with this: use propose_instructions_edit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -53,6 +54,7 @@ pub fn definitions() -> Value {
                     "title": {"type": "string", "description": "The page's title, up to 300 characters."},
                     "body": {"type": "string", "description": "The complete text of the page, as Markdown."},
                     "base_edited_at": {"type": "string", "description": "When editing: the edited time knowledge_read gave. The write is refused if the page has changed since."},
+                    "reason": {"type": "string", "description": "Needed only when editing the role of a team agent: why the person should approve it."},
                 },
                 "required": ["collection", "title", "body"],
             },
@@ -187,6 +189,32 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             }
 
             let title = title.replace(['\r', '\n'], " ");
+
+            if let Some(page_id) = page
+                && is_role(state, page_id).await?
+            {
+                let role = read_for(state, owner, &reader, page_id).await?;
+                let Some(reason) = field("reason") else {
+                    return nothing(&format!("{} is the role of a team agent, so the person approves each edit. Give the reason for this one.", role.title));
+                };
+
+                if title != role.title || parent_id.is_some_and(|parent_id| role.parent_id != Some(parent_id)) {
+                    return nothing(&format!("{} is the role of a team agent, so only its text can be edited here. Send its current title, and leave out parent.", role.title));
+                }
+
+                if base.is_some_and(|base| role.edited_at.is_some_and(|edited_at| base < edited_at)) {
+                    return nothing("This page was changed after you opened it. Open it again to see the newer text, then make your change.");
+                }
+
+                if body == role.body {
+                    return nothing("The new text is the same as the current one.");
+                }
+
+                let proposal = instruction_proposals::propose_for_page(state, owner, conversation_id, role, body, reason).await?;
+
+                return Ok(ToolReply::text(&format!("Nothing is written yet. Proposal {} for the {} waits for the person to approve it in their Inbox. If they decline it, the reason arrives here as a message.", proposal.id, proposal.layer_name), false));
+            }
+
             let mut author = swarm::author_of(state, conversation_id).await?;
             let written = match page {
                 Some(page) => {

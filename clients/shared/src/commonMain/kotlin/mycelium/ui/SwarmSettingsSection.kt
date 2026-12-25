@@ -49,7 +49,5 @@ fun SwarmSettingsSection(store: Store) {
                 }
             }
         }
-
-        TeamSettings(store)
     }
 }

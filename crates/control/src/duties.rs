@@ -13,6 +13,7 @@ use crate::mcp::knowledge::round_pages;
 use crate::projects;
 use crate::state::AppState;
 use crate::store::parse_enum;
+use crate::team_roles::{self, RolePage};
 use crate::worktrees;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -30,12 +31,13 @@ const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, role, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer";
+const DUTY_COLUMNS: &str = "text, coalesce((select p.title from knowledge_pages p where p.id = duties.role_page_id), role) as role, role_page_id, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer";
 
 #[derive(sqlx::FromRow)]
 struct Duty {
     text: String,
     role: Option<String>,
+    role_page_id: Option<Uuid>,
     state: String,
     paused: bool,
     sleep_until: Option<DateTime<Utc>>,
@@ -58,6 +60,7 @@ struct Duty {
 pub struct PutDutyRequest {
     text: String,
     role: Option<String>,
+    role_page_id: Option<Uuid>,
     wake_every_seconds: Option<i32>,
     five_hour_limit: Option<f64>,
     weekly_limit: Option<f64>,
@@ -97,6 +100,7 @@ async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
     Ok(json!({
         "text": duty.text,
         "role": duty.role,
+        "role_page_id": duty.role_page_id,
         "state": duty.state,
         "paused": duty.paused,
         "sleep_until": duty.sleep_until,
@@ -142,6 +146,17 @@ pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swa
     changed(state, &affected).await
 }
 
+async fn role_page_for(state: &AppState, owner: Uuid, assistant_id: Uuid, request: &PutDutyRequest) -> ApiResult<Option<RolePage>> {
+    let current = team_roles::page_of_duty(state, assistant_id).await?;
+    let mut offered = current.into_iter().chain(team_roles::pages_of(state, owner).await?);
+
+    match (request.role_page_id, request.role.as_deref()) {
+        (Some(page_id), _) => offered.find(|page| page.id == page_id).map(Some).ok_or_else(|| ApiError::not_found("That role")),
+        (None, Some(name)) => Ok(offered.find(|page| page.title.eq_ignore_ascii_case(name.trim()))),
+        (None, None) => Ok(None),
+    }
+}
+
 pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PutDutyRequest>) -> ApiResult<Json<Value>> {
     let assistant = assistants::find_owned(&state, id, user.id).await?;
     let text = request.text.trim();
@@ -162,7 +177,9 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         }
     }
 
-    let named = request.role.as_deref().unwrap_or(&assistant.name);
+    let role_page = role_page_for(&state, user.id, id, &request).await?;
+    let role = role_page.as_ref().map(|page| page.title.clone()).or(request.role);
+    let named = role.as_deref().unwrap_or(&assistant.name);
     let branch_prefix = match request.branch_prefix.as_deref().map(str::trim) {
         Some(chosen) => {
             let chosen = format!("{}/", chosen.trim_end_matches('/'));
@@ -184,9 +201,9 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     };
 
     sqlx::query(
-        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer)
-         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true), $14, coalesce($15, false))
-         on conflict (assistant_id) do update set text = excluded.text, role = excluded.role,
+        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer, role_page_id)
+         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true), $14, coalesce($15, false), $16)
+         on conflict (assistant_id) do update set text = excluded.text, role = excluded.role, role_page_id = excluded.role_page_id,
              wake_every_seconds = coalesce($4, duties.wake_every_seconds), five_hour_limit = coalesce($5, duties.five_hour_limit),
              weekly_limit = coalesce($6, duties.weekly_limit), daily_token_cap = coalesce($7, duties.daily_token_cap),
              wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix),
@@ -194,7 +211,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     )
     .bind(id)
     .bind(text)
-    .bind(request.role)
+    .bind(&role)
     .bind(request.wake_every_seconds)
     .bind(request.five_hour_limit)
     .bind(request.weekly_limit)
@@ -207,6 +224,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.post_digest)
     .bind(user.id)
     .bind(request.swarm_overseer)
+    .bind(role_page.map(|page| page.id))
     .execute(&mut *tx)
     .await?;
     crate::swarm::settle_overseer(&mut tx, user.id).await?;
@@ -932,9 +950,10 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         true => String::new(),
         false => format!("\n\nJournal files, newest first:{listed}"),
     };
-    let role = match &duty.role {
-        Some(name) => role_text(state, assistant_id, name).await?,
-        None => String::new(),
+    let role = match (team_roles::page_of_duty(state, assistant_id).await?, &duty.role) {
+        (Some(page), _) => format!("\n\nYour role, read from the knowledge base at {} for this round:\n\n{}", page.path, page.body.trim()),
+        (None, Some(name)) => format!("\n\nYour role {name} has no page in the knowledge base, so work from the duty alone this round."),
+        (None, None) => String::new(),
     };
     let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
     let pages = match &board {
@@ -954,18 +973,6 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
     assistants::wake(state, owner, assistant_id, PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() }, &StartOverrides::default()).await?;
 
     Ok(())
-}
-
-async fn role_text(state: &AppState, assistant_id: Uuid, name: &str) -> ApiResult<String> {
-    let owner = sqlx::query_scalar::<_, Uuid>("select owner from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
-
-    match crate::team_roles::read(state, owner).await {
-        Ok(roles) => match roles.into_iter().find(|role| role.name.eq_ignore_ascii_case(name)) {
-            Some(role) => Ok(format!("\n\nYour role, read from Outline at {} for this round:\n\n{}", role.path, role.text.trim())),
-            None => Ok(format!("\n\nYour role {name} is no longer in Outline, so work from the duty alone this round.")),
-        },
-        Err(error) => Ok(format!("\n\nYour role {name} could not be read this round, so work from the duty alone: {}", error.message())),
-    }
 }
 
 async fn quota_shut(state: &AppState, assistant_id: Uuid, duty: &Duty) -> ApiResult<Option<String>> {
