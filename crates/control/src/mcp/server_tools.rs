@@ -2,9 +2,11 @@ use super::call::{ToolCall, ToolReply};
 use crate::chat_tool_servers::{bearer, list_owned, refreshable_after_rejection, renew};
 use crate::chat_tools;
 use crate::error::ApiResult;
+use crate::firewall::ToolGuard;
 use crate::mcp_client::{McpConnection, McpError};
 use crate::response_editor;
 use mycelium_proto::api::IntegrationStatus;
+use mycelium_proto::firewall::Way;
 use uuid::Uuid;
 
 pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
@@ -36,6 +38,18 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     }
 
     let conversation = caller.conversation_id().await?;
+    let guard = match conversation {
+        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, &server.name, tool).await?),
+        None => None,
+    };
+    let reads_files = crate::file_arguments::any_in(&arguments);
+
+    if let Some(guard) = guard.as_ref().filter(|_| !reads_files) {
+        arguments = match guard.check(Way::Outgoing, &arguments).await? {
+            Ok(arguments) => arguments,
+            Err(refusal) => return Ok(ToolReply::text(&refusal, true)),
+        };
+    }
 
     if let Some(refusal) = crate::duties::forge_write_refusal(state, conversation, server, tool).await? {
         return Ok(ToolReply::text(&refusal, true));
@@ -83,14 +97,22 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         }
     }
 
-    let arguments = match crate::file_arguments::substitute(state, owner, conversation, tool, arguments).await {
+    let mut arguments = match crate::file_arguments::substitute(state, owner, conversation, tool, arguments).await {
         Ok(arguments) => arguments,
         Err(message) => return Ok(ToolReply::text(&message, true)),
     };
+
+    if let Some(guard) = guard.as_ref().filter(|_| reads_files) {
+        arguments = match guard.check(Way::Outgoing, &arguments).await? {
+            Ok(arguments) => arguments,
+            Err(refusal) => return Ok(ToolReply::text(&refusal, true)),
+        };
+    }
+
     let edits = conversation.is_some() && chat_tools::edits_response(answer.as_deref(), effective.edit);
     let mut binary = None;
     let mut images = Vec::new();
-    let (mut text, is_error) = if let Some(integration) = server.integration() {
+    let (mut text, mut is_error) = if let Some(integration) = server.integration() {
         let mut output = integration.call(state, owner, server, conversation, &audience, tool, &arguments, save_to.is_some()).await;
 
         images = std::mem::take(&mut output.images);
@@ -127,6 +149,18 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             Err(error) => (error.describe(&server.name), true),
         }
     };
+
+    if let Some(guard) = &guard {
+        match guard.check_text(Way::Incoming, text).await? {
+            Ok(checked) => text = checked,
+            Err(refusal) => {
+                text = refusal;
+                is_error = true;
+                images.clear();
+            }
+        }
+    }
+
     let mut review = None;
 
     if let (true, false, Some(conversation_id), None) = (edits, is_error, conversation, &binary) {

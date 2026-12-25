@@ -49,6 +49,7 @@ mod join_tokens;
 mod error;
 mod experiments;
 mod file_arguments;
+mod firewall;
 mod forge_cache;
 mod forge_sync;
 mod forge_watches;
@@ -699,6 +700,11 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/knowledge/pages/{id}/proposals/{proposal_id}/accept", post(knowledge::accept_proposal))
         .route("/api/v1/knowledge/pages/{id}/proposals/{proposal_id}/decline", post(knowledge::decline_proposal))
         .route("/api/v1/knowledge/search", get(knowledge::search))
+        .route("/api/v1/firewall/rules", get(firewall::list_rules).post(firewall::create_rule))
+        .route("/api/v1/firewall/rules/{id}", patch(firewall::update_rule).delete(firewall::delete_rule))
+        .route("/api/v1/firewall/events", get(firewall::list_events))
+        .route("/api/v1/firewall/events/{id}/allow", post(firewall::allow_event))
+        .route("/api/v1/firewall/allowances/{id}", delete(firewall::delete_allowance))
         .route("/api/v1/conversation-connections", get(conversation_connections::list).post(conversation_connections::create))
         .route("/api/v1/conversation-connections/{id}", delete(conversation_connections::revoke))
         .route("/api/v1/group-connections", get(group_connections::list).post(group_connections::create))

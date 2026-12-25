@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::api::{EnvironmentCapability, KubernetesNode, EnvironmentState, EnvironmentWindow, ModelProviderKind};
 use crate::conversation::{AgentId, AgentInfo, LoginInfo, SessionPosition};
+use crate::firewall::{Allowance, FirewallEvent, FirewallRule};
 
 pub const REPLACED_CLOSE_CODE: u16 = 4000;
 pub const MAX_MESSAGE_BYTES: usize = 96 * 1024 * 1024;
@@ -321,6 +322,10 @@ pub enum NodeToControl {
         ok: bool,
         message: String,
     },
+    FirewallEvent(FirewallEvent),
+    AllowanceUsed {
+        id: Uuid,
+    },
     Pong,
 }
 
@@ -620,6 +625,22 @@ pub enum ControlToNode {
         global: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_over: bool,
+    },
+    FirewallRules {
+        owner: Uuid,
+        rules: Vec<FirewallRule>,
+        mycelium_key_prefixes: Vec<String>,
+        allowances: Vec<Allowance>,
+    },
+    FirewallAgent {
+        conversation_id: Uuid,
+        owner: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assistant_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group_id: Option<Uuid>,
+        #[serde(default)]
+        secret_names: Vec<String>,
     },
     ErrorReporting {
         #[serde(default, skip_serializing_if = "Option::is_none")]

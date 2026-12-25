@@ -2,6 +2,7 @@ use crate::chat_tool_servers::{OWN_SERVER, ServerRow, bearer, list_owned, refres
 use crate::chats::{chat_node, record};
 use crate::client_tools;
 use crate::error::ApiResult;
+use crate::firewall::ToolGuard;
 use crate::integrations::FoundImage;
 use crate::mcp;
 use crate::mcp_client::{McpConnection, McpError};
@@ -12,6 +13,7 @@ use crate::integration_access::Audience;
 use crate::store::{append_event, set_status};
 use mycelium_proto::api::{IntegrationStatus, ToolKind};
 use mycelium_proto::conversation::{ConversationStatus, EventKind};
+use mycelium_proto::firewall::Way;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -294,6 +296,29 @@ impl Toolbox {
 
     #[allow(clippy::too_many_arguments)]
     async fn call(&mut self, state: &AppState, owner: Uuid, conversation_id: Uuid, tool_call: &str, tool: &Tool, input: &Value, images: &mut Vec<FoundImage>) -> ApiResult<(String, bool)> {
+        if matches!(tool.source, Source::Own) {
+            return self.run(state, owner, conversation_id, tool_call, tool, input, images).await;
+        }
+
+        let guard = ToolGuard::of(state, conversation_id, &tool.server, &tool.original).await?;
+        let input = match guard.check(Way::Outgoing, input).await? {
+            Ok(input) => input,
+            Err(refusal) => return Ok((refusal, true)),
+        };
+        let (text, is_error) = self.run(state, owner, conversation_id, tool_call, tool, &input, images).await?;
+
+        match guard.check_text(Way::Incoming, text).await? {
+            Ok(text) => Ok((text, is_error)),
+            Err(refusal) => {
+                images.clear();
+
+                Ok((refusal, true))
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run(&mut self, state: &AppState, owner: Uuid, conversation_id: Uuid, tool_call: &str, tool: &Tool, input: &Value, images: &mut Vec<FoundImage>) -> ApiResult<(String, bool)> {
         if let Some(server) = tool.server_row().filter(|server| server.status() == IntegrationStatus::Expired) {
             return Ok((expired_text(&server.name), true));
         }

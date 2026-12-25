@@ -269,7 +269,7 @@ async fn connecting_a_supported_node_finds_a_logo_for_an_existing_project_and_pr
                 assert_eq!((cwd.as_str(), command), ("/work/app", GitCommand::FindLogo));
                 break request_id;
             }
-            ControlToNode::ErrorReporting { .. } => {}
+            ControlToNode::ErrorReporting { .. } | ControlToNode::FirewallRules { .. } | ControlToNode::FirewallAgent { .. } => {}
             other => panic!("expected logo discovery, got {other:?}"),
         }
     };
