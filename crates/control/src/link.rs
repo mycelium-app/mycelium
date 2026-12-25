@@ -605,6 +605,8 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
         NodeToControl::SshTokenSaved { request_id, path } => ssh_access::token_saved(state, node_id, request_id, path).await,
         NodeToControl::SshData { session_id, data } => ssh_access::node_data(node_id, session_id, data),
         NodeToControl::SshClosed { session_id } => ssh_access::node_closed(node_id, session_id),
+        NodeToControl::FirewallEvent(event) => crate::firewall::ingest(state, node_id, event).await,
+        NodeToControl::AllowanceUsed { id } => crate::firewall::allowance_used(state, node_id, id).await,
         NodeToControl::Pong => {
             sqlx::query("update nodes set last_seen_at = now() where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '30 seconds')").bind(node_id).execute(&state.pool).await?;
 
@@ -776,6 +778,7 @@ async fn replace_agents(state: &AppState, node_id: Uuid, agents: &[AgentInfo]) -
 async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: String, os: String, arch: String, agents: Vec<AgentInfo>, sessions: Vec<SessionPosition>, kubernetes: Option<KubernetesNode>) -> ApiResult<()> {
     crate::instructions::push_to(state, node_id, false).await?;
     crate::error_reporting::push_to(state, node_id).await?;
+    crate::firewall::push_to(state, node_id, &sessions.iter().filter(|session| session.live).map(|session| session.conversation_id).collect::<Vec<_>>()).await?;
 
     let mut tx = state.pool.begin().await?;
     sqlx::query("update nodes set version = $2, hostname = $3, os = $4, arch = $5, kubernetes = $6, last_seen_at = now() where id = $1")

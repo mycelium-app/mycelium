@@ -227,6 +227,8 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         let provider = crate::opencode::provider_for(state, conversation_id, agent, account.as_deref()).await?;
         state.hub.provider_fresh(conversation_id);
         state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider, sandboxed });
+    } else {
+        crate::firewall::introduce(state, node_id, conversation_id).await?;
     }
 
     let environment_notes = state.hub.take_notes_for_agent(conversation_id);
