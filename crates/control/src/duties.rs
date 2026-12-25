@@ -242,6 +242,7 @@ pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
     pause_for(&state, id).await?;
+    crate::swarm_usage::stays_paused(&state, id).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -260,6 +261,12 @@ pub async fn pause_for(state: &AppState, id: Uuid) -> ApiResult<()> {
 
 pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
+    resume_for(&state, id).await?;
+
+    Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn resume_for(state: &AppState, id: Uuid) -> ApiResult<()> {
     sqlx::query(
         "update duties set paused = false, state = case when state = 'paused' then 'sleeping' else state end,
              sleep_until = case when state = 'paused' then now() else sleep_until end,
@@ -269,9 +276,7 @@ pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .bind(id)
     .execute(&state.pool)
     .await?;
-    changed(&state, &[id]).await?;
-
-    Ok(Json(shown(&state, id).await?))
+    changed(state, &[id]).await
 }
 
 pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Vec<(String, String)>> {
