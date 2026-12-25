@@ -59,6 +59,7 @@ mod issue_views;
 mod lastfm;
 mod learning;
 mod live;
+mod knowledge_tools;
 mod local_speech;
 mod managed_archiving;
 mod mcp_coverage;

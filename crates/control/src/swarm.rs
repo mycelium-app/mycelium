@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::mcp::knowledge::round_pages;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, CONVERSATION_GROUP_SQL, ConversationRow, turn_has_ended_of};
 use axum::Json;
@@ -68,12 +69,12 @@ impl PostRow {
     }
 }
 
-struct Author {
+pub struct Author {
     kind: &'static str,
     assistant_id: Option<Uuid>,
     conversation_id: Option<Uuid>,
-    name: String,
-    group_id: Option<Uuid>,
+    pub name: String,
+    pub group_id: Option<Uuid>,
     project_id: Option<Uuid>,
 }
 
@@ -236,7 +237,7 @@ pub fn changed(state: &AppState, owner: Uuid) {
     });
 }
 
-async fn insert_post(state: &AppState, owner: Uuid, author: Author, text: &str) -> ApiResult<SwarmPost> {
+pub async fn insert_post(state: &AppState, owner: Uuid, author: Author, text: &str) -> ApiResult<SwarmPost> {
     let id = sqlx::query_scalar::<_, Uuid>("insert into swarm_posts (owner, author_kind, assistant_id, conversation_id, author_name, group_id, project_id, text) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
         .bind(owner)
         .bind(author.kind)
@@ -269,7 +270,7 @@ pub fn checked_text(text: &str) -> Result<&str, String> {
     Ok(text)
 }
 
-async fn author_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Author> {
+pub async fn author_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Author> {
     let (assistant_id, name, group_id, project_id) = sqlx::query_as::<_, (Option<Uuid>, String, Option<Uuid>, Option<Uuid>)>(sqlx::AssertSqlSafe(format!(
         "select assistant_id, coalesce((select a.name from assistants a where a.id = assistant_id), title), {CONVERSATION_GROUP_SQL}, project_id from conversations where id = $1"
     )))
@@ -339,7 +340,7 @@ async fn board_section(state: &AppState, owner: Uuid, reader: Reader) -> ApiResu
     })
 }
 
-pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<Option<String>> {
+pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id: Uuid, asked: &str) -> ApiResult<Option<String>> {
     let assistant_chat = sqlx::query_scalar::<_, bool>("select assistant_id is not null from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
 
     if assistant_chat || !is_swarm_agent(state, conversation_id).await? {
@@ -348,10 +349,13 @@ pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id:
 
     let reader = reader_of(state, conversation_id).await?;
 
-    Ok(Some(board_section(state, owner, reader).await?))
+    let pages = round_pages(state, owner, crate::knowledge_access::reader_of(state, conversation_id).await?, asked).await?;
+    let board = board_section(state, owner, reader).await?;
+
+    Ok(Some(format!("{pages}{}", board.trim_start())))
 }
 
-pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, overseer: bool) -> ApiResult<String> {
+pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, overseer: bool) -> ApiResult<Option<String>> {
     let group_id = sqlx::query_scalar::<_, Option<Uuid>>("select group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
     let enabled = match group_id {
         Some(group_id) => enabled_groups(state, owner).await?.contains(&group_id),
@@ -359,26 +363,26 @@ pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, over
     };
 
     if !overseer && !enabled {
-        return Ok(String::new());
+        return Ok(None);
     }
 
     let board = board_section(state, owner, Reader { sees_all: overseer, group_id }).await?;
 
     if !overseer {
-        return Ok(board);
+        return Ok(Some(board));
     }
 
     let graph = graph_of(state, owner).await?;
     let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}{}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"), agent.stall.described())).collect();
 
-    Ok(format!(
+    Ok(Some(format!(
         "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent.{agents}{board}",
         graph.agents.len(),
         graph.groups.len(),
         graph.messages_today,
         crate::duties::grouped(graph.cap.used_today),
         crate::duties::grouped(graph.cap.daily_tokens)
-    ))
+    )))
 }
 
 pub async fn daily_cap(state: &AppState, owner: Uuid) -> ApiResult<i64> {

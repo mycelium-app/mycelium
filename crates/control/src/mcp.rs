@@ -16,6 +16,7 @@ mod goal_and_usage;
 pub(crate) mod instructions;
 mod issues;
 mod integration_tools;
+pub(crate) mod knowledge;
 mod learning;
 pub(crate) mod memory;
 mod outline;
@@ -95,6 +96,7 @@ pub enum Area {
     ServerTools,
     Workflows,
     Memory,
+    Knowledge,
     Schedules,
     EarlierTurns,
     Assistants,
@@ -128,6 +130,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "find_integration_tools" => Some(Area::IntegrationTools),
         "start_workflow" | "start_subagent" | "list_places" | "get_workflow" => Some(Area::Workflows),
         "recall" | "remember" => Some(Area::Memory),
+        "knowledge_search" | "knowledge_read" | "knowledge_write" => Some(Area::Knowledge),
         "propose_schedule" => Some(Area::Schedules),
         "read_earlier_turns" => Some(Area::EarlierTurns),
         "assistant_list_files" | "assistant_read_file" | "assistant_write_file" | "assistant_delete_file" | "assistant_set_secret" | "assistant_request_secret" | "assistant_withdraw_secret_request" | "assistant_propose_action" | "assistant_list" | "assistant_create" | "assistant_update" | "assistant_use_workspace" => Some(Area::Assistants),
@@ -165,6 +168,7 @@ async fn call_area(area: Area, call: ToolCall<'_>) -> ApiResult<ToolReply> {
         Area::ServerTools => server_tools::call(call).await,
         Area::Workflows => workflows::call(call).await,
         Area::Memory => memory::call(call).await,
+        Area::Knowledge => Box::pin(knowledge::call(call)).await,
         Area::Schedules => schedules::call(call).await,
         Area::EarlierTurns => earlier_turns::call(call).await,
         Area::Assistants => assistants::call(call).await,
@@ -250,11 +254,13 @@ async fn with_changes(caller: &Caller<'_>, surface: Surface, mut result: Value) 
     result
 }
 
-const READ_ONLY_TOOLS: [&str; 28] = [
+const READ_ONLY_TOOLS: [&str; 30] = [
     "find_integration_tools",
     "list_places",
     "get_workflow",
     "recall",
+    "knowledge_search",
+    "knowledge_read",
     "read_earlier_turns",
     "assistant_list_files",
     "assistant_read_file",
@@ -286,6 +292,7 @@ pub fn tool_definitions() -> Value {
         integration_tools::definitions(),
         workflows::definitions(),
         memory::definitions(),
+        knowledge::definitions(),
         schedules::definitions(),
         earlier_turns::definitions(),
         assistants::definitions(),
