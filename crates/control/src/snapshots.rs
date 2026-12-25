@@ -1,5 +1,6 @@
 use crate::artifacts;
 use crate::attachments;
+use crate::designs;
 use crate::state::AppState;
 use anyhow::{Context, Result};
 use chromiumoxide::browser::Browser;
@@ -63,9 +64,10 @@ async fn snapshot(state: &AppState, browser_url: &str, id: Uuid, owner: Uuid, ki
         ArtifactKind::Design => {
             let design: Value = serde_json::from_slice(&bytes).context("The design is not JSON")?;
             let artboard = design["pages"][0]["items"].as_array().and_then(|items| items.iter().find(|item| item["type"] == "artboard"));
-            let Some(artboard) = artboard else {
+            let Some(mut artboard) = artboard.cloned() else {
                 return Ok(());
             };
+            designs::fill_html(state, id, [&mut artboard]).await.map_err(|error| anyhow::anyhow!("{}", error.message()))?;
             let width = (artboard["w"].as_f64().unwrap_or(DEFAULT_ARTBOARD_WIDTH).round() as i64).clamp(1, LARGEST_WIDTH);
             let height = (artboard["h"].as_f64().unwrap_or(DEFAULT_ARTBOARD_HEIGHT).round() as i64).clamp(1, LARGEST_HEIGHT);
 
@@ -105,9 +107,10 @@ pub async fn artboard_image(state: &AppState, owner: Uuid, id: Uuid, version: i3
     };
     let bytes = tokio::fs::read(attachments::path_of(state, sha256)).await.context("The version's content is not stored")?;
     let design: Value = serde_json::from_slice(&bytes).context("The design is not JSON")?;
-    let Some(artboard) = artboard_of(&design, wanted) else {
+    let Some(mut artboard) = artboard_of(&design, wanted).cloned() else {
         return Ok(ArtboardImage::NotFound);
     };
+    designs::fill_html(state, id, [&mut artboard]).await.map_err(|error| anyhow::anyhow!("{}", error.message()))?;
     let width = (artboard["w"].as_f64().unwrap_or(DEFAULT_ARTBOARD_WIDTH).round() as i64).clamp(1, LARGEST_WIDTH);
     let height = (artboard["h"].as_f64().unwrap_or(DEFAULT_ARTBOARD_HEIGHT).round() as i64).clamp(1, LARGEST_HEIGHT);
     let html = artboard["html"].as_str().unwrap_or_default().to_string();

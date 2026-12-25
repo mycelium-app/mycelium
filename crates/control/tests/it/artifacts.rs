@@ -1093,3 +1093,139 @@ async fn an_artefact_access_request_without_a_permission_is_refused_rather_than_
     assert!(text.contains("permission"), "{text}");
     assert_eq!(requests, json!([]));
 }
+
+fn artboard(id: &str, name: &str, html: &str) -> Value {
+    json!({"id": id, "type": "artboard", "name": name, "x": 0, "y": 0, "w": 1440, "h": 900, "html": html})
+}
+
+fn design_with(artboards: &[Value]) -> String {
+    json!({"pages": [{"id": "p1", "name": "Page 1", "items": artboards}]}).to_string()
+}
+
+async fn stored_bytes(server: &Server) -> i64 {
+    sqlx::query_scalar("select coalesce(sum(size), 0)::bigint from attachments").fetch_one(&server.pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_design_over_20_mb_in_total_takes_another_artboard_and_reads_back_everywhere() {
+    let server = hosted().await;
+    let (link, conversation) = started(&server).await;
+    let (home, pricing) = ("h".repeat(12 * 1024 * 1024), "p".repeat(12 * 1024 * 1024));
+    let (status, design) = create(&server.user, json!({"kind": "design", "title": "Landing", "content": design_with(&[artboard("a1", "Home", &home), artboard("a2", "Pricing", &pricing)])})).await;
+    assert_eq!(status, 201, "{design}");
+    grant(&server.user, &design, conversation).await;
+    let id = design["id"].as_str().unwrap();
+
+    let (add_failed, added) = tool(&server, &link, conversation, "design_set_artboard", json!({"artifact": id, "name": "About", "html": "<h1>About</h1>"})).await;
+    let (_, outline) = tool(&server, &link, conversation, "read_artifact", json!({"artifact": id})).await;
+    let (_, read_home) = tool(&server, &link, conversation, "read_artifact", json!({"artifact": id, "artboard": "a1"})).await;
+    let read = design_of(&server.user, id).await;
+    let (remove_failed, removed) = tool(&server, &link, conversation, "design_remove_item", json!({"artifact": id, "item": "a1"})).await;
+    let remaining = design_of(&server.user, id).await;
+    sqlx::query("update artifacts set public = true").execute(&server.pool).await.unwrap();
+    let anonymous = server.anonymous();
+    let (host_status, host_design) = anonymous.json(anonymous.get(&format!("/internal/artifacts/by-slug/{}/content", design["slug"].as_str().unwrap())).header("authorization", format!("Bearer {TOKEN}"))).await;
+
+    assert!(!add_failed, "{added}");
+    assert!(outline.contains("artboard a1 \"Home\" 1440x900") && outline.contains("artboard a3 \"About\" 1440x900"));
+    assert!(read_home == home);
+    assert!(read["pages"][0]["items"][0] == artboard("a1", "Home", &home));
+    assert!(read["pages"][0]["items"][1]["html"] == pricing.as_str());
+    assert_eq!(read["pages"][0]["items"][2]["html"], "<h1>About</h1>");
+    assert!(!remove_failed, "{removed}");
+    assert_eq!(remaining["pages"][0]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(host_status, 200);
+    assert!(host_design == remaining);
+}
+
+#[tokio::test]
+async fn an_artboard_over_20_mb_is_refused_by_name_and_so_is_a_design_whose_other_items_are_over_20_mb() {
+    let server = Server::start().await;
+    let huge = "a".repeat(20 * 1024 * 1024 + 1);
+    let note = json!({"id": "n1", "type": "note", "x": 0, "y": 0, "w": 240, "h": 120, "text": huge});
+    let id = created(&server.user, "design", "Landing", &design_with(&[artboard("a1", "Home", "<h1>Home</h1>")])).await["id"].as_str().unwrap().to_string();
+    let save = |content: String| server.user.json(server.user.post(&format!("/api/v1/artifacts/{id}/versions")).json(&json!({"content": content})));
+
+    let (artboard_status, artboard_error) = save(design_with(&[artboard("a1", "Home", "<h1>Home</h1>"), artboard("a2", "Pricing", &huge)])).await;
+    let (document_status, document_error) = save(design_with(&[artboard("a1", "Home", "<h1>Home</h1>"), note])).await;
+
+    assert_eq!((artboard_status, artboard_error["error"].as_str(), artboard_error["message"].as_str()), (413, Some("artboard_too_large"), Some("The artboard \"Pricing\" is larger than 20 MB. Use a smaller file.")));
+    assert_eq!((document_status, document_error["error"].as_str()), (413, Some("artifact_too_large")));
+}
+
+#[tokio::test]
+async fn an_unchanged_artboard_is_stored_once_however_many_versions_hold_it() {
+    let server = Server::start().await;
+    let (link, conversation) = started(&server).await;
+    let unchanged = "u".repeat(1024 * 1024);
+    let design = created(&server.user, "design", "Landing", &design_with(&[artboard("a1", "Home", &unchanged)])).await;
+    grant(&server.user, &design, conversation).await;
+    let before = stored_bytes(&server).await;
+
+    for name in ["Pricing", "About", "Contact"] {
+        tool(&server, &link, conversation, "design_set_artboard", json!({"artifact": design["id"], "name": name, "html": format!("<h1>{name}</h1>")})).await;
+    }
+
+    let added = stored_bytes(&server).await - before;
+    assert!(added < 10_000, "three small artboards added {added} bytes");
+}
+
+#[tokio::test]
+async fn a_design_stored_with_its_html_inside_still_reads_and_keeps_that_version_after_an_edit() {
+    let server = Server::start().await;
+    let (link, conversation) = started(&server).await;
+    let design = created(&server.user, "design", "Landing", &design_with(&[])).await;
+    grant(&server.user, &design, conversation).await;
+    let id = design["id"].as_str().unwrap();
+    let inline = design_with(&[artboard("a1", "Home", "<h1>Home</h1>")]);
+    let sha256 = "c".repeat(64);
+    std::fs::write(server.data_dir.join("attachments").join(&sha256), &inline).unwrap();
+    sqlx::query("update artifact_versions set sha256 = $1").bind(&sha256).execute(&server.pool).await.unwrap();
+
+    let (_, html) = tool(&server, &link, conversation, "read_artifact", json!({"artifact": id, "artboard": "a1"})).await;
+    let (failed, text) = tool(&server, &link, conversation, "design_set_artboard", json!({"artifact": id, "name": "Pricing", "html": "<h1>Pricing</h1>"})).await;
+    let (_, first) = content_of(&server.user, id, 1).await;
+    let second = design_of(&server.user, id).await;
+
+    assert_eq!(html, "<h1>Home</h1>");
+    assert!(!failed, "{text}");
+    assert_eq!(String::from_utf8(first).unwrap(), inline);
+    assert_eq!(second["pages"][0]["items"][0], artboard("a1", "Home", "<h1>Home</h1>"));
+    assert_eq!(second["pages"][0]["items"][1]["html"], "<h1>Pricing</h1>");
+}
+
+#[tokio::test]
+async fn a_design_saves_an_artboard_by_its_reference_and_refuses_one_the_design_never_held() {
+    let server = Server::start().await;
+    let design = created(&server.user, "design", "Landing", &design_with(&[artboard("a1", "Home", "<h1>Home</h1>")])).await;
+    let other = created(&server.user, "design", "Other", &design_with(&[])).await;
+    let (_, mut read) = server.user.json(server.user.get(&format!("/api/v1/artifacts/{}/versions/1/content?references=true", design["id"].as_str().unwrap()))).await;
+    let html = read["pages"][0]["items"][0]["html"].clone();
+    read["pages"][0]["items"][0].as_object_mut().unwrap().remove("html");
+    read["pages"][0]["items"][0]["x"] = json!(40);
+    let save = |artifact: &Value| server.user.json(server.user.post(&format!("/api/v1/artifacts/{}/versions", artifact["id"].as_str().unwrap())).json(&json!({"content": read.to_string()})));
+
+    let (saved, _) = save(&design).await;
+    let (refused, error) = save(&other).await;
+    let moved = design_of(&server.user, design["id"].as_str().unwrap()).await;
+
+    assert_eq!((saved, html), (201, json!("<h1>Home</h1>")));
+    assert_eq!((moved["pages"][0]["items"][0]["x"].as_i64(), moved["pages"][0]["items"][0]["html"].as_str()), (Some(40), Some("<h1>Home</h1>")));
+    assert_eq!((refused, error["error"].as_str(), error["message"].as_str()), (400, Some("artboard_html_missing"), Some("The artboard \"Home\" has no HTML stored in this design. Send its html.")));
+}
+
+#[tokio::test]
+async fn deleting_a_conversation_keeps_an_attachment_a_design_uses_as_an_artboard() {
+    let server = Server::start().await;
+    let (_link, conversation) = started(&server).await;
+    let html = "<h1>Home</h1>";
+    let design = created(&server.user, "design", "Landing", &design_with(&[artboard("a1", "Home", html)])).await;
+    let (_, attachment) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/attachments")).query(&[("name", "home.html")]).header("content-type", "text/html").body(html)).await;
+    let (sent, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/prompt")).json(&json!({"text": "see", "attachments": [attachment]}))).await;
+    server.user.json(server.user.patch(&format!("/api/v1/conversations/{conversation}")).json(&json!({"archived": true}))).await;
+
+    let (deleted, _) = server.user.json(server.user.delete(&format!("/api/v1/conversations/{conversation}"))).await;
+
+    assert_eq!((sent, deleted), (204, 204));
+    assert_eq!(design_of(&server.user, design["id"].as_str().unwrap()).await["pages"][0]["items"][0]["html"], html);
+}

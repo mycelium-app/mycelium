@@ -1,6 +1,7 @@
 use crate::artifact_kinds;
 use crate::attachments::{self, MAX_ATTACHMENT_BYTES};
 use crate::auth::AuthUser;
+use crate::designs::{self, SplitDesign, StoredArtboard};
 use crate::error::{ApiError, ApiResult};
 use crate::git::relay;
 use crate::snapshots;
@@ -110,6 +111,12 @@ pub struct ListQuery {
     kind: Option<String>,
     q: Option<String>,
     project: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+pub struct ContentQuery {
+    #[serde(default)]
+    references: bool,
 }
 
 pub struct ArtifactHost;
@@ -397,18 +404,6 @@ fn decode(content: Option<String>, content_base64: Option<String>) -> ApiResult<
     }
 }
 
-fn parse_design(bytes: &[u8]) -> ApiResult<Value> {
-    let invalid = || ApiError::bad_request("design_invalid", "The design must be JSON with a pages list, and each page needs an id and an items list.");
-    let design: Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    let well_formed = design["pages"].as_array().is_some_and(|pages| pages.iter().all(|page| page["id"].is_string() && page["items"].is_array()));
-
-    if !well_formed {
-        return Err(invalid());
-    }
-
-    Ok(design)
-}
-
 fn check_content(kind: ArtifactKind, bytes: &[u8]) -> ApiResult<()> {
     if bytes.is_empty() {
         return Err(ApiError::bad_request("artifact_empty", "The artefact has no content. Add some, then try again."));
@@ -420,9 +415,25 @@ fn check_content(kind: ArtifactKind, bytes: &[u8]) -> ApiResult<()> {
 
     match kind {
         ArtifactKind::Page | ArtifactKind::Markdown if std::str::from_utf8(bytes).is_err() => Err(ApiError::bad_request("content_not_text", "A page or a document must be text in UTF-8.")),
-        ArtifactKind::Design => parse_design(bytes).map(|_| ()),
         _ => Ok(()),
     }
+}
+
+async fn stored_form(state: &AppState, owner: Uuid, artifact_id: Option<Uuid>, kind: ArtifactKind, content: Vec<u8>) -> ApiResult<(Vec<u8>, Vec<StoredArtboard>)> {
+    let bytes = artifact_kinds::normalise(kind, content)?;
+
+    if kind != ArtifactKind::Design || bytes.is_empty() {
+        check_content(kind, &bytes)?;
+
+        return Ok((bytes, Vec::new()));
+    }
+
+    let SplitDesign { document, artboards } = designs::split(bytes)?;
+
+    check_content(kind, &document)?;
+    designs::store(state, owner, artifact_id, &artboards).await?;
+
+    Ok((document, artboards))
 }
 
 fn media_type_of(kind: ArtifactKind, requested: Option<&str>) -> ApiResult<String> {
@@ -497,9 +508,6 @@ pub async fn create_one(state: &AppState, new: NewArtifact<'_>) -> ApiResult<Art
         (None, ArtifactKind::Design) => json!({"pages": [{"id": "p1", "name": "Page 1", "items": []}]}).to_string().into_bytes(),
         (None, kind) => artifact_kinds::default_content(kind, title).ok_or_else(|| ApiError::bad_request("content_required", "Give the content of the artefact."))?,
     };
-    let bytes = artifact_kinds::normalise(new.kind, bytes)?;
-
-    check_content(new.kind, &bytes)?;
 
     if let Some(design_system_id) = new.design_system_id {
         if new.kind != ArtifactKind::Design {
@@ -515,6 +523,7 @@ pub async fn create_one(state: &AppState, new: NewArtifact<'_>) -> ApiResult<Art
         store::find_owned(&state.pool, conversation_id, new.owner).await?;
     }
 
+    let (bytes, artboards) = stored_form(state, new.owner, None, new.kind, bytes).await?;
     let (sha256, _, _) = attachments::store(state, new.owner, &bytes, &media_type).await?;
     let slug = free_slug(state, title).await?;
     let mut tx = state.pool.begin().await?;
@@ -528,6 +537,7 @@ pub async fn create_one(state: &AppState, new: NewArtifact<'_>) -> ApiResult<Art
         .await?;
 
     sqlx::query("insert into artifact_versions (artifact_id, version, author, media_type, sha256) values ($1, 1, $2, $3, $4)").bind(row.id).bind(author_text(new.author)).bind(&media_type).bind(&sha256).execute(&mut *tx).await?;
+    designs::link(&mut tx, row.id, &artboards).await?;
     if let Some(conversation_id) = new.conversation_id {
         sqlx::query("insert into artifact_links (artifact_id, project_id, conversation_id, permission) select $1, project_id, case when project_id is null then id end, 'edit' from conversations where id = $2").bind(row.id).bind(conversation_id).execute(&mut *tx).await?;
     }
@@ -558,12 +568,9 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 
 async fn add_version(state: &AppState, row: &ArtifactRow, author: ArtifactAuthor, bytes: &[u8], note: Option<&str>) -> ApiResult<Artifact> {
     let kind = parse_kind(&row.kind)?;
-    let bytes = &artifact_kinds::normalise(kind, bytes.to_vec())?;
-
-    check_content(kind, bytes)?;
-
+    let (bytes, artboards) = stored_form(state, row.owner, Some(row.id), kind, bytes.to_vec()).await?;
     let media_type = latest_version_of(state, row).await?.media_type;
-    let (sha256, _, _) = attachments::store(state, row.owner, bytes, &media_type).await?;
+    let (sha256, _, _) = attachments::store(state, row.owner, &bytes, &media_type).await?;
     let note = note.map(str::trim).filter(|note| !note.is_empty()).map(crate::store::text_without_nul);
     let mut tx = state.pool.begin().await?;
     let latest = sqlx::query_scalar::<_, i32>("select latest_version from artifacts where id = $1 for update").bind(row.id).fetch_one(&mut *tx).await?;
@@ -578,6 +585,7 @@ async fn add_version(state: &AppState, row: &ArtifactRow, author: ArtifactAuthor
         .bind(note)
         .execute(&mut *tx)
         .await?;
+    designs::link(&mut tx, row.id, &artboards).await?;
 
     let updated = sqlx::query_as::<_, ArtifactRow>(sqlx::AssertSqlSafe(format!("update artifacts set latest_version = $2, updated_at = now() where id = $1 returning {COLUMNS}"))).bind(row.id).bind(version).fetch_one(&mut *tx).await?;
 
@@ -650,13 +658,14 @@ fn content_response(kind: &str, media_type: &str, sha256: &str, bytes: Vec<u8>) 
         .into_response()
 }
 
-pub async fn content(State(state): State<AppState>, user: AuthUser, Path((id, version)): Path<(Uuid, i32)>) -> ApiResult<Response> {
+pub async fn content(State(state): State<AppState>, user: AuthUser, Path((id, version)): Path<(Uuid, i32)>, Query(query): Query<ContentQuery>) -> ApiResult<Response> {
     let row = find_owned(&state, id, user.id).await?;
     let stored = sqlx::query_as::<_, (String, String)>("select media_type, sha256 from artifact_versions where artifact_id = $1 and version = $2").bind(row.id).bind(version).fetch_optional(&state.pool).await?;
     let Some((media_type, sha256)) = stored else {
         return Err(ApiError::not_found("That version"));
     };
     let bytes = tokio::fs::read(attachments::path_of(&state, &sha256)).await.map_err(|_| ApiError::not_found("That content"))?;
+    let bytes = if row.kind == "design" { designs::joined(&state, row.id, bytes, query.references).await? } else { bytes };
 
     Ok(content_response(&row.kind, &media_type, &sha256, bytes))
 }
@@ -885,6 +894,7 @@ pub async fn host_content(State(state): State<AppState>, _host: ArtifactHost, Pa
     host_readable(&state, &row, &viewer).await?;
     let latest = latest_version_of(&state, &row).await?;
     let bytes = tokio::fs::read(attachments::path_of(&state, &latest.sha256)).await.map_err(|_| ApiError::not_found("That content"))?;
+    let bytes = if row.kind == "design" { designs::joined(&state, row.id, bytes, false).await? } else { bytes };
 
     Ok(content_response(&row.kind, &latest.media_type, &latest.sha256, bytes))
 }
@@ -1022,7 +1032,7 @@ async fn edit_design(state: &AppState, owner: Uuid, arguments: &Value, edit: imp
     }
 
     let (_, bytes) = latest_content(state, &row).await?;
-    let mut design = parse_design(&bytes)?;
+    let mut design = designs::parse(&bytes)?;
     let detail = edit(&mut design)?;
     let saved = serde_json::to_vec(&design).map_err(ApiError::internal)?;
     let artifact = add_version(state, &row, ArtifactAuthor::Agent, &saved, None).await?;
@@ -1184,14 +1194,20 @@ pub async fn tool(state: &AppState, owner: Uuid, conversation_id: Uuid, name: &s
 
             match row.kind.as_str() {
                 "design" => {
-                    let design = parse_design(&bytes)?;
+                    let design = designs::parse(&bytes)?;
                     let pages = design["pages"].as_array().cloned().unwrap_or_default();
 
                     if let Some(wanted) = argument(arguments, "artboard") {
                         let found = pages.iter().flat_map(|page| page["items"].as_array().into_iter().flatten()).find(|item| item["type"] == "artboard" && (item["id"] == wanted || item["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(wanted))));
 
                         return match found {
-                            Some(artboard) => Ok(artboard["html"].as_str().unwrap_or_default().to_string()),
+                            Some(artboard) => {
+                                let mut artboard = artboard.clone();
+
+                                designs::fill_html(state, row.id, [&mut artboard]).await?;
+
+                                Ok(artboard["html"].as_str().unwrap_or_default().to_string())
+                            }
                             None => Err(ApiError::bad_request("artboard_not_found", format!("The design has no artboard {wanted}."))),
                         };
                     }

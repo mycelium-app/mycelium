@@ -14,6 +14,7 @@ mod api_access;
 mod artifacts;
 mod artifact_kinds;
 mod dashboards;
+mod designs;
 mod typst;
 mod artifact_access;
 mod attachments;
