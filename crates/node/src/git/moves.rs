@@ -1,4 +1,5 @@
 use super::repository::credential_env;
+use super::stack::unmerged_commits;
 use super::{LARGEST_NAMED_FILES, MOST_NAMED_IGNORED_FILES, git, git_with_env};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
@@ -194,7 +195,7 @@ pub(super) fn snapshot(cwd: &Path, sync: &SyncSettings) -> Result<Value> {
     let ignored_files: Vec<String> = ignored.split(|byte| *byte == 0).filter(|entry| !entry.is_empty() && !entry.ends_with(b"/")).take(MOST_NAMED_IGNORED_FILES).map(|entry| String::from_utf8_lossy(entry).into_owned()).collect();
     let engine = base64::engine::general_purpose::STANDARD;
 
-    Ok(json!({"branch": branch, "head": head, "changed_files": changed_files, "patch": engine.encode(&patch), "bundle": bundle.map(|bytes| engine.encode(bytes)), "ignored_files": ignored_files}))
+    Ok(json!({"branch": branch, "head": head, "changed_files": changed_files, "unmerged_commits": unmerged_commits(cwd), "patch": engine.encode(&patch), "bundle": bundle.map(|bytes| engine.encode(bytes)), "ignored_files": ignored_files}))
 }
 
 pub(super) fn apply(cwd: &Path, branch: &str, head: &str, patch: &str, bundle: Option<&str>, credentials: Option<&GitCredentials>, approved_urls: &[String]) -> Result<Value> {
