@@ -97,7 +97,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             };
 
             if tool == "swarm_pause_agent" {
-                return Ok(match swarm_usage::pause_agent(state, owner, target_id, reason).await {
+                return Ok(match swarm_usage::pause_agent(state, owner, target_id, reason, None).await {
                     Ok(name) => ToolReply::text(&format!("Paused {name}. The pause is on the swarm board."), false),
                     Err(error) => nothing(error.message()),
                 });

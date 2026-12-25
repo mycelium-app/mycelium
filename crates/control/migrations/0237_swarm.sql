@@ -44,7 +44,10 @@ create table swarm_group_budgets (
 
 create table swarm_holds (
     conversation_id uuid primary key references conversations(id) on delete cascade,
-    held_at timestamptz not null default now()
+    held_at timestamptz not null default now(),
+    holds_queue boolean not null,
+    carries_on boolean not null default false,
+    lifts_at timestamptz
 );
 
 alter table conversations add column left_swarm_at timestamptz;

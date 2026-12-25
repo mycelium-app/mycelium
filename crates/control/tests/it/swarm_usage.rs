@@ -1,10 +1,12 @@
 use crate::common::{NodeLink, Server, call_tool, next_matching};
 use crate::continue_elsewhere::{report_accounts, with_usage};
 use crate::group_connections::group;
+use chrono::{DateTime, Utc};
 use mycelium_proto::conversation::{AgentId, LoginInfo, UsageWindow};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicI64, Ordering};
 use uuid::Uuid;
 
 struct Swarm {
@@ -64,13 +66,17 @@ impl Swarm {
         sqlx::query("update conversations set agent = $2, account = $3, model = $4 where id = $1").bind(conversation).bind(agent).bind(account).bind(model).execute(&self.server.pool).await.unwrap();
     }
 
-    async fn used(&self, conversation: Uuid, minutes_ago: i32, tokens: i64) {
+    async fn used(&self, conversation: Uuid, minutes_ago: i64, tokens: i64) {
+        self.used_at(conversation, chrono::Utc::now() - chrono::Duration::minutes(minutes_ago), tokens).await;
+    }
+
+    async fn used_at(&self, conversation: Uuid, ended_at: DateTime<Utc>, tokens: i64) {
         sqlx::query(
             "insert into usage_turns (conversation_id, owner, node_id, agent, ended_at, day, reported, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
-             select id, owner, node_id, agent, now() - make_interval(mins => $2), ((now() - make_interval(mins => $2)) at time zone 'utc')::date, true, $3 - 3, 1, 1, 1, 0.5 from conversations where id = $1",
+             select id, owner, node_id, agent, $2, ($2 at time zone 'utc')::date, true, $3 - 3, 1, 1, 1, 0.5 from conversations where id = $1",
         )
         .bind(conversation)
-        .bind(minutes_ago)
+        .bind(ended_at)
         .bind(tokens)
         .execute(&self.server.pool)
         .await
@@ -506,4 +512,146 @@ async fn the_overseers_round_starts_with_what_the_swarm_is_using() {
     })
     .await;
     assert!(round.contains("Swarm usage") && round.contains("Fix billing export") && round.contains("1 h 4,200"), "{round}");
+}
+
+const TEN_TO_MIDNIGHT: i64 = 1_772_495_400;
+const MIDNIGHT: i64 = TEN_TO_MIDNIGHT + 600;
+
+static NOW: AtomicI64 = AtomicI64::new(TEN_TO_MIDNIGHT);
+
+fn test_clock() -> DateTime<Utc> {
+    DateTime::from_timestamp(NOW.load(Ordering::SeqCst), 0).unwrap()
+}
+
+impl Swarm {
+    async fn before_midnight() -> Swarm {
+        let server = Server::start_with(|config| {
+            config.scheduler_tick = std::time::Duration::from_millis(50);
+            config.clock = test_clock;
+        })
+        .await;
+
+        Swarm::on(server).await
+    }
+
+    async fn paused_over_budget(&mut self, conversation: Uuid, name: &str) {
+        self.used_at(conversation, test_clock(), 900).await;
+        self.budget(self.slop, 500).await;
+        self.posted(&format!("Paused {name}: Slop is over its daily budget (900 of 500).")).await;
+    }
+
+    async fn delivered(&mut self, conversation: Uuid) -> String {
+        next_matching(&mut self.link, |message| match message {
+            ControlToNode::Prompt { conversation_id, text, .. } if *conversation_id == conversation => Some(text.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn commits_become(&self, conversation: Uuid, expected: Value) {
+        crate::common::eventually("the commits in the last hour", || async { (self.row(conversation).await["commits_1h"] == expected).then_some(()) }).await;
+    }
+
+    async fn duty_is_paused(&self, assistant: Uuid) -> bool {
+        let (_, duty) = self.server.user.json(self.server.user.get(&format!("/api/v1/assistants/{assistant}/duty"))).await;
+
+        duty["paused"] == true
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_paused_over_budget_at_23_50_sends_its_waiting_message_at_00_00_utc() {
+    let mut swarm = Swarm::before_midnight().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    sqlx::query("insert into queued_prompts (conversation_id, position, text) values ($1, 1, 'Check the totals')").bind(billing).execute(&swarm.server.pool).await.unwrap();
+    swarm.paused_over_budget(billing, "Fix billing export").await;
+    swarm.end_turn(billing, "cancelled").await;
+    assert_eq!(swarm.row(billing).await["queued"], json!(1));
+
+    NOW.store(MIDNIGHT, Ordering::SeqCst);
+
+    let delivered = swarm.delivered(billing).await;
+    assert!(delivered.contains("Check the totals"), "{delivered}");
+    assert_eq!(swarm.posts().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_turn_interrupted_over_budget_carries_on_by_itself_at_00_00_utc() {
+    let mut swarm = Swarm::before_midnight().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    swarm.paused_over_budget(billing, "Fix billing export").await;
+    swarm.end_turn(billing, "cancelled").await;
+
+    NOW.store(MIDNIGHT, Ordering::SeqCst);
+
+    let delivered = swarm.delivered(billing).await;
+    assert!(delivered.contains("The daily token budget has reset."), "{delivered}");
+}
+
+#[tokio::test]
+async fn a_duty_paused_over_budget_resumes_at_00_00_utc() {
+    let mut swarm = Swarm::before_midnight().await;
+    let (scout, chat) = swarm.assistant("Patch scout", "/work/slop/scout", swarm.slop, false).await;
+    swarm.paused_over_budget(chat, "Patch scout").await;
+    assert!(swarm.duty_is_paused(scout).await);
+
+    NOW.store(MIDNIGHT, Ordering::SeqCst);
+
+    crate::common::eventually("the duty to resume", || async { (!swarm.duty_is_paused(scout).await).then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_duty_the_person_paused_stays_paused_at_00_00_utc() {
+    let mut swarm = Swarm::before_midnight().await;
+    let (scout, chat) = swarm.assistant("Patch scout", "/work/slop/scout", swarm.slop, false).await;
+    swarm.paused_over_budget(chat, "Patch scout").await;
+    let (status, duty) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/assistants/{scout}/duty/pause"))).await;
+    assert_eq!(status, 200, "{duty}");
+
+    NOW.store(MIDNIGHT, Ordering::SeqCst);
+
+    crate::common::eventually("the budget pause to lift", || async {
+        let held: bool = sqlx::query_scalar("select exists (select 1 from swarm_holds)").fetch_one(&swarm.server.pool).await.unwrap();
+
+        (!held).then_some(())
+    })
+    .await;
+    assert!(swarm.duty_is_paused(scout).await);
+}
+
+#[tokio::test]
+async fn a_message_sent_before_00_00_utc_runs_and_the_agent_is_not_paused_again_that_day() {
+    let mut swarm = Swarm::before_midnight().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    swarm.paused_over_budget(billing, "Fix billing export").await;
+    swarm.end_turn(billing, "cancelled").await;
+
+    let (status, sent) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/conversations/{billing}/prompt")).json(&json!({"text": "Finish the totals"}))).await;
+    assert_eq!(status, 204, "{sent}");
+    assert!(swarm.delivered(billing).await.contains("Finish the totals"));
+    sqlx::query("update conversations set managed_by = $2, left_swarm_at = null where id = $1").bind(billing).bind(swarm.manager).execute(&swarm.server.pool).await.unwrap();
+
+    swarm.agent("Triage atlas", "/work/slop/atlas").await;
+
+    swarm.posted("Paused Triage atlas: Slop is over its daily budget (900 of 500).").await;
+    assert_eq!(swarm.posts().await.len(), 2);
+}
+
+#[tokio::test]
+async fn commits_in_the_last_hour_come_from_the_nodes_report_and_only_worktrees_have_them() {
+    let mut swarm = Swarm::start().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    let reported = |last_hour: Value| json!({"branch": "billing", "head": "0123456789abcdef0123456789abcdef01234567", "changed_files": 0, "unmerged_commits": 3, "commits_last_hour": last_hour, "patch": "", "bundle": null, "ignored_files": []});
+
+    swarm.commits_become(billing, Value::Null).await;
+
+    let project: Uuid = sqlx::query_scalar("insert into projects (owner, node_id, name, path) select owner, node_id, 'atlas', '/work/slop/atlas' from conversations where id = $1 returning id").bind(billing).fetch_one(&swarm.server.pool).await.unwrap();
+    sqlx::query("insert into worktrees (project_id, checkout_id, branch, path) values ($1, $1, 'billing', '/work/slop/billing')").bind(project).execute(&swarm.server.pool).await.unwrap();
+    swarm.commits_become(billing, json!(0)).await;
+
+    swarm.link.send(NodeToControl::WorkingCopy { conversation_id: billing, copy: reported(json!(2)) }).await;
+    swarm.commits_become(billing, json!(2)).await;
+
+    sqlx::query("update working_copies set taken_at = now() - interval '2 hours' where conversation_id = $1").bind(billing).execute(&swarm.server.pool).await.unwrap();
+    swarm.commits_become(billing, json!(0)).await;
 }

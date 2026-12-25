@@ -7,7 +7,7 @@ use crate::state::AppState;
 use crate::store::{CONVERSATION_GROUP_SQL, parse_enum, turn_has_ended_of};
 use axum::Json;
 use axum::extract::{Query, State};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Days, NaiveTime, Utc};
 use mycelium_proto::conversation::{AgentId, UsageWindow};
 use mycelium_proto::stream::StreamMessage;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ const ROOM_PERCENT: f64 = 70.0;
 const TOOL_COMMAND: &str = "(e.payload->'update'->'rawInput'->>'command')";
 const TOOL_ERROR: &str = "nullif(coalesce(nullif(e.payload->'update'->>'content', '[]'), e.payload->'update'->>'rawOutput'), '')";
 const COMMIT_COMMAND: &str = r"\mgit\M.*\mcommit\M";
+const CARRY_ON: &str = "The daily token budget has reset. Carry on with the work that was interrupted.";
 const BRANCH_COMMAND: &str = r"\mgit\M.*\m(commit|switch|checkout|merge|rebase|reset|pull|cherry-pick|am)\M";
 
 static LAST_CHANGE: LazyLock<Mutex<HashMap<Uuid, (Instant, bool)>>> = LazyLock::new(Mutex::default);
@@ -45,11 +46,22 @@ struct SwarmAgent {
     resume_at: Option<DateTime<Utc>>,
     duty_state: Option<String>,
     paused: bool,
+    may_overspend: bool,
     moving: bool,
     overseer: bool,
     messenger: bool,
     queued: i64,
     turn_seconds: Option<i64>,
+    commits_1h: Option<i64>,
+}
+
+#[derive(sqlx::FromRow)]
+struct DueHold {
+    conversation_id: Uuid,
+    owner: Uuid,
+    assistant_id: Option<Uuid>,
+    holds_queue: bool,
+    carries_on: bool,
 }
 
 #[derive(sqlx::FromRow, Default, Clone, Copy)]
@@ -292,13 +304,18 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
     let agents = sqlx::query_as::<_, SwarmAgent>(sqlx::AssertSqlSafe(format!(
         "select c.id as conversation_id, c.node_id, a.id as assistant_id, coalesce(a.name, c.title) as title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id) as group_id,
                 c.agent, c.account, coalesce(c.model, (select u.model from usage_turns u where u.conversation_id = c.id and u.agent = c.agent and u.model is not null order by u.id desc limit 1)) as model,
-                c.status, c.resume_at, d.state as duty_state, coalesce(d.paused, exists (select 1 from swarm_holds h where h.conversation_id = c.id)) as paused, c.pending_runner is not null as moving,
+                c.status, c.resume_at, d.state as duty_state, coalesce(d.paused, exists (select 1 from swarm_holds h where h.conversation_id = c.id and h.holds_queue)) as paused,
+                exists (select 1 from swarm_holds h where h.conversation_id = c.id and not h.holds_queue and h.lifts_at > $2) as may_overspend, c.pending_runner is not null as moving,
                 coalesce(d.swarm_overseer, false) as overseer,
                 exists (select 1 from group_connections g where g.messenger_id = a.id and g.revoked_at is null) as messenger,
                 (select count(*) from queued_prompts q where q.conversation_id = c.id) as queued,
                 case when c.status in ('working', 'input') and not {} then
                     (select extract(epoch from now() - e.created_at)::bigint from events e where e.conversation_id = c.id and e.kind = 'user_message' order by e.seq desc limit 1)
-                end as turn_seconds
+                end as turn_seconds,
+                coalesce(
+                    (select case when w.taken_at > $2 - interval '1 hour' then (w.copy->>'commits_last_hour')::bigint when w.copy->>'commits_last_hour' is not null then 0 end from working_copies w where w.conversation_id = c.id and w.node_id = c.node_id),
+                    (select 0 from worktrees t join project_checkouts p on p.id = t.checkout_id where p.node_id = c.node_id and (c.cwd = t.path or starts_with(c.cwd, t.path || '/')) limit 1)
+                )::bigint as commits_1h
          from conversations c left join assistants a on a.conversation_id = c.id and a.archived_at is null left join duties d on d.assistant_id = a.id
          where c.owner = $1 and c.archived_at is null
            and (a.id is not null or (c.managed_by is not null and c.flagged_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent'))
@@ -306,6 +323,7 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
         turn_has_ended_of("c.id"),
     )))
     .bind(owner)
+    .bind((state.config.clock)())
     .fetch_all(&state.pool)
     .await?;
 
@@ -378,12 +396,12 @@ async fn flags_of(state: &AppState, agents: &[SwarmAgent], tokens: &HashMap<Uuid
     Ok(flags.collect())
 }
 
-async fn budgets_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<GroupBudget>> {
+async fn budgets_of(state: &AppState, owner: Uuid, now: DateTime<Utc>) -> ApiResult<Vec<GroupBudget>> {
     let budgets = sqlx::query_as::<_, GroupBudget>(sqlx::AssertSqlSafe(format!(
         "select b.group_id, g.name, b.daily_tokens, coalesce((
                 select sum(spent.tokens) from (
                     select u.conversation_id, sum(u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens) as tokens
-                    from usage_turns u where u.owner = $1 and u.day = (now() at time zone 'utc')::date group by u.conversation_id
+                    from usage_turns u where u.owner = $1 and u.day = $2 group by u.conversation_id
                 ) spent
                 where exists (select 1 from conversations where id = spent.conversation_id and (managed_by is not null or assistant_id is not null) and {CONVERSATION_GROUP_SQL} = b.group_id)
             ), 0)::bigint as used_today
@@ -391,6 +409,7 @@ async fn budgets_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<GroupBudget>
          where b.owner = $1 order by g.created_at, g.id"
     )))
     .bind(owner)
+    .bind(now.date_naive())
     .fetch_all(&state.pool)
     .await?;
 
@@ -491,7 +510,7 @@ pub async fn usage_for(state: &AppState, owner: Uuid, group: Option<Uuid>) -> Ap
                 tokens_24h: used.day,
                 cost_24h: used.cost,
                 turn_seconds: agent.turn_seconds,
-                commits_1h: None,
+                commits_1h: agent.commits_1h,
                 queued: agent.queued,
                 flags: flags.remove(&agent.conversation_id).unwrap_or_default(),
             }
@@ -509,7 +528,7 @@ pub async fn usage_for(state: &AppState, owner: Uuid, group: Option<Uuid>) -> Ap
         })
         .collect();
 
-    let budget = Budget { daily_tokens: crate::swarm::daily_cap(state, owner).await?, used_today: crate::swarm::tokens_today(state, owner).await?, groups: budgets_of(state, owner).await? };
+    let budget = Budget { daily_tokens: crate::swarm::daily_cap(state, owner).await?, used_today: crate::swarm::tokens_today(state, owner).await?, groups: budgets_of(state, owner, (state.config.clock)()).await? };
     let mut usage = Usage { budget, windows, rows };
     usage.sort("tokens_1h", true);
 
@@ -609,19 +628,28 @@ pub async fn moved(state: &AppState, owner: Uuid, conversation_id: Uuid, reason:
     Ok(())
 }
 
-pub async fn pause_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, reason: &str) -> ApiResult<String> {
+pub async fn pause_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, reason: &str, lifts_at: Option<DateTime<Utc>>) -> ApiResult<String> {
     let agent = agent_in(state, owner, conversation_id).await?;
+    let on_duty = agent.assistant_id.filter(|_| agent.duty_state.is_some());
 
     if agent.turn_seconds.is_some() && !state.hub.is_online(agent.node_id) {
         return Err(crate::nodes::node_offline());
     }
 
-    match agent.assistant_id.filter(|_| agent.duty_state.is_some()) {
-        Some(assistant_id) => crate::duties::pause_for(state, assistant_id).await?,
-        None => {
-            sqlx::query("insert into swarm_holds (conversation_id) values ($1) on conflict (conversation_id) do nothing").bind(conversation_id).execute(&state.pool).await?;
-        }
+    if let Some(assistant_id) = on_duty {
+        crate::duties::pause_for(state, assistant_id).await?;
     }
+
+    sqlx::query(
+        "insert into swarm_holds (conversation_id, holds_queue, carries_on, lifts_at) values ($1, $2, $3, $4)
+         on conflict (conversation_id) do update set held_at = excluded.held_at, holds_queue = excluded.holds_queue, carries_on = excluded.carries_on, lifts_at = excluded.lifts_at",
+    )
+    .bind(conversation_id)
+    .bind(on_duty.is_none())
+    .bind(on_duty.is_some() || agent.turn_seconds.is_some())
+    .bind(lifts_at)
+    .execute(&state.pool)
+    .await?;
 
     if agent.turn_seconds.is_some() {
         crate::prompts::stop(state, owner, conversation_id).await?;
@@ -636,18 +664,78 @@ pub async fn pause_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, r
 }
 
 pub async fn is_held(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
-    let held = sqlx::query_scalar::<_, bool>("select exists (select 1 from swarm_holds where conversation_id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+    let held = sqlx::query_scalar::<_, bool>("select exists (select 1 from swarm_holds where conversation_id = $1 and holds_queue)").bind(conversation_id).fetch_one(&state.pool).await?;
 
     Ok(held)
 }
 
 pub async fn release(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<()> {
-    let released = sqlx::query("delete from swarm_holds h using conversations c where h.conversation_id = $1 and c.id = h.conversation_id and c.owner = $2").bind(conversation_id).bind(owner).execute(&state.pool).await?;
+    let released = sqlx::query("update swarm_holds h set holds_queue = false, carries_on = false from conversations c where h.holds_queue and h.conversation_id = $1 and c.id = h.conversation_id and c.owner = $2").bind(conversation_id).bind(owner).execute(&state.pool).await?;
 
     if released.rows_affected() > 0 {
         crate::swarm::changed(state, owner);
         changed(state, owner);
     }
+
+    Ok(())
+}
+
+pub async fn stays_paused(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
+    sqlx::query("update swarm_holds h set carries_on = false from conversations c where c.id = h.conversation_id and c.assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+
+    Ok(())
+}
+
+async fn lift_due(state: &AppState) -> ApiResult<()> {
+    let due = sqlx::query_as::<_, DueHold>("select h.conversation_id, c.owner, c.assistant_id, h.holds_queue, h.carries_on from swarm_holds h join conversations c on c.id = h.conversation_id where h.lifts_at <= $1 and c.archived_at is null order by h.held_at, h.conversation_id")
+        .bind((state.config.clock)())
+        .fetch_all(&state.pool)
+        .await?;
+
+    for hold in due {
+        let conversation_id = hold.conversation_id;
+
+        if let Err(error) = lift(state, hold).await {
+            let cause = error.into_cause();
+            tracing::warn!("could not lift the budget pause of {conversation_id}: {cause}");
+        }
+    }
+
+    Ok(())
+}
+
+async fn lift(state: &AppState, hold: DueHold) -> ApiResult<()> {
+    let DueHold { conversation_id, owner, assistant_id, holds_queue, carries_on } = hold;
+
+    if let Some(assistant_id) = assistant_id.filter(|_| carries_on && !holds_queue) {
+        crate::duties::resume_for(state, assistant_id).await?;
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let lifted = sqlx::query_scalar::<_, bool>("delete from swarm_holds where conversation_id = $1 and lifts_at <= $2 returning holds_queue").bind(conversation_id).bind((state.config.clock)()).fetch_optional(&mut *tx).await?;
+
+    if lifted != Some(true) {
+        tx.commit().await?;
+        changed(state, owner);
+
+        return Ok(());
+    }
+
+    if carries_on && !crate::prompts::has_queued(&mut *tx, conversation_id).await? {
+        crate::store::enqueue(&mut tx, conversation_id, CARRY_ON, &[], None).await?;
+    }
+
+    tx.commit().await?;
+    crate::store::publish_queue(state, owner, conversation_id).await?;
+
+    if crate::chats::is_chat(&crate::store::find_owned(&state.pool, conversation_id, owner).await?) {
+        crate::chats::pump_queue(state, owner, conversation_id).await?;
+    } else {
+        crate::prompts::pump(state, conversation_id, false).await?;
+    }
+
+    crate::swarm::changed(state, owner);
+    changed(state, owner);
 
     Ok(())
 }
@@ -663,6 +751,7 @@ pub async fn guard_regularly(state: AppState) {
 }
 
 async fn guard(state: &AppState) -> ApiResult<()> {
+    lift_due(state).await?;
     let owners = sqlx::query_scalar::<_, Uuid>("select owner from swarm_group_budgets union select n.created_by from logins l join nodes n on n.id = l.node_id where l.agent = 'claude' and l.state = 'signed_in' and n.revoked_at is null").fetch_all(&state.pool).await?;
 
     for owner in owners {
@@ -676,16 +765,18 @@ async fn guard(state: &AppState) -> ApiResult<()> {
 }
 
 async fn guard_swarm(state: &AppState, owner: Uuid) -> ApiResult<()> {
-    let over_budget: Vec<GroupBudget> = budgets_of(state, owner).await?.into_iter().filter(|budget| budget.used_today >= budget.daily_tokens).collect();
+    let now = (state.config.clock)();
+    let resets_at = (now.date_naive() + Days::new(1)).and_time(NaiveTime::MIN).and_utc();
+    let over_budget: Vec<GroupBudget> = budgets_of(state, owner, now).await?.into_iter().filter(|budget| budget.used_today >= budget.daily_tokens).collect();
     let accounts = accounts_of(state, owner).await?;
 
     for agent in agents_of(state, owner).await?.into_iter().filter(|agent| !agent.paused) {
         let budget = over_budget.iter().find(|budget| agent.group_id == Some(budget.group_id));
         let guarded = match budget {
-            Some(budget) if agent.has_work() => {
+            Some(budget) if agent.has_work() && !agent.may_overspend => {
                 let reason = format!("{} is over its daily budget ({} of {}).", budget.name, grouped(budget.used_today), grouped(budget.daily_tokens));
 
-                pause_agent(state, owner, agent.conversation_id, &reason).await.map(|_| ())
+                pause_agent(state, owner, agent.conversation_id, &reason, Some(resets_at)).await.map(|_| ())
             }
             _ => move_near_limit(state, owner, &agent, &accounts).await,
         };
