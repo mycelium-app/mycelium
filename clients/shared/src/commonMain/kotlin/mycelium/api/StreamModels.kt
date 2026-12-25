@@ -67,6 +67,8 @@ sealed interface StreamMessage {
     data class ArtifactCommentAdded(val artifactId: String) : StreamMessage
     data class ArtifactAccessRequestChanged(val request: ArtifactAccessRequest) : StreamMessage
 
+    data class KnowledgeChanged(val collectionId: String, val pageId: String? = null) : StreamMessage
+
     data class InstructionProposalChanged(val proposal: InstructionProposal) : StreamMessage
 
     data class MessageProposalChanged(val proposal: MessageProposal) : StreamMessage
@@ -183,6 +185,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         )
         "artifact_access_request" -> StreamMessage.ArtifactAccessRequestChanged(MyceliumJson.decodeFromJsonElement(ArtifactAccessRequest.serializer(), element))
         "artifact_comment" -> StreamMessage.ArtifactCommentAdded(element.requireString("artifact_id"))
+        "knowledge_changed" -> StreamMessage.KnowledgeChanged(element.requireString("collection_id"), (element["page_id"] as? JsonPrimitive)?.contentOrNull)
         "instruction_proposal" -> StreamMessage.InstructionProposalChanged(MyceliumJson.decodeFromJsonElement(InstructionProposal.serializer(), element))
         "conversation_connection" -> StreamMessage.ConversationConnectionChanged(MyceliumJson.decodeFromJsonElement(ConversationConnection.serializer(), element))
         "group_connection" -> StreamMessage.GroupConnectionChanged(MyceliumJson.decodeFromJsonElement(GroupConnection.serializer(), element))

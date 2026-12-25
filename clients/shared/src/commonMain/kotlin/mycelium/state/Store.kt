@@ -170,6 +170,7 @@ class Store(
     val heldState = HeldState()
     val pinDismissals = PinDismissals()
     val rowActions = RowActions(scope)
+    val knowledge = KnowledgeStore(api, scope, rowActions)
 
     var viewing: String? = null
 
@@ -387,6 +388,10 @@ class Store(
 
         if (message is StreamMessage.SwarmUsageChanged) {
             swarmUsageChanges.tryEmit(Unit)
+        }
+
+        if (message is StreamMessage.KnowledgeChanged) {
+            knowledge.changed(message.pageId)
         }
 
         if (message is StreamMessage.ScreenOpened) {

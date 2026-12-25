@@ -113,6 +113,7 @@ import mycelium.api.MoveRequest
 import mycelium.api.NodeSummary
 import mycelium.api.NodeWorkingCopy
 import mycelium.api.Project
+import mycelium.state.AllArtifacts
 import mycelium.state.AllGroups
 import mycelium.state.AppState
 import mycelium.state.BreakPhase
@@ -191,9 +192,15 @@ sealed interface Route {
 
     data class App(val uuid: String, val tab: String = AppOverviewTab, val deployment: String? = null, val viewing: Boolean = false) : Route
 
-    data object Artifacts : Route
+    data class Artifacts(val filter: String = AllArtifacts) : Route
 
     data class Artefact(val id: String) : Route
+
+    data class KnowledgePage(val id: String) : Route
+
+    data class InstructionsPage(val layerKey: String) : Route
+
+    data object KnowledgeSearch : Route
 
     data object Activity : Route
 
@@ -733,8 +740,14 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Archive -> ArchiveScreen(store, state, onOpen = { onRoute(Route.Chat(it)) })
                     Route.Apps -> AppsScreen(store, state, platform, onOpenApp = { onRoute(Route.App(it)) }, onViewApp = { onRoute(Route.App(it, viewing = true)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onNewConversation = { onRoute(Route.New) })
                     is Route.App -> AppPage(store, state, platform, route.uuid, route.tab, route.deployment, onBack = { onRoute(Route.Apps) }, onOpenConversation = { onRoute(Route.Chat(it)) }, startViewing = route.viewing, onOpenNodes = { openNodes(null) })
-                    Route.Artifacts -> ArtifactsScreen(store, state, me, platform, onOpen = { onRoute(Route.Artefact(it)) })
-                    is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
+                    is Route.Artifacts -> ArtifactsScreen(store, state, me, platform, route.filter, onOpen = { onRoute(Route.Artefact(it)) })
+                    is Route.KnowledgePage -> KnowledgePageScreen(store, state, route.id, onRoute)
+                    is Route.InstructionsPage -> Bar {
+                        OpenListButton()
+                        BarTitle("Instructions")
+                    }
+                    Route.KnowledgeSearch -> KnowledgeSearchScreen(store, state, onOpenPage = { onRoute(Route.KnowledgePage(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenMemories = { settingsStart = SettingsSection.Memories; onRoute(Route.Settings) })
+                    is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts()) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
                     Route.Team, Route.NewTeamAgent -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewTeamAgent) }, creating = route == Route.NewTeamAgent, onCloseNew = { onRoute(Route.Team) }, team = true)
                     Route.Swarm -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone)
@@ -783,7 +796,8 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "wellness" -> Route.Wellness to null
         "projects" -> Route.Archive to null
         "archive" -> Route.Archive to null
-        "artifacts" -> Route.Artifacts to null
+        "artifacts" -> Route.Artifacts() to null
+        "page" -> argument?.let { Route.KnowledgePage(it) to null }
         "activity" -> Route.Activity to null
         "usage" -> Route.UsageHistory to null
         else -> null
@@ -807,6 +821,7 @@ private const val LoadMoreWithinRows = 10
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 internal const val SwarmMode = "Swarm"
+internal const val ArtefactsMode = "Artefacts"
 
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
@@ -836,6 +851,7 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     Route.New, is Route.NewIn -> WorkspacesMode
     Route.Assistants, is Route.Assistant, Route.NewAssistant, Route.Team, Route.NewTeamAgent, is Route.AssistantSettings -> WorkspacesMode
     Route.Swarm -> SwarmMode
+    is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsMode
     else -> null
 }
 
@@ -912,6 +928,13 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             return@Column
         }
 
+        if (mode == ArtefactsMode) {
+            ArtefactsSidebar(store, state, scope, route, onRoute, Modifier.weight(1f).fillMaxWidth())
+            BreakReminder(store)
+
+            return@Column
+        }
+
         val list = rememberLazyListState()
 
         LaunchedEffect(list) {
@@ -970,10 +993,15 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        val wellness by store.wellness.state.collectAsState()
-
-        BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
+        BreakReminder(store)
     }
+}
+
+@Composable
+private fun BreakReminder(store: Store) {
+    val wellness by store.wellness.state.collectAsState()
+
+    BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
 }
 
 private fun LazyListScope.conversationRows(

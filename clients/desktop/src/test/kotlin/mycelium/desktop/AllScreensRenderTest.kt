@@ -394,7 +394,7 @@ class AllScreensRenderTest {
         shell("new-chat", Route.NewChat, open = null)
         shell("chat", Route.Chat(ChatA), open = ChatA)
         shell("history", Route.Archive, open = null)
-        shell("artefacts", Route.Artifacts, open = null)
+        shell("artefacts", Route.Artifacts(), open = null)
         shell("artefact-viewer", Route.Artefact("a1"), open = null)
         shell("schedules", Route.Settings, open = null)
         shell("assistants", Route.Assistants, open = null)
@@ -413,7 +413,7 @@ class AllScreensRenderTest {
 
         shell("empty-history", Route.Archive, extra = none, open = null)
         shell("empty-schedules", Route.Settings, extra = none, open = null)
-        shell("empty-artefacts", Route.Artifacts, extra = none, open = null)
+        shell("empty-artefacts", Route.Artifacts(), extra = none, open = null)
         shell("empty-assistants", Route.Assistants, extra = none, open = null)
         snap("empty-nodes") { Surface { SettingsScreen(store(none, null), me, "https://mycelium.example.com", startOn = SettingsSection.AccountsAndNodes, onSignOut = {}) } }
     }
@@ -456,7 +456,7 @@ class AllScreensRenderTest {
         shell("new-conversation", Route.New, phone = true, open = null)
         shell("new-chat", Route.NewChat, phone = true, open = null)
         shell("history", Route.Archive, phone = true, open = null)
-        shell("artefacts", Route.Artifacts, phone = true, open = null)
+        shell("artefacts", Route.Artifacts(), phone = true, open = null)
         shell("schedules", Route.Settings, phone = true, open = null)
         shell("assistants", Route.Assistants, phone = true, open = null)
         shell("activity", Route.Activity, phone = true, open = null)

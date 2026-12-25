@@ -53,7 +53,6 @@ import mycelium.state.artifactInGroup
 import mycelium.state.ArtifactPreview
 import mycelium.state.AppState
 import mycelium.state.ArtifactKindFilters
-import mycelium.state.ArtifactTabs
 import mycelium.state.Store
 import mycelium.state.ago
 import mycelium.state.artifactKindName
@@ -97,9 +96,7 @@ internal fun artifactIcon(kind: String): MyIcon = when (kind) {
 }
 
 @Composable
-fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, onOpen: (String) -> Unit = {}) {
-    val colors = MyTheme.colors
-    var tab by remember { mutableStateOf(AllArtifacts) }
+fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, filter: String = AllArtifacts, onOpen: (String) -> Unit = {}) {
     var kindName by remember { mutableStateOf(AnyKind) }
     var query by remember { mutableStateOf("") }
     var projectId by remember { mutableStateOf<String?>(null) }
@@ -113,12 +110,12 @@ fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, o
 
     val kind = ArtifactKindFilters.firstOrNull { it.second == kindName }?.first
     val group = LocalGroupFilter.current
-    val shown = visibleArtifacts(state.artifacts.values.filter { artifactInGroup(it, state, group) }, tab, me.id, kind, query, projectId)
+    val shown = visibleArtifacts(state.artifacts.values.filter { artifactInGroup(it, state, group) }, filter, me.id, kind, query, projectId)
 
     Column(Modifier.fillMaxSize()) {
         Bar {
             OpenListButton()
-            BarTitle("Artefacts")
+            BarTitle(if (filter == AllArtifacts) "Artefacts" else "$filter artefacts")
             Box(Modifier.weight(1f))
             MyButton({ creating = true }, text = "New artefact", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
         }
@@ -130,7 +127,6 @@ fun ArtifactsScreen(store: Store, state: AppState, me: Me, platform: Platform, o
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             ListSearch(query, { query = it }, "artefacts")
-            Segmented(ArtifactTabs, tab, { tab = it }, groupLabel = "Whose artefacts")
             KindFilter(kindName) { kindName = it }
             ProjectFilter(artifactProjects(state.artifacts.values), projectId) { projectId = it }
         }

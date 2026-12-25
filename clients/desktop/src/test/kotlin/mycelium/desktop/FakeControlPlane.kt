@@ -8,6 +8,7 @@ import io.ktor.server.application.install
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
+import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -17,7 +18,7 @@ import kotlinx.coroutines.runBlocking
 
 internal val ListEndpoints = setOf("assistants", "groups", "projects", "model-providers", "workflows", "api-access-requests", "artifact-access-requests", "ssh-access-requests", "assistant-changes", "chat-tool-servers", "group-issues", "instruction-proposals", "message-proposals", "start-proposals", "watches", "actions", "action-proposals", "session", "sessions", "memories", "memory-banks", "forges", "schedules", "schedule-runs")
 
-internal class FakeControlPlane(reply: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>) : AutoCloseable {
+internal class FakeControlPlane(private val uris: MutableList<String>? = null, reply: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>) : AutoCloseable {
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         install(WebSockets)
 
@@ -30,6 +31,7 @@ internal class FakeControlPlane(reply: (method: String, path: String, body: Stri
 
             route("{...}") {
                 handle {
+                    uris?.add(call.request.uri)
                     val (status, body) = reply(call.request.httpMethod.value, call.request.path(), call.receiveText())
 
                     call.respondText(body, ContentType.Application.Json, status)
