@@ -50,6 +50,7 @@ Names an outpost owns, for an outpost called `lab` in the namespace `team-a`:
 | Node state volume claim | `lab-node-state` |
 | Node credential Secret | `lab-node-credential` |
 | Agent sign-ins Secret | `lab-agent-credentials` |
+| Firewall proxy Service | `lab-proxy` |
 | Session pods | `lab-session-<conversation id>` |
 
 A name is up to 40 lowercase letters, numbers and hyphens. Outposts started before outposts existed
@@ -140,6 +141,7 @@ environment variable.
 | `credentials_secret` | `MYCELIUM_KUBERNETES_CREDENTIALS_SECRET` | `mycelium-agent-credentials` |
 | `storage_class` | `MYCELIUM_KUBERNETES_STORAGE_CLASS` | unset: an `emptyDir` workspace |
 | `storage_size` | `MYCELIUM_KUBERNETES_STORAGE_SIZE` | `10Gi` |
+| `proxy_host` | `MYCELIUM_KUBERNETES_PROXY_HOST` | unset: pods connect directly and the firewall does not see their traffic |
 | `resources.requests`, `resources.limits` | none | none |
 
 ```
@@ -158,6 +160,15 @@ memory = "4Gi"
 With a `storage_class`, each conversation gets a persistent volume claim named like its pod, and
 the claim survives the pod so a restarted conversation finds its files. Claims are not deleted
 automatically.
+
+## Firewall
+
+Session pods send their web requests through the node's firewall proxy, at port 7443 of the
+`<outpost>-proxy` Service. An outpost installed before the Service existed runs without it: print the
+manifests again and apply them. `docs/STAGE1.md`, Firewall proxy, lists what is and is not checked.
+
+The proxy port is open to the whole cluster network and refuses anyone without a session's token. The
+token travels unencrypted between the pod and the node.
 
 ## Limitations
 

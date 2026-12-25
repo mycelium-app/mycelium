@@ -745,6 +745,51 @@ node's disk, in an argument or environment variable, or in an event.
 An agent is available when its ACP command resolves on `PATH`. The daemon reports versions from
 `<cmd> --version` where it answers.
 
+### Firewall proxy
+
+The daemon runs one forward proxy for the agents it starts. It listens on 127.0.0.1, on a port kept in
+`<state_dir>/firewall/proxy-port` so agents that outlive a daemon restart find it again. On a Kubernetes node
+it listens on every address at port 7443, and session pods reach it through the outpost's `<outpost>-proxy`
+Service. Each session has its own proxy token, carried in the proxy address. A request without a live token
+gets 407.
+
+HTTPS is opened with a certificate authority the node makes once. Its key is
+`<state_dir>/firewall/ca-key.pem` (mode 0600). Agents read only `<state_dir>/firewall/public/`: the certificate
+and a bundle of the system roots, the daemon's own `NODE_EXTRA_CA_CERTS` and that certificate. The proxy checks
+the real server's certificate itself, against the system roots and `NODE_EXTRA_CA_CERTS`, and uses the daemon's
+own proxy settings to go out.
+
+- Checked going out: the address (also percent-decoded), every header, Basic credentials and the body. Checked coming back: every header and the body. gzip, deflate and zstd bodies are read; a body in another encoding is forwarded unread.
+- A blocked request gets 403 with the firewall's sentence as plain text. A blocked answer gets the same, or is cut off when part of it has already been passed on.
+- Redact replaces the match and drops the compression. Where a replacement would break the request (a body that is not text, Basic credentials, a match that spans several parts of an address), the request is forwarded unchanged and the event says `log`.
+- A body over 16 MB is checked in pieces as it passes. With a known length, a Redact match in text stops it, and the event says `block`. Compressed bodies over 16 MB are not read.
+- Event streams are checked one event at a time, so a keyword split over two events, as in a model's streamed words, is not found. An answer of unknown length that is still open after 2 seconds is passed on line by line.
+- A provider's own credential (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY` and the like, or an OpenCode provider's key) is not matched on requests to that provider. It is matched everywhere else.
+- The `Authorization` header is not checked on requests to the control plane.
+
+What passes through the proxy on each runtime:
+
+| Runtime | Through the proxy | Not through the proxy |
+|---|---|---|
+| Linux node, team agent (keeper sandbox) | Requests by programs that follow the proxy variables: Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python, curl, git over HTTPS, Go | The general list below. The sandbox limits files and Unix sockets, not network connections, so it does not force traffic through the proxy |
+| Linux node, other agents | The same | The general list below, and anything asked of a local service over a Unix socket, such as Docker |
+| Kubernetes pods | The same, when `proxy_host` is set, as the generated manifests do | Everything, when `proxy_host` is not set: outposts installed before this need their manifests applied again. `.env` values are never matched, because the project folder is in the pod. The general list below |
+| macOS node | Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python, curl, git over HTTPS | The general list below. Programs that trust only the system keychain, such as Go programs, fail to connect over HTTPS |
+| Windows node | Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python | The general list below. Programs that trust only the Windows certificate store, such as PowerShell, `curl.exe` and Go programs, fail to connect over HTTPS. An allowed `.envrc` can replace the proxy variables |
+
+On every runtime these are not checked:
+
+- A program that ignores the proxy variables, or a command that unsets or replaces them, including a shell profile that does.
+- Raw sockets and other protocols: SSH, git over SSH, databases, DNS, UDP and QUIC.
+- Requests to localhost and to the control plane's host, which the proxy variables leave out. The control plane checks calls to its own MCP servers.
+- What passes over a WebSocket once it is open. The opening request and answer are checked.
+- Sign-in, the check for which models an agent offers, terminals, SSH sessions and desktop environments, which do not run as an agent's session.
+
+A program that pins certificates, trusts only its own list, or signs in with a client certificate (`kubectl`
+with a kubeconfig, for example) refuses the node's certificate and its connection fails. The daemon logs the
+host. HTTP/2 is not offered, so gRPC fails. A server whose certificate the node does not trust answers 502,
+even when the program was told not to check it.
+
 ### ACP client
 
 The daemon is the ACP client. Per conversation it starts a keeper, then speaks JSON-RPC 2.0 over
