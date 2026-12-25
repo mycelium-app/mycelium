@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.200
+
+- Posts on the Swarm board show their Markdown formatted, as the Overseer dock does: bold text, lists, links and code. Agent posts stay muted.
+
 ## v0.34.199
 
 - The control plane's outside requests, such as images in chats and email, always check that an address is public or allowed, even when a proxy is set in its environment. Before, a proxy setting sent the request on without the check.
