@@ -118,7 +118,7 @@ class GroupScopeTest {
 
     @Test
     fun artefactsShowOnlyTheSelectedGroupsProjects() {
-        show(Route.Artifacts)
+        show(Route.Artifacts())
 
         waitFor("Slop page")
 

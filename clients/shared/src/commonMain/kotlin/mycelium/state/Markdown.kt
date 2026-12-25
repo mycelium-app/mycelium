@@ -42,12 +42,12 @@ enum class ColumnAlign { Start, Center, End }
 
 enum class CalloutKind(val label: String) { Note("Note"), Tip("Tip"), Important("Important"), Warning("Warning"), Caution("Caution") }
 
-private val HeadingLine = Regex("^(#{1,6})\\s+(.*)$")
-private val ListLine = Regex("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$")
+internal val HeadingLine = Regex("^(#{1,6})\\s+(.*)$")
+internal val ListLine = Regex("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$")
 private val CalloutLine = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]\\s*$", RegexOption.IGNORE_CASE)
 private val FootnoteLine = Regex("^\\[\\^([^\\]\\s]+)]:\\s*(.*)$")
 private val TaskText = Regex("^\\[([ xX])](?:\\s+(.*))?$", RegexOption.DOT_MATCHES_ALL)
-private val RuleLine = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
+internal val RuleLine = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
 private val ImageMarkup = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+\"([^\"]*)\")?\\)")
 private val FileLine = Regex("^\\[([^\\]\\n]+)]\\(\\/api\\/v1\\/attachments\\/([0-9a-f]{64})\\s+\"([^\"\\s]+) (\\d+)\"\\)$")
 private val TableDivider = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")

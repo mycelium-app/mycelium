@@ -28,6 +28,16 @@ data class KnowledgeCollection(
 )
 
 @Serializable
+data class CreateKnowledgeCollectionRequest(val name: String)
+
+@Serializable
+data class PatchKnowledgeCollectionRequest(
+    val name: String? = null,
+    val restricted: Boolean? = null,
+    @SerialName("group_ids") val groupIds: List<String>? = null,
+)
+
+@Serializable
 data class KnowledgeProposal(
     val id: String,
     @SerialName("author_name") val authorName: String,
@@ -52,4 +62,40 @@ data class KnowledgePage(
 )
 
 @Serializable
+data class CreateKnowledgePageRequest(
+    @SerialName("collection_id") val collectionId: String,
+    @SerialName("parent_id") val parentId: String? = null,
+    val title: String,
+)
+
+@Serializable
+data class PatchKnowledgePageRequest(
+    val title: String? = null,
+    val body: String? = null,
+    @SerialName("base_edited_at") val baseEditedAt: String? = null,
+)
+
+@Serializable
 data class SaveInstructionsPageRequest(val body: String, val base: String)
+
+object KnowledgeKinds {
+    const val Everything = "everything"
+    const val Pages = "pages"
+    const val Artefacts = "artefacts"
+    const val Memories = "memories"
+}
+
+@Serializable
+data class KnowledgeHit(
+    val kind: String,
+    val id: String,
+    val title: String,
+    @SerialName("collection_id") val collectionId: String? = null,
+    @SerialName("collection_name") val collectionName: String? = null,
+    val path: List<String> = emptyList(),
+    @SerialName("snippet_html") val snippetHtml: String = "",
+    @SerialName("edited_at") val editedAt: String? = null,
+)
+
+@Serializable
+data class KnowledgeSearchResults(val results: List<KnowledgeHit> = emptyList(), val total: Int = 0)

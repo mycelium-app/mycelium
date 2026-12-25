@@ -150,7 +150,7 @@ class SubtitleScreensRenderTest {
     }
 
     @Test
-    fun anEmptyArtefactListIsOneLine() = everyWidth(Route.Artifacts, "empty-artefacts", "No artefacts.")
+    fun anEmptyArtefactListIsOneLine() = everyWidth(Route.Artifacts(), "empty-artefacts", "No artefacts.")
 
     @Test
     fun anEmptyAssistantListIsOneLine() = everyWidth(Route.Assistants, "empty-assistants", "No assistants.")

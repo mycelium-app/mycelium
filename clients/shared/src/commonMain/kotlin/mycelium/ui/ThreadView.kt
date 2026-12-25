@@ -943,11 +943,12 @@ private fun ListBlock(items: List<MarkdownListItem>, textStyle: TextStyle, block
     }
 }
 
-private val InlineLink = Regex("\\[([^\\]]+)]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)")
-private val InlineImage = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)")
+internal val InlineLink = Regex("\\[([^\\]]+)]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)")
+internal val InlineImage = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)")
 private val FootnoteReference = Regex("\\[\\^([^\\]\\s]+)]")
-private val BareUrl = Regex("<(https?://[^>\\s]+)>|https?://[^\\s<>]+")
-private const val UrlTrailing = ".,;:!?)]}'\""
+internal val BareUrl = Regex("<(https?://[^>\\s]+)>|https?://[^\\s<>]+")
+internal const val UrlTrailing = ".,;:!?)]}'\""
+internal val InlineMarkers = listOf("***", "**", "__", "~~", "`", "*", "_", "~", "^")
 
 class PathBadges(val background: Color, val open: ((String) -> Unit)?)
 
@@ -1024,7 +1025,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeColor: Color,
             continue
         }
 
-        val marker = listOf("***", "**", "__", "~~", "`", "*", "_", "~", "^").firstOrNull { text.startsWith(it, index) }
+        val marker = InlineMarkers.firstOrNull { text.startsWith(it, index) }
         val close = if (marker == null) -1 else closingMarker(text, marker, index, previous)
 
         if (marker == null || close < 0) {
@@ -1060,7 +1061,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeColor: Color,
     }
 }
 
-private fun closingMarker(text: String, marker: String, index: Int, previous: Char): Int {
+internal fun closingMarker(text: String, marker: String, index: Int, previous: Char): Int {
     val opens = index + marker.length
 
     if (marker == "`") {

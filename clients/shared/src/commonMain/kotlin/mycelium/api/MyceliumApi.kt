@@ -1151,6 +1151,41 @@ class MyceliumApi(
         call("/artifacts/$id") { client.delete(it) { authorise() } }
     }
 
+    suspend fun createKnowledgeCollection(name: String): KnowledgeCollection =
+        call("/knowledge/collections") { client.post(it) { authorise(); json(CreateKnowledgeCollectionRequest(name)) } }.body()
+
+    suspend fun patchKnowledgeCollection(id: String, request: PatchKnowledgeCollectionRequest) {
+        call("/knowledge/collections/$id") { client.patch(it) { authorise(); json(request) } }
+    }
+
+    suspend fun deleteKnowledgeCollection(id: String) {
+        call("/knowledge/collections/$id") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun knowledgePage(id: String): KnowledgePage = call("/knowledge/pages/$id") { client.get(it) { authorise() } }.body()
+
+    suspend fun createKnowledgePage(request: CreateKnowledgePageRequest): KnowledgePage =
+        call("/knowledge/pages") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun patchKnowledgePage(id: String, request: PatchKnowledgePageRequest): KnowledgePage =
+        call("/knowledge/pages/$id") { client.patch(it) { authorise(); json(request) } }.body()
+
+    suspend fun deleteKnowledgePage(id: String) {
+        call("/knowledge/pages/$id") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun searchKnowledge(query: String, kind: String, collectionId: String?, limit: Int, offset: Int): KnowledgeSearchResults =
+        call("/knowledge/search") {
+            client.get(it) {
+                authorise()
+                parameter("q", query)
+                parameter("kind", kind)
+                collectionId?.let { id -> parameter("collection", id) }
+                parameter("limit", limit)
+                parameter("offset", offset)
+            }
+        }.body()
+
     suspend fun schedules(): List<Schedule> = call("/schedules") { client.get(it) { authorise() } }.body()
 
     suspend fun createSchedule(request: CreateScheduleRequest): Schedule =

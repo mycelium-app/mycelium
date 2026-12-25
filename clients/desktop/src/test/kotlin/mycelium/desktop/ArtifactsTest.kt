@@ -30,7 +30,10 @@ import mycelium.DeviceInfo
 import mycelium.Platform
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
+import mycelium.state.AllArtifacts
+import mycelium.state.PublicArtifacts
 import mycelium.state.Store
+import mycelium.state.YourArtifacts
 import mycelium.ui.ArtifactsScreen
 import mycelium.ui.MyceliumTheme
 import org.junit.Rule
@@ -79,7 +82,7 @@ class ArtifactsScreenTest {
     private val platform = ArtifactsPlatform()
     private val opened = CopyOnWriteArrayList<String>()
 
-    private fun showArtifacts(list: String = Artifacts, accessRequests: String = "[]", links: String = "[]") {
+    private fun showArtifacts(list: String = Artifacts, filter: String = AllArtifacts, accessRequests: String = "[]", links: String = "[]") {
         var linked = true
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
@@ -103,7 +106,7 @@ class ArtifactsScreenTest {
             MyceliumTheme(true) {
                 val state by store.state.collectAsState()
 
-                ArtifactsScreen(store, state, Me("u1", "person@example.test", "Person"), platform, onOpen = { opened += it })
+                ArtifactsScreen(store, state, Me("u1", "person@example.test", "Person"), platform, filter, onOpen = { opened += it })
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Edited", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -147,20 +150,16 @@ class ArtifactsScreenTest {
     }
 
     @Test
-    fun theYoursTabHidesArtifactsOwnedByOthers() {
-        showArtifacts()
-
-        rule.onNode(hasText("Yours") and isSelectable()).performClick()
+    fun theYoursFilterHidesArtifactsOwnedByOthers() {
+        showArtifacts(filter = YourArtifacts)
 
         assertTrue(shown("Planning board"))
         assertFalse(shown("Release notes"))
     }
 
     @Test
-    fun thePublicTabShowsOnlyArtefactsWithAPublicLink() {
-        showArtifacts()
-
-        rule.onNode(hasText("Public") and isSelectable()).performClick()
+    fun thePublicFilterShowsOnlyArtefactsWithAPublicLink() {
+        showArtifacts(filter = PublicArtifacts)
 
         assertTrue(shown("Release notes"))
         assertFalse(shown("Planning board"))

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,16 +127,17 @@ private class InstructionsDraft(private val store: Store, private val layer: Str
 }
 
 @Composable
-fun InstructionsPage(store: Store, state: AppState, layer: String, onOpenConversation: (String) -> Unit) {
+fun InstructionsPage(store: Store, state: AppState, layer: String, onOpenConversation: (String) -> Unit, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
     val draft = remember(store, layer) { InstructionsDraft(store, layer) }
+    val knowledge by store.knowledge.state.collectAsState()
     val page = draft.page
     val text = draft.text
     val known = state.instructionProposals.values.filter { it.layer == layer }.map { Triple(it.id, it.state, it.outOfDate) }.toSet()
 
-    LaunchedEffect(draft, known) {
+    LaunchedEffect(draft, known, knowledge.revision) {
         draft.refresh()
     }
 
@@ -156,7 +158,7 @@ fun InstructionsPage(store: Store, state: AppState, layer: String, onOpenConvers
 
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Artefacts sections")
             BarTitle(page?.title ?: "Instructions", Modifier.weight(1f))
 
             if (page != null) {
@@ -191,7 +193,7 @@ fun InstructionsPage(store: Store, state: AppState, layer: String, onOpenConvers
 
                 draft.pieces.forEachIndexed { index, piece ->
                     when (piece) {
-                        is PagePiece.Text -> KnowledgeEditor(piece.text, { draft.type(index, it) }, label = "${page.title} instructions", onOpenLink = { platform?.openUrl(it) })
+                        is PagePiece.Text -> KnowledgeEditor(piece.text, { draft.type(index, it) }, label = "${page.title} instructions", onOpenLink = { openKnowledgeLink(it, platform, onRoute) })
                         is PagePiece.Change -> {
                             TrackedChange(piece)
 

@@ -11,6 +11,7 @@ import mycelium.api.ApiException
 import mycelium.api.ControlPlaneUnreachable
 
 enum class RowVerb(val running: String, val infinitive: String) {
+    Create("Creating", "create"),
     Archive("Archiving", "archive"),
     Restore("Restoring", "restore"),
     Delete("Deleting", "delete"),

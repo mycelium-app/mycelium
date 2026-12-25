@@ -115,7 +115,7 @@ class ArtefactViewerTest {
 
     @Test
     fun clickingACardOnTheArtifactsScreenOpensTheFullViewWithTheAttachedChat() {
-        show(Route.Artifacts)
+        show(Route.Artifacts())
 
         rule.waitUntil(5_000) { shown("Planning board") }
         rule.onNodeWithContentDescription("Open Planning board").performClick()
@@ -127,7 +127,7 @@ class ArtefactViewerTest {
 
     @Test
     fun aNewLatestVersionReloadsTheViewer() {
-        show(Route.Artifacts)
+        show(Route.Artifacts())
 
         rule.waitUntil(5_000) { shown("Planning board") }
         rule.onNodeWithContentDescription("Open Planning board").performClick()
@@ -141,7 +141,7 @@ class ArtefactViewerTest {
 
     @Test
     fun aMarkdownArtefactIsDrawnNativelyWithoutTheWebView() {
-        show(Route.Artifacts)
+        show(Route.Artifacts())
 
         rule.waitUntil(5_000) { shown("Release notes") }
         rule.onNodeWithContentDescription("Open Release notes").performClick()
