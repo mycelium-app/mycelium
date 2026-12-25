@@ -62,6 +62,38 @@ fn the_public_guard_refuses_private_loopback_and_embedded_private_addresses_but_
 }
 
 #[tokio::test]
+async fn a_proxy_in_the_environment_does_not_carry_a_guarded_request_past_the_address_checks() {
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let contacted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let noticed = contacted.clone();
+
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+
+        while let Ok((mut stream, _)) = proxy.accept().await {
+            noticed.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await;
+        }
+    });
+
+    for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+        unsafe { std::env::set_var(name, &proxy_url) };
+    }
+
+    for name in ["NO_PROXY", "no_proxy"] {
+        unsafe { std::env::remove_var(name) };
+    }
+
+    let public = public_client(&PublicFetchRouting::default()).unwrap();
+    let refused = mycelium_control::test_support::traces::send(public.get("https://localhost/")).await.unwrap_err();
+    let _ = mycelium_control::test_support::traces::send(client().unwrap().get("http://metadata.example.test/")).await;
+
+    assert!(was_refused(&refused), "{refused:?}");
+    assert!(!contacted.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[tokio::test]
 async fn the_public_client_refuses_loopback_by_literal_and_by_name() {
     let client = public_client(&PublicFetchRouting::default()).unwrap();
 

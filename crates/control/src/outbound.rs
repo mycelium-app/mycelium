@@ -184,7 +184,7 @@ where
 }
 
 fn builder(policy: Policy) -> reqwest::ClientBuilder {
-    reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).dns_resolver(Resolver { policy: policy.clone() }).connector_layer(LiteralGuard { policy })
+    reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).dns_resolver(Resolver { policy: policy.clone() }).connector_layer(LiteralGuard { policy })
 }
 
 pub fn client() -> reqwest::Result<reqwest::Client> {
