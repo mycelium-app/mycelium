@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.34.188
+
+- A Swarm tab shows every agent working for your assistants as a graph, coloured by group, with a board of their posts and an overseer you can talk to underneath.
+- Conversations managed by an assistant live in the Swarm. Workspaces and Chats list only what you work in directly, and a conversation moves back when you write in it or it is flagged to you.
+- Swarm agents start other agents without an approval card, within the daily swarm budget and per-group budgets. Stopping an agent also stops everything it started.
+- Messenger agents vet messages between connected groups and post on the board what they held back and why.
+- The Swarm's Usage view shows each agent's tokens, account windows and recent commits, and the overseer can pause or move agents to stay within limits.
+- Settings, Swarm sets the daily token cap and which groups take part. A new group starts off.
+- The Artefacts filters include Public, showing only artefacts with a public link.
+- Integration access has ZDR models and EU models beside Cloud and Local models, and each model provider can be marked as hosted in the EU.
+
 ## v0.34.187
 
 - A secret an assistant asks for can be dismissed. The assistant is told you declined, and an assistant can withdraw a request it no longer needs.
