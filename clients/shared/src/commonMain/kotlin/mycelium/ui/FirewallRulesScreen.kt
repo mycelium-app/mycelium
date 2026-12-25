@@ -45,6 +45,7 @@ import mycelium.api.WayOutgoing
 import mycelium.state.AppState
 import mycelium.state.Store
 import mycelium.state.builtIn
+import mycelium.state.everyAgent
 import mycelium.state.rulesOf
 import mycelium.state.saved
 import mycelium.state.utcStamp
@@ -83,7 +84,8 @@ private fun scopeText(rule: FirewallRule, state: AppState): String {
 @Composable
 private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allowance: FirewallAllowance, colours: Map<String?, Color>) {
     val colors = MyTheme.colors
-    val agent = agentOf(allowance.assistantId, allowance.conversationId, state, allowance.agentName)
+    val agent = agentOf(allowance.assistantId, allowance.conversationId, state, allowance.agentName.orEmpty())
+    val name = if (allowance.everyAgent) "All agents" else agent.name
     val origin = if (allowance.automatic) "automatic" else allowance.createdAt?.let { "since ${utcStamp(it, LocalClock.current.now())}" }
 
     Row(
@@ -93,13 +95,19 @@ private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allo
     ) {
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2_5), itemVerticalAlignment = Alignment.CenterVertically) {
             Label("Allowed", style = Tokens.Type.Meta, color = colors.textMuted)
-            AgentName(agent, colours)
+
+            if (allowance.everyAgent) {
+                Label(name)
+            } else {
+                AgentName(agent, colours)
+            }
+
             allowance.variable?.let { Label(it, style = Tokens.Type.Code) }
             Label(listOfNotNull(allowance.destination, origin).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
         if (allowance.saved) {
-            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = listOfNotNull("Remove ${agent.name} from ${rule.name}", allowance.variable, allowance.destination).joinToString(), size = ButtonSize.Sm, muted = true)
+            MyButton({ store.firewall.stopAllowing(name, allowance) }, text = "Remove", description = listOfNotNull("Remove $name from ${rule.name}", allowance.variable, allowance.destination).joinToString(), size = ButtonSize.Sm, muted = true)
         }
     }
 }

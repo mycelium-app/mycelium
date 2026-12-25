@@ -22,9 +22,7 @@ const val FirewallMask = "••••••••••••"
 
 const val FirewallEventPage = 100
 
-private val VariableMatches = listOf("Secret ", ".env value ")
-
-private val NamedMatches = VariableMatches + "Email "
+private val NamedMatches = listOf("Secret ", ".env value ", "Email ")
 
 data class FirewallFilter(val way: String? = null, val action: String? = null)
 
@@ -57,10 +55,10 @@ fun FirewallState.eventsFor(filter: FirewallFilter): List<FirewallEvent> {
 
 fun FirewallState.allowanceFor(event: FirewallEvent): FirewallAllowance? = allowances
     .filter { it.ruleId == event.ruleId && it.destination == event.destination && (it.variable == null || it.variable == event.variable) }
-    .filter { if (it.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
+    .filter { it.everyAgent || if (it.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
     .minByOrNull { it.once }
 
-val FirewallEvent.variable: String? get() = VariableMatches.firstOrNull { label.startsWith(it) }?.let { label.removePrefix(it) }
+val FirewallAllowance.everyAgent: Boolean get() = assistantId == null && conversationId == null
 
 val FirewallAllowance.saved: Boolean get() = !id.startsWith(PendingPrefix)
 

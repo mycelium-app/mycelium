@@ -58,7 +58,7 @@ data class FirewallAllowance(
     val destination: String? = null,
     val variable: String? = null,
     val once: Boolean,
-    @SerialName("agent_name") val agentName: String = "",
+    @SerialName("agent_name") val agentName: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     val automatic: Boolean = false,
 )
@@ -97,6 +97,7 @@ data class FirewallEvent(
     @SerialName("rule_id") val ruleId: String,
     @SerialName("rule_name") val ruleName: String,
     val label: String,
+    val variable: String? = null,
     val action: String,
     val request: String,
     val excerpt: String,
