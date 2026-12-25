@@ -19,6 +19,7 @@ fun SwarmSettingsSection(store: Store) {
     LaunchedEffect(Unit) {
         store.load { store.refreshSwarmSettings() }
         store.load { store.refreshSwarm() }
+        store.load { store.refreshGroups() }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
