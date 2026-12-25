@@ -1590,8 +1590,7 @@ impl Daemon {
             relay = Some((url, relayed.addresses));
 
             let through_proxy = self.proxy.environment(&token);
-            let provider_key = provider.as_ref().and_then(|provider| provider.key.as_deref().map(|key| (provider.address.as_str(), key)));
-            self.firewall.trust_provider(conversation_id, provider_key);
+            self.firewall.trust_provider(conversation_id, provider.as_ref().map(|provider| (provider.address.as_str(), provider.key.as_deref())));
 
             let proxy_file = match crate::secrets_file::write_named(&session_dir, "firewall.env", &through_proxy) {
                 Ok(file) => file,

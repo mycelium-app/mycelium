@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 const RULES_PREFIX: &str = "rules-";
+const RECORDED_FILE: &str = "recorded.json";
 const ENV_FILES: [&str; 2] = [".env", ".env.local"];
 const SECRET_NAMES: [&str; 8] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE", "AUTH"];
 const ORDINARY_VALUES: [&str; 3] = ["production", "development", "true"];
@@ -25,6 +26,7 @@ pub struct Engine {
     rules: HashMap<Uuid, RuleSet>,
     owners: HashMap<Uuid, Uuid>,
     used: HashSet<Uuid>,
+    recorded: HashSet<(Uuid, Uuid, String)>,
 }
 
 impl Engine {
@@ -84,6 +86,8 @@ struct Session {
     #[serde(default)]
     own_credentials: Vec<(String, String)>,
     #[serde(default)]
+    model_hosts: Vec<String>,
+    #[serde(default)]
     servers: HashMap<String, String>,
 }
 
@@ -113,6 +117,8 @@ impl Firewall {
                 writing(&firewall.engine).update(owner, RuleSet { rules, mycelium_key_prefixes, allowances });
             }
         }
+
+        writing(&firewall.engine).recorded = std::fs::read(firewall.dir.join(RECORDED_FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
 
         firewall
     }

@@ -1,5 +1,5 @@
 use super::authority::Authority;
-use super::{Firewall, reading, writing};
+use super::{Firewall, RECORDED_FILE, reading, writing};
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -66,6 +66,8 @@ const PROVIDER_CREDENTIALS: [(&str, &str); 9] = [
     ("CODEX_API_KEY", "chatgpt.com"),
     ("MISTRAL_API_KEY", "mistral.ai"),
 ];
+const MODEL_HOSTS: [&str; 7] = ["api.anthropic.com", "api.openai.com", "eu.api.openai.com", "us.api.openai.com", "chatgpt.com", "api.mistral.ai", "codestral.mistral.ai"];
+const MODEL_ADDRESS_VARIABLES: [&str; 2] = ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"];
 const HOP_BY_HOP: [HeaderName; 9] = [
     header::CONNECTION,
     header::PROXY_AUTHORIZATION,
@@ -117,6 +119,7 @@ struct Inspector {
     way: Way,
     destination: String,
     request: String,
+    with_model: bool,
 }
 
 enum Gathered {
@@ -284,7 +287,7 @@ impl Proxy {
         let (parts, body) = request.into_parts();
         let target = parts.uri.path_and_query().map_or("/", |target| target.as_str()).to_string();
         let shown: String = format!("{} {}://{}{target}", parts.method, origin.scheme, origin.authority);
-        let inspector = Inspector { firewall: self.firewall.clone(), context: Arc::new(context), way: Way::Outgoing, destination: origin.destination.clone(), request: shown };
+        let inspector = Inspector { firewall: self.firewall.clone(), context: Arc::new(context), way: Way::Outgoing, destination: origin.destination.clone(), request: shown, with_model: self.firewall.is_model_host(conversation_id, &origin.host) };
         let length = parts.headers.get(header::CONTENT_LENGTH).cloned();
         let encoding = text_of(&parts.headers, header::CONTENT_ENCODING);
         let is_form = text_of(&parts.headers, header::CONTENT_TYPE).is_some_and(|kind| kind.starts_with("application/x-www-form-urlencoded"));
@@ -450,16 +453,25 @@ impl Origin {
 }
 
 impl Firewall {
-    pub fn trust_provider(&self, conversation_id: Uuid, provider: Option<(&str, &str)>) {
-        let host = provider.and_then(|(address, _)| reqwest::Url::parse(address).ok()).and_then(|url| url.host_str().map(str::to_string));
+    pub fn trust_provider(&self, conversation_id: Uuid, provider: Option<(&str, Option<&str>)>) {
+        let host_of = |address: &str| reqwest::Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_string));
+        let host = provider.and_then(|(address, _)| host_of(address));
 
         self.change(conversation_id, |session| {
+            let given = session.environment.iter().filter(|(name, _)| MODEL_ADDRESS_VARIABLES.contains(&name.as_str())).map(|(_, address)| address.clone());
+            let inherited = MODEL_ADDRESS_VARIABLES.iter().filter_map(|name| std::env::var(name).ok());
+            session.model_hosts = given.chain(inherited).filter_map(|address| host_of(&address)).chain(host.clone()).collect();
+
             let held = session.environment.iter().chain(&session.env_values);
             session.own_credentials = match (provider, host) {
-                (Some((_, key)), Some(host)) => held.filter(|(_, value)| value.trim() == key).map(|(name, _)| (name.clone(), host.clone())).collect(),
+                (Some((_, Some(key))), Some(host)) => held.filter(|(_, value)| value.trim() == key).map(|(name, _)| (name.clone(), host.clone())).collect(),
                 _ => Vec::new(),
             };
         });
+    }
+
+    fn is_model_host(&self, conversation_id: Uuid, host: &str) -> bool {
+        MODEL_HOSTS.contains(&host) || reading(&self.sessions).get(&conversation_id).is_some_and(|session| session.model_hosts.iter().any(|own| own == host))
     }
 
     fn network_context(&self, conversation_id: Uuid, host: &str) -> Option<SessionContext> {
@@ -474,17 +486,25 @@ impl Firewall {
         Some(context)
     }
 
-    fn inspect(&self, context: &SessionContext, exchange: &Exchange<'_>, parts: &[Part]) -> Result<Vec<String>, String> {
+    fn inspect(&self, context: &SessionContext, exchange: &Exchange<'_>, with_model: bool, parts: &[Part]) -> Result<Vec<String>, String> {
         let mut engine = writing(&self.engine);
-        let verdicts: Vec<Verdict> = parts.iter().map(|part| treated(engine.check(context, exchange.way, exchange.kind, exchange.destination, &part.text), part.treatment)).collect();
+        let treatment = |part: &Part| if with_model { Treatment::Keep } else { part.treatment };
+        let verdicts: Vec<Verdict> = parts.iter().map(|part| treated(engine.check(context, exchange.way, exchange.kind, exchange.destination, &part.text), treatment(part))).collect();
         let passed: Result<Vec<String>, String> = verdicts.iter().zip(parts).map(|(verdict, part)| mycelium_proto::firewall::apply(verdict, &part.text).map_err(|blocked| blocked.message())).collect();
         let mut reported = HashSet::new();
+        let recorded_before = engine.recorded.len();
 
         for (verdict, part) in verdicts.iter().zip(parts) {
             for found in &verdict.matches {
                 let happened = passed.is_ok() || found.action == FirewallAction::Block;
 
-                if happened && reported.insert((found.rule_id, found.label.clone())) {
+                let is_new = happened
+                    && match with_model && found.action != FirewallAction::Block {
+                        true => engine.recorded.insert((context.conversation_id, found.rule_id, exchange.destination.to_string())),
+                        false => reported.insert((found.rule_id, found.label.clone())),
+                    };
+
+                if is_new {
                     let start = part.text.floor_char_boundary(found.range.start.saturating_sub(OVERLAP));
                     let end = part.text.ceil_char_boundary(found.range.end + OVERLAP);
                     let near = Match { range: found.range.start - start..found.range.end - start, ..found.clone() };
@@ -494,6 +514,10 @@ impl Firewall {
                     let _ = self.out.send(NodeToControl::FirewallEvent(event));
                 }
             }
+        }
+
+        if engine.recorded.len() > recorded_before {
+            self.keep(RECORDED_FILE, &engine.recorded);
         }
 
         if passed.is_ok() {
@@ -526,7 +550,7 @@ impl Inspector {
     fn inspect(&self, parts: &[Part]) -> Result<Vec<String>, String> {
         let exchange = Exchange { at: Utc::now(), way: self.way, kind: EventKind::Network, destination: &self.destination, request: &self.request };
 
-        self.firewall.inspect(&self.context, &exchange, parts)
+        self.firewall.inspect(&self.context, &exchange, self.with_model, parts)
     }
 
     fn before_a_match(&self, text: &str, cut: usize) -> usize {
@@ -900,6 +924,7 @@ mod tests {
     const CONVERSATION: Uuid = Uuid::from_u128(1);
     const OWNER: Uuid = Uuid::from_u128(2);
     const HOST: &str = "atlas.example.com";
+    const MODEL_HOST: &str = "models.example.org";
 
     #[derive(Clone, Default)]
     struct Answer {
@@ -918,7 +943,7 @@ mod tests {
         events: mpsc::UnboundedReceiver<NodeToControl>,
         received: Arc<Mutex<Vec<Received>>>,
         address: String,
-        _folders: [tempfile::TempDir; 2],
+        folders: [tempfile::TempDir; 2],
     }
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
@@ -941,14 +966,15 @@ mod tests {
         let token = firewall.start_session(CONVERSATION, vec![("HUB_SECRET".into(), SECRET.into())], None);
 
         let trusted = reqwest::Certificate::from_pem(site.certificate().as_bytes()).unwrap();
-        let http = reqwest::Client::builder().no_proxy().tls_certs_only([trusted]).resolve(HOST, (Ipv4Addr::LOCALHOST, port).into());
+        let http = reqwest::Client::builder().no_proxy().tls_certs_only([trusted]);
+        let http = [HOST, MODEL_HOST, "api.anthropic.com"].into_iter().fold(http, |http, host| http.resolve(host, (Ipv4Addr::LOCALHOST, port).into()));
         let authority = Authority::open(folders[0].path(), None).unwrap();
         let proxy = Proxy::start(firewall, authority, http, "https://mycelium.example.com", false).await.unwrap();
         let through = reqwest::Proxy::all(proxy.url("127.0.0.1", &token)).unwrap();
         let node = reqwest::Certificate::from_pem(proxy.certificate().as_bytes()).unwrap();
         let client = reqwest::Client::builder().proxy(through).tls_certs_only([node]).build().unwrap();
 
-        Setup { proxy, client, events, received, address: format!("{scheme}://{HOST}:{port}"), _folders: folders }
+        Setup { proxy, client, events, received, address: format!("{scheme}://{HOST}:{port}"), folders }
     }
 
     async fn serve_site(listener: TcpListener, tls: Option<TlsAcceptor>, received: Arc<Mutex<Vec<Received>>>, answer: Answer) {
@@ -1039,6 +1065,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_email_reaches_a_model_host_byte_for_byte_and_is_logged_once() {
+        for host in [MODEL_HOST, "api.anthropic.com"] {
+            let mut setup = setup("http", vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None)], vec![], plain()).await;
+            setup.proxy.firewall.trust_provider(CONVERSATION, Some(("https://models.example.org/v1", None)));
+            let body = "{\"messages\": [\"write to willow@example.org\"]}";
+            let model = setup.address.replace(HOST, host);
+
+            for _ in 0..2 {
+                setup.client.post(&model).body(body).send().await.unwrap();
+                assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, body);
+            }
+
+            let event = setup.event();
+            assert_eq!(event.action, FirewallAction::Log);
+            assert!(event.destination.starts_with(host));
+            assert!(setup.events.try_recv().is_err());
+
+            setup.client.post(&setup.address).body(body).send().await.unwrap();
+
+            assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, format!("{{\"messages\": [\"write to {MASK}\"]}}"));
+            assert_eq!(setup.event().action, FirewallAction::Redact);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_model_host_is_logged_once_even_after_the_node_restarts() {
+        let mut setup = setup("http", vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Log, None)], vec![], plain()).await;
+        setup.client.post(setup.address.replace(HOST, "api.anthropic.com")).body("willow@example.org").send().await.unwrap();
+        let first = setup.event();
+
+        let (out, _events) = mpsc::unbounded_channel();
+        let restarted = Firewall::open(setup.folders[0].path(), out);
+
+        assert!(reading(&restarted.engine).recorded.contains(&(CONVERSATION, first.rule_id, first.destination)));
+    }
+
+    #[tokio::test]
+    async fn a_model_answer_is_passed_on_unchanged() {
+        let events = Answer { kind: "text/event-stream", body: "data: one\n\ndata: internal-only two\n\n" };
+        let setup = setup("http", vec![rule(RuleKind::Custom, Way::Incoming, FirewallAction::Redact, Some("internal-only"))], vec![], events.clone()).await;
+        let answer = setup.client.get(setup.address.replace(HOST, "api.anthropic.com")).send().await.unwrap();
+
+        assert_eq!(answer.text().await.unwrap(), events.body);
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_still_refused_on_its_way_to_a_model_host() {
+        let mut setup = setup("http", vec![block_secrets()], vec![], plain()).await;
+
+        for _ in 0..2 {
+            let answer = setup.client.post(setup.address.replace(HOST, "api.anthropic.com")).body(SECRET).send().await.unwrap();
+
+            assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+            assert_eq!(setup.event().action, FirewallAction::Block);
+        }
+
+        assert!(setup.received.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn an_https_request_is_opened_and_checked() {
         let mut setup = setup("https", vec![block_secrets()], vec![], plain()).await;
         let clean = setup.client.post(format!("{}/notes", setup.address)).body("hello").send().await.unwrap();
@@ -1120,7 +1206,7 @@ mod tests {
         assert_eq!(names("anthropic.com.example.org"), ["ANTHROPIC_API_KEY", "HUB_SECRET"]);
         assert_eq!(names("notanthropic.com"), ["ANTHROPIC_API_KEY", "HUB_SECRET"]);
 
-        firewall.trust_provider(CONVERSATION, Some(("https://models.example.org/v1", SECRET)));
+        firewall.trust_provider(CONVERSATION, Some(("https://models.example.org/v1", Some(SECRET))));
 
         assert_eq!(names("models.example.org"), ["ANTHROPIC_API_KEY"]);
         assert_eq!(names("example.org"), ["ANTHROPIC_API_KEY", "HUB_SECRET"]);
