@@ -17,11 +17,13 @@ import mycelium.state.SwarmBox
 import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
+import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
 import mycelium.state.settleSwarm
 import mycelium.state.stepSwarm
+import mycelium.state.swarmBounds
 import mycelium.state.swarmIn
 
 class SwarmMotionTest {
@@ -79,6 +81,20 @@ class SwarmMotionTest {
         for ((id, body) in scene.bodies) {
             assertTrue(abs(body.x) / shape.spread <= shape.width * 0.4f && abs(body.y) / shape.spread <= shape.height * 0.4f, "$id is at $body in ${shape.width} by ${shape.height}")
         }
+    }
+
+    @Test
+    fun theFittedSwarmIsCentredAndFillsTheViewportUpToItsMargin() = onEveryViewport { shape ->
+        val scene = settled(shape)
+        val fit = fitSwarm(scene)
+        val bounds = swarmBounds(scene, fit.scale)!!
+        val width = bounds.right - bounds.left
+        val height = bounds.bottom - bounds.top
+
+        assertTrue(width <= shape.width - 64f && height <= shape.height - 64f, "$bounds in ${shape.width} by ${shape.height}")
+        assertTrue(width > shape.width - 65f || height > shape.height - 65f, "$bounds in ${shape.width} by ${shape.height}")
+        assertEquals(0f, bounds.left + bounds.right + 2 * fit.x, 0.01f)
+        assertEquals(0f, bounds.top + bounds.bottom + 2 * fit.y, 0.01f)
     }
 
     @Test

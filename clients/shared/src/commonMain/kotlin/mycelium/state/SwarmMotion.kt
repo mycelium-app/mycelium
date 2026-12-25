@@ -20,6 +20,10 @@ data class SwarmShape(val boxes: List<SwarmBox>, val edges: List<SwarmEdge>, val
 
 data class SwarmBody(val x: Float, val y: Float, val vx: Float = 0f, val vy: Float = 0f, val presence: Float = 0f)
 
+data class SwarmFit(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f)
+
+data class SwarmBounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
 data class SwarmHold(val id: String, val at: SwarmPoint)
 
 data class SwarmScene(val shape: SwarmShape? = null, val bodies: Map<String, SwarmBody> = emptyMap(), val heat: Float = 0f, val hold: SwarmHold? = null) {
@@ -46,6 +50,10 @@ private const val PresenceStep = 0.06f
 private const val CollisionPasses = 6
 private const val SeedSpacing = 26f
 private const val LongestSettle = 2_000
+private const val FitMargin = 32f
+private const val ClosestFit = 4f
+private const val SmallestFit = 0.1f
+private const val FitHalvings = 24
 
 fun reshapeSwarm(scene: SwarmScene, shape: SwarmShape, seed: Int = 0): SwarmScene {
     if (scene.shape == shape) {
@@ -88,6 +96,44 @@ fun settleSwarm(scene: SwarmScene): SwarmScene {
     }
 
     return current
+}
+
+fun swarmBounds(scene: SwarmScene, scale: Float): SwarmBounds? {
+    val mark = min(scale, 1f)
+    val placed = scene.shape?.boxes.orEmpty().mapNotNull { box -> scene.bodies[box.id]?.let { box to it } }
+
+    if (placed.isEmpty()) {
+        return null
+    }
+
+    return SwarmBounds(
+        placed.minOf { (box, body) -> body.x * scale - box.halfWidth * mark },
+        placed.minOf { (box, body) -> body.y * scale - box.above * mark },
+        placed.maxOf { (box, body) -> body.x * scale + box.halfWidth * mark },
+        placed.maxOf { (box, body) -> body.y * scale + box.below * mark },
+    )
+}
+
+fun fitSwarm(scene: SwarmScene): SwarmFit {
+    val shape = scene.shape ?: return SwarmFit()
+    var fits = 0f
+    var tooLarge = ClosestFit
+
+    repeat(FitHalvings) {
+        val scale = (fits + tooLarge) / 2
+        val bounds = swarmBounds(scene, scale) ?: return SwarmFit()
+
+        if (bounds.right - bounds.left <= shape.width - 2 * FitMargin && bounds.bottom - bounds.top <= shape.height - 2 * FitMargin) {
+            fits = scale
+        } else {
+            tooLarge = scale
+        }
+    }
+
+    val scale = max(fits, SmallestFit)
+    val bounds = swarmBounds(scene, scale) ?: return SwarmFit()
+
+    return SwarmFit(scale, -(bounds.left + bounds.right) / 2, -(bounds.top + bounds.bottom) / 2)
 }
 
 fun stepSwarm(scene: SwarmScene): SwarmScene {
