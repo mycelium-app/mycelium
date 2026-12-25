@@ -134,14 +134,14 @@ pub struct Allowance {
 }
 
 impl Allowance {
-    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, destination: &str) -> bool {
+    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, destination: &str, stored_destination: &str) -> bool {
         let names_agent = self.assistant_id.is_some() || self.conversation_id.is_some();
 
         names_agent
             && self.rule_id == rule_id
             && self.assistant_id.is_none_or(|id| context.assistant_id == Some(id))
             && self.conversation_id.is_none_or(|id| context.conversation_id == id)
-            && self.destination.as_deref().is_none_or(|allowed| allowed == destination)
+            && self.destination.as_deref().is_none_or(|allowed| allowed == destination || allowed == stored_destination)
     }
 }
 
@@ -161,6 +161,46 @@ pub struct FirewallEvent {
     pub action: FirewallAction,
     pub request: String,
     pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FirewallRules {
+    pub rules: Vec<FirewallRule>,
+    pub allowances: Vec<Allowance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateFirewallRuleRequest {
+    pub name: String,
+    pub way: Way,
+    pub action: FirewallAction,
+    pub pattern: String,
+    pub scope: RuleScope,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UpdateFirewallRuleRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<FirewallAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<RuleScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FirewallEvents {
+    pub events: Vec<FirewallEvent>,
+    pub today: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AllowFirewallEventRequest {
+    pub once: bool,
 }
 
 #[derive(Clone, Default)]
@@ -240,7 +280,8 @@ impl RuleSet {
                 continue;
             }
 
-            let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, destination)).collect();
+            let stored_destination = self.masked(context, destination);
+            let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, destination, &stored_destination)).collect();
 
             match applying.iter().find(|allowance| !allowance.once).or(applying.first()) {
                 Some(allowance) if allowance.once => allowances.push(allowance.id),
