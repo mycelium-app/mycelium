@@ -11,8 +11,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,11 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,6 +84,8 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Instant
+import kotlinx.coroutines.delay
 import mycelium.Platform
 import mycelium.api.Assistant
 import mycelium.api.Conversation
@@ -88,6 +93,7 @@ import mycelium.api.EventKinds
 import mycelium.api.Swarm
 import mycelium.api.SwarmAgent
 import mycelium.state.AppState
+import mycelium.state.EdgeLitMillis
 import mycelium.state.MessengerKind
 import mycelium.state.OverseerKind
 import mycelium.state.Store
@@ -98,7 +104,10 @@ import mycelium.state.SwarmFit
 import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
+import mycelium.state.SwarmTraffic
 import mycelium.state.ThreadItem
+import mycelium.state.TokensAMinuteCeiling
+import mycelium.state.advanceSwarmTraffic
 import mycelium.state.agentIsWorking
 import mycelium.state.awaitingPickUp
 import mycelium.state.buildThread
@@ -107,6 +116,7 @@ import mycelium.state.firstMarkdownLine
 import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
 import mycelium.state.parsedMarkdown
+import mycelium.state.receiveSwarmMessages
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
 import mycelium.state.runsOnModel
@@ -116,9 +126,15 @@ import mycelium.state.slashCommands
 import mycelium.state.stepSwarm
 import mycelium.state.stoppable
 import mycelium.state.swarmAgentPlace
+import mycelium.state.swarmBusiestLine
+import mycelium.state.swarmEdgeOpacity
+import mycelium.state.swarmEdgesFade
 import mycelium.state.swarmIn
+import mycelium.state.swarmLastMessageLine
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
+import mycelium.state.swarmTokensAMinute
+import mycelium.state.swarmWritingLine
 import mycelium.state.utcClock
 import mycelium.state.waitingMessages
 import mycelium.state.withoutReturned
@@ -257,7 +273,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     var pan by remember { mutableStateOf(Offset.Zero) }
     var fit by remember { mutableStateOf<SwarmFit?>(null) }
     var area by remember { mutableStateOf(IntSize.Zero) }
-    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer, labelStyle) {
+    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.subagents.map { it.parentId }, area, density, measurer, labelStyle) {
         area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, labelStyle, density, it) }
     }
     val drawnIds by remember { derivedStateOf { scene.bodies.keys } }
@@ -328,6 +344,61 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         from.x in -box.halfWidth * unit..box.halfWidth * unit && from.y in -box.above * unit..box.below * unit
     }?.id
 
+    val clock = LocalClock.current
+    var now by remember { mutableStateOf(clock.now()) }
+    var traffic by remember { mutableStateOf(SwarmTraffic()) }
+    var rings by remember { mutableStateOf(emptyMap<String, Float>()) }
+    val edges = state.swarm?.edges.orEmpty()
+    val rates = swarmTokensAMinute(state.swarmUsage)
+    val filled = rates.mapValues { (_, tokens) -> min(tokens / TokensAMinuteCeiling, 1f) }
+    val travelling by remember { derivedStateOf { traffic.moving } }
+
+    LaunchedEffect(Unit) { store.followSwarmUsage() }
+
+    LaunchedEffect(edges) { traffic = receiveSwarmMessages(traffic, edges) }
+
+    LaunchedEffect(edges, chosen?.id) {
+        now = clock.now()
+
+        while (chosen != null || swarmEdgesFade(edges, now)) {
+            delay(ActivityTickMillis)
+            now = clock.now()
+        }
+    }
+
+    LaunchedEffect(travelling, reducedMotion) {
+        if (!travelling) {
+            return@LaunchedEffect
+        }
+
+        if (reducedMotion) {
+            delay(EdgeLitMillis)
+            traffic = SwarmTraffic(traffic.newest)
+
+            return@LaunchedEffect
+        }
+
+        var last = withFrameNanos { it }
+
+        while (traffic.moving) {
+            val frame = withFrameNanos { it }
+
+            traffic = advanceSwarmTraffic(traffic, (frame - last) / 1_000_000f)
+            last = frame
+        }
+    }
+
+    LaunchedEffect(filled, reducedMotion) {
+        val from = rings
+
+        if (!reducedMotion && from != filled) {
+            animate(0f, 1f) { progress, _ -> rings = (from.keys + filled.keys).associateWith { lerp(from[it] ?: 0f, filled[it] ?: 0f, progress) } }
+        }
+
+        rings = filled
+    }
+
+    val dotColour = if (LocalAppearance.current.dark) Color.White else colors.text
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
@@ -382,6 +453,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val unit = markScale() * density.density
+            val dots = if (reducedMotion) emptyMap() else traffic.dots.associateBy { it.link }
 
             for (edge in shown.edges) {
                 val a = scene.bodies[edge.a] ?: continue
@@ -393,17 +465,27 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val bend = if ((edge.a + edge.b).hashCode() % 2 == 0) 0.18f else -0.18f
                 val control = middle + Offset(-along.y, along.x) * bend
                 val width = 1f + 2.5f * ln(1f + edge.messages) / ln(1f + maxMessages)
-                val tint = when {
-                    kinds[edge.a] == OverseerKind || kinds[edge.b] == OverseerKind -> Gold.copy(alpha = 0.75f)
-                    kinds[edge.a] == MessengerKind || kinds[edge.b] == MessengerKind -> MessengerWhite.copy(alpha = 0.8f)
-                    else -> colors.textFaint.copy(alpha = 0.45f)
+                val (hue, resting) = when {
+                    kinds[edge.a] == OverseerKind || kinds[edge.b] == OverseerKind -> Gold to 0.75f
+                    kinds[edge.a] == MessengerKind || kinds[edge.b] == MessengerKind -> MessengerWhite to 0.8f
+                    else -> colors.textFaint to 0.45f
                 }
+                val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
+                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, resting, now))
                 val path = Path().apply {
                     moveTo(start.x, start.y)
                     quadraticTo(control.x, control.y, end.x, end.y)
                 }
 
                 drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit))
+
+                dots[edge.a to edge.b]?.let { dot ->
+                    val t = dot.along
+                    val at = start * ((1 - t) * (1 - t)) + control * (2 * t * (1 - t)) + end * (t * t)
+
+                    drawCircle(dotColour, 7f * unit, at, alpha = 0.18f)
+                    drawCircle(dotColour, 3.5f * unit, at)
+                }
             }
 
             val byParent = shown.subagents.groupBy { it.parentId }
@@ -423,6 +505,18 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val agent = known[id] ?: continue
                 val at = screen(body)
                 val radius = nodeRadius(agent) * unit * body.presence
+
+                rings[id]?.takeIf { it > 0f }?.let { fraction ->
+                    val reach = radius + RingGap * unit
+                    val colour = when (agent.kind) {
+                        MessengerKind -> MessengerWhite
+                        OverseerKind -> Gold
+                        else -> colours[agent.groupId] ?: colors.textMuted
+                    }
+
+                    drawCircle(colors.border, reach, at, alpha = body.presence, style = Stroke(RingWidth * unit))
+                    drawArc(lerp(colour, Color.White, RingTint), -90f, 360f * fraction, false, at - Offset(reach, reach), Size(reach * 2, reach * 2), alpha = body.presence, style = Stroke(RingWidth * unit, cap = StrokeCap.Round))
+                }
 
                 when (agent.kind) {
                     MessengerKind -> drawPath(diamond(at, radius), MessengerWhite)
@@ -478,7 +572,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         }
 
         if (chosen != null) {
-            SelectedAgent(store, state, chosen, colours, onRoute, Modifier.align(Alignment.TopStart).padding(Tokens.Space.S3))
+            SelectedAgent(store, state, chosen, colours, rates[chosen.id], now, onRoute, Modifier.align(Alignment.TopStart).padding(Tokens.Space.S3))
         }
     }
 }
@@ -488,7 +582,11 @@ private const val PersonBubbleShare = 0.8f
 private const val OverseerBubbleShare = 0.85f
 private val NodeTarget = 140.dp
 private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
-private const val LabelGap = 4f
+private const val LabelGap = 9f
+private const val RingGap = 7f
+private const val RingWidth = 3f
+private const val RingTint = 0.2f
+private const val ActivityTickMillis = 10_000L
 private const val StepNanos = 1_000_000_000L / 60
 private const val StepsPerFrame = 4
 
@@ -522,7 +620,7 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
 }
 
 @Composable
-private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, onRoute: (Route) -> Unit, modifier: Modifier) {
+private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, now: Instant, onRoute: (Route) -> Unit, modifier: Modifier) {
     val colors = MyTheme.colors
     val names = state.groups.mapValues { it.value.name }
     val duty = state.assistants[agent.assistantId]?.duty?.takeIf { it.state != "working" }
@@ -541,7 +639,15 @@ private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colo
         }
 
         Label(swarmAgentPlace(agent, names), style = Tokens.Type.Meta, color = colors.textMuted)
-        Label(duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status), style = Tokens.Type.Ui)
+        val doing = duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status).takeUnless { agent.status in setOf("working", "idle") }
+        val edges = state.swarm?.edges.orEmpty()
+        val agentNames = state.swarm?.agents.orEmpty().associate { it.id to it.name }
+
+        doing?.let { Label(it, style = Tokens.Type.Ui) }
+
+        for (line in listOfNotNull(swarmWritingLine(agent.status, tokensAMinute), swarmLastMessageLine(agent.id, edges, agentNames, now), swarmBusiestLine(agent.id, edges, agentNames))) {
+            Label(line, style = Tokens.Type.Meta, color = colors.textMuted)
+        }
 
         state.swarmStopFailures[agent.id]?.let { RefusalLine(it) }
 

@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -124,6 +125,7 @@ private const val StableConnectionMillis = 10_000L
 private const val ProposalDecided = "proposal_not_proposed"
 private const val ChangeDecided = "change_not_proposed"
 private const val RecentConnectAttemptMillis = 5_000L
+private const val TokenRateRefreshMillis = 10_000L
 private const val RecentlyHeardMillis = 5_000L
 private const val ConcurrentOpens = 3
 private const val MaxCachedAttachments = 20
@@ -866,8 +868,18 @@ class Store(
         mutableState.update { it.copy(swarmUsage = usage) }
     }
 
-    suspend fun followSwarmUsage() {
+    suspend fun followSwarmUsage(): Unit = coroutineScope {
         load { refreshSwarmUsage() }
+
+        launch {
+            state.map { swarmTokensAMinute(it.swarmUsage).isNotEmpty() }.distinctUntilChanged().collectLatest { writing ->
+                while (writing) {
+                    delay(TokenRateRefreshMillis)
+                    orNull { refreshSwarmUsage() }
+                }
+            }
+        }
+
         swarmUsageChanges.collect { orNull { refreshSwarmUsage() } }
     }
 

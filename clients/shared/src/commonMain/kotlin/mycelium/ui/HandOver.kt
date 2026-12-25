@@ -42,9 +42,7 @@ import mycelium.api.WorkingCopy
 import mycelium.api.Project
 import mycelium.api.SyncMegabyteBytes
 import mycelium.api.SyncPause
-import mycelium.state.ago
-import mycelium.state.instantOrNull
-import kotlin.time.Clock
+import mycelium.state.agoToTheSecond
 import mycelium.state.AppState
 import mycelium.state.DiffTab
 import mycelium.state.Store
@@ -194,8 +192,8 @@ fun HandOverContent(handOver: HandOver, onDismiss: () -> Unit, project: Project?
         handOver.offline -> listOfNotNull(node.lastSeenAt?.let { "Since ${utcStamp(it)}." }, takenAt?.let { "Last synced ${utcStamp(it, withSeconds = true)}." }).joinToString(" ")
         takenAt == null -> "Online. Not synced yet."
         paused != null -> "Online. Last synced ${utcStamp(takenAt, withSeconds = true)}."
-        assistant -> "Online. Transcript and storage synced ${syncedAgo(takenAt)}."
-        else -> "Online. Synced ${syncedAgo(takenAt)}, at ${utcStamp(takenAt, withSeconds = true)}."
+        assistant -> "Online. Transcript and storage synced ${agoToTheSecond(takenAt)}."
+        else -> "Online. Synced ${agoToTheSecond(takenAt)}, at ${utcStamp(takenAt, withSeconds = true)}."
     }
 
     LaunchedEffect(Unit) { handOver.refresh() }
@@ -291,13 +289,6 @@ private fun SyncPausedNotice(paused: SyncPause, onOpenProject: (() -> Unit)?, pr
 }
 
 private fun megabytes(bytes: Long): String = "${(bytes + SyncMegabyteBytes / 2) / SyncMegabyteBytes} MB"
-
-private fun syncedAgo(iso: String): String {
-    val then = instantOrNull(iso) ?: return ""
-    val seconds = (Clock.System.now() - then).inWholeSeconds.coerceAtLeast(0)
-
-    return if (seconds < 60) "$seconds s ago" else ago(iso)
-}
 
 @Composable
 fun OfflineNotice(handOver: HandOver, stopped: List<String>) {
