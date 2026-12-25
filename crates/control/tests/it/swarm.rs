@@ -903,7 +903,7 @@ async fn idle_agent_saying(result: &str) -> Idle {
     team::next_prompt(&mut link, idle).await;
     sqlx::query("update conversations set title = 'Triage atlas', cwd = '/work/slop/app', managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
     let seq = server.events(idle).await.iter().filter_map(|event| event["seq"].as_i64()).max().unwrap_or(0) + 1;
-    link.send(NodeToControl::AcpUpdate { conversation_id: idle, seq, update: json!({"sessionUpdate": "agent_message_chunk", "content": {"text": result}}) }).await;
+    link.send(NodeToControl::AcpUpdate { conversation_id: idle, seq, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": result}}}) }).await;
     link.send(NodeToControl::TurnEnd { conversation_id: idle, seq: seq + 1, stop_reason: "end_turn".into(), usage: None }).await;
     link.barrier(idle, seq + 2).await;
     events_were(&server, idle, 1_200).await;
@@ -955,6 +955,7 @@ async fn an_idle_agent_with_a_wake_up_pending_shows_it_to_the_overseer() {
 async fn only_the_overseer_resumes_and_never_an_agent_in_a_group_that_is_off() {
     let swarm = idle_agent_saying("Next is the atlas release notes.").await;
     let mut link = swarm.link;
+    sqlx::query("update assistants set name = 'Overseer' where id = $1::uuid").bind(&swarm.overseer.id).execute(&swarm.server.pool).await.unwrap();
     let other = team::team_agent(&swarm.server, &mut link).await;
 
     let refused = call_tool(&swarm.server, &other.token, other.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
