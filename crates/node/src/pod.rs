@@ -82,7 +82,7 @@ fn start_script(launch: &PodLaunch) -> String {
         let wrapper = format!("{AGENT_HOME}/.codex/mycelium-codex");
         let flags = crate::config::codex_telemetry_off_args().join(" ");
         script.push_str(&format!(
-            "if [ -z \"${{CODEX_PATH:-}}\" ] && codex_acp=\"$(command -v codex-acp)\"; then\n  codex_js=\"$(dirname \"$(readlink -f \"$codex_acp\")\")/../node_modules/@openai/codex/bin/codex.js\"\n  if [ -f \"$codex_js\" ]; then\n    printf '#!/bin/sh\\nexec node \"%s\" {flags} \"$@\"\\n' \"$codex_js\" > \"{wrapper}\"\n    chmod 700 \"{wrapper}\"\n    export CODEX_PATH=\"{wrapper}\"\n  fi\nfi\n"
+            "codex_target=\"\"\nif [ -n \"${{CODEX_PATH:-}}\" ]; then\n  codex_target=\"\\\"$CODEX_PATH\\\"\"\nelif codex_acp=\"$(command -v codex-acp)\"; then\n  codex_js=\"$(dirname \"$(readlink -f \"$codex_acp\")\")/../node_modules/@openai/codex/bin/codex.js\"\n  if [ -f \"$codex_js\" ]; then codex_target=\"node \\\"$codex_js\\\"\"; fi\nfi\nif [ -n \"$codex_target\" ]; then\n  printf '#!/bin/sh\\nexec %s {flags} \"$@\"\\n' \"$codex_target\" > \"{wrapper}\"\n  chmod 700 \"{wrapper}\"\n  export CODEX_PATH=\"{wrapper}\"\nfi\n"
         ));
     }
 
@@ -559,6 +559,49 @@ mod kube_tests {
         let claude = pod_spec(&config(), node(), conversation(), &launch());
 
         assert!(!container(&claude).command.as_ref().unwrap()[2].contains("CODEX_PATH"));
+    }
+
+    fn run_codex_start(extra_env: &[(&str, String)]) -> String {
+        let home = tempfile::tempdir().unwrap();
+        let codex = PodLaunch { agent_command: vec!["codex-acp".into()], agent_env: Vec::new(), cwd: "/workspace/site".into() };
+        let pod = pod_spec(&config(), node(), conversation(), &codex);
+        let script = container(&pod).command.as_ref().unwrap()[2].replace(AGENT_HOME, &home.path().display().to_string());
+        let output = std::process::Command::new("sh")
+            .args(["-c", &script, "mycelium-agent", "sh", "-c", "cat \"$CODEX_PATH\""])
+            .env("MYCELIUM_CWD", home.path())
+            .envs(extra_env.iter().map(|(name, value)| (*name, value.as_str())))
+            .output()
+            .unwrap();
+
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_codex_pod_wraps_its_own_codex_path_with_telemetry_off() {
+        let wrapper = run_codex_start(&[("CODEX_PATH", "/opt/atlas/codex".to_string())]);
+
+        assert_eq!(wrapper, "#!/bin/sh\nexec \"/opt/atlas/codex\" -c analytics.enabled=false -c feedback.enabled=false -c otel.metrics_exporter=none -c otel.exporter=none -c otel.trace_exporter=none \"$@\"\n");
+    }
+
+    #[test]
+    fn a_codex_pod_wraps_the_codex_bundled_with_codex_acp_with_telemetry_off() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let prefix = tempfile::tempdir().unwrap();
+        let package = prefix.path().join("lib/node_modules/@agentclientprotocol/codex-acp");
+        std::fs::create_dir_all(package.join("node_modules/@openai/codex/bin")).unwrap();
+        std::fs::create_dir_all(package.join("dist")).unwrap();
+        std::fs::create_dir_all(prefix.path().join("bin")).unwrap();
+        std::fs::write(package.join("node_modules/@openai/codex/bin/codex.js"), "").unwrap();
+        std::fs::write(package.join("dist/index.js"), "").unwrap();
+        std::os::unix::fs::symlink(package.join("dist/index.js"), prefix.path().join("bin/codex-acp")).unwrap();
+        std::fs::set_permissions(package.join("dist/index.js"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", prefix.path().join("bin").display(), std::env::var("PATH").unwrap_or_default());
+
+        let wrapper = run_codex_start(&[("PATH", path)]);
+        let bundled = std::fs::canonicalize(package.join("dist")).unwrap().join("../node_modules/@openai/codex/bin/codex.js");
+
+        assert_eq!(wrapper, format!("#!/bin/sh\nexec node \"{}\" -c analytics.enabled=false -c feedback.enabled=false -c otel.metrics_exporter=none -c otel.exporter=none -c otel.trace_exporter=none \"$@\"\n", bundled.display()));
     }
 
     #[test]
