@@ -1,6 +1,7 @@
 package mycelium.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,8 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
@@ -142,6 +143,11 @@ class InboxIssuesHistoryTabSidebarsTest {
 
     private fun ComposeUiTest.choose(name: String) {
         onNode(entry(name)).performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.openDrawer(tab: String) {
+        onNodeWithContentDescription("$tab sections").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
     }
 
@@ -273,7 +279,7 @@ class InboxIssuesHistoryTabSidebarsTest {
 
     @Test
     fun onAPhoneTheDrawerHoldsTheTabsSidebarAndWorkspacesStillReachesTheConversations() = tab(Route.Inbox, "Bump the UI kit", width = 360) {
-        onNodeWithContentDescription("Inbox sections").performClick()
+        openDrawer("Inbox")
         waitFor("Things to do, 1")
         listsNoConversations()
 
@@ -281,9 +287,8 @@ class InboxIssuesHistoryTabSidebarsTest {
         waitUntil(timeoutMillis = 10_000) { !described("Things to do, 1") }
         onNodeWithText("Restart the backup drive").assertExists()
 
-        onNodeWithContentDescription("Inbox sections").performClick()
+        openDrawer("Inbox")
         waitFor("Things to do, 1")
-        waitForIdle()
         onNode(sidebarMode("Workspaces")).performClick()
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Conversations") and isHeading()).fetchSemanticsNodes().isNotEmpty() }
     }
@@ -294,7 +299,7 @@ class InboxIssuesHistoryTabSidebarsTest {
             tab(route, ready) { saveShot("206-$name-1280") }
             tab(route, ready, width = 360) {
                 saveShot("206-$name-360")
-                onNodeWithContentDescription("${if (name == "history") "History" else if (name == "inbox") "Inbox" else "Issues"} sections").performClick()
+                openDrawer(name.replaceFirstChar { it.uppercaseChar() })
                 waitForIdle()
                 saveShot("206-$name-drawer-360")
             }
