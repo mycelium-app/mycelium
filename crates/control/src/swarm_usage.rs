@@ -156,10 +156,17 @@ struct GroupBudgetSetting {
     daily_tokens: i64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct Settings {
     #[serde(flatten)]
     swarm: crate::swarm::SwarmSettings,
+    group_budgets: Option<Vec<GroupBudgetSetting>>,
+}
+
+#[derive(Deserialize)]
+pub struct SettingsRequest {
+    #[serde(flatten)]
+    swarm: crate::swarm::SwarmSettingsRequest,
     group_budgets: Option<Vec<GroupBudgetSetting>>,
 }
 
@@ -537,7 +544,7 @@ pub async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiR
     Ok(Json(Settings { swarm, group_budgets: Some(group_budgets) }))
 }
 
-pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(request): Json<Settings>) -> ApiResult<Json<Settings>> {
+pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(request): Json<SettingsRequest>) -> ApiResult<Json<Settings>> {
     let owner = user.id;
 
     if let Some(budgets) = &request.group_budgets {
