@@ -43,7 +43,7 @@ pub fn rules(places: &Places) -> Rules {
 
     writable.extend(CACHES_IN_HOME.iter().map(|path| places.home.join(path)));
 
-    Rules { hidden: hidden.into_iter().map(resolved).collect(), readable: vec![resolved(places.state_dir.join("tools"))], writable: writable.into_iter().map(resolved).collect() }
+    Rules { hidden: hidden.into_iter().map(resolved).collect(), readable: vec![resolved(places.state_dir.join("tools")), resolved(crate::firewall::authority::public_folder(places.state_dir))], writable: writable.into_iter().map(resolved).collect() }
 }
 
 fn resolved(path: PathBuf) -> PathBuf {
@@ -70,7 +70,7 @@ mod tests {
 
         assert!(rules.writable.contains(&account) && rules.writable.contains(&home.join("projects/harbour")) && rules.writable.contains(&state.join("sessions/s1")));
         assert!(!rules.writable.contains(&home.to_path_buf()) && !rules.writable.contains(&home.join(".claude.json")));
-        assert_eq!(rules.readable, vec![state.join("tools")]);
+        assert_eq!(rules.readable, vec![state.join("tools"), state.join("firewall/public")]);
     }
 
     #[test]

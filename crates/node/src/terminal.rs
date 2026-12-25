@@ -405,7 +405,7 @@ impl TerminalManager {
     }
 
     fn shell_in(&self, cwd: &str) -> Vec<String> {
-        [crate::direnv::exec_prefix(Path::new(cwd)), vec![self.shell.clone()]].concat()
+        [crate::direnv::exec_prefix(Path::new(cwd), None), vec![self.shell.clone()]].concat()
     }
 
     fn shell_command(&self, cwd: &str, command: Option<&str>) -> Vec<String> {

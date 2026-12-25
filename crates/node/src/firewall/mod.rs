@@ -1,3 +1,6 @@
+pub mod authority;
+pub mod proxy;
+
 use crate::config::{create_private_directory, write_private_file_at};
 use mycelium_proto::firewall::{Allowance, Exchange, Filtered, FirewallEvent, Match, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
@@ -53,6 +56,8 @@ struct Session {
     group_id: Option<Uuid>,
     secrets: Vec<(String, String)>,
     env_values: Vec<(String, String)>,
+    #[serde(default)]
+    own_credentials: Vec<(String, String)>,
     #[serde(default)]
     servers: HashMap<String, String>,
 }

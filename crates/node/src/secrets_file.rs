@@ -1,16 +1,21 @@
 use std::path::{Path, PathBuf};
 
 pub const SECRETS_FILE_ENV: &str = "MYCELIUM_SECRETS_FILE";
+const SECRETS_FILE: &str = "secrets.env";
 
 pub fn path_in(session_dir: &Path) -> PathBuf {
-    session_dir.join("secrets.env")
+    session_dir.join(SECRETS_FILE)
 }
 
 pub fn write(session_dir: &Path, secrets: &[(String, String)]) -> std::io::Result<PathBuf> {
+    write_named(session_dir, SECRETS_FILE, secrets)
+}
+
+pub fn write_named(session_dir: &Path, name: &str, secrets: &[(String, String)]) -> std::io::Result<PathBuf> {
     crate::config::create_private_directory(session_dir)?;
 
-    let path = path_in(session_dir);
-    let staging = session_dir.join("secrets.env.new");
+    let path = session_dir.join(name);
+    let staging = session_dir.join(format!("{name}.new"));
     let _ = std::fs::remove_file(&staging);
 
     crate::config::write_private_file_at(&staging, render(secrets).as_bytes(), true)?;

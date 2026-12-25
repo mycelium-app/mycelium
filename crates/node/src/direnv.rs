@@ -3,11 +3,24 @@ use std::process::{Command, Stdio};
 
 const ALLOWED: i64 = 0;
 
-pub fn exec_prefix(folder: &Path) -> Vec<String> {
-    match crate::agents::resolve_program("direnv") {
+pub fn exec_prefix(folder: &Path, kept_environment: Option<&Path>) -> Vec<String> {
+    let mut prefix = match crate::agents::resolve_program("direnv") {
         Some(direnv) => exec_prefix_with(&direnv, folder),
         None => Vec::new(),
+    };
+
+    if cfg!(unix)
+        && !prefix.is_empty()
+        && let Some(file) = kept_environment
+    {
+        prefix.extend(with_environment_from(file));
     }
+
+    prefix
+}
+
+fn with_environment_from(file: &Path) -> Vec<String> {
+    vec!["sh".to_string(), "-c".to_string(), "set -a; . \"$0\"; set +a; exec \"$@\"".to_string(), file.to_string_lossy().into_owned()]
 }
 
 fn exec_prefix_with(direnv: &Path, folder: &Path) -> Vec<String> {
@@ -54,6 +67,16 @@ mod tests {
 
             assert!(exec_prefix_with(&direnv, dir.path()).is_empty(), "allowed {allowed}");
         }
+    }
+
+    #[test]
+    fn a_proxy_set_in_an_envrc_does_not_replace_the_firewalls() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::secrets_file::write_named(dir.path(), "firewall.env", &[("HTTPS_PROXY".into(), "http://127.0.0.1:7000".into())]).unwrap();
+        let command = with_environment_from(&file);
+        let output = Command::new(&command[0]).args(&command[1..]).args(["sh", "-c", "printf %s \"$HTTPS_PROXY\""]).env("HTTPS_PROXY", "http://example.com").output().unwrap();
+
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "http://127.0.0.1:7000");
     }
 
     #[test]

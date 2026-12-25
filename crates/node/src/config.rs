@@ -48,6 +48,8 @@ pub struct KubernetesConfig {
     pub credentials_secret: String,
     pub storage_class: Option<String>,
     pub storage_size: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_host: Option<String>,
 }
 
 impl Default for KubernetesConfig {
@@ -62,6 +64,7 @@ impl Default for KubernetesConfig {
             credentials_secret: "mycelium-agent-credentials".to_string(),
             storage_class: None,
             storage_size: "10Gi".to_string(),
+            proxy_host: None,
         }
     }
 }
@@ -102,6 +105,10 @@ impl KubernetesConfig {
 
         if let Some(size) = lookup("MYCELIUM_KUBERNETES_STORAGE_SIZE") {
             self.storage_size = size;
+        }
+
+        if let Some(host) = lookup("MYCELIUM_KUBERNETES_PROXY_HOST") {
+            self.proxy_host = Some(host);
         }
 
         self
@@ -296,7 +303,7 @@ pub(crate) fn write_private_file_at(path: &Path, bytes: &[u8], new: bool) -> std
     Ok(())
 }
 
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut encoded = String::new();
 
     for byte in text.bytes() {
