@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.199
+
+- The control plane's outside requests, such as images in chats and email, always check that an address is public or allowed, even when a proxy is set in its environment. Before, a proxy setting sent the request on without the check.
+
 ## v0.34.198
 
 - Deleting a conversation keeps every stored file that is still used elsewhere: in another message or queued prompt, any version or thumbnail of an artefact, a design's artboards and their pictures, project and assistant avatars, images in issues and drafts, and cached web images. Before, a file attached in that conversation was removed even if an artefact or issue also showed it.
