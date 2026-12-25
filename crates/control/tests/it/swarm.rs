@@ -84,6 +84,13 @@ impl Swarm {
         sqlx::query_scalar("select id from message_proposals where message = $1").bind(message).fetch_one(&self.server.pool).await.unwrap()
     }
 
+    async fn cards(&self) -> Value {
+        let (status, cards) = self.server.user.json(self.server.user.get("/api/v1/message-proposals")).await;
+        assert_eq!(status, 200, "{cards}");
+
+        cards
+    }
+
     async fn posts(&self) -> Vec<Value> {
         let (status, posts) = self.server.user.json(self.server.user.get("/api/v1/swarm/posts")).await;
         assert_eq!(status, 200, "{posts}");
@@ -125,6 +132,9 @@ async fn a_message_a_messenger_holds_never_reaches_the_other_group_and_the_board
     let mut swarm = swarm().await;
     let (_, messenger_chat) = swarm.messenger().await;
     let message_id = swarm.send_across("The atlas export is ready").await;
+    let vetting = queue(&swarm.server, messenger_chat).await;
+    assert!(vetting.iter().any(|prompt| prompt.to_string().contains(&message_id.to_string()) && prompt.to_string().contains("The atlas export is ready")), "{vetting:?}");
+    assert_eq!(swarm.cards().await, json!([]));
 
     let held = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": "It names a customer"})).await;
 
@@ -132,6 +142,9 @@ async fn a_message_a_messenger_holds_never_reaches_the_other_group_and_the_board
     let target_events = swarm.server.events(swarm.infrastructure_chat).await;
     assert!(!target_events.iter().any(|event| event.to_string().contains("The atlas export is ready")));
     assert!(queue(&swarm.server, swarm.infrastructure_chat).await.is_empty());
+    assert_eq!(swarm.cards().await, json!([]));
+    let told = queue(&swarm.server, swarm.slop_chat).await;
+    assert!(told.iter().any(|prompt| prompt.to_string().contains("Courier held back your message to Fix billing export, so it was not delivered: It names a customer")), "{told:?}");
     let posts = swarm.posts().await;
     assert!(posts.iter().any(|post| post["text"] == "Held back a message from Plan the release to Fix billing export: It names a customer" && post["author_name"] == "Courier"), "{posts:?}");
     let passed_after_hold = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": message_id.to_string()})).await;
@@ -267,6 +280,22 @@ async fn a_message_a_messenger_passes_is_delivered_and_the_board_records_it_with
     assert_eq!(posts[0]["text"], "Passed on \"The atlas export is ready\" from Plan the release to Fix billing export. No customer data in it.");
     let also_passed = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": second.to_string()})).await;
     assert_eq!(also_passed["isError"], false, "{also_passed}");
+}
+
+#[tokio::test]
+async fn a_verdict_too_long_for_the_board_is_refused_and_the_message_still_waits_for_the_messenger() {
+    let mut swarm = swarm().await;
+    let (_, messenger_chat) = swarm.messenger().await;
+    let message_id = swarm.send_across("The atlas export is ready").await;
+    let long = "a".repeat(4000);
+
+    let passed = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": message_id.to_string(), "note": long})).await;
+    let held = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": long})).await;
+
+    assert_eq!((&passed["isError"], &held["isError"]), (&json!(true), &json!(true)), "{passed} {held}");
+    assert!(queue(&swarm.server, swarm.infrastructure_chat).await.is_empty());
+    let held_again = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": "It names a customer"})).await;
+    assert_eq!(held_again["isError"], false, "{held_again}");
 }
 
 #[tokio::test]
