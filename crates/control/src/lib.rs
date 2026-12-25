@@ -54,6 +54,7 @@ mod forge_sync;
 mod forge_watches;
 mod forges;
 mod imports;
+mod knowledge_access;
 mod learned;
 mod inbox_feed;
 mod instruction_proposals;
