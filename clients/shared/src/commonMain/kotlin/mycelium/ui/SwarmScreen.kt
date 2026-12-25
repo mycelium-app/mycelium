@@ -15,11 +15,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
@@ -176,7 +178,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
         }
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val third = maxHeight / 3
+            val threadHeight = minOf(DockThreadHeight, maxHeight / 2)
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
@@ -190,7 +192,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
                 }
 
-                OverseerDock(store, state, swarm, expanded, { expanded = it }, if (expanded) Modifier.height(third) else Modifier)
+                OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight)
             }
         }
     }
@@ -467,6 +469,9 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     }
 }
 
+private val DockThreadHeight = 260.dp
+private const val PersonBubbleShare = 0.8f
+private const val OverseerBubbleShare = 0.85f
 private val NodeTarget = 140.dp
 private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
 private const val LabelGap = 4f
@@ -550,7 +555,7 @@ private fun agentStatusText(status: String): String = when (status) {
 }
 
 @Composable
-private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, modifier: Modifier) {
+private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, threadHeight: Dp) {
     val colors = MyTheme.colors
     val overseer = swarm.agents.firstOrNull { it.kind == OverseerKind }
     val assistant = overseer?.assistantId?.let { state.assistants[it] }
@@ -566,7 +571,7 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
     val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.ifBlank { null }
     val firstLine = remember(reply) { reply?.let { firstMarkdownLine(parsedMarkdown(it)) } }
 
-    Column(modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
+    Column(Modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
         Hairline()
 
         if (assistant == null) {
@@ -577,31 +582,35 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             return@Column
         }
 
-        Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             if (expanded) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Overseer", Modifier.weight(1f).semantics { heading() }, Tokens.Type.MetaStrong, colors.textMuted)
-                    MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", size = ButtonSize.Sm, muted = true)
-                }
-
                 val list = rememberLazyListState()
 
                 rememberFollowNewest(list, turns.size to turns.lastOrNull())
 
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "Overseer messages" }, list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = threadHeight).semantics { contentDescription = "Overseer messages" },
+                    list,
+                    contentPadding = PaddingValues(bottom = Tokens.Space.S3),
+                    reverseLayout = true,
+                    verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
+                ) {
                     items(turns.asReversed(), key = { it.key }) { turn ->
                         when (turn) {
-                            is ThreadItem.UserMessage -> Box(Modifier.padding(start = Tokens.Space.S8)) {
-                                UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, waiting = turn.waiting)
+                            is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                Box(Modifier.fillMaxWidth(PersonBubbleShare), contentAlignment = Alignment.CenterEnd) {
+                                    UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, waiting = turn.waiting, fill = false)
+                                }
                             }
 
-                            is ThreadItem.AgentMessage -> Row(Modifier.padding(end = Tokens.Space.S8), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                                Box(Modifier.padding(top = Tokens.Space.S4).semantics { contentDescription = "From the Overseer" }) {
-                                    Dot(Gold)
-                                }
+                            is ThreadItem.AgentMessage -> Box(Modifier.fillMaxWidth(OverseerBubbleShare)) {
+                                MessageBubble(colors.bgRaised, Tokens.Space.S1, fill = false) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                        Dot(Gold)
+                                        Label("Overseer${turn.startedAt?.let { " · ${utcClock(it)} UTC" }.orEmpty()}", style = Tokens.Type.Meta, color = colors.textMuted)
+                                    }
 
-                                Box(Modifier.weight(1f)) {
-                                    MessageBubble { MarkdownBlocks(parsedMarkdown(turn.text)) }
+                                    MarkdownBlocks(parsedMarkdown(turn.text), blockSpacing = Tokens.Space.S1_5, fill = false)
                                 }
                             }
 
@@ -631,6 +640,11 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
 
             Row(verticalAlignment = Alignment.Bottom) {
                 MessageField(draft, { draft = it }, source, ::send, onPaste = { false }, onKey = { false }, Modifier.weight(1f), placeholder = "Ask the overseer to change the swarm")
+
+                if (expanded) {
+                    MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", muted = true)
+                }
+
                 MyButton(::send, icon = MyIcon.Send, description = "Send", muted = true)
             }
         }

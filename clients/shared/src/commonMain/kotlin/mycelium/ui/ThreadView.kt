@@ -471,11 +471,10 @@ private fun SwitchLine(text: String, why: String, icon: MyIcon = MyIcon.Refresh)
 }
 
 @Composable
-internal fun MessageBubble(color: Color = MyTheme.colors.bgPanel, spacing: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) {
+internal fun MessageBubble(color: Color = MyTheme.colors.bgPanel, spacing: Dp = 0.dp, fill: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Annotatable {
         Column(
-            Modifier
-                .fillMaxWidth()
+            (if (fill) Modifier.fillMaxWidth() else Modifier)
                 .testTag("message-bubble")
                 .background(color, BlockShape)
                 .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
@@ -486,11 +485,11 @@ internal fun MessageBubble(color: Color = MyTheme.colors.bgPanel, spacing: Dp = 
 }
 
 @Composable
-internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false) {
+internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false, fill: Boolean = true) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
 
-    MessageBubble(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, if (delivery != null) Tokens.Space.S1_5 else 0.dp) {
+    MessageBubble(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, if (delivery != null) Tokens.Space.S1_5 else 0.dp, fill) {
         Column(Modifier.alpha(if (delivery != null || waiting) OutgoingAlpha else 1f)) {
             if (goalSentAt != null) {
                 val sentAt = clockTime(goalSentAt) { millis -> platform?.localDateTime(millis) }
@@ -509,7 +508,7 @@ internal fun UserMessage(text: String, files: List<Attachment>, images: List<Thr
             for (segment in remember(text) { parsePasted(text) }) {
                 when (segment) {
                     is PastedSegment.Plain -> if (segment.text.isNotBlank()) {
-                        MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')))
+                        MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')), fill = fill)
                     }
                     is PastedSegment.Pasted -> PastedMessageBlock(segment)
                 }
@@ -717,11 +716,11 @@ internal fun Modifier.leadingBar(color: Color, width: Dp = Tokens.Size.FocusRing
 }
 
 @Composable
-internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3) {
+internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3, fill: Boolean = true) {
     val colors = MyTheme.colors
     val clipboard = LocalClipboardManager.current
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
+    Column(if (fill) Modifier.fillMaxWidth() else Modifier, verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Paragraph -> Prose(block.text, textStyle)

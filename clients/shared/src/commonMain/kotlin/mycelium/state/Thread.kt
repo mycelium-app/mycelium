@@ -145,7 +145,7 @@ sealed interface ThreadItem {
 
     data class GoalReport(override val key: String, val outcome: String, val reason: String, val at: String) : ThreadItem
 
-    data class AgentMessage(override val key: String, val text: String) : ThreadItem
+    data class AgentMessage(override val key: String, val text: String, val startedAt: String? = null) : ThreadItem
 
     data class Thought(override val key: String, val text: String, val finished: Boolean = false, val startedAt: String? = null, val lastAt: String? = null) : ThreadItem
 
@@ -415,7 +415,7 @@ private fun applyUpdate(items: MutableList<ThreadItem>, key: String, payload: Js
     val update = payload["update"] as? JsonObject ?: return
 
     when (update.string("sessionUpdate")) {
-        "agent_message_chunk" -> appendAgentText(items, key, update.contentText())
+        "agent_message_chunk" -> appendAgentText(items, key, update.contentText(), at)
         "agent_thought_chunk" -> appendThought(items, key, update.contentText(), at)
         "user_message_chunk" -> Unit
         "tool_call" -> {
@@ -439,7 +439,7 @@ private fun appendThought(items: MutableList<ThreadItem>, key: String, text: Str
     items += ThreadItem.Thought(key, text, startedAt = at, lastAt = at)
 }
 
-private fun appendAgentText(items: MutableList<ThreadItem>, key: String, text: String) {
+private fun appendAgentText(items: MutableList<ThreadItem>, key: String, text: String, at: String?) {
     val last = items.lastOrNull()
 
     if (last is ThreadItem.AgentMessage) {
@@ -447,7 +447,7 @@ private fun appendAgentText(items: MutableList<ThreadItem>, key: String, text: S
         return
     }
 
-    items += ThreadItem.AgentMessage(key, text)
+    items += ThreadItem.AgentMessage(key, text, at)
 }
 
 private fun toolTitle(update: JsonObject): String? =

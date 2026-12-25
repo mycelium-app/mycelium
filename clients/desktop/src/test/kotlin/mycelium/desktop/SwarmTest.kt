@@ -363,7 +363,32 @@ class SwarmTest {
 
         reply.assert(hasAnyDescendant(hasText("Done")) and hasAnyDescendant(hasText("Line 1 is ready")) and !hasAnyDescendant(hasText("How busy is the swarm?")))
         onNodeWithText("Line 40 is ready").performScrollTo().assertIsDisplayed()
-        onNodeWithContentDescription("From the Overseer").assertExists()
+        reply.assert(hasAnyDescendant(hasText("Overseer · 20:30 UTC")))
+    }
+
+    @Test
+    fun theOpenDockGrowsWithItsMessagesUpToItsLimitWithThePersonOnTheRight() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+
+        fun bubble(text: String) = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText(text)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        val thread = onNodeWithContentDescription("Overseer messages").fetchSemanticsNode().boundsInRoot
+        val asked = bubble("How busy is the swarm?")
+        val replied = bubble(PlainReply)
+
+        assertEquals(thread.right, asked.right, 1f)
+        assertEquals(thread.left, replied.left, 1f)
+        assertTrue(asked.width < thread.width / 2, "a short message fills the row: $asked in $thread")
+        assertTrue(thread.height < 260f, "a short thread takes ${thread.height}")
+
+        store.receive(StreamMessage.EventAppended(Event("c-ov", 4, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$LongReply"}}}"""))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 40 is ready").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+
+        assertEquals(260f, onNodeWithContentDescription("Overseer messages").fetchSemanticsNode().boundsInRoot.height, 1f)
+        onNodeWithText("Line 40 is ready").assertIsDisplayed()
     }
 
     @Test
