@@ -9,16 +9,25 @@ use crate::state::AppState;
 use crate::store::CONVERSATION_GROUP_SQL;
 use axum::Json;
 use axum::extract::{Path, State};
-use mycelium_proto::api::{DeclineInstructionProposalRequest, InstructionProposal, InstructionProposalState, KnowledgeProposal};
+use mycelium_proto::api::{DeclineInstructionProposalRequest, InstructionProposal, InstructionProposalState, KnowledgePage, KnowledgeProposal};
 use mycelium_proto::stream::StreamMessage;
 use uuid::Uuid;
 
 const LISTED: i64 = 100;
 pub const NO_REVISION: &str = "none";
+const PAGE_PREFIX: &str = "page:";
 
 const PROPOSAL_COLUMNS: &str = "p.id, p.conversation_id, c.title as conversation_title, p.layer, p.layer_name, p.base_revision, p.base_text, p.text, p.reason, p.state, p.note, p.created_at, p.decided_at,
     coalesce((select a.name from assistants a where a.id = c.assistant_id), nullif(trim(c.title), ''), 'An agent') as author_name,
-    coalesce((select v.text from instruction_versions v where v.layer = p.layer order by v.seq desc limit 1), '') as current_text";
+    coalesce((select k.body from knowledge_pages k where k.id = case when p.layer like 'page:%' then substr(p.layer, 6)::uuid end), (select v.text from instruction_versions v where v.layer = p.layer order by v.seq desc limit 1), '') as current_text";
+
+pub fn page_layer(id: Uuid) -> String {
+    format!("{PAGE_PREFIX}{id}")
+}
+
+fn page_of_layer(layer: &str) -> Option<Uuid> {
+    layer.strip_prefix(PAGE_PREFIX)?.parse().ok()
+}
 
 #[derive(sqlx::FromRow)]
 struct ProposalRow {
@@ -170,6 +179,37 @@ pub async fn layer_text(state: &AppState, conversation_id: Uuid, requested: Opti
     Ok(Ok(LayerText { key, name, revision: if revision.is_empty() { NO_REVISION.to_string() } else { revision }, text }))
 }
 
+async fn record(state: &AppState, owner: Uuid, conversation_id: Option<Uuid>, layer: LayerText, text: &str, reason: &str, superseded: Vec<Uuid>) -> ApiResult<InstructionProposal> {
+    let base_revision = if layer.revision == NO_REVISION { "" } else { layer.revision.as_str() };
+    let id = sqlx::query_scalar::<_, Uuid>("insert into instruction_proposals (owner, conversation_id, layer, layer_name, base_revision, base_text, text, reason) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
+        .bind(owner)
+        .bind(conversation_id)
+        .bind(&layer.key)
+        .bind(&layer.name)
+        .bind(base_revision)
+        .bind(&layer.text)
+        .bind(text)
+        .bind(reason)
+        .fetch_one(&state.pool)
+        .await?;
+
+    for earlier in superseded {
+        publish(state, owner, find_owned(state, earlier, owner).await?);
+    }
+
+    Ok(publish(state, owner, find_owned(state, id, owner).await?))
+}
+
+async fn supersede_from(state: &AppState, conversation_id: Uuid, layer: &str) -> ApiResult<Vec<Uuid>> {
+    let superseded = sqlx::query_scalar::<_, Uuid>("update instruction_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and layer = $2 and state = 'proposed' returning id")
+        .bind(conversation_id)
+        .bind(layer)
+        .fetch_all(&state.pool)
+        .await?;
+
+    Ok(superseded)
+}
+
 pub async fn propose(state: &AppState, conversation_id: Uuid, requested: Option<&str>, base_revision: &str, text: &str, reason: &str) -> ApiResult<Result<InstructionProposal, String>> {
     let layer = match layer_text(state, conversation_id, requested).await? {
         Ok(layer) => layer,
@@ -190,30 +230,9 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, requested: Option<
     }
 
     let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
-    let stored_base = if layer.revision == NO_REVISION { "" } else { layer.revision.as_str() };
+    let superseded = supersede_from(state, conversation_id, &layer.key).await?;
 
-    let superseded = sqlx::query_scalar::<_, Uuid>("update instruction_proposals set state = 'superseded', decided_at = now() where conversation_id = $1 and layer = $2 and state = 'proposed' returning id")
-        .bind(conversation_id)
-        .bind(&layer.key)
-        .fetch_all(&state.pool)
-        .await?;
-    let id = sqlx::query_scalar::<_, Uuid>("insert into instruction_proposals (owner, conversation_id, layer, layer_name, base_revision, base_text, text, reason) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
-        .bind(owner)
-        .bind(conversation_id)
-        .bind(&layer.key)
-        .bind(&layer.name)
-        .bind(stored_base)
-        .bind(&layer.text)
-        .bind(text)
-        .bind(reason)
-        .fetch_one(&state.pool)
-        .await?;
-
-    for earlier in superseded {
-        publish(state, owner, find_owned(state, earlier, owner).await?);
-    }
-
-    Ok(Ok(publish(state, owner, find_owned(state, id, owner).await?)))
+    Ok(Ok(record(state, owner, Some(conversation_id), layer, text, reason, superseded).await?))
 }
 
 pub async fn propose_for_assistant(state: &AppState, owner: Uuid, assistant_id: Uuid, conversation_id: Option<Uuid>, text: &str, reason: &str) -> ApiResult<Result<InstructionProposal, String>> {
@@ -230,23 +249,18 @@ pub async fn propose_for_assistant(state: &AppState, owner: Uuid, assistant_id: 
 
     let revision = sqlx::query_scalar::<_, String>("select id from instruction_versions where layer = $1 order by seq desc limit 1").bind(&key).fetch_one(&state.pool).await?;
     let superseded = sqlx::query_scalar::<_, Uuid>("update instruction_proposals set state = 'superseded', decided_at = now() where layer = $1 and state = 'proposed' returning id").bind(&key).fetch_all(&state.pool).await?;
-    let id = sqlx::query_scalar::<_, Uuid>("insert into instruction_proposals (owner, conversation_id, layer, layer_name, base_revision, base_text, text, reason) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
-        .bind(owner)
-        .bind(conversation_id)
-        .bind(&key)
-        .bind(&assistant.name)
-        .bind(revision)
-        .bind(current)
-        .bind(text)
-        .bind(reason)
-        .fetch_one(&state.pool)
-        .await?;
+    let layer = LayerText { key, name: assistant.name, revision, text: current };
 
-    for earlier in superseded {
-        publish(state, owner, find_owned(state, earlier, owner).await?);
-    }
+    Ok(Ok(record(state, owner, conversation_id, layer, text, reason, superseded).await?))
+}
 
-    Ok(Ok(publish(state, owner, find_owned(state, id, owner).await?)))
+pub async fn propose_for_page(state: &AppState, owner: Uuid, conversation_id: Uuid, page: KnowledgePage, text: &str, reason: &str) -> ApiResult<InstructionProposal> {
+    let key = format!("{PAGE_PREFIX}{}", page.id);
+    let superseded = supersede_from(state, conversation_id, &key).await?;
+    let revision = page.edited_at.map(|time| time.to_rfc3339()).unwrap_or_default();
+    let layer = LayerText { key, name: format!("{} role", page.title), revision, text: page.body };
+
+    record(state, owner, Some(conversation_id), layer, text, reason, superseded).await
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<InstructionProposal>>> {
@@ -271,7 +285,7 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Pa
         return Err(already_decided());
     }
 
-    let layer = find_layer(&state, &user, &found.layer).await?;
+    let page = page_of_layer(&found.layer);
     let claim = match idempotency::enter(&state, id, Some(id)).await? {
         idempotency::Entry::Repeat(_) => return Err(already_decided()),
         idempotency::Entry::InFlight => return Err(idempotency::in_flight()),
@@ -282,7 +296,11 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Pa
             return Err(already_decided());
         }
 
-        instructions::apply(&state, &user, &layer, &found.base_text, &found.text).await?;
+        match page {
+            Some(page) => knowledge::apply_proposal(&state, &user, page, &found.base_text, &found.text).await?,
+            None => instructions::apply(&state, &user, &find_layer(&state, &user, &found.layer).await?, &found.base_text, &found.text).await?,
+        }
+
         sqlx::query("update instruction_proposals set state = 'approved', decided_at = now() where id = $1").bind(id).execute(&state.pool).await?;
 
         Ok(())
@@ -306,8 +324,12 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     sqlx::query("update instruction_proposals set state = 'declined', note = $2, decided_at = now() where id = $1").bind(id).bind(note).execute(&state.pool).await?;
 
     if let Some(conversation_id) = found.conversation_id.filter(|_| request.notify) {
+        let (read_with, forbidden) = match page_of_layer(&found.layer) {
+            Some(_) => ("knowledge_read", "Do not change the role another way."),
+            None => ("get_instructions", "Do not edit the instruction files another way."),
+        };
         let mut text = if request.redo {
-            let mut text = format!("The {} instructions changed after you proposed your edit to them. Read them again with get_instructions and, if your edit still applies, propose it again on the current text.", found.layer_name);
+            let mut text = format!("The {} instructions changed after you proposed your edit to them. Read them again with {read_with} and, if your edit still applies, propose it again on the current text.", found.layer_name);
 
             if let Some(overlap) = instructions::overlap(&found.base_text, &found.current_text, &found.text) {
                 text.push_str(&format!(" Your edit and the newer change touch the same lines; between the markers, the first part is the current text and the second is your edit:\n\n```text\n{overlap}\n```\n\nPropose one wording that settles both, and say in the reason what you changed."));
@@ -315,7 +337,7 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 
             text
         } else {
-            format!("I declined the edit you proposed to the {} instructions. Do not edit the instruction files another way.", found.layer_name)
+            format!("I declined the edit you proposed to the {} instructions. {forbidden}", found.layer_name)
         };
 
         if let Some(note) = note {

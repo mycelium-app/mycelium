@@ -108,6 +108,7 @@ mod swarm_group;
 mod swarm_usage;
 mod tandoor;
 mod team;
+mod team_roles;
 mod remote_images;
 mod web_search;
 mod todos;

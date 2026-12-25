@@ -4,7 +4,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::groups;
 use crate::instruction_proposals;
 use crate::instructions;
-use crate::knowledge_access::{Reader, VISIBLE, reader_of};
+use crate::knowledge_access::{ROLE_PAGE, Reader, VISIBLE, reader_of};
 use crate::state::AppState;
 use crate::store::{parse_enum, text_without_nul};
 use axum::Json;
@@ -144,6 +144,10 @@ fn page_missing() -> ApiError {
     ApiError::not_found("That page")
 }
 
+fn role_is_the_persons() -> ApiError {
+    ApiError::conflict("role_needs_approval", "This page is the role of a team agent, so an agent cannot change it directly. Propose the new text with knowledge_write.")
+}
+
 fn valid_name(name: &str) -> ApiResult<String> {
     let name = text_without_nul(name.trim());
 
@@ -209,7 +213,7 @@ async fn lock_collection(connection: &mut PgConnection, owner: Uuid, reader: &Re
 pub async fn collections_for(state: &AppState, owner: Uuid, reader: &Reader) -> ApiResult<Vec<KnowledgeCollection>> {
     let rows = sqlx::query_as::<_, CollectionRow>(sqlx::AssertSqlSafe(format!(
         "select c.id, c.name, c.restricted, c.position, array(select l.group_id from knowledge_collection_groups l join groups on groups.id = l.group_id where l.collection_id = c.id order by lower(groups.name)) as group_ids
-         from knowledge_collections c where c.owner = $1 and {VISIBLE} order by c.position, c.created_at, c.id"
+         from knowledge_collections c where c.owner = $1 and {VISIBLE} order by c.builtin_key is not null, c.position, c.created_at, c.id"
     )))
     .bind(owner)
     .bind(reader.sees_all)
@@ -242,7 +246,7 @@ pub async fn create_collection(State(state): State<AppState>, user: AuthUser, Js
     user.require_full_access()?;
 
     let name = valid_name(&request.name)?;
-    let id = sqlx::query_scalar::<_, Uuid>("insert into knowledge_collections (owner, name, position) values ($1, $2, (select coalesce(max(position) + 1, 0) from knowledge_collections where owner = $1)) returning id")
+    let id = sqlx::query_scalar::<_, Uuid>("insert into knowledge_collections (owner, name, position) values ($1, $2, (select coalesce(max(position) + 1, 0) from knowledge_collections where owner = $1 and builtin_key is null)) returning id")
         .bind(user.id)
         .bind(name)
         .fetch_one(&state.pool)
@@ -272,7 +276,7 @@ pub async fn patch_collection(State(state): State<AppState>, user: AuthUser, Pat
     }
 
     if let Some(position) = request.position {
-        let others = sqlx::query_scalar::<_, Uuid>("select id from knowledge_collections where owner = $1 and id <> $2 order by position, created_at, id").bind(user.id).bind(id).fetch_all(&mut *tx).await?;
+        let others = sqlx::query_scalar::<_, Uuid>("select id from knowledge_collections where owner = $1 and id <> $2 order by builtin_key is not null, position, created_at, id").bind(user.id).bind(id).fetch_all(&mut *tx).await?;
         sqlx::query("update knowledge_collections c set position = wanted.place - 1 from unnest($1::uuid[]) with ordinality as wanted(id, place) where c.id = wanted.id").bind(placed(others, id, position)).execute(&mut *tx).await?;
     }
 
@@ -287,11 +291,13 @@ pub async fn patch_collection(State(state): State<AppState>, user: AuthUser, Pat
 pub async fn delete_collection(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     user.require_full_access()?;
 
-    let deleted = sqlx::query("delete from knowledge_collections where id = $1 and owner = $2").bind(id).bind(user.id).execute(&state.pool).await?;
+    let built_in = sqlx::query_scalar::<_, bool>("select builtin_key is not null from knowledge_collections where id = $1 and owner = $2").bind(id).bind(user.id).fetch_optional(&state.pool).await?;
 
-    if deleted.rows_affected() == 0 {
-        return Err(collection_missing());
+    if built_in.ok_or_else(collection_missing)? {
+        return Err(ApiError::conflict("collection_built_in", "This collection holds the roles of your team agents, so it cannot be deleted."));
     }
+
+    sqlx::query("delete from knowledge_collections where id = $1").bind(id).execute(&state.pool).await?;
 
     announce(&state, user.id, id, None);
 
@@ -412,8 +418,26 @@ pub async fn update_for(state: &AppState, owner: Uuid, reader: &Reader, edited_b
 
     tx.commit().await?;
     announce(state, owner, collection_id, Some(id.to_string()));
+    instruction_proposals::republish_layer(state, &instruction_proposals::page_layer(id)).await?;
 
     read_for(state, owner, reader, id).await
+}
+
+pub async fn is_role(state: &AppState, id: Uuid) -> ApiResult<bool> {
+    let is_role = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("select exists (select 1 from knowledge_pages p where p.id = $1 and {ROLE_PAGE})"))).bind(id).fetch_one(&state.pool).await?;
+
+    Ok(is_role)
+}
+
+pub async fn apply_proposal(state: &AppState, user: &AuthUser, id: Uuid, base: &str, text: &str) -> ApiResult<()> {
+    let everything = Reader { sees_all: true, group_id: None };
+    let page = read_for(state, user.id, &everything, id).await?;
+    let merged = instructions::rebase(base, &page.body, text)
+        .ok_or_else(|| ApiError::conflict("instructions_overlap", format!("A newer change to {} edits the same lines as this one. Ask the agent to propose it again on the current text.", page.title)))?;
+    let request = PatchKnowledgePageRequest { body: Some(merged), base_edited_at: page.edited_at, ..Default::default() };
+    update_for(state, user.id, &everything, &user.name, id, request).await?;
+
+    Ok(())
 }
 
 async fn instructions_page(state: &AppState, user: &AuthUser, key: &str) -> ApiResult<KnowledgePage> {
@@ -458,13 +482,36 @@ pub async fn patch_page(State(state): State<AppState>, user: AuthUser, Path(id):
 
     let reader = reader_for(&state, &user).await?;
     let author = author_of(&state, &user).await?;
+    let id = page_id(&id)?;
 
-    Ok(shown_to(&user, update_for(&state, user.id, &reader, &author, page_id(&id)?, request).await?))
+    if token_conversation(&state, &user).await?.is_some() && is_role(&state, id).await? {
+        return Err(role_is_the_persons());
+    }
+
+    Ok(shown_to(&user, update_for(&state, user.id, &reader, &author, id, request).await?))
 }
 
 pub async fn delete_page(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     let reader = reader_for(&state, &user).await?;
     let page = read_for(&state, user.id, &reader, id).await?;
+    let (holds_team, holds_role) = sqlx::query_as::<_, (bool, bool)>(sqlx::AssertSqlSafe(format!(
+        "with recursive below as (
+             select id from knowledge_pages where id = $1
+             union
+             select p.id from knowledge_pages p join below on p.parent_id = below.id)
+         select bool_or(p.builtin_key is not null), bool_or({ROLE_PAGE}) from knowledge_pages p join below on below.id = p.id"
+    )))
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    if holds_team {
+        return Err(ApiError::conflict("page_built_in", "The roles of your team agents are kept under this page, so it cannot be deleted. Delete a single role instead."));
+    }
+
+    if holds_role && token_conversation(&state, &user).await?.is_some() {
+        return Err(role_is_the_persons());
+    }
 
     sqlx::query("delete from knowledge_pages where id = $1").bind(id).execute(&state.pool).await?;
     announce(&state, user.id, page.collection_id, Some(page.id));

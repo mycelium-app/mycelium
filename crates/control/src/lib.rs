@@ -153,6 +153,7 @@ mod stoat;
 mod swarm;
 mod swarm_usage;
 mod tandoor;
+mod team_role_copy;
 mod team_roles;
 mod web_search;
 mod zulip;
@@ -381,6 +382,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(database_waits::watch_regularly(background.clone()));
     tokio::spawn(goals::nudge_regularly(background.clone()));
     tokio::spawn(duties::run_regularly(background.clone()));
+    tokio::spawn(team_role_copy::run_regularly(background.clone()));
     tokio::spawn(duties::watch_forges_regularly(background.clone()));
     tokio::spawn(duties::watch_dependencies_regularly(background.clone()));
     tokio::spawn(duties::post_digests_regularly(background.clone()));
@@ -664,10 +666,6 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/assistants/{id}/duty", get(duties::get).put(duties::put).delete(duties::delete))
         .route("/api/v1/assistants/{id}/duty/run", post(duties::run))
         .route("/api/v1/team-roles", get(team_roles::list))
-        .route("/api/v1/team-roles/base", post(team_roles::add_base))
-        .route("/api/v1/team-roles/location", get(team_roles::location).put(team_roles::put_location))
-        .route("/api/v1/team-roles/outlines", get(team_roles::outlines))
-        .route("/api/v1/team-roles/outlines/{id}/collections", get(team_roles::collections))
         .route("/api/v1/assistants/{id}/duty/results", get(duties::results))
         .route("/api/v1/assistants/{id}/duty/results/{issue_id}/pick-up", post(duties::pick_up))
         .route("/api/v1/assistants/{id}/duty/pause", post(duties::pause))

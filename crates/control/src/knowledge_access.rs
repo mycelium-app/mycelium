@@ -4,6 +4,8 @@ use uuid::Uuid;
 
 pub const VISIBLE: &str = "($2::boolean or not c.restricted or exists (select 1 from knowledge_collection_groups g where g.collection_id = c.id and g.group_id = $3))";
 
+pub const ROLE_PAGE: &str = "(exists (select 1 from duties d where d.role_page_id = p.id) or exists (select 1 from knowledge_pages team where team.id = p.parent_id and team.builtin_key = 'team'))";
+
 #[derive(Clone, Copy)]
 pub struct Reader {
     pub sees_all: bool,

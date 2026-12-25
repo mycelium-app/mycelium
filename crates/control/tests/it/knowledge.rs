@@ -79,14 +79,14 @@ async fn swarm_agent(server: &Server, link: &mut NodeLink, title: &str, folder: 
     agent
 }
 
-async fn token_of(server: &Server, conversation: Uuid) -> String {
+pub(crate) async fn token_of(server: &Server, conversation: Uuid) -> String {
     let (id, token) = insert_token(server, Some(FULL), None).await;
     sqlx::query("update client_tokens set conversation_id = $2 where id = $1").bind(id).bind(conversation).execute(&server.pool).await.unwrap();
 
     token
 }
 
-async fn as_agent(server: &Server, token: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+pub(crate) async fn as_agent(server: &Server, token: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     let anonymous = server.anonymous();
     let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
     let mut request = anonymous.http.request(method, format!("{}/api/v1/{path}", server.base)).header("authorization", format!("Bearer {token}"));
@@ -129,7 +129,7 @@ async fn collections_and_nested_pages_are_created_read_changed_and_deleted() {
 
     let listed = get(&server, "collections").await;
     let names: Vec<(&str, &str)> = listed.as_array().unwrap().iter().map(|collection| (collection["name"].as_str().unwrap(), collection["kind"].as_str().unwrap())).collect();
-    assert_eq!(names, [("Mycelium", "pages"), ("Playbooks", "pages"), ("Instructions", "instructions")]);
+    assert_eq!(names, [("Mycelium", "pages"), ("Playbooks", "pages"), ("Swarm", "pages"), ("Instructions", "instructions")]);
     let tree = named(&listed, "Mycelium");
     assert_eq!((titles(&tree["pages"]), tree["restricted"].clone(), tree["group_ids"].clone()), (vec!["Android", "Gradle"], json!(false), json!([])));
     assert!(tree["pages"][0].get("body").is_none(), "{tree}");
@@ -142,7 +142,7 @@ async fn collections_and_nested_pages_are_created_read_changed_and_deleted() {
     assert_eq!(delete(&server, &format!("pages/{}", id_of(&android))).await, 204);
     assert_eq!(server.user.json(server.user.get(&format!("/api/v1/knowledge/pages/{}", id_of(&gradle)))).await.0, 404);
     assert_eq!(delete(&server, &format!("collections/{mycelium}")).await, 204);
-    assert_eq!(get(&server, "collections").await.as_array().unwrap().len(), 2);
+    assert_eq!(get(&server, "collections").await.as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -275,7 +275,7 @@ async fn another_person_reaches_none_of_the_knowledge() {
     let (_, found) = other.json(other.get("/api/v1/knowledge/search?q=atlas")).await;
     let (_, listed) = other.json(other.get("/api/v1/knowledge/collections")).await;
 
-    assert_eq!((read, written, renamed, found["total"].clone(), listed.as_array().unwrap().len()), (404, 404, 404, json!(0), 1));
+    assert_eq!((read, written, renamed, found["total"].clone(), listed.as_array().unwrap().len()), (404, 404, 404, json!(0), 2));
 }
 
 #[tokio::test]
