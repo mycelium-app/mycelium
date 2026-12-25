@@ -8,7 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::{
-    CreateChatRequest, CreateConversationRequest, PromptRequest, Workflow, WorkflowActor, WorkflowControlRequest, WorkflowDecision, WorkflowEndReason, WorkflowPlan, WorkflowRound, WorkflowRunStep,
+    CreateChatRequest, CreateConversationRequest, PromptRequest, Workflow, WorkflowActor, WorkflowControlRequest, WorkflowDecision, WorkflowEndReason, WorkflowPlan, WorkflowRound, WorkflowRunStep, WorkflowStep,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -552,6 +552,7 @@ async fn link_native(
     parent: Option<Uuid>,
     conversation: Uuid,
     workflow: Uuid,
+    step: &WorkflowStep,
 ) -> ApiResult<()> {
     if let Some(parent) = parent {
         sqlx::query("update conversations set parent_id=$2,side_kind='side' where id=$1")
@@ -575,6 +576,12 @@ async fn link_native(
                 let cause = error.into_cause();
                 tracing::warn!(%workflow, error = %cause, "connecting the step conversation failed");
             }
+        }
+
+        if let Some(reason) = &step.reason
+            && crate::swarm::is_swarm_agent(state, parent).await?
+        {
+            crate::swarm::started(state, owner, conversation, parent, &step.title, reason).await?;
         }
     }
     Ok(())
@@ -806,7 +813,7 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
                     conversation.id
                 }
             };
-            link_native(state, row.owner, row.conversation_id, conversation, id).await?;
+            link_native(state, row.owner, row.conversation_id, conversation, id, spec).await?;
             steps[index].conversation_id = Some(conversation);
             begin(&mut steps[index], "running");
         } else {
@@ -846,7 +853,7 @@ async fn advance(state: &AppState, id: Uuid) -> ApiResult<()> {
                     conversation.id
                 }
             };
-            link_native(state, row.owner, row.conversation_id, conversation, id).await?;
+            link_native(state, row.owner, row.conversation_id, conversation, id, spec).await?;
             steps[index].conversation_id = Some(conversation);
             begin(&mut steps[index], "starting");
         }

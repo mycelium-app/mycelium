@@ -34,7 +34,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_start_agent",
-            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. This conversation manages it, and the start goes on the swarm board. Agents started this way count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder.",
+            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. An agent of the swarm starts it at once; from a conversation the person works in directly, the person approves a card first. This conversation manages it, and the start goes on the swarm board. Agents started this way can start more, and they count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -51,7 +51,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_stop_agent",
-            "description": "Stop a swarm agent: its turn is interrupted, a team agent's duty is paused, and the stop goes on the board. The overseer can stop any agent; any other agent can stop only the agents it started with swarm_start_agent.",
+            "description": "Stop a swarm agent: its turn is interrupted, a team agent's duty is paused, everything it started is stopped too, and each stop goes on the board. The overseer can stop any agent; any other agent can stop only the agents it started, or that those started.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -132,13 +132,19 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 return Ok(ToolReply::invalid("swarm_start_agent needs title, prompt and reason, strings."));
             };
 
-            if let Some(refusal) = swarm::cap_refusal(state, owner).await? {
+            if let Some(refusal) = swarm::start_refused(state, owner, conversation_id, title).await? {
                 return Ok(ToolReply::text(&refusal, true));
             }
 
             let nothing = |message: String| ToolReply::text(&format!("Nothing was started. {message}"), true);
             let (caller_node, caller_agent, caller_cwd, caller_project) = sqlx::query_as::<_, (Uuid, String, String, Option<Uuid>)>("select node_id, agent, cwd, project_id from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
-            let Some(group_id) = crate::group_connections::group_of(state, conversation_id).await? else {
+            let overseer = swarm::is_overseer(state, conversation_id).await?;
+            let own_group = crate::group_connections::group_of(state, conversation_id).await?;
+            let named_group = match field("project").filter(|_| overseer) {
+                Some(project) => sqlx::query_scalar::<_, Option<Uuid>>("select group_id from projects where owner = $1 and (id::text = lower($2) or name = $2) order by created_at, id limit 1").bind(owner).bind(project).fetch_optional(&state.pool).await?.flatten(),
+                None => None,
+            };
+            let Some(group_id) = named_group.or(own_group) else {
                 return Ok(nothing("This conversation is not in a group, so the swarm cannot tell which group the agent belongs to. Ask the person to put it in a group.".to_string()));
             };
             let group_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(group_id).fetch_one(&state.pool).await?;
@@ -161,6 +167,22 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             if let Some(reason) = crate::duties::window_shut(state, place.0, agent, None, five_hour_limit, weekly_limit, "the swarm's").await? {
                 return Ok(nothing(format!("{reason} Start it once the window resets.")));
+            }
+
+            if !swarm::is_swarm_agent(state, conversation_id).await? {
+                let place_group = sqlx::query_scalar::<_, Option<Uuid>>("select conversation_group($1, $2, $3, $4)").bind(&place.1).bind(place.0).bind(place.2).bind(owner).fetch_one(&state.pool).await?;
+
+                if place_group != Some(group_id) {
+                    return Ok(nothing(format!("Name a project in the {group_name} group for the agent to work in.")));
+                }
+
+                let step = json!({"key": "conversation", "title": title, "prompt": format!("From {}:\n\n{prompt}", message_proposals::label(conversation_id, &caller_title)), "node": place.0, "agent": agent, "model": field("model"), "cwd": place.1, "project_id": place.2, "reason": reason});
+                let plan = json!({"title": title, "steps": [step]});
+
+                return Ok(match crate::start_proposals::propose(state, owner, conversation_id, "conversation", plan, Some(group_id)).await? {
+                    Ok(proposal) => ToolReply::text(&format!("Waiting for the person to approve starting {} in {group_name} (proposal {}). Nothing has started.", proposal.title, proposal.id), false),
+                    Err(message) => ToolReply::text(&message, true),
+                });
             }
 
             let routing = crate::routing::for_agent_start(state, owner, place.0, None, None, field("agent").map(|_| agent)).await?;
@@ -190,7 +212,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             swarm::started(state, owner, started.id, conversation_id, title, reason).await?;
             let reply = format!("Started {title} ({}) in {group_name}. It is on the swarm board and counts against the swarm's daily token cap.", started.id);
 
-            match swarm::is_overseer(state, conversation_id).await? {
+            match overseer {
                 true => ToolReply::text(&reply, false),
                 false => ToolReply::text(&format!("{reply} You are not the overseer, so the overseer sees this start on the board and may stop it."), false),
             }
@@ -204,13 +226,13 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 Err(reason) => return Ok(ToolReply::text(&format!("Nothing was stopped. {reason}"), true)),
             };
 
-            if !swarm::may_stop(state, conversation_id, target_id).await? {
-                return Ok(ToolReply::text("Nothing was stopped. Only the overseer, or the agent that started it with swarm_start_agent, can stop this agent.", true));
+            if !swarm::may_stop(state, owner, conversation_id, target_id).await? {
+                return Ok(ToolReply::text("Nothing was stopped. Only the overseer, or an agent that started it, can stop this agent.", true));
             }
 
             let name = swarm::stop_agent(state, owner, target_id, Some(conversation_id)).await?;
 
-            ToolReply::text(&format!("Stopped {name}. The stop is on the swarm board."), false)
+            ToolReply::text(&format!("Stopped {name} and everything it started. The stops are on the swarm board."), false)
         }
         "messenger_pass" | "messenger_hold" => {
             let Some(message_id) = field("message_id").and_then(|id| Uuid::parse_str(id).ok()) else {

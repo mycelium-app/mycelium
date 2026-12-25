@@ -1091,6 +1091,7 @@ async fn record_requeuing(state: &AppState, node_id: Uuid, conversation_id: Uuid
 
     if let Some(updated) = updated {
         state.publish(Some(row.owner), StreamMessage::Conversation(updated.to_proto()?));
+        crate::swarm::changed(state, row.owner);
     }
 
     Ok(inserted)

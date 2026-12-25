@@ -4,10 +4,12 @@ use crate::start_proposals;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+const REASON_CHARACTERS: usize = 200;
+
 pub fn definitions() -> Value {
     json!([
         {"name":"start_workflow","description":"Propose a native workflow or subagent; the person approves it on a card first and nothing starts before. Steps may name node and account by name or id (see list_places). Steps use ordinary conversations across agents and nodes. Dependencies fan out automatically; gate steps wait for the person. Prompts reference {{step_key.output}} and {{previous}}. Nested workflow steps contain another plan. Use max_rounds (1 to 20) and optional stop_when text for bounded debate loops.","inputSchema":{"type":"object","properties":{"plan":{"type":"object"}},"required":["plan"]}},
-        {"name":"start_subagent","description":"Start a native subagent as an ordinary conversation, independently of the current agent harness. Supply a step with title, prompt, node_id, agent (claude, codex, vibe or opencode), cwd, optional model (as list_places names it), difficulty, account, routing (any_model, claude_any, codex_any, vibe_any or opencode_any), project_id and branch, or project_id and worktree_path to open a worktree the project already has on that node. With no model or account named it uses Any model, moving between accounts when one reaches its usage limit; a named model keeps its agent and moves between that agent's accounts; a named account stays on it. Or provider_id and model for a chat-model subagent. Name node and account by name or id (see list_places). The person approves the card first: nothing starts until they do. Read its conversation and result with get_workflow.","inputSchema":{"type":"object","properties":{"step":{"type":"object"}},"required":["step"]}},
+        {"name":"start_subagent","description":"Start a native subagent as an ordinary conversation, independently of the current agent harness. Supply a step with title, prompt, node_id, agent (claude, codex, vibe or opencode), cwd, optional model (as list_places names it), difficulty, account, routing (any_model, claude_any, codex_any, vibe_any or opencode_any), project_id and branch, an optional reason saying why the agent is needed, or project_id and worktree_path to open a worktree the project already has on that node. With no model or account named it uses Any model, moving between accounts when one reaches its usage limit; a named model keeps its agent and moves between that agent's accounts; a named account stays on it. Or provider_id and model for a chat-model subagent. Name node and account by name or id (see list_places). From a conversation the person works in directly, the person approves the card first and nothing starts until they do. An agent of the swarm starts it at once, in its own group or a connected one: the swarm board shows the start with the step's reason, and the swarm's daily token cap applies. Read its conversation and result with get_workflow.","inputSchema":{"type":"object","properties":{"step":{"type":"object"}},"required":["step"]}},
         {"name":"list_places","description":"List the person's nodes with whether each is online, their agents with the models each last offered, signed-in accounts, chat models and projects with their checkouts, one per node the project is on. Use it to name a node, agent, model and account for start_subagent or start_workflow. It only reads and needs no approval.","inputSchema":{"type":"object","properties":{}}},
         {"name":"get_workflow","description":"Read a native workflow, its step conversations, outputs and gates.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
     ])
@@ -75,6 +77,11 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let Some(conversation) = caller.conversation_id().await? else {
                 return Ok(ToolReply::text("Nothing was proposed. A start proposal belongs to a conversation, and this call came from none.", true));
             };
+
+            if tool == "start_subagent" && crate::swarm::is_swarm_agent(state, conversation).await? {
+                return start_in_swarm(state, owner, conversation, plan).await;
+            }
+
             let kind = if tool == "start_subagent" { "subagent" } else { "workflow" };
 
             match start_proposals::propose(state, owner, conversation, kind, plan, None).await? {
@@ -91,5 +98,31 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             ToolReply::text(&value.to_string(), false)
         }
+    })
+}
+
+async fn start_in_swarm(state: &crate::state::AppState, owner: Uuid, conversation: Uuid, mut plan: Value) -> ApiResult<ToolReply> {
+    let title = plan["title"].as_str().unwrap_or("Subagent").to_string();
+
+    if let Some(refusal) = crate::swarm::start_refused(state, owner, conversation, &title).await? {
+        return Ok(ToolReply::text(&refusal, true));
+    }
+
+    if let Some(step) = plan["steps"][0].as_object_mut() {
+        let given = step.get("reason").and_then(Value::as_str).map(str::trim).filter(|reason| !reason.is_empty());
+        let asked = step.get("prompt").and_then(Value::as_str).unwrap_or_default().trim().lines().next().unwrap_or_default();
+        let reason: String = given.unwrap_or(asked).chars().take(REASON_CHARACTERS).collect();
+        step.insert("reason".into(), json!(reason));
+
+        if !step.contains_key("node") && !step.contains_key("node_id") {
+            let node_id = sqlx::query_scalar::<_, Uuid>("select node_id from conversations where id = $1").bind(conversation).fetch_one(&state.pool).await?;
+            step.insert("node_id".into(), json!(node_id));
+        }
+    }
+
+    Ok(match start_proposals::start_subagent_now(state, owner, conversation, plan).await? {
+        Ok(start_proposals::Start::Now(workflow)) => ToolReply::text(&format!("Started {title} (workflow {workflow}). The swarm board shows the start. Read its conversation and result with get_workflow."), false),
+        Ok(start_proposals::Start::Card(proposal)) => ToolReply::text(&format!("Waiting for the person to approve starting {} (proposal {}), because its place is in a group this one is not connected to. Nothing has started.", proposal.title, proposal.id), false),
+        Err(message) => ToolReply::text(&message, true),
     })
 }
