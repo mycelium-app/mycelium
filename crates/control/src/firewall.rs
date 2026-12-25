@@ -20,8 +20,9 @@ const PAGE: i64 = 50;
 const LONGEST_PAGE: i64 = 200;
 const LONGEST_NAME: usize = 80;
 const LONGEST_PATTERN: usize = 500;
+const MOST_PATTERNS: usize = 100;
 const LONGEST_FIELD: usize = 500;
-const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, pattern, all_agents, assistant_ids, group_ids, enabled";
+const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids, enabled";
 const EVENT_COLUMNS: &str = "id, at, way, conversation_id, assistant_id, destination, kind, rule_id, rule_name, label, action, request, excerpt";
 const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, once, created_at, coalesce((select a.name from assistants a where a.id = firewall_allowances.assistant_id), (select c.title from conversations c where c.id = firewall_allowances.conversation_id), '') as agent_name";
 const BUILT_IN_RULES: [(RuleKind, &str, FirewallAction, FirewallAction); 4] = [
@@ -39,7 +40,7 @@ struct RuleRow {
     way: String,
     network_action: String,
     mcp_action: String,
-    pattern: Option<String>,
+    patterns: Vec<String>,
     all_agents: bool,
     assistant_ids: Vec<Uuid>,
     group_ids: Vec<Uuid>,
@@ -53,7 +54,7 @@ impl RuleRow {
             false => RuleScope::Only { assistants: self.assistant_ids, groups: self.group_ids },
         };
 
-        Ok(FirewallRule { id: self.id, kind: parse_enum(&self.kind)?, name: self.name, way: parse_enum(&self.way)?, network_action: parse_enum(&self.network_action)?, mcp_action: parse_enum(&self.mcp_action)?, pattern: self.pattern, scope, enabled: self.enabled })
+        Ok(FirewallRule { id: self.id, kind: parse_enum(&self.kind)?, name: self.name, way: parse_enum(&self.way)?, network_action: parse_enum(&self.network_action)?, mcp_action: parse_enum(&self.mcp_action)?, patterns: self.patterns, scope, enabled: self.enabled })
     }
 }
 
@@ -136,16 +137,28 @@ fn clean_name(name: &str) -> ApiResult<String> {
     Ok(name.to_string())
 }
 
-fn clean_pattern(pattern: &str) -> ApiResult<String> {
-    if pattern.trim().is_empty() {
+fn clean_patterns(patterns: Vec<String>) -> ApiResult<Vec<String>> {
+    let mut cleaned: Vec<String> = Vec::new();
+
+    for pattern in patterns {
+        if !pattern.trim().is_empty() && !cleaned.contains(&pattern) {
+            cleaned.push(pattern);
+        }
+    }
+
+    if cleaned.is_empty() {
         return Err(ApiError::bad_request("rule_pattern_required", "Enter the text the rule looks for."));
     }
 
-    if pattern.chars().count() > LONGEST_PATTERN {
+    if cleaned.len() > MOST_PATTERNS {
+        return Err(ApiError::bad_request("rule_patterns_too_many", format!("A rule can look for {MOST_PATTERNS} strings or fewer.")));
+    }
+
+    if cleaned.iter().any(|pattern| pattern.chars().count() > LONGEST_PATTERN) {
         return Err(ApiError::bad_request("rule_pattern_too_long", format!("The text a rule looks for must be {LONGEST_PATTERN} characters or fewer.")));
     }
 
-    Ok(pattern.to_string())
+    Ok(cleaned)
 }
 
 fn scope_columns(scope: RuleScope) -> ApiResult<(bool, Vec<Uuid>, Vec<Uuid>)> {
@@ -404,15 +417,15 @@ pub async fn create_rule(State(state): State<AppState>, user: AuthUser, Json(req
     user.require_full_access()?;
 
     let name = clean_name(&request.name)?;
-    let pattern = clean_pattern(&request.pattern)?;
+    let patterns = clean_patterns(request.patterns)?;
     let (all_agents, assistants, groups) = scope_columns(request.scope)?;
-    let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action, pattern, all_agents, assistant_ids, group_ids) values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9) returning {RULE_COLUMNS}")))
+    let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids) values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9) returning {RULE_COLUMNS}")))
         .bind(user.id)
         .bind(&name)
         .bind(request.way.as_str())
         .bind(request.network_action.as_str())
         .bind(request.mcp_action.as_str())
-        .bind(&pattern)
+        .bind(&patterns)
         .bind(all_agents)
         .bind(&assistants)
         .bind(&groups)
@@ -429,24 +442,24 @@ pub async fn update_rule(State(state): State<AppState>, user: AuthUser, Path(id)
 
     let found = owned_rule(&state, user.id, id).await?;
 
-    if found.kind != RuleKind::Custom && (request.name.is_some() || request.pattern.is_some()) {
+    if found.kind != RuleKind::Custom && (request.name.is_some() || request.patterns.is_some()) {
         return Err(ApiError::conflict("builtin_rule", "A built-in rule keeps its name and what it looks for. Change its actions, its agents or whether it is on."));
     }
 
     let name = request.name.as_deref().map(clean_name).transpose()?;
-    let pattern = request.pattern.as_deref().map(clean_pattern).transpose()?;
+    let patterns = request.patterns.map(clean_patterns).transpose()?;
     let (all_agents, assistants, groups) = match request.scope {
         Some(scope) => scope_columns(scope).map(|(all, assistants, groups)| (Some(all), Some(assistants), Some(groups)))?,
         None => (None, None, None),
     };
     let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!(
-        "update firewall_rules set name = coalesce($3, name), pattern = coalesce($4, pattern), network_action = coalesce($5, network_action), mcp_action = coalesce($6, mcp_action), enabled = coalesce($7, enabled), all_agents = coalesce($8, all_agents), assistant_ids = coalesce($9, assistant_ids), group_ids = coalesce($10, group_ids)
+        "update firewall_rules set name = coalesce($3, name), patterns = coalesce($4, patterns), network_action = coalesce($5, network_action), mcp_action = coalesce($6, mcp_action), enabled = coalesce($7, enabled), all_agents = coalesce($8, all_agents), assistant_ids = coalesce($9, assistant_ids), group_ids = coalesce($10, group_ids)
          where id = $1 and owner = $2 returning {RULE_COLUMNS}"
     )))
     .bind(id)
     .bind(user.id)
     .bind(name)
-    .bind(pattern)
+    .bind(patterns)
     .bind(request.network_action.map(FirewallAction::as_str))
     .bind(request.mcp_action.map(FirewallAction::as_str))
     .bind(request.enabled)

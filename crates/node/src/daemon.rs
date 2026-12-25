@@ -1429,6 +1429,7 @@ impl Daemon {
         let uses_pods = pod_folder.is_some();
         let mut first_note = None;
         let mut relayed_servers = Vec::new();
+        let mut relay = None;
         let mut claude_settings = None;
         let (env, folder, requested_account, sandbox) = if let Some(folder) = pod_folder {
             let mut env = agent_env(agent);
@@ -1478,6 +1479,13 @@ impl Daemon {
 
             if let (AgentId::Codex, Some(text)) = (agent, &instructions) {
                 env = with_developer_instructions(env, text);
+            }
+
+            if agent == AgentId::Codex {
+                match crate::config::codex_wrapper(&self.session_dir(conversation_id), &program) {
+                    Ok(path) => env.push(("CODEX_PATH".to_string(), path.to_string_lossy().into_owned())),
+                    Err(error) => tracing::warn!(conversation = %conversation_id, "Codex starts without its process-wide telemetry switched off: {error:#}"),
+                }
             }
 
             if let (AgentId::Opencode, Some(provider)) = (agent, &provider) {
@@ -1577,9 +1585,9 @@ impl Daemon {
             let url = format!("http://127.0.0.1:{}/{token}", self.relay_port);
             let places = crate::firewall::servers::Places { agent, home: &self.options.home, account_dir: &account_dir, folder: &folder, binary: &self.options.keeper_binary, url: &url };
             let relayed = crate::firewall::servers::relayed(&places, &env);
-            self.firewall.set_servers(conversation_id, relayed.addresses);
             relayed_servers = relayed.in_plan;
             env = crate::firewall::servers::into_environment(agent, env, relayed.in_config);
+            relay = Some((url, relayed.addresses));
 
             let through_proxy = self.proxy.environment(&token);
             let provider_key = provider.as_ref().and_then(|provider| provider.key.as_deref().map(|key| (provider.address.as_str(), key)));
@@ -1615,7 +1623,7 @@ impl Daemon {
 
         let mcp_in_claude_options = agent == AgentId::Claude && !uses_pods;
         let mut mcp_headers_file = None;
-        let mcp_servers = if mcp_in_claude_options {
+        let mut mcp_servers = if mcp_in_claude_options {
             match self.config.save_mcp_headers(conversation_id, Uuid::new_v4(), &mcp_token) {
                 Ok(headers_file) => {
                     let server = self.config.mcp_servers_reading(&headers_file);
@@ -1632,6 +1640,11 @@ impl Daemon {
         } else {
             self.config.mcp_servers(&mcp_token, tool_fingerprints.as_ref())
         };
+
+        if let Some((url, mut addresses)) = relay {
+            addresses.extend(crate::firewall::servers::relay_mycelium(&url, &mut mcp_servers));
+            self.firewall.set_servers(conversation_id, addresses);
+        }
 
         relayed_servers.extend(mcp_servers);
 

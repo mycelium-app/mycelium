@@ -57,8 +57,6 @@ private sealed interface IntegrationsView {
     data class Page(val key: String) : IntegrationsView
 
     data class Account(val key: String, val id: String) : IntegrationsView
-
-    data class Activity(val key: String?) : IntegrationsView
 }
 
 private data class SetupRequest(val kind: String, val address: String?, val app: ChatToolServer? = null)
@@ -112,6 +110,7 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
     val live by store.state.collectAsState()
     val platform = LocalPlatform.current
     val openConversation = LocalOpenConversation.current
+    val openAudit = LocalOpenIntegrationsAudit.current
     var watching by remember { mutableStateOf<WatchedSignIn?>(null) }
     var signInProblem by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
@@ -227,7 +226,6 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
                     { removing = it },
                 ),
                 { view = IntegrationsView.Catalogue },
-                { view = IntegrationsView.Activity(null) },
             ) { IntegrationAccess(store, servers) { transform -> servers = transform(servers) } }
 
             IntegrationsView.Catalogue -> IntegrationsCatalogue(
@@ -257,7 +255,7 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
                             ::replace,
                             { removed -> servers = servers.filter { it.id != removed.id } },
                             ::reauthenticate,
-                            { view = IntegrationsView.Activity(it.key) },
+                            { openAudit?.invoke(it.key) },
                             { view = IntegrationsView.Account(integration.key, it.id) },
                         ),
                         { openConversation?.invoke(it) },
@@ -284,7 +282,7 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
                             ::replace,
                             { removed -> servers = servers.filter { it.id != removed.id } },
                             ::reauthenticate,
-                            { view = IntegrationsView.Activity(it.key) },
+                            { openAudit?.invoke(it.key) },
                             {},
                         ),
                         { view = IntegrationsView.Page(integration.key) },
@@ -292,8 +290,6 @@ fun ChatToolsSettings(store: Store, start: IntegrationStart? = null) {
                     )
                 }
             }
-
-            is IntegrationsView.Activity -> IntegrationsActivity(store, integrations, integrations.find { it.key == current.key }, { view = IntegrationsView.Home }, { openConversation?.invoke(it) })
         }
     }
 

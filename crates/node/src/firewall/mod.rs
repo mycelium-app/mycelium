@@ -4,7 +4,7 @@ pub mod relay;
 pub mod servers;
 
 use crate::config::{create_private_directory, write_private_file_at};
-use mycelium_proto::firewall::{Allowance, EventKind, Exchange, Filtered, FirewallEvent, Match, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
+use mycelium_proto::firewall::{Allowance, EventKind, Exchange, Filtered, FirewallEvent, Match, RuleKind, RuleScope, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,6 +16,9 @@ use uuid::Uuid;
 
 const RULES_PREFIX: &str = "rules-";
 const ENV_FILES: [&str; 2] = [".env", ".env.local"];
+const SECRET_NAMES: [&str; 8] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PRIVATE", "AUTH"];
+const ORDINARY_VALUES: [&str; 3] = ["production", "development", "true"];
+const SHORTEST_GENERATED_VALUE: usize = 16;
 
 #[derive(Debug, Default)]
 pub struct Engine {
@@ -39,8 +42,14 @@ impl Engine {
         self.rules_for(context).unwrap_or(&RuleSet::default()).event(context, exchange, found, text)
     }
 
-    pub fn filter(&self, context: &SessionContext, exchange: &Exchange<'_>, value: &Value) -> Filtered {
-        self.rules_for(context).unwrap_or(&RuleSet::default()).filter(context, exchange, value)
+    pub fn filter(&self, context: &SessionContext, exchange: &Exchange<'_>, only: Option<RuleKind>, value: &Value) -> Filtered {
+        let mut rules = self.rules_for(context).cloned().unwrap_or_default();
+
+        for rule in rules.rules.iter_mut().filter(|rule| only.is_some_and(|kind| rule.kind != kind)) {
+            rule.scope = RuleScope::Only { assistants: Vec::new(), groups: Vec::new() };
+        }
+
+        rules.filter(context, exchange, value)
     }
 
     pub fn use_allowance(&mut self, id: Uuid) -> bool {
@@ -189,9 +198,9 @@ impl Firewall {
         reading(&self.sessions).get(&conversation_id)?.servers.get(server).cloned()
     }
 
-    pub fn filter(&self, context: &SessionContext, exchange: &Exchange<'_>, value: &Value) -> Result<Value, String> {
+    pub fn filter(&self, context: &SessionContext, exchange: &Exchange<'_>, only: Option<RuleKind>, value: &Value) -> Result<Value, String> {
         let mut engine = writing(&self.engine);
-        let filtered = engine.filter(context, exchange, value);
+        let filtered = engine.filter(context, exchange, only, value);
 
         for event in filtered.events {
             let _ = self.out.send(NodeToControl::FirewallEvent(event));
@@ -236,8 +245,32 @@ fn env_values(folder: &Path) -> Vec<(String, String)> {
         .iter()
         .filter_map(|name| std::fs::read_to_string(folder.join(name)).ok())
         .flat_map(|text| parse_env(&text))
-        .filter(|(_, value)| value.chars().count() >= SHORTEST_ENV_VALUE)
+        .filter(|(name, value)| value.chars().count() >= SHORTEST_ENV_VALUE && is_secret(name, value))
         .collect()
+}
+
+fn is_secret(name: &str, value: &str) -> bool {
+    if ORDINARY_VALUES.iter().any(|ordinary| value.eq_ignore_ascii_case(ordinary)) {
+        return false;
+    }
+
+    match reqwest::Url::parse(value) {
+        Ok(url) if url.has_host() => {
+            let in_path = url.path_segments().into_iter().flatten().any(looks_generated);
+
+            url.password().is_some() || looks_generated(url.username()) || in_path || url.query_pairs().any(|(_, given)| looks_generated(&given))
+        }
+        Err(_) if value.contains("://") && value.contains(',') => value.split(',').any(|part| is_secret(name, part.trim())),
+        _ => {
+            let name = name.to_ascii_uppercase();
+
+            SECRET_NAMES.iter().any(|part| name.contains(part)) || looks_generated(value)
+        }
+    }
+}
+
+fn looks_generated(value: &str) -> bool {
+    value.chars().count() >= SHORTEST_GENERATED_VALUE && !value.contains(char::is_whitespace) && value.contains(char::is_alphabetic) && value.contains(|letter: char| letter.is_ascii_digit())
 }
 
 fn parse_env(text: &str) -> Vec<(String, String)> {
@@ -279,14 +312,14 @@ fn parse_env(text: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mycelium_proto::firewall::{FirewallAction, FirewallRule, RuleKind, RuleScope};
+    use mycelium_proto::firewall::{FirewallAction, FirewallRule};
     use serde_json::json;
 
     const SECRET: &str = "ghp_0123456789abcdef";
     const OWNER: Uuid = Uuid::from_u128(5);
 
     fn secrets_rule() -> FirewallRule {
-        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, network_action: FirewallAction::Block, mcp_action: FirewallAction::Block, pattern: None, scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, network_action: FirewallAction::Block, mcp_action: FirewallAction::Block, patterns: Vec::new(), scope: RuleScope::All, enabled: true }
     }
 
     fn start(firewall: &Firewall, conversation_id: Uuid) -> String {
@@ -298,7 +331,7 @@ mod tests {
     fn send(firewall: &Firewall, conversation_id: Uuid) -> Result<Value, String> {
         let exchange = Exchange { at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(), way: Way::Outgoing, kind: EventKind::Mcp, destination: "Atlas · search", request: "search" };
 
-        firewall.filter(&firewall.context(conversation_id).unwrap(), &exchange, &json!({"query": SECRET, "again": SECRET}))
+        firewall.filter(&firewall.context(conversation_id).unwrap(), &exchange, None, &json!({"query": SECRET, "again": SECRET}))
     }
 
     #[test]
@@ -373,12 +406,45 @@ mod tests {
     }
 
     #[test]
-    fn env_values_of_eight_characters_or_more_are_read_under_their_names() {
+    fn secret_env_values_of_eight_characters_or_more_are_read_under_their_names() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join(".env"), "# HUB=commented-out\nexport HUB_SECRET=\"willow # orion\"\r\nPORT=3000\nTOKEN=atlas-0123456 # note\nKEY='first line\nsecond line'\nLAST='plain value'").unwrap();
         std::fs::write(folder.path().join(".env.local"), "LOCAL_KEY=orion-local-key\n").unwrap();
 
-        let expected = [("HUB_SECRET", "willow # orion"), ("TOKEN", "atlas-0123456"), ("KEY", "first line\nsecond line"), ("LAST", "plain value"), ("LOCAL_KEY", "orion-local-key")];
+        let expected = [("HUB_SECRET", "willow # orion"), ("TOKEN", "atlas-0123456"), ("KEY", "first line\nsecond line"), ("LOCAL_KEY", "orion-local-key")];
         assert_eq!(env_values(folder.path()), expected.map(|(name, value)| (name.to_string(), value.to_string())));
+    }
+
+    #[test]
+    fn an_env_value_is_a_secret_by_its_name_or_because_it_looks_generated() {
+        for (name, value) in [
+            ("db_password", "willow-tree"),
+            ("SERVICE_CREDENTIALS", "atlas orion"),
+            ("BASIC_AUTH", "willow:orion"),
+            ("SESSION", "0123456789abcdef"),
+            ("DATABASE_URL", "postgres://willow:orion@localhost/atlas"),
+            ("REPORT_URL", "https://example.com/hooks/0123456789abcdef"),
+            ("STORES", "redis://:orion@one.example.com:6379,redis://two.example.com:6379"),
+        ] {
+            assert!(is_secret(name, value), "{name}");
+        }
+    }
+
+    #[test]
+    fn ordinary_settings_are_not_secrets() {
+        for (name, value) in [
+            ("NODE_ENV", "production"),
+            ("AUTH_MODE", "production"),
+            ("AUTH_ENABLED", "true"),
+            ("APP_URL", "http://localhost:3000"),
+            ("AUTH_URL", "http://localhost:3000"),
+            ("ORIGINS", "http://localhost:3000,http://localhost:5173"),
+            ("GREETING", "British English, since 2026"),
+            ("LOG_FORMAT", "human-readable-lines"),
+            ("BUILD", "20261225143000000"),
+            ("REGION", "eu-west-1"),
+        ] {
+            assert!(!is_secret(name, value), "{name}");
+        }
     }
 }

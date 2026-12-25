@@ -32,15 +32,19 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import mycelium.api.ChatToolServer
 import mycelium.api.Conversation
 import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
 import mycelium.api.StreamMessage
 import mycelium.state.Store
 import mycelium.ui.ChatToolsSettings
+import mycelium.ui.IntegrationsAudit
 import mycelium.ui.LocalOpenConversation
+import mycelium.ui.LocalOpenIntegrationsAudit
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.ToastHost
+import mycelium.ui.integrationsOf
 import org.junit.Rule
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
@@ -92,6 +96,7 @@ class IntegrationsTest {
     private var forges = "[]"
     private var refuseAccess = false
     private val opened = CopyOnWriteArrayList<String>()
+    private val audited = CopyOnWriteArrayList<String>()
 
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -133,7 +138,7 @@ class IntegrationsTest {
     }
 
     private fun show(store: Store = store(), ready: String = "Docs"): Store {
-        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalOpenConversation provides { opened += it }) { Scrolling { ChatToolsSettings(store) } } } }
+        rule.setContent { MyceliumTheme(true) { CompositionLocalProvider(LocalOpenConversation provides { opened += it }, LocalOpenIntegrationsAudit provides { audited += it }) { Scrolling { ChatToolsSettings(store) } } } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText(ready).fetchSemanticsNodes().isNotEmpty() }
 
         return store
@@ -363,14 +368,16 @@ class IntegrationsTest {
         )
     }
 
-    private fun showWithConversations(): Store {
+    private fun storeWithConversations(): Store {
         withCalls()
         val store = store()
         store.receive(StreamMessage.ConversationChanged(MyceliumJson.decodeFromString(Conversation.serializer(), conversationJson("k1", "Triage support inbox", "claude"))))
         store.receive(StreamMessage.ConversationChanged(MyceliumJson.decodeFromString(Conversation.serializer(), conversationJson("k2", "Team decisions", "codex"))))
 
-        return show(store)
+        return store
     }
+
+    private fun showWithConversations(): Store = show(storeWithConversations())
 
     @Test
     fun theUsageTabCountsCallsPerConversationAndLinksToTheConversation() {
@@ -391,9 +398,24 @@ class IntegrationsTest {
     }
 
     @Test
-    fun theActivityLogFiltersByDecisionIntegrationAndConversationAndLinksToTheConversation() {
+    fun settingsHasNoActivityLogAndTheUsageTabOpensTheIntegrationsAudit() {
         showWithConversations()
-        rule.onNodeWithText("Activity").performClick()
+        rule.onNodeWithText("Activity").assertDoesNotExist()
+
+        openCard("Email")
+        rule.onNodeWithText("Usage").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Open in integrations audit").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Open in integrations audit").performClick()
+
+        assertEquals(listOf("email"), audited.toList())
+    }
+
+    @Test
+    fun theIntegrationsAuditFiltersByDecisionIntegrationAndConversationAndLinksToTheConversation() {
+        val store = storeWithConversations()
+        val integrations = integrationsOf(servers.map { MyceliumJson.decodeFromString(ChatToolServer.serializer(), it) })
+
+        rule.setContent { MyceliumTheme(true) { IntegrationsAudit(store, integrations, null) { opened += it } } }
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Team decisions").fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodesWithText("search_messages").assertCountEquals(3)

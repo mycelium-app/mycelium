@@ -1,5 +1,5 @@
 use crate::api_access::insert_token;
-use crate::common::{NodeLink, Server, call_tool, eventually, serve};
+use crate::common::{NodeLink, Server, StreamClient, call_tool, eventually, serve};
 use crate::group_connections::working_conversation;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -137,7 +137,11 @@ fn holds_part_of_the_secret(text: &str) -> bool {
 }
 
 fn keyword(way: &str, action: &str, pattern: &str) -> Value {
-    json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "pattern": pattern, "scope": {"type": "all"}})
+    json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "patterns": [pattern], "scope": {"type": "all"}})
+}
+
+async fn rules_changed(stream: &mut StreamClient) {
+    stream.until(|message| matches!(message, StreamMessage::FirewallRulesChanged).then_some(())).await;
 }
 
 #[tokio::test]
@@ -182,8 +186,33 @@ async fn a_tool_result_with_a_blocked_keyword_never_reaches_the_agent() {
     let events = rig.get("events").await;
 
     assert_eq!(answer, (true, "Mycelium's firewall held back this call: Internal names.".to_string()));
-    assert_eq!((events["events"][0]["way"].clone(), events["events"][0]["label"].clone()), (json!("incoming"), json!("Keyword internal-only")));
+    assert_eq!((events["events"][0]["way"].clone(), events["events"][0]["label"].clone()), (json!("incoming"), json!("Custom string")));
     assert_eq!(events["events"][0]["excerpt"], format!("Harbour plans, {MASK}"));
+}
+
+#[tokio::test]
+async fn a_custom_rule_catches_each_of_its_strings_and_the_event_names_only_the_rule() {
+    let rig = rig().await;
+    let mut rule = keyword("outgoing", "block", "harbour");
+    rule["patterns"] = json!(["harbour", " ", "lantern", "harbour"]);
+    let rule = rig.create(rule).await;
+
+    let answers = [rig.search("the harbour").await.0, rig.search("the lantern").await.0, rig.search("the coast").await.0];
+    let events = rig.get("events").await["events"].clone();
+    let (_, changed) = rig.change(&rule, json!({"patterns": ["lantern"]})).await;
+    let after = [rig.search("the harbour").await.0, rig.search("the lantern").await.0];
+
+    assert_eq!(rule["patterns"], json!(["harbour", "lantern"]));
+    assert_eq!(answers, [true, true, false]);
+    assert_eq!(events.as_array().unwrap().len(), 2);
+
+    for event in events.as_array().unwrap() {
+        assert_eq!((event["rule_name"].clone(), event["excerpt"].clone()), (json!("Internal names"), json!(format!("the {MASK}"))));
+        assert!(!event.to_string().contains("harbour") && !event.to_string().contains("lantern"), "{event}");
+    }
+
+    assert_eq!(changed["patterns"], json!(["lantern"]));
+    assert_eq!(after, [false, true]);
 }
 
 #[tokio::test]
@@ -242,10 +271,14 @@ async fn allow_once_lets_exactly_one_call_through() {
 
     let first = rig.allow_latest(true).await;
     let pressed_again = rig.allow_latest(true).await;
+    let mut stream = rig.server.user.stream().await;
     let allowed = rig.search(SECRET).await;
+    rules_changed(&mut stream).await;
+    let left = rig.get("rules").await["allowances"].clone();
     let after = rig.search(SECRET).await;
 
     assert_eq!(first["id"], pressed_again["id"]);
+    assert_eq!(left, json!([]));
     assert_eq!(first["destination"], "Atlas · search");
     assert_eq!(allowed, (false, "Nothing found".to_string()));
     assert_eq!(after, (true, REFUSAL.to_string()));
@@ -315,7 +348,7 @@ async fn rules_can_be_added_changed_and_removed_while_built_in_ones_only_change_
 
     let created = rig.create(keyword("incoming", "log", "internal-only")).await;
     let (_, renamed) = rig.change(&created, json!({"name": "Harbour", "mcp_action": "block", "enabled": false})).await;
-    assert_eq!((renamed["name"].clone(), renamed["network_action"].clone(), renamed["mcp_action"].clone(), renamed["enabled"].clone(), renamed["pattern"].clone()), (json!("Harbour"), json!("log"), json!("block"), json!(false), json!("internal-only")));
+    assert_eq!((renamed["name"].clone(), renamed["network_action"].clone(), renamed["mcp_action"].clone(), renamed["enabled"].clone(), renamed["patterns"].clone()), (json!("Harbour"), json!("log"), json!("block"), json!(false), json!(["internal-only"])));
     assert_eq!(rig.get("rules").await["rules"][4], renamed);
 
     let secrets = rig.built_in("agent_secrets").await;
@@ -411,7 +444,7 @@ async fn a_node_gets_the_rules_when_it_connects_and_after_each_change() {
     };
 
     assert_eq!((status, on_connect.len()), (201, 4));
-    assert_eq!((after[4].kind, after[4].pattern.as_deref()), (RuleKind::Custom, Some("willow")));
+    assert_eq!((after[4].kind, after[4].patterns.clone()), (RuleKind::Custom, vec!["willow".to_string()]));
 }
 
 #[tokio::test]
@@ -463,15 +496,17 @@ async fn an_event_about_a_conversation_on_another_node_is_dropped() {
 }
 
 #[tokio::test]
-async fn an_allowance_a_node_used_is_gone_everywhere() {
+async fn an_allowance_a_node_used_is_gone_and_the_person_s_apps_are_told() {
     let mut rig = rig().await;
     let rule_id = rig.built_in("agent_secrets").await["id"].as_str().unwrap().parse().unwrap();
     let event = rig.from_the_node(rule_id);
     rig.link.send(NodeToControl::FirewallEvent(event)).await;
     eventually("the event", || async { rig.get("events").await["events"].as_array().unwrap().first().cloned() }).await;
     let allowance = rig.allow_latest(true).await;
+    let mut stream = rig.server.user.stream().await;
 
     rig.link.send(NodeToControl::AllowanceUsed { id: allowance["id"].as_str().unwrap().parse().unwrap() }).await;
 
-    eventually("the allowance to be used up", || async { (rig.get("rules").await["allowances"] == json!([])).then_some(()) }).await;
+    rules_changed(&mut stream).await;
+    assert_eq!(rig.get("rules").await["allowances"], json!([]));
 }

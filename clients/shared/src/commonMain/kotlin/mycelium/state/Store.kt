@@ -171,6 +171,7 @@ class Store(
     val pinDismissals = PinDismissals()
     val rowActions = RowActions(scope)
     val knowledge = KnowledgeStore(api, scope, rowActions)
+    val firewall = FirewallStore(api, scope, rowActions)
 
     var viewing: String? = null
 
@@ -392,6 +393,14 @@ class Store(
 
         if (message is StreamMessage.KnowledgeChanged) {
             knowledge.changed(message.pageId)
+        }
+
+        if (message is StreamMessage.FirewallEventAdded) {
+            firewall.eventAdded(message.event)
+        }
+
+        if (message is StreamMessage.FirewallRulesChanged) {
+            firewall.rulesChanged()
         }
 
         if (message is StreamMessage.ScreenOpened) {

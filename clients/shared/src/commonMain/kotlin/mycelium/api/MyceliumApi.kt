@@ -1186,6 +1186,37 @@ class MyceliumApi(
             }
         }.body()
 
+    suspend fun firewallRules(): FirewallRules = call("/firewall/rules") { client.get(it) { authorise() } }.body()
+
+    suspend fun createFirewallRule(request: CreateFirewallRuleRequest): FirewallRule =
+        call("/firewall/rules") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun patchFirewallRule(id: String, request: PatchFirewallRuleRequest) {
+        call("/firewall/rules/$id") { client.patch(it) { authorise(); json(request) } }
+    }
+
+    suspend fun deleteFirewallRule(id: String) {
+        call("/firewall/rules/$id") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun firewallEvents(way: String?, action: String?, before: String?, limit: Int): FirewallEvents =
+        call("/firewall/events") {
+            client.get(it) {
+                authorise()
+                way?.let { value -> parameter("way", value) }
+                action?.let { value -> parameter("action", value) }
+                before?.let { value -> parameter("before", value) }
+                parameter("limit", limit)
+            }
+        }.body()
+
+    suspend fun allowFirewallEvent(id: String, once: Boolean): FirewallAllowance =
+        call("/firewall/events/$id/allow") { client.post(it) { authorise(); json(AllowFirewallEventRequest(once)) } }.body()
+
+    suspend fun deleteFirewallAllowance(id: String) {
+        call("/firewall/allowances/$id") { client.delete(it) { authorise() } }
+    }
+
     suspend fun schedules(): List<Schedule> = call("/schedules") { client.get(it) { authorise() } }.body()
 
     suspend fun createSchedule(request: CreateScheduleRequest): Schedule =

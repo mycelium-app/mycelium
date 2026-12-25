@@ -103,6 +103,7 @@ internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>
             answered != null -> HttpStatusCode.OK to answered
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to """{"daily_token_cap":5000000}"""
             path.endsWith("/swarm") -> HttpStatusCode.OK to """{"agents":[${(listOf(ScoutNode) + requests.filter { it.first == "POST /api/v1/assistants" }.map { createdNode(it.second) }).joinToString()}],${enabledGroups()}}"""
+            path.endsWith("/swarm/posts") -> HttpStatusCode.OK to "[]"
             path.endsWith("/usage-limit") -> HttpStatusCode.OK to """{"on_usage_limit":"resume"}"""
             path.endsWith("/indexing") -> HttpStatusCode.OK to """{"conversations":0,"entries":0,"nodes":[]}"""
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
@@ -403,6 +404,7 @@ class TeamAgentsRenderTest {
         waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
         then()
         saveShot("team-$name-$width")
+        assertTrue(onAllNodesWithText("Could not reach the control plane", substring = true).fetchSemanticsNodes().isEmpty(), "an error toast covers team-$name-$width")
         textIsWhole(texts)
 
         for (text in texts) {

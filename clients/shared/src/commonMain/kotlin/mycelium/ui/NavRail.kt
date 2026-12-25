@@ -142,6 +142,7 @@ internal fun NavRail(
                         }
 
                         RailButton({ onRoute(Route.Artifacts()) }, MyIcon.Layers, "Artefacts", selected = pageTabOf(route) == ArtefactsTab)
+                        RailButton({ onRoute(Route.Firewall()) }, MyIcon.Shield, "Firewall", selected = route is Route.Firewall)
                     }
                 }
 
