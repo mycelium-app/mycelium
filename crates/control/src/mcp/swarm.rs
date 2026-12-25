@@ -139,12 +139,19 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let nothing = |message: String| ToolReply::text(&format!("Nothing was started. {message}"), true);
             let (caller_node, caller_agent, caller_cwd, caller_project) = sqlx::query_as::<_, (Uuid, String, String, Option<Uuid>)>("select node_id, agent, cwd, project_id from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
             let overseer = swarm::is_overseer(state, conversation_id).await?;
-            let own_group = crate::group_connections::group_of(state, conversation_id).await?;
+            let own_group = match overseer {
+                true => sqlx::query_scalar::<_, Option<Uuid>>("select conversation_group(cwd, node_id, project_id, owner) from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?,
+                false => crate::group_connections::group_of(state, conversation_id).await?,
+            };
             let named_group = match field("project").filter(|_| overseer) {
                 Some(project) => sqlx::query_scalar::<_, Option<Uuid>>("select group_id from projects where owner = $1 and (id::text = lower($2) or name = $2) order by created_at, id limit 1").bind(owner).bind(project).fetch_optional(&state.pool).await?.flatten(),
                 None => None,
             };
             let Some(group_id) = named_group.or(own_group) else {
+                if overseer {
+                    return Ok(nothing("Name a project in a group the Swarm is on for.".to_string()));
+                }
+
                 return Ok(nothing("This conversation is not in a group, so the swarm cannot tell which group the agent belongs to. Ask the person to put it in a group.".to_string()));
             };
 

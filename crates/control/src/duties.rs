@@ -133,6 +133,7 @@ pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swa
         false => Vec::new(),
     };
     sqlx::query("insert into duties (assistant_id, owner, text, sleep_until, wake_reason, branch_prefix, swarm_overseer) values ($1, $2, $3, now(), 'started', 'team/', $4)").bind(id).bind(owner).bind(text).bind(swarm_overseer).execute(&mut *tx).await?;
+    crate::swarm::settle_overseer(&mut tx, owner).await?;
     tx.commit().await?;
     affected.push(id);
     assistants::push_secrets(state, id).await?;
@@ -206,6 +207,7 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.swarm_overseer)
     .execute(&mut *tx)
     .await?;
+    crate::swarm::settle_overseer(&mut tx, user.id).await?;
     tx.commit().await?;
     affected.push(id);
     assistants::push_secrets(&state, id).await?;
@@ -216,7 +218,10 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     assistants::find_owned(&state, id, user.id).await?;
-    sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&mut *tx).await?;
+    crate::swarm::settle_overseer(&mut tx, user.id).await?;
+    tx.commit().await?;
     assistants::push_secrets(&state, id).await?;
     changed(&state, &[id]).await?;
 

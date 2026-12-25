@@ -237,7 +237,7 @@ pub fn changed(state: &AppState, owner: Uuid) {
 }
 
 async fn insert_post(state: &AppState, owner: Uuid, author: Author, text: &str) -> ApiResult<SwarmPost> {
-    let id = sqlx::query_scalar::<_, Uuid>("insert into swarm_posts (owner, author_kind, assistant_id, conversation_id, author_name, group_id, project_id, text) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id")
+    let id = sqlx::query_scalar::<_, Uuid>("insert into swarm_posts (owner, author_kind, assistant_id, conversation_id, author_name, group_id, project_id, text) values ($1, $2, $3, $4, $5, (select id from groups where id = $6 and builtin_key is null), $7, $8) returning id")
         .bind(owner)
         .bind(author.kind)
         .bind(author.assistant_id)
@@ -413,6 +413,31 @@ pub async fn start_refused(state: &AppState, owner: Uuid, starter: Uuid, title: 
     Ok(refusal)
 }
 
+pub async fn built_in_group(state: &AppState, owner: Uuid) -> ApiResult<Uuid> {
+    let group = sqlx::query_scalar::<_, Uuid>("select id from groups where owner = $1 and builtin_key = 'swarm'").bind(owner).fetch_one(&state.pool).await?;
+
+    Ok(group)
+}
+
+pub async fn settle_overseer(tx: &mut sqlx::PgConnection, owner: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "update assistants a set group_id = a.group_before_swarm, group_before_swarm = null from groups g
+         where g.owner = $1 and g.builtin_key = 'swarm' and a.group_id = g.id and not exists (select 1 from duties d where d.assistant_id = a.id and d.swarm_overseer)",
+    )
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "update assistants a set group_before_swarm = a.group_id, group_id = g.id from groups g, duties d
+         where g.owner = $1 and g.builtin_key = 'swarm' and d.assistant_id = a.id and d.owner = $1 and d.swarm_overseer and a.group_id is distinct from g.id",
+    )
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+
+    Ok(())
+}
+
 pub async fn enabled_groups(state: &AppState, owner: Uuid) -> ApiResult<Vec<Uuid>> {
     let enabled = sqlx::query_scalar::<_, Uuid>("select id from groups where owner = $1 and in_swarm order by created_at, id").bind(owner).fetch_all(&state.pool).await?;
 
@@ -449,7 +474,7 @@ pub async fn started(state: &AppState, owner: Uuid, conversation_id: Uuid, start
     }
 
     let group_id = crate::group_connections::group_of(state, starter).await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null, chat_group_id = case when {CONVERSATION_GROUP_SQL} is null then $3 else chat_group_id end where id = $1")))
+    sqlx::query(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null, chat_group_id = case when {CONVERSATION_GROUP_SQL} is null then (select id from groups where id = $3 and builtin_key is null) else chat_group_id end where id = $1")))
         .bind(conversation_id)
         .bind(starter)
         .bind(group_id)
@@ -807,13 +832,14 @@ pub async fn put_settings(State(state): State<AppState>, user: AuthUser, Json(re
     }
 
     for group_id in request.enabled_groups.iter().flatten() {
-        crate::groups::find_owned(&state, *group_id, user.id).await?;
+        crate::groups::find_joinable(&state, *group_id, user.id).await?;
     }
 
     sqlx::query("insert into user_settings (owner, swarm_daily_token_cap) values ($1, $2) on conflict (owner) do update set swarm_daily_token_cap = excluded.swarm_daily_token_cap").bind(user.id).bind(request.daily_token_cap).execute(&state.pool).await?;
 
     if let Some(enabled) = &request.enabled_groups {
         let switched = sqlx::query_scalar::<_, Uuid>("update groups set in_swarm = not in_swarm where owner = $1 and in_swarm <> (id = any($2)) returning id").bind(user.id).bind(enabled).fetch_all(&state.pool).await?;
+        crate::group_connections::publish_swarm_connections(&state, user.id, &switched).await?;
         let moved = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_COLUMNS} from conversations where owner = $1 and managed_by is not null and archived_at is null and {CONVERSATION_GROUP_SQL} = any($2)"))).bind(user.id).bind(&switched).fetch_all(&state.pool).await?;
 
         for conversation in moved {

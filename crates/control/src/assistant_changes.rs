@@ -161,6 +161,14 @@ pub async fn update_from_agent(state: &AppState, owner: Uuid, conversation_id: O
         return Ok(Err("Nothing was changed. Give at least one of description, group or instructions.".to_string()));
     }
 
+    if let Some(wanted) = group_id {
+        let moved = assistants::check_move(state, owner, &assistant, Some(wanted)).await;
+
+        if let Err(error) = moved {
+            return Ok(Err(format!("Nothing was changed. {}", error.message())));
+        }
+    }
+
     let mut said: Vec<String> = Vec::new();
 
     if settings_given {
@@ -212,7 +220,7 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     }
 
     if let Some(group_id) = found.group_id {
-        groups::find_owned(&state, group_id, user.id).await?;
+        groups::find_joinable(&state, group_id, user.id).await?;
     }
 
     let request = CreateAssistantRequest { name: found.name.clone(), description: found.description.clone(), group_id: found.group_id, instructions: found.instructions.clone() };
@@ -256,6 +264,8 @@ pub async fn undo(State(state): State<AppState>, user: AuthUser, Path(id): Path<
     let assistant_id = found.assistant_id.ok_or_else(|| ApiError::not_found("That assistant"))?;
     let description = before.get("description").and_then(Value::as_str).map(str::to_string);
     let group_id = before.get("group_id").and_then(Value::as_str).and_then(|given| given.parse::<Uuid>().ok());
+    let assistant = assistants::find_owned(&state, assistant_id, user.id).await?;
+    assistants::check_move(&state, user.id, &assistant, group_id).await?;
 
     sqlx::query("update assistants set description = $3, group_id = $4, updated_at = now() where id = $1 and owner = $2")
         .bind(assistant_id)

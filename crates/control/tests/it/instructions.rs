@@ -235,7 +235,7 @@ async fn groups_are_created_renamed_and_deleted_with_plain_errors() {
     let (renamed, group) = server.user.json(server.user.patch(&format!("/api/v1/groups/{id}")).json(&json!({"name": "work"}))).await;
     assert_eq!((renamed, group["name"].clone()), (200, json!("work")));
     let (_, listed) = server.user.json(server.user.get("/api/v1/groups")).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed.as_array().unwrap().iter().filter(|group| group["builtin_key"].is_null()).count(), 1);
 
     let (deleted, _) = server.user.json(server.user.delete(&format!("/api/v1/groups/{id}"))).await;
     let (again, _) = server.user.json(server.user.delete(&format!("/api/v1/groups/{id}"))).await;

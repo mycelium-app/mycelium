@@ -101,6 +101,7 @@ mod token_exchange;
 mod workflows;
 mod stoat;
 mod swarm;
+mod swarm_group;
 mod swarm_usage;
 mod tandoor;
 mod team;
