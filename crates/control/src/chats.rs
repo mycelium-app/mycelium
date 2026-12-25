@@ -154,8 +154,8 @@ async fn settings_of(state: &AppState, owner: Uuid, request: &mut ChatsRequest) 
     }
 
     if let Some(group_id) = request.group_id {
-        crate::groups::find_joinable(state, group_id, owner).await?;
         crate::integration_access::Audience::of_group(state, owner, group_id, mycelium_proto::api::ModelClass::Cloud).await?;
+        crate::groups::find_joinable(state, group_id, owner).await?;
     }
 
     Ok(ChatSettings { system, tools: request.tools.take(), client_tools, group_id: request.group_id })
