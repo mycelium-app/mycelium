@@ -157,6 +157,16 @@ class ArtifactsScreenTest {
     }
 
     @Test
+    fun thePublicTabShowsOnlyArtefactsWithAPublicLink() {
+        showArtifacts()
+
+        rule.onNode(hasText("Public") and isSelectable()).performClick()
+
+        assertTrue(shown("Release notes"))
+        assertFalse(shown("Planning board"))
+    }
+
+    @Test
     fun theKindFilterKeepsOnlyThatKind() {
         showArtifacts()
 
