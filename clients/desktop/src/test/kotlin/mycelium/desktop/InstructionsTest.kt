@@ -79,7 +79,7 @@ class InstructionsTest {
                 path.endsWith("/projects") -> ProjectsJson
                 path.endsWith("/forges") -> forgesReady?.await() ?: "[]"
                 path.contains("/projects/") -> """{"id":"p1","node_id":"n1","name":"mycelium","path":"/p/mycelium","group_id":"g1","created_at":"2026-10-22T10:00:00Z"}"""
-                path.contains("/instructions/") -> """{"layer":"global","name":"Global","text":"x"}"""
+                path.endsWith("/knowledge/collections") -> InstructionsCollectionJson
                 else -> "{}"
             }
 
@@ -89,34 +89,41 @@ class InstructionsTest {
         runBlocking { store.refresh() }
         rule.setContent { MyceliumTheme(true) { Box(Modifier.verticalScrollWithBar()) { InstructionsSettings(store) } } }
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("agents-md / AGENTS.md").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open the Global instructions").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
-    fun theInstructionsPageShowsOnlyTheGlobalLayer() {
+    fun everyInstructionsPageIsListed() {
         show()
 
-        rule.onNodeWithText("agents-md / AGENTS.md").assertExists()
-        rule.onNodeWithText("afad776 · ", substring = true).assertExists()
-        rule.onNodeWithText("## Diffs").assertExists()
-        assertEquals(0, rule.onAllNodesWithContentDescription("Instructions for the slop group").fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithText("New group").fetchSemanticsNodes().size)
+        rule.onNodeWithContentDescription("Open the slop instructions").assertExists()
+        rule.onNodeWithContentDescription("Open the Archivist instructions").assertExists()
     }
 
     @Test
-    fun lateInstructionForgesKeepTheEditorActionsInPlace() {
+    fun aConnectedRepositoryCanBePulled() {
+        show()
+
+        rule.onNodeWithContentDescription("More for instructions").performClick()
+        rule.onNodeWithText("Pull from slop/agents-md").performClick()
+
+        requestTo(HttpMethod.Post, "/instructions/pull")
+    }
+
+    @Test
+    fun lateInstructionForgesKeepThePagesInPlace() {
         val forges = CompletableDeferred<String>()
         show(forgesReady = forges)
 
-        rule.onNodeWithContentDescription("More for Global instructions").performClick()
+        rule.onNodeWithContentDescription("More for instructions").performClick()
         rule.onNodeWithText("Change repository").performClick()
         rule.onNodeWithText("Connect GitHub or GitLab in Settings, Forges, first.").assertExists()
-        val save = rule.onNodeWithText("Save and commit")
-        val before = save.getUnclippedBoundsInRoot()
+        val page = rule.onNodeWithContentDescription("Open the Global instructions")
+        val before = page.getUnclippedBoundsInRoot()
         forges.complete("""[{"id":"f1","kind":"gitlab","base_url":"https://forge.example.com","account":"Alex","token_hint":"ab12","organisations":[],"created_at":"2026-11-01T10:00:00Z"}]""")
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Forge: GitLab Alex").fetchSemanticsNodes().isNotEmpty() }
 
-        assertEquals(before, save.getUnclippedBoundsInRoot())
+        assertEquals(before, page.getUnclippedBoundsInRoot())
     }
 
     @Test
@@ -128,16 +135,6 @@ class InstructionsTest {
         rule.onNodeWithText("Manage CLAUDE.md").performClick()
 
         requestTo(HttpMethod.Post, "/nodes/n1/instructions/take-over")
-    }
-
-    @Test
-    fun savingSendsTheEditedTextForTheLayerThatIsOpen() {
-        show()
-
-        rule.onNodeWithText("Save and commit").performScrollTo().performClick()
-
-        val saved = requestTo(HttpMethod.Put, "/instructions/global")
-        assertEquals("""{"text":"## Diffs"}""", saved.third)
     }
 
     @Test

@@ -105,6 +105,7 @@ import mycelium.Platform
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.Me
+import mycelium.state.GlobalLayer
 import mycelium.state.conversationPullRequestText
 import mycelium.state.hiddenRows
 import mycelium.state.withoutConversations
@@ -194,6 +195,8 @@ sealed interface Route {
     data object Artifacts : Route
 
     data class Artefact(val id: String) : Route
+
+    data class InstructionsPage(val layerKey: String) : Route
 
     data object Activity : Route
 
@@ -663,10 +666,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
         val conversation = (route as? Route.Chat)?.let { state.conversations[it.id] }
         val group = reviewedGroup(layer, state.groups.values, conversation?.groupId)
 
-        settingsStart = if (group != null) SettingsSection.Groups else SettingsSection.Instructions
-        settingsGroup = group?.id
-        settingsGroupTab = if (group != null) GroupInstructionsTab else null
-        onRoute(Route.Settings)
+        onRoute(Route.InstructionsPage(group?.id ?: GlobalLayer))
     }
 
     val ides = if (platform.opensIdes) remember(platform) { IdeLauncher(store, platform) { settingsStart = SettingsSection.Ides; onRoute(Route.Settings) } } else null
@@ -735,6 +735,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     is Route.App -> AppPage(store, state, platform, route.uuid, route.tab, route.deployment, onBack = { onRoute(Route.Apps) }, onOpenConversation = { onRoute(Route.Chat(it)) }, startViewing = route.viewing, onOpenNodes = { openNodes(null) })
                     Route.Artifacts -> ArtifactsScreen(store, state, me, platform, onOpen = { onRoute(Route.Artefact(it)) })
                     is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
+                    is Route.InstructionsPage -> InstructionsPage(store, state, route.layerKey, onOpenConversation = { onRoute(Route.Chat(it)) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
                     Route.Team, Route.NewTeamAgent -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewTeamAgent) }, creating = route == Route.NewTeamAgent, onCloseNew = { onRoute(Route.Team) }, team = true)
                     Route.Swarm -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone)
@@ -784,6 +785,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "projects" -> Route.Archive to null
         "archive" -> Route.Archive to null
         "artifacts" -> Route.Artifacts to null
+        "instructions" -> argument?.let { Route.InstructionsPage(it) to null }
         "activity" -> Route.Activity to null
         "usage" -> Route.UsageHistory to null
         else -> null
@@ -792,7 +794,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
 
 internal fun settingsKey(section: SettingsSection): String = section.label.lowercase().replace(' ', '-')
 
-private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes
+private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes && this !is Route.InstructionsPage
 
 private val HoursExemptRoutes = setOf(Route.Settings, Route.Wellness, Route.Activity, Route.UsageHistory)
 

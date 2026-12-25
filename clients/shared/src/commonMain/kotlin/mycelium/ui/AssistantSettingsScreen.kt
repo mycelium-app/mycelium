@@ -33,6 +33,7 @@ import mycelium.api.AssistantFile
 import mycelium.api.ModelChoice
 import mycelium.api.ModelProvider
 import mycelium.api.InstructionLayer
+import mycelium.api.KnowledgePageRef
 import mycelium.api.AssistantSecret
 import mycelium.api.SetAssistantBackupRequest
 import mycelium.api.PatchAssistantRequest
@@ -43,6 +44,8 @@ import mycelium.state.NoGroup
 import mycelium.state.Store
 import mycelium.state.ago
 import mycelium.state.formatSize
+import mycelium.state.instructionsLayerOf
+import mycelium.state.instructionsPages
 import mycelium.state.displayName
 import mycelium.state.modelOptions
 
@@ -270,46 +273,55 @@ private fun IdentitySection(store: Store, state: AppState, assistant: Assistant,
 
 @Composable
 private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (Assistant) -> Unit) {
-    val colors = MyTheme.colors
-    var editorKey by remember(assistant.id) { mutableStateOf(0) }
+    var pages by remember(assistant.id) { mutableStateOf<List<KnowledgePageRef>>(emptyList()) }
     val runner = rememberAction(assistant.id)
+    val layer = instructionsLayerOf(assistant)
 
     LaunchedEffect(assistant.id) {
-        store.load { store.refreshInstructionProposals() }
+        runner { pages = instructionsPages(store.api.knowledgeCollections()) }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-        runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
+    val changeMenu: @Composable () -> Unit = {
+        OptionMenu(
+            "Instructions page",
+            pages.map { Choice(it.id, it.title) },
+            layer,
+            { chosen -> runner { onChanged(store.patchAssistant(assistant, PatchAssistantRequest(instructionsLayer = chosen))) } },
+            buttonText = "Change",
+            variant = ButtonVariant.Outline,
+            description = "Change the instructions page",
+        )
+    }
 
-        key(editorKey, assistant.instructions) {
-            InstructionsEditor(
-                layer = InstructionLayer("assistant:${assistant.id}", assistant.name, text = assistant.instructions.orEmpty()),
-                file = "AGENTS.md",
-                saveLabel = "Save",
-                onSave = { text -> runner { onChanged(store.patchAssistant(assistant, PatchAssistantRequest(instructions = text))) } },
-                actions = {
-                    MyButton({ editorKey += 1 }, text = "Cancel", muted = true)
-                },
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+            runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
-        Label("To-do list", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+            val page = pages.firstOrNull { it.id == layer }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
-            Checkbox(assistant.enforceTodos, "Enforce to-do list", { runner { onChanged(store.patchAssistant(assistant, PatchAssistantRequest(enforceTodos = !assistant.enforceTodos))) } }, checkedState = "On", uncheckedState = "Off")
-
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-                Label("Enforce to-do list")
-                Label("If a turn ends without the assistant updating its to-do list since your last message, Mycelium asks it to before it stops.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+            if (page != null) {
+                InstructionsPageCard(page, onOpen = { store.openScreen("instructions/${page.id}") }, change = changeMenu)
+            } else if (pages.isNotEmpty()) {
+                Label("The page ${assistant.name} used was deleted. Choose another page.", color = MyTheme.colors.textMuted)
+                changeMenu()
             }
         }
 
-        Label("Proposed edits", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-        InstructionProposals(store, layer = "assistant:${assistant.id}")
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+            Label("To-do list", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
+                Checkbox(assistant.enforceTodos, "Enforce to-do list", { runner { onChanged(store.patchAssistant(assistant, PatchAssistantRequest(enforceTodos = !assistant.enforceTodos))) } }, checkedState = "On", uncheckedState = "Off")
+
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
+                    Label("Enforce to-do list")
+                    Label("If a turn ends without the assistant updating its to-do list since your last message, Mycelium asks it to before it stops.", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+                }
+            }
+        }
     }
 }
-
 
 private fun <T> List<T>.moved(from: Int, to: Int): List<T> = toMutableList().also { it.add(to, it.removeAt(from)) }
 

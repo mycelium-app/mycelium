@@ -50,8 +50,6 @@ private const val HomelabGroup = """{"id":"g3","name":"homelab","folders":[],"cr
 
 private const val GroupProjects = """[{"id":"p1","node_id":"n1","name":"mycelium","path":"/p/mycelium","group_id":"g1","created_at":"2026-10-22T10:00:00Z"},{"id":"p2","node_id":"n1","name":"ledger","path":"/p/ledger","created_at":"2026-10-22T10:00:00Z"}]"""
 
-private const val GroupLayer = """{"layer":"g1","name":"slop","path":null,"text":"Use British English.","version":null}"""
-
 private const val GroupProposal = """[{"id":"p1","conversation_id":null,"conversation_title":null,"layer":"g1","layer_name":"slop","base_revision":"abc","base_text":"a","text":"b","reason":"You said: use British English.","state":"proposed","note":null,"out_of_date":false,"created_at":"2026-10-23T10:00:00Z"}]"""
 
 private const val InstructionsDocument = """{"source":null,"revision":"abc","layers":[{"layer":"global","name":"Global","path":null,"text":"## Diffs","version":null}]}"""
@@ -83,7 +81,7 @@ class GroupsSettingsTest {
                 path.endsWith("/experiments") -> experiments
                 path.endsWith("/conversations") -> "[]"
                 path.endsWith("/nodes") -> GroupNodes
-                path.endsWith("/groups/g1/instructions") -> GroupLayer
+                path.endsWith("/knowledge/collections") -> InstructionsCollectionJson
                 path.endsWith("/instructions") -> InstructionsDocument
                 path.endsWith("/extensions") -> """{"generated_ui":true,"rich_markdown":true,"mycelium_tools":true}"""
                 path.endsWith("/forges") -> "[]"
@@ -221,15 +219,18 @@ class GroupsSettingsTest {
     }
 
     @Test
-    fun savingGroupInstructionsSendsTheTextToTheGroupRoute() {
-        show()
+    fun theInstructionsTabOpensTheGroupsPage() {
+        val store = show()
+        val opened = mutableListOf<String>()
+        val watching = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { store.screenRequests.collect { opened += it } }
         open("slop")
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Use British English.").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Stored in Mycelium").assertExists()
-        rule.onNodeWithText("Save").performScrollTo().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open the slop instructions").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Open the slop instructions").performClick()
+        rule.waitUntil(5_000) { opened.isNotEmpty() }
+        watching.cancel()
 
-        assertEquals("""{"text":"Use British English."}""", requestTo(HttpMethod.Put, "/groups/g1/instructions").third)
+        assertEquals(listOf("instructions/g1"), opened)
     }
 
     @Test
@@ -274,24 +275,10 @@ class GroupsSettingsTest {
     }
 
     @Test
-    fun aProposalForAGroupLayerOpensThatGroup() {
+    fun aWaitingProposalIsCountedOnItsPageInInstructions() {
         val store = store(SlopGroup, proposals = GroupProposal)
         rule.setContent { MyceliumTheme(true) { Box(Modifier.height(900.dp)) { SettingsScreen(store, Me("u", "sam@example.com", "Sam"), "https://mycelium.test", startOn = SettingsSection.Instructions, onSignOut = {}) } } }
 
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open the slop group").fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Global instructions").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("Open the slop group").performScrollTo().performClick()
-
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Group sections").fetchSemanticsNodes().isNotEmpty() }
-    }
-
-    @Test
-    fun theGroupPageShowsItsPendingProposalAboveItsInstructionsAndNoOtherLayers() {
-        val other = GroupProposal.replace("\"id\":\"p1\"", "\"id\":\"p2\"").replace("\"layer\":\"g1\",\"layer_name\":\"slop\"", "\"layer\":\"global\",\"layer_name\":\"Global\"")
-        val store = store(SlopGroup, proposals = GroupProposal.trimEnd(']') + "," + other.trimStart('['))
-        rule.setContent { MyceliumTheme(true) { Box(Modifier.height(900.dp)) { SettingsScreen(store, Me("u", "sam@example.com", "Sam"), "https://mycelium.test", startOn = SettingsSection.Groups, startGroup = "g1", onSignOut = {}) } } }
-
-        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Proposed edit to the slop instructions").fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(0, rule.onAllNodesWithContentDescription("Proposed edit to the Global instructions").fetchSemanticsNodes().size)
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("1 proposed edit to the slop instructions").fetchSemanticsNodes().isNotEmpty() }
     }
 }

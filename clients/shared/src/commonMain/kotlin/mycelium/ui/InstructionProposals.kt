@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -33,9 +30,7 @@ import mycelium.api.InstructionProposal
 import mycelium.state.DiffEntry
 import mycelium.state.DiffLine
 import mycelium.state.Store
-import mycelium.state.decidedProposals
 import mycelium.state.proposalDiff
-import mycelium.state.waitingProposals
 
 fun reviewedGroup(layer: String?, groups: Collection<Group>, conversationGroupId: String?): Group? {
     val named = layer?.trim()?.takeIf { it.isNotEmpty() }
@@ -69,54 +64,7 @@ fun CountBadge(count: Int, description: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun InstructionProposals(store: Store, onOpenGroup: ((String) -> Unit)? = null, layer: String? = null) {
-    val state by store.state.collectAsState()
-    val inLayer = state.instructionProposals.values.filter { layer == null || it.layer == layer }
-    val waiting = waitingProposals(inLayer)
-    val decided = decidedProposals(inLayer)
-    var showingDecided by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        store.load { store.refreshInstructionProposals() }
-    }
-
-    if (waiting.isEmpty() && decided.isEmpty()) {
-        return
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        Label(if (layer == null) "Proposed edits" else "Proposed edit", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-
-        for (proposal in waiting) {
-            ProposalCard(store, proposal, onOpenGroup)
-        }
-
-        if (decided.isNotEmpty()) {
-            Row {
-                MyButton(
-                    { showingDecided = !showingDecided },
-                    text = if (showingDecided) "Hide decided" else "Show decided (${decided.size})",
-                    reserve = listOf(if (showingDecided) "Show decided (${decided.size})" else "Hide decided"),
-                    size = ButtonSize.Sm,
-                    variant = ButtonVariant.Outline,
-                )
-            }
-
-            if (showingDecided) {
-                Label("Decided", Modifier.semantics { heading() }, Tokens.Type.MetaStrong, MyTheme.colors.textMuted)
-
-                for (proposal in decided.take(DecidedShown)) {
-                    DecidedRow(proposal)
-                }
-            }
-        }
-    }
-}
-
-private const val DecidedShown = 5
-
-@Composable
-internal fun ProposalCard(store: Store, proposal: InstructionProposal, onOpenGroup: ((String) -> Unit)?) {
+internal fun ProposalCard(store: Store, proposal: InstructionProposal) {
     val colors = MyTheme.colors
     val openConversation = LocalOpenConversation.current
     var declining by remember(proposal.id) { mutableStateOf(false) }
@@ -126,10 +74,6 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal, onOpenGro
     Card(Modifier.semantics { contentDescription = "Proposed edit to the ${proposal.layerName} instructions" }) {
         CardHead {
             Label("${proposal.layerName} instructions", Modifier.weight(1f), Tokens.Type.UiStrong, maxLines = 1)
-
-            if (onOpenGroup != null && proposal.layer != "global") {
-                MyButton({ onOpenGroup(proposal.layer) }, text = "Open group", variant = ButtonVariant.Outline, size = ButtonSize.Sm, muted = true, description = "Open the ${proposal.layerName} group")
-            }
 
             if (proposal.outOfDate) {
                 StatusMark("Out of date", Tone.Attention, MyIcon.Alert)
@@ -194,7 +138,7 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal, onOpenGro
 }
 
 @Composable
-private fun ProposalDiff(entries: List<DiffEntry>) {
+internal fun ProposalDiff(entries: List<DiffEntry>) {
     val colors = MyTheme.colors
 
     Column(Modifier.fillMaxWidth().background(colors.bgPanel, BlockShape).padding(vertical = Tokens.Space.S1).horizontalScroll(rememberScrollState())) {
@@ -229,20 +173,5 @@ private fun ProposalDiffRow(line: DiffLine) {
         }
 
         Label(line.text, style = Tokens.Type.Code)
-    }
-}
-
-@Composable
-private fun DecidedRow(proposal: InstructionProposal) {
-    val colors = MyTheme.colors
-    val outcome = when (proposal.state) {
-        "approved" -> "Approved"
-        "declined" -> "Declined"
-        else -> "Replaced by a newer proposal"
-    }
-
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-        Label("$outcome: ${proposal.layerName} instructions", maxLines = 1)
-        Label(proposal.note?.let { "Your note: $it" } ?: proposal.reason, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 2)
     }
 }

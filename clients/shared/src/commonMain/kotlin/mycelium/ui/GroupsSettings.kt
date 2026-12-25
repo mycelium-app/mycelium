@@ -24,7 +24,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import mycelium.api.Group
-import mycelium.api.InstructionLayer
+import mycelium.api.KnowledgePageRef
+import mycelium.state.instructionsPages
 import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.OpeningMinutes
@@ -56,7 +57,7 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
     var newIcon by remember { mutableStateOf("group") }
     var renamedIcon by remember { mutableStateOf("group") }
     var deleting by remember { mutableStateOf<String?>(null) }
-    var layer by remember { mutableStateOf<InstructionLayer?>(null) }
+    var instructionsPage by remember { mutableStateOf<KnowledgePageRef?>(null) }
     var newFolder by remember { mutableStateOf("") }
     var folderNode by remember { mutableStateOf<String?>(null) }
     var addingFolder by remember { mutableStateOf(false) }
@@ -74,10 +75,10 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
     }
 
     LaunchedEffect(open?.id) {
-        layer = null
+        instructionsPage = null
 
         if (open != null) {
-            runner { layer = store.api.groupInstructions(open.id) }
+            runner { instructionsPage = instructionsPages(store.api.knowledgeCollections()).firstOrNull { it.id == open.id } }
         }
     }
 
@@ -209,21 +210,7 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
             TabRow(GroupTabs, tab, { tab = it }, groupLabel = "Group sections")
 
             if (tab == GroupTabs[0]) {
-                InstructionProposals(store, layer = open.id)
-
-                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-                    Label("Instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-
-                    layer?.let { held ->
-                        InstructionsEditor(
-                            layer = held,
-                            file = held.path ?: "Stored in Mycelium",
-                            saveLabel = if (held.path != null) "Save and commit" else "Save",
-                            onSave = { text -> runner { layer = store.api.saveGroupInstructions(open.id, text) } },
-                        )
-                    }
-                }
-
+                instructionsPage?.let { page -> InstructionsPageCard(page, onOpen = { store.openScreen("instructions/${page.id}") }) }
             }
 
             if (tab == GroupTabs[1]) {

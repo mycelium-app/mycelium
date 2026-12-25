@@ -127,7 +127,7 @@ class MyceliumCardsTest {
 
         rule.onNodeWithContentDescription("Proposed an edit to the Global instructions").assertExists()
         rule.onNodeWithText("You said: never commit unasked.").assertExists()
-        rule.onNodeWithContentDescription("Review the proposed instructions edit in Settings").performClick()
+        rule.onNodeWithContentDescription("Review the proposed instructions edit").performClick()
 
         assertEquals("Global", reviewed)
     }

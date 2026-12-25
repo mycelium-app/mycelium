@@ -86,7 +86,6 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
     val touch = LocalTouch.current
     val state by store.state.collectAsState()
     val opened = section
-    val showGroup: ((String) -> Unit) = { id -> openGroup = id; groupTab = null; section = SettingsSection.Groups }
     val showGroupHours: (String) -> Unit = { id -> openGroup = id; groupTab = GroupHoursTab; section = SettingsSection.Groups }
     val showTimeAndFocus = { section = SettingsSection.TimeAndFocus }
     val choose: (SettingsSection) -> Unit = { entry -> section = entry; openNode = null }
@@ -151,7 +150,7 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                 }
             } else {
                 CompositionLocalProvider(LocalOpenList provides null, LocalPageTitle provides opened.label) {
-                    SettingsContent(opened, store, me, controlPlane, onSignOut, openGroup, { openGroup = it }, showGroup, GroupLinks(groupTab, showGroupHours, showTimeAndFocus), startIntegration, openNode, { openNode = it }, Modifier.weight(1f))
+                    SettingsContent(opened, store, me, controlPlane, onSignOut, openGroup, { openGroup = it }, GroupLinks(groupTab, showGroupHours, showTimeAndFocus), startIntegration, openNode, { openNode = it }, Modifier.weight(1f))
                 }
             }
         } else {
@@ -183,14 +182,14 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                 }
 
                 VerticalHairline()
-                SettingsContent(opened ?: SettingsSection.Appearance, store, me, controlPlane, onSignOut, openGroup, { openGroup = it }, showGroup, GroupLinks(groupTab, showGroupHours, showTimeAndFocus), startIntegration, openNode, { openNode = it }, Modifier.weight(1f))
+                SettingsContent(opened ?: SettingsSection.Appearance, store, me, controlPlane, onSignOut, openGroup, { openGroup = it }, GroupLinks(groupTab, showGroupHours, showTimeAndFocus), startIntegration, openNode, { openNode = it }, Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun SettingsContent(section: SettingsSection, store: Store, me: Me, controlPlane: String, onSignOut: () -> Unit, openGroup: String?, onOpenGroup: (String?) -> Unit, showGroup: ((String) -> Unit)?, links: GroupLinks, startIntegration: IntegrationStart?, openNode: String?, onOpenNode: (String?) -> Unit, modifier: Modifier) {
+private fun SettingsContent(section: SettingsSection, store: Store, me: Me, controlPlane: String, onSignOut: () -> Unit, openGroup: String?, onOpenGroup: (String?) -> Unit, links: GroupLinks, startIntegration: IntegrationStart?, openNode: String?, onOpenNode: (String?) -> Unit, modifier: Modifier) {
     val platform = LocalPlatform.current
     val openConversation = LocalOpenConversation.current
 
@@ -239,7 +238,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
             SettingsSection.Swarm -> SwarmSettingsSection(store)
             SettingsSection.Import -> ImportSettings(store)
             SettingsSection.Groups -> GroupsSettings(store, openGroup, onOpenGroup, links.tab, links.openTimeAndFocus)
-            SettingsSection.Instructions -> InstructionsSettings(store, showGroup)
+            SettingsSection.Instructions -> InstructionsSettings(store)
             SettingsSection.Memories -> MemoriesSettings(store)
             SettingsSection.Sessions -> SessionsSettings(store, onSignOut)
             SettingsSection.Connections -> ConversationConnectionsSettings(store)
