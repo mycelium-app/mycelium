@@ -32,7 +32,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "start_conversation",
-            "description": "Start a new conversation in a project of another group and give it a first message. Starting in your own group, or in a group the person has connected yours to in Settings, Agent connections, starts at once. Otherwise the start is proposed and nothing starts until the person approves it on the card; approving does not connect the groups. When this conversation is an agent of the swarm, the start goes on the swarm board and counts against the swarm's daily token cap. The new conversation is connected to this one, so it can reply with send_to_conversation, and this one is told each time its turn ends and it has finished, failed or is waiting on the person. This conversation manages it: it stays out of the person's way under Managed by assistant, with no notifications, until you bring it to them with flag_for_person or they take it over. Name the project, or a folder together with its node. To open a worktree the project already has, name the project and give worktree.",
+            "description": "Start a new conversation in a project of another group and give it a first message. Starting in your own group, or in a group the person has connected yours to in Settings, Agent connections, starts at once. Otherwise the start is proposed and nothing starts until the person approves it on the card; approving does not connect the groups. When this conversation is an agent of the swarm, the start goes on the swarm board and counts against the swarm's daily token cap. The new conversation is connected to this one, so it can reply with send_to_conversation, and this one is told each time its turn ends and it has finished, failed or is waiting on the person. This conversation manages it: it stays out of the person's way as an agent in the Swarm, with no notifications, until you bring it to them with flag_for_person or they take it over. Name the project, or a folder together with its node. To open a worktree the project already has, name the project and give worktree.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -52,7 +52,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "manage_conversation",
-            "description": "Take over managing one of the person's existing conversations in this group, or in a connected group, as if you had started it: it moves to Managed by assistant, stops notifying the person, and this conversation watches it and can reply with send_to_conversation. Bring it back to the person with flag_for_person; the person can also take it over. Only an assistant's conversation can call this. It needs the same access as read_conversation.",
+            "description": "Take over managing one of the person's existing conversations in this group, or in a connected group, as if you had started it: it moves to the Swarm, stops notifying the person, and this conversation watches it and can reply with send_to_conversation. Bring it back to the person with flag_for_person; the person can also take it over. Only an assistant's conversation can call this. It needs the same access as read_conversation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -80,7 +80,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "flag_for_person",
-            "description": "Bring a conversation this one manages to the person, when it needs them: it leaves Managed by assistant, shows in its normal place with your reason and notifies them. A managed conversation can also flag itself. The flag clears when the person writes in it.",
+            "description": "Bring a conversation this one manages to the person, when it needs them: it leaves the Swarm, shows in its normal place with your reason and notifies them. A managed conversation can also flag itself. The flag clears when the person writes in it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -510,7 +510,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let managed = crate::conversations::manage(state, owner, conversation_id, target_id).await?;
             state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
 
-            ToolReply::text(&format!("Now managing {label} ({target_id}). It is under Managed by assistant with no notifications, and this conversation watches it. Bring it to the person with flag_for_person."), false)
+            ToolReply::text(&format!("Now managing {label} ({target_id}). It is in the Swarm with no notifications, and this conversation watches it. Bring it to the person with flag_for_person."), false)
         }
         "switch_conversation_runner" => {
             let target = match readable_target(&caller, &arguments, tool, "switched").await? {
