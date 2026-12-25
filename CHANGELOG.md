@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.34.191
+
+- A Firewall tab, below Artefacts, checks what agents send and receive: their outgoing network requests and MCP tool call arguments, and the results and responses that come back. The Activity page lists what was caught, newest first, with filters by way and action.
+- Built-in rules block Mycelium API keys, agent secrets and `.env` values, and catch email addresses. Custom rules look for strings you choose, outgoing or incoming. Each rule has its own action for network traffic and for MCP calls (Block, Redact or Log), and applies to every agent or to chosen agents and groups.
+- Email addresses are redacted in network traffic and only logged in MCP calls by default, so an agent can still send mail and messages to an address.
+- A secret sent to its own service passes: a GitHub token to GitHub, a forge token to its forge, a Mycelium API key to the control plane. Any other host is blocked.
+- An event's detail offers Allow once and Allow for this agent. Allowances, including the automatic ones, show under their rule, and Remove withdraws one.
+- The log never holds a matched value, only a fixed mask with the rule and the variable name.
+- Model API requests are never rewritten: a Redact rule only logs there, once per conversation.
+- The integrations audit moved from Settings to the Firewall tab.
+- Telemetry is off for every agent Mycelium starts: Claude Code, Codex, Vibe and OpenCode, including Codex in session pods.
+
 ## v0.34.190
 
 - The Artefacts tab is a knowledge base: collections of nested pages you edit in place as live Markdown, beside your artefacts. Edits save as you type, and a page changed elsewhere asks before it overwrites.
