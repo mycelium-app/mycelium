@@ -1214,18 +1214,53 @@ async fn a_design_saves_an_artboard_by_its_reference_and_refuses_one_the_design_
     assert_eq!((refused, error["error"].as_str(), error["message"].as_str()), (400, Some("artboard_html_missing"), Some("The artboard \"Home\" has no HTML stored in this design. Send its html.")));
 }
 
+async fn attach_then_delete_the_conversation(server: &Server, conversation: Uuid, media_type: &str, bytes: Vec<u8>) {
+    let (_, attachment) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/attachments")).query(&[("name", "copy")]).header("content-type", media_type).body(bytes)).await;
+    let (sent, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/prompt")).json(&json!({"text": "see", "attachments": [attachment]}))).await;
+    server.user.json(server.user.patch(&format!("/api/v1/conversations/{conversation}")).json(&json!({"archived": true}))).await;
+    let (deleted, _) = server.user.json(server.user.delete(&format!("/api/v1/conversations/{conversation}"))).await;
+
+    assert_eq!((sent, deleted), (204, 204));
+}
+
 #[tokio::test]
 async fn deleting_a_conversation_keeps_an_attachment_a_design_uses_as_an_artboard() {
     let server = Server::start().await;
     let (_link, conversation) = started(&server).await;
     let html = "<h1>Home</h1>";
     let design = created(&server.user, "design", "Landing", &design_with(&[artboard("a1", "Home", html)])).await;
-    let (_, attachment) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/attachments")).query(&[("name", "home.html")]).header("content-type", "text/html").body(html)).await;
-    let (sent, _) = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/prompt")).json(&json!({"text": "see", "attachments": [attachment]}))).await;
-    server.user.json(server.user.patch(&format!("/api/v1/conversations/{conversation}")).json(&json!({"archived": true}))).await;
 
-    let (deleted, _) = server.user.json(server.user.delete(&format!("/api/v1/conversations/{conversation}"))).await;
+    attach_then_delete_the_conversation(&server, conversation, "text/html", html.into()).await;
 
-    assert_eq!((sent, deleted), (204, 204));
     assert_eq!(design_of(&server.user, design["id"].as_str().unwrap()).await["pages"][0]["items"][0]["html"], html);
+}
+
+#[tokio::test]
+async fn deleting_a_conversation_keeps_an_attachment_an_earlier_artefact_version_holds() {
+    let server = Server::start().await;
+    let (_link, conversation) = started(&server).await;
+    let page = created(&server.user, "page", "Board", "<h1>Board</h1>").await;
+    let id = page["id"].as_str().unwrap();
+    let (status, _) = server.user.json(server.user.post(&format!("/api/v1/artifacts/{id}/versions")).json(&json!({"content": "<h1>Board v2</h1>"}))).await;
+    assert_eq!(status, 201);
+
+    attach_then_delete_the_conversation(&server, conversation, "text/html", b"<h1>Board</h1>".to_vec()).await;
+
+    assert_eq!(String::from_utf8(content_of(&server.user, id, 1).await.1).unwrap(), "<h1>Board</h1>");
+}
+
+#[tokio::test]
+async fn deleting_a_conversation_keeps_an_attachment_an_artefact_uses_as_its_thumbnail() {
+    let server = Server::start().await;
+    let (_link, conversation) = started(&server).await;
+    let page = created(&server.user, "page", "Board", "<h1>Board</h1>").await;
+    let image = b"\x89PNG\r\n\x1a\nthumbnail".to_vec();
+    let sha256 = server.user.json(server.user.post(&format!("/api/v1/conversations/{conversation}/attachments")).query(&[("name", "board.png")]).header("content-type", "image/png").body(image.clone())).await.1["sha256"].as_str().unwrap().to_string();
+    sqlx::query("update artifact_versions set thumbnail_sha256 = $1").bind(&sha256).execute(&server.pool).await.unwrap();
+
+    attach_then_delete_the_conversation(&server, conversation, "image/png", image.clone()).await;
+
+    let thumbnail = server.user.get(&format!("/api/v1/artifacts/{}/thumbnail", page["id"].as_str().unwrap())).send().await.unwrap();
+    assert_eq!(thumbnail.status(), 200);
+    assert_eq!(thumbnail.bytes().await.unwrap(), image);
 }
