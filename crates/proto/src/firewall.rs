@@ -13,6 +13,7 @@ pub const LONGEST_EXCERPT: usize = 400;
 const SHORTEST_KEY_BODY: usize = 12;
 const FRAGMENT: usize = 4;
 const EXCERPT_LEAD: usize = 120;
+const FORGE_VARIABLES: [&str; 3] = ["GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN"];
 const KNOWN_HOSTS: [(&[&str], &[&str]); 24] = [
     (&["GITHUB_TOKEN", "GH_TOKEN"], &["github.com", "api.github.com"]),
     (&["TELEGRAM_*_TOKEN", "TELEGRAM_TOKEN"], &["api.telegram.org"]),
@@ -40,13 +41,23 @@ const KNOWN_HOSTS: [(&[&str], &[&str]); 24] = [
     (&["SENDGRID_API_KEY"], &["api.sendgrid.com"]),
 ];
 
-pub fn known_hosts(variable: &str) -> &'static [&'static str] {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownService {
+    pub hosts: &'static [&'static str],
+    pub forge: bool,
+}
+
+pub fn known_hosts(variable: &str) -> Option<KnownService> {
+    if FORGE_VARIABLES.contains(&variable) {
+        return Some(KnownService { hosts: &[], forge: true });
+    }
+
     let names = |pattern: &str| match pattern.split_once('*') {
         Some((start, end)) => variable.strip_prefix(start).and_then(|rest| rest.strip_suffix(end)).is_some_and(|middle| !middle.is_empty()),
         None => variable == pattern,
     };
 
-    KNOWN_HOSTS.iter().find(|(patterns, _)| patterns.iter().any(|pattern| names(pattern))).map_or(&[], |(_, hosts)| *hosts)
+    KNOWN_HOSTS.iter().find(|(patterns, _)| patterns.iter().any(|pattern| names(pattern))).map(|(_, hosts)| KnownService { hosts, forge: false })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -219,7 +230,7 @@ pub struct FirewallEvent {
 pub struct ListedAllowance {
     #[serde(flatten)]
     pub allowance: Allowance,
-    pub agent_name: String,
+    pub agent_name: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -271,7 +282,10 @@ pub struct AllowFirewallEventRequest {
 pub struct KnownSecret {
     pub rule_kind: RuleKind,
     pub variable: String,
+    #[serde(default)]
     pub hosts: Vec<String>,
+    #[serde(default)]
+    pub forge: bool,
 }
 
 #[derive(Clone, Default)]
@@ -731,7 +745,7 @@ mod tests {
     #[test]
     fn a_secret_passes_to_its_own_service_and_nowhere_else() {
         let secrets = rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[]);
-        let own = known_hosts("GITHUB_TOKEN").iter().map(|host| Allowance { id: Uuid::new_v4(), rule_id: secrets.id, assistant_id: None, conversation_id: None, destination: Some(host.to_string()), variable: Some("GITHUB_TOKEN".into()), once: false, automatic: true });
+        let own = known_hosts("GITHUB_TOKEN").unwrap().hosts.iter().map(|host| Allowance { id: Uuid::new_v4(), rule_id: secrets.id, assistant_id: None, conversation_id: None, destination: Some(host.to_string()), variable: Some("GITHUB_TOKEN".into()), once: false, automatic: true });
         let rules = RuleSet { allowances: own.collect(), ..rules(vec![secrets]) };
         let context = SessionContext { secrets: vec![("GITHUB_TOKEN".into(), SECRET.into()), ("HUB_SECRET".into(), "willow-orion-42".into())], ..session() };
         let sent = |destination: &str, text: &str| rules.check(&context, Way::Outgoing, EventKind::Network, destination, text);
@@ -743,9 +757,10 @@ mod tests {
 
     #[test]
     fn a_well_known_variable_names_its_service() {
-        assert_eq!(known_hosts("GH_TOKEN"), ["github.com", "api.github.com"]);
-        assert_eq!((known_hosts("TELEGRAM_BOT_TOKEN"), known_hosts("TELEGRAM_TOKEN")), (known_hosts("TELEGRAM_WILLOW_TOKEN"), ["api.telegram.org"].as_slice()));
-        assert!(["TELEGRAM_BOT_NAME", "GITLAB_TOKEN", "MY_GITHUB_TOKEN", ""].iter().all(|variable| known_hosts(variable).is_empty()));
+        assert_eq!(known_hosts("GH_TOKEN"), Some(KnownService { hosts: &["github.com", "api.github.com"], forge: false }));
+        assert!(["TELEGRAM_BOT_TOKEN", "TELEGRAM_TOKEN", "TELEGRAM_WILLOW_TOKEN"].iter().all(|variable| known_hosts(variable) == Some(KnownService { hosts: &["api.telegram.org"], forge: false })));
+        assert!(["GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN"].iter().all(|variable| known_hosts(variable) == Some(KnownService { hosts: &[], forge: true })));
+        assert!(["TELEGRAM_BOT_NAME", "MY_GITHUB_TOKEN", ""].iter().all(|variable| known_hosts(variable).is_none()));
     }
 
     #[test]
