@@ -300,7 +300,7 @@ impl Toolbox {
             return self.run(state, owner, conversation_id, tool_call, tool, input, images).await;
         }
 
-        let guard = ToolGuard::of(state, conversation_id, &tool.server, &tool.original).await?;
+        let guard = ToolGuard::of(state, conversation_id, Some(&tool.server), &tool.original).await?;
         let input = match guard.check(Way::Outgoing, input).await? {
             Ok(input) => input,
             Err(refusal) => return Ok((refusal, true)),

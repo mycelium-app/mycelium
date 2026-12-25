@@ -11,7 +11,7 @@ use std::collections::HashMap;
 const GITHUB_TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
 const NARROW_TOKEN: &str = "narrow-scope-token";
 const LIMITED_TOKEN: &str = "rate-limited-token";
-const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
+pub const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
 
 fn authorised(headers: &HeaderMap, scheme: &str, token: &str) -> bool {
     match scheme {
@@ -58,7 +58,7 @@ fn fake_github() -> Router {
     Router::new().route("/api/v3/user", get(user)).route("/api/v3/user/orgs", get(orgs)).route("/api/v3/user/repos", get(repositories))
 }
 
-fn fake_gitlab() -> Router {
+pub fn fake_gitlab() -> Router {
     async fn user(headers: HeaderMap) -> Result<Json<Value>, Response> {
         if authorised(&headers, "private", NARROW_TOKEN) {
             return Err((StatusCode::FORBIDDEN, Json(json!({"error": "insufficient_scope", "error_description": "Request was rejected"}))).into_response());
@@ -120,7 +120,7 @@ async fn mcp_servers(server: &Server) -> Vec<Value> {
     listed.as_array().unwrap().clone()
 }
 
-async fn connect_without_mcp(server: &Server, base_url: &str) -> (u16, Value) {
+pub async fn connect_without_mcp(server: &Server, base_url: &str) -> (u16, Value) {
     server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": "gitlab", "base_url": base_url, "token": GITLAB_TOKEN, "add_mcp": false}))).await
 }
 

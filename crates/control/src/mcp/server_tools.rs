@@ -39,7 +39,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
     let conversation = caller.conversation_id().await?;
     let guard = match conversation {
-        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, &server.name, tool).await?),
+        Some(conversation_id) => Some(ToolGuard::of(state, conversation_id, Some(&server.name), tool).await?),
         None => None,
     };
     let reads_files = crate::file_arguments::any_in(&arguments);

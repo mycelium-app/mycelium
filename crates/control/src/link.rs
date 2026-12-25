@@ -607,6 +607,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
         NodeToControl::SshClosed { session_id } => ssh_access::node_closed(node_id, session_id),
         NodeToControl::FirewallEvent(event) => crate::firewall::ingest(state, node_id, event).await,
         NodeToControl::AllowanceUsed { id } => crate::firewall::allowance_used(state, node_id, id).await,
+        NodeToControl::FirewallKnownSecrets { conversation_id, variables } => crate::firewall::known_secrets(state, node_id, conversation_id, variables).await,
         NodeToControl::Pong => {
             sqlx::query("update nodes set last_seen_at = now() where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '30 seconds')").bind(node_id).execute(&state.pool).await?;
 
