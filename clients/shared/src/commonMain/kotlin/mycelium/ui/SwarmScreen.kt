@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -232,13 +233,14 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
     val measurer = rememberTextMeasurer()
+    val labelStyle = NodeLabel.themed()
     var scene by motion
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var fit by remember { mutableStateOf<SwarmFit?>(null) }
     var area by remember { mutableStateOf(IntSize.Zero) }
-    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer) {
-        area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, density, it) }
+    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer, labelStyle) {
+        area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, labelStyle, density, it) }
     }
     val drawnIds by remember { derivedStateOf { scene.bodies.keys } }
     val moving by remember { derivedStateOf { scene.moving } }
@@ -452,7 +454,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spacer(Modifier.size((radius * 2).dp, (radius * 2 + LabelGap).dp))
-                    Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Meta.copy(textAlign = TextAlign.Center), colors.text, maxLines = 2)
+                    Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), NodeLabel, colors.text, maxLines = 2)
                 }
             }
         }
@@ -464,16 +466,17 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
 }
 
 private val NodeTarget = 140.dp
+private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
 private const val LabelGap = 4f
 private const val StepNanos = 1_000_000_000L / 60
 private const val StepsPerFrame = 4
 
-private fun swarmShape(shown: Swarm, measurer: TextMeasurer, density: Density, area: IntSize): SwarmShape {
+private fun swarmShape(shown: Swarm, measurer: TextMeasurer, labelStyle: TextStyle, density: Density, area: IntSize): SwarmShape {
     val parents = shown.subagents.map { it.parentId }.toSet()
     val textWidth = with(density) { (NodeTarget - Tokens.Space.S1 * 2).roundToPx() }
 
     val boxes = shown.agents.map { agent ->
-        val text = measurer.measure(agent.name, Tokens.Type.Meta.copy(textAlign = TextAlign.Center), constraints = Constraints(maxWidth = textWidth), maxLines = 2).size
+        val text = measurer.measure(agent.name, labelStyle, constraints = Constraints(maxWidth = textWidth), maxLines = 2).size
         val radius = nodeRadius(agent)
         val reach = if (agent.id in parents) max(radius, SubagentOrbit) else radius
 
