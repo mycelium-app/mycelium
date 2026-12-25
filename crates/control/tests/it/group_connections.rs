@@ -378,7 +378,7 @@ async fn starting_a_conversation_in_a_connected_groups_project_queues_the_prompt
     fleet.link.expect_start_session().await;
     fleet.link.start_session(new_chat, "acp-new").await;
     let (_, prompt) = fleet.link.expect_prompt().await;
-    assert!(prompt.starts_with("Swarm board") && prompt.ends_with("\n\nFrom Plan the release:\n\nPlease add the export column"), "{prompt}");
+    assert_eq!(prompt, "From Plan the release:\n\nPlease add the export column");
 }
 
 #[tokio::test]
@@ -1067,7 +1067,7 @@ async fn approving_a_cross_group_start_creates_exactly_the_stored_conversation_a
     let started: Uuid = sqlx::query_scalar("select started_conversation_id from start_proposals where id = $1::uuid").bind(&id).fetch_one(&fleet.server.pool).await.unwrap();
     fleet.link.start_session(started, "acp-started").await;
     let (_, prompt) = fleet.link.expect_prompt().await;
-    assert!(prompt.starts_with("Swarm board") && prompt.ends_with("\n\nFrom Plan the release:\n\nCompare the stock counts in ledger with the Ops delivery log"), "{prompt}");
+    assert_eq!(prompt, "From Plan the release:\n\nCompare the stock counts in ledger with the Ops delivery log");
     let (_, groups) = fleet.server.user.json(fleet.server.user.get("/api/v1/group-connections")).await;
     let (_, conversations) = fleet.server.user.json(fleet.server.user.get("/api/v1/conversation-connections")).await;
     assert_eq!((groups.as_array().unwrap().len(), conversations.as_array().unwrap().len()), (0, 0));

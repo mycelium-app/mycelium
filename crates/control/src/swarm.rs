@@ -340,9 +340,9 @@ async fn board_section(state: &AppState, owner: Uuid, reader: Reader) -> ApiResu
 }
 
 pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<Option<String>> {
-    let managed = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations where id = $1 and managed_by is not null and assistant_id is null and flagged_at is null and left_swarm_at is null)").bind(conversation_id).fetch_one(&state.pool).await?;
+    let assistant_chat = sqlx::query_scalar::<_, bool>("select assistant_id is not null from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
 
-    if !managed {
+    if assistant_chat || !is_swarm_agent(state, conversation_id).await? {
         return Ok(None);
     }
 
@@ -353,6 +353,15 @@ pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id:
 
 pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, overseer: bool) -> ApiResult<String> {
     let group_id = sqlx::query_scalar::<_, Option<Uuid>>("select group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
+    let enabled = match group_id {
+        Some(group_id) => enabled_groups(state, owner).await?.contains(&group_id),
+        None => false,
+    };
+
+    if !overseer && !enabled {
+        return Ok(String::new());
+    }
+
     let board = board_section(state, owner, Reader { sees_all: overseer, group_id }).await?;
 
     if !overseer {
