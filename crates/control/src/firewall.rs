@@ -383,7 +383,7 @@ async fn context_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Option
 
 async fn use_allowances(state: &AppState, owner: Uuid, ids: &[Uuid]) -> ApiResult<bool> {
     let mut tx = state.pool.begin().await?;
-    let used = sqlx::query("update firewall_allowances set used_at = now() where id = any($1) and owner = $2 and once and used_at is null").bind(ids).bind(owner).execute(&mut *tx).await?;
+    let used = sqlx::query("update firewall_allowances set used_at = now() where id = any($1) and owner = $2 and once and used_at is null and removed_at is null").bind(ids).bind(owner).execute(&mut *tx).await?;
 
     if used.rows_affected() != ids.len() as u64 {
         return Ok(false);
