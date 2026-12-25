@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use uuid::Uuid;
 
@@ -174,9 +174,18 @@ pub struct FirewallEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListedAllowance {
+    #[serde(flatten)]
+    pub allowance: Allowance,
+    pub agent_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FirewallRules {
     pub rules: Vec<FirewallRule>,
-    pub allowances: Vec<Allowance>,
+    pub allowances: Vec<ListedAllowance>,
+    pub today: BTreeMap<Uuid, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
