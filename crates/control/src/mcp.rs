@@ -152,7 +152,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" | "submit_result" => Some(Area::Issues),
         "swarm_read" | "swarm_post" | "swarm_start_agent" | "swarm_stop_agent" | "messenger_pass" | "messenger_hold" => Some(Area::Swarm),
-        "swarm_usage" | "swarm_move_agent" | "swarm_pause_agent" => Some(Area::SwarmUsage),
+        "swarm_usage" | "swarm_move_agent" | "swarm_pause_agent" | "swarm_resume_agent" => Some(Area::SwarmUsage),
         name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),
         _ => None,

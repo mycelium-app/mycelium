@@ -621,7 +621,7 @@ async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_
     let round = team::next_prompt(&mut link, overseer.conversation).await;
 
     let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
-    assert!(line.ends_with("[idle for 600 s, uncommitted files: 3, unmerged commits: 2]"), "{line}");
+    assert!(line.ends_with("[idle for 600 s, uncommitted files: 3, unmerged commits: 2, no watch or wake-up]"), "{line}");
 
     let node = link.id;
     drop(link);
@@ -878,4 +878,94 @@ async fn an_overseer_can_be_set_up_again_once_the_last_one_is_archived() {
     assert_eq!(status, 201, "{overseer}");
     assert_eq!(overseer["name"], "Overseer 2");
     assert_eq!(swarm.graph().await["overseer_id"], overseer["id"]);
+}
+
+struct Idle {
+    server: Server,
+    link: NodeLink,
+    overseer: team::TeamAgent,
+    idle: Uuid,
+}
+
+async fn idle_agent_saying(result: &str) -> Idle {
+    let server = Server::start_with(|config| {
+        config.clock = noon;
+        config.scheduler_tick = std::time::Duration::from_millis(50);
+    })
+    .await;
+    let mut link = server.online_node_as("willow", "0.34.170").await;
+    let overseer = team::team_agent(&server, &mut link).await;
+    let slop = group(&server, "Slop", "/work/slop").await;
+    enable_groups(&server, &[slop]).await;
+    let idle = server.create_conversation(link.id, Some("Triage the atlas issues")).await.id;
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { conversation_id, .. } if *conversation_id == idle).then_some(())).await;
+    link.start_session(idle, "acp-2").await;
+    team::next_prompt(&mut link, idle).await;
+    sqlx::query("update conversations set title = 'Triage atlas', cwd = '/work/slop/app', managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
+    let seq = server.events(idle).await.iter().filter_map(|event| event["seq"].as_i64()).max().unwrap_or(0) + 1;
+    link.send(NodeToControl::AcpUpdate { conversation_id: idle, seq, update: json!({"sessionUpdate": "agent_message_chunk", "content": {"text": result}}) }).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: idle, seq: seq + 1, stop_reason: "end_turn".into(), usage: None }).await;
+    link.barrier(idle, seq + 2).await;
+    events_were(&server, idle, 1_200).await;
+
+    Idle { server, link, overseer, idle }
+}
+
+#[tokio::test]
+async fn an_idle_agent_with_work_in_its_latest_result_and_no_wake_up_is_shown_to_the_overseer_and_resumed() {
+    let mut swarm = idle_agent_saying("Merged the parser fix. Next is the atlas release notes.").await;
+
+    let agent = swarm_agent_of(&swarm.server, swarm.idle).await;
+
+    assert_eq!((&agent["latest_result"], &agent["has_wake"]), (&json!("Merged the parser fix. Next is the atlas release notes."), &json!(false)), "{agent}");
+
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let round = team::next_prompt(&mut swarm.link, swarm.overseer.conversation).await;
+    let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
+
+    assert!(line.contains("idle for 1200 s") && line.contains("no watch or wake-up") && line.contains("latest result: Merged the parser fix. Next is the atlas release notes."), "{line}");
+    assert!(round.contains("idle 15 minutes or more") && round.contains("swarm_resume_agent"), "{round}");
+
+    let resumed = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle with the release notes left"})).await;
+
+    assert_eq!(resumed["isError"], json!(false), "{resumed}");
+    let prompt = team::next_prompt(&mut swarm.link, swarm.idle).await;
+    assert!(prompt.contains("Next is the atlas release notes"), "{prompt}");
+    let (_, board) = swarm.server.user.json(swarm.server.user.get("/api/v1/swarm/posts")).await;
+    assert!(board.to_string().contains("Resumed Triage atlas: Idle with the release notes left"), "{board}");
+}
+
+#[tokio::test]
+async fn an_idle_agent_with_a_wake_up_pending_shows_it_to_the_overseer() {
+    let mut swarm = idle_agent_saying("Waiting for the image build. Next is the rollout check.").await;
+    sqlx::query("insert into watches (owner, watcher_id, kind, note, due_at) select owner, id, 'timer', 'Check the image build', now() + interval '10 minutes' from conversations where id = $1").bind(swarm.idle).execute(&swarm.server.pool).await.unwrap();
+
+    let agent = swarm_agent_of(&swarm.server, swarm.idle).await;
+
+    assert_eq!(agent["has_wake"], json!(true), "{agent}");
+
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let round = team::next_prompt(&mut swarm.link, swarm.overseer.conversation).await;
+    let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
+
+    assert!(line.contains("wake-up pending") && !line.contains("no watch or wake-up"), "{line}");
+}
+
+#[tokio::test]
+async fn only_the_overseer_resumes_and_never_an_agent_in_a_group_that_is_off() {
+    let swarm = idle_agent_saying("Next is the atlas release notes.").await;
+    let mut link = swarm.link;
+    let other = team::team_agent(&swarm.server, &mut link).await;
+
+    let refused = call_tool(&swarm.server, &other.token, other.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), "Nothing changed. Only the overseer can resume swarm agents."), "{refused}");
+
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let infrastructure = group(&swarm.server, "Infrastructure", "/work/infrastructure").await;
+    enable_groups(&swarm.server, &[infrastructure]).await;
+
+    let off = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
+
+    assert_eq!((off["isError"].clone(), text(&off).as_str()), (json!(true), "Nothing changed. Triage atlas is not in a group that is on in the Swarm."), "{off}");
 }

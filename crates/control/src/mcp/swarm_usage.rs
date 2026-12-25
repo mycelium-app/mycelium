@@ -48,6 +48,19 @@ pub fn definitions() -> Value {
                 "required": ["conversation", "reason"],
             },
         },
+        {
+            "name": "swarm_resume_agent",
+            "description": "As the overseer, resume a swarm agent that has stalled: an idle one gets a message to carry on with the work named in its latest result, and a failed one restarts on its runner. Only agents in groups that are on in the Swarm, with messengers vetting as for any message. The board shows the resume with your reason.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "conversation": {"type": "string", "description": "The id of the agent's conversation, or its exact title."},
+                    "message": {"type": "string", "description": "What to tell it. Defaults to carrying on with the work named in its latest result."},
+                    "reason": {"type": "string", "description": "Why it is resumed, shown on the board."},
+                },
+                "required": ["conversation", "reason"],
+            },
+        },
     ])
 }
 
@@ -114,6 +127,50 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 Ok(moved) => nothing(&format!("{} already runs on {}.", moved.name, moved.label)),
                 Err(error) => nothing(error.message()),
             }
+        }
+        "swarm_resume_agent" => {
+            let (Some(target), Some(reason)) = (field("conversation"), field("reason")) else {
+                return Ok(ToolReply::invalid("swarm_resume_agent needs conversation and reason, strings."));
+            };
+            let nothing = |message: &str| ToolReply::text(&format!("Nothing changed. {message}"), true);
+            let overseer = match caller.conversation_id().await? {
+                Some(conversation_id) if crate::swarm::is_overseer(state, conversation_id).await? => conversation_id,
+                _ => return Ok(nothing("Only the overseer can resume swarm agents.")),
+            };
+            let target_id = match message_proposals::resolve(state, owner, target).await? {
+                Ok(target_id) => target_id,
+                Err(message) => return Ok(nothing(&message)),
+            };
+            let graph = crate::swarm::graph_of(state, owner).await?;
+            let Some(agent) = graph.agents.into_iter().find(|agent| agent.conversation_id == Some(target_id)) else {
+                let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1").bind(target_id).fetch_one(&state.pool).await?;
+
+                return Ok(nothing(&format!("{title} is not in a group that is on in the Swarm.")));
+            };
+
+            match agent.status {
+                "working" => return Ok(nothing(&format!("{} is working.", agent.name))),
+                "failed" => {
+                    if let Err(error) = crate::continuation::switch_swarm_agent(state, owner, target_id, SwarmRunner { agent: None, account: None }, reason).await {
+                        return Ok(nothing(error.message()));
+                    }
+                }
+                _ => {
+                    let message = match (field("message"), agent.stall.latest_result.as_deref()) {
+                        (Some(message), _) => message.to_string(),
+                        (None, Some(latest)) => format!("Carry on with the work named in your latest result:\n\n{latest}"),
+                        (None, None) => "Carry on with your open work.".to_string(),
+                    };
+
+                    if let Err(refusal) = message_proposals::propose(state, overseer, &target_id.to_string(), &message, reason).await? {
+                        return Ok(ToolReply::text(&refusal, true));
+                    }
+                }
+            }
+
+            crate::swarm::post_as(state, owner, overseer, &format!("Resumed {}: {reason}", agent.name)).await?;
+
+            ToolReply::text(&format!("Resumed {}. The resume is on the swarm board.", agent.name), false)
         }
         _ => ToolReply::invalid("Unknown swarm usage tool."),
     })
