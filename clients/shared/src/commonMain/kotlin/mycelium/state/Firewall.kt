@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mycelium.api.CreateFirewallRuleRequest
 import mycelium.api.CustomRule
+import mycelium.api.FirewallAllowance
 import mycelium.api.FirewallEvent
 import mycelium.api.FirewallRule
 import mycelium.api.MyceliumApi
@@ -25,15 +26,13 @@ private val NamedMatches = listOf("Secret ", ".env value ", "Email ", "Keyword "
 
 data class FirewallFilter(val way: String? = null, val action: String? = null)
 
-enum class FirewallAllowance { Once, Agent }
-
 data class FirewallState(
     val rules: List<FirewallRule>? = null,
     val events: Map<String, FirewallEvent> = emptyMap(),
     val reached: Map<FirewallFilter, Instant> = emptyMap(),
     val complete: Set<FirewallFilter> = emptySet(),
     val today: Int = 0,
-    val allowed: Map<String, FirewallAllowance> = emptyMap(),
+    val allowances: List<FirewallAllowance> = emptyList(),
 )
 
 val FirewallRule.builtIn: Boolean get() = kind != CustomRule
@@ -53,6 +52,12 @@ fun FirewallState.eventsFor(filter: FirewallFilter): List<FirewallEvent> {
         .map { (event, _) -> event }
 }
 
+fun FirewallState.allowanceFor(event: FirewallEvent): FirewallAllowance? = allowances
+    .filter { it.ruleId == event.ruleId && if (event.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
+    .let { ofAgent -> ofAgent.firstOrNull { !it.once } ?: ofAgent.firstOrNull { it.destination == event.destination } }
+
+val FirewallAllowance.saved: Boolean get() = !id.startsWith(PendingPrefix)
+
 fun matchParts(label: String): Pair<String, String?> {
     val named = NamedMatches.firstOrNull { label.startsWith(it) && label.length > it.length } ?: return label to null
 
@@ -68,7 +73,7 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
     suspend fun refreshRules() {
         val listed = api.firewallRules()
 
-        mutableState.update { current -> current.copy(rules = listed + current.rules.orEmpty().filterNot { it.saved }) }
+        mutableState.update { current -> current.copy(rules = listed.rules + current.rules.orEmpty().filterNot { it.saved }, allowances = listed.allowances + current.allowances.filterNot { it.saved }) }
     }
 
     fun rulesChanged() {
@@ -83,12 +88,12 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         }
     }
 
-    fun createRule(name: String, way: String, action: String, pattern: String, ruleScope: RuleScope, enabled: Boolean) {
+    fun createRule(name: String, way: String, networkAction: String, mcpAction: String, pattern: String, ruleScope: RuleScope, enabled: Boolean) {
         val key = PendingPrefix + newClientId()
-        val shown = FirewallRule(key, CustomRule, name, way, action, pattern, ruleScope, enabled)
+        val shown = FirewallRule(key, CustomRule, name, way, networkAction, mcpAction, pattern, ruleScope, enabled)
 
         ruleAction(RowVerb.Create, shown, { it + shown }, { rules -> rules.filterNot { it.id == key } }) {
-            val created = api.createFirewallRule(CreateFirewallRuleRequest(name, way, action, pattern, ruleScope))
+            val created = api.createFirewallRule(CreateFirewallRuleRequest(name, way, networkAction, mcpAction, pattern, ruleScope))
 
             replaceRules { rules -> rules.filterNot { it.id == key || it.id == created.id } + created.copy(enabled = enabled) }
 
@@ -100,7 +105,8 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
 
     fun updateRule(rule: FirewallRule, changed: FirewallRule) {
         val request = PatchFirewallRuleRequest(
-            action = changed.action.takeIf { it != rule.action },
+            networkAction = changed.networkAction.takeIf { it != rule.networkAction },
+            mcpAction = changed.mcpAction.takeIf { it != rule.mcpAction },
             scope = changed.scope.takeIf { it != rule.scope },
             enabled = changed.enabled.takeIf { it != rule.enabled },
             name = changed.name.takeIf { it != rule.name },
@@ -122,7 +128,7 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         ruleAction(RowVerb.Delete, rule, { rules -> rules.filterNot { it.id == rule.id } }, { rules -> rules.toMutableList().apply { add(position.coerceIn(0, size), rule) } }) {
             api.deleteFirewallRule(rule.id)
         }
-        rowActions.offerUndo("Deleted rule ${rule.name}") { createRule(rule.name, rule.way, rule.action, rule.pattern.orEmpty(), rule.scope, rule.enabled) }
+        rowActions.offerUndo("Deleted rule ${rule.name}") { createRule(rule.name, rule.way, rule.networkAction, rule.mcpAction, rule.pattern.orEmpty(), rule.scope, rule.enabled) }
     }
 
     suspend fun refreshEvents(filter: FirewallFilter = FirewallFilter()) = loadEvents(filter, null)
@@ -135,14 +141,32 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         }
     }
 
-    fun allow(event: FirewallEvent, allowance: FirewallAllowance) {
+    fun allow(event: FirewallEvent, once: Boolean) {
+        val shown = FirewallAllowance(PendingPrefix + newClientId(), event.ruleId, event.assistantId, event.conversationId.takeIf { event.assistantId == null }, event.destination.takeIf { once }, once)
+
         rowActions.run(RowVerb.Allow, mapOf(event.id to event.label), noun = "event") {
-            mutableState.update { it.copy(allowed = it.allowed + (event.id to allowance)) }
+            mutableState.update { it.copy(allowances = it.allowances + shown) }
 
             try {
-                api.allowFirewallEvent(event.id, allowance == FirewallAllowance.Once)
+                val allowed = api.allowFirewallEvent(event.id, once)
+
+                mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == shown.id || it.id == allowed.id } + allowed) }
             } catch (failure: Exception) {
-                mutableState.update { it.copy(allowed = it.allowed - event.id) }
+                mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == shown.id }) }
+
+                throw failure
+            }
+        }
+    }
+
+    fun stopAllowing(event: FirewallEvent, allowance: FirewallAllowance) {
+        rowActions.run(RowVerb.StopAllowing, mapOf(allowance.id to event.label), noun = "event") {
+            mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == allowance.id }) }
+
+            try {
+                api.deleteFirewallAllowance(allowance.id)
+            } catch (failure: Exception) {
+                mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == allowance.id } + allowance) }
 
                 throw failure
             }

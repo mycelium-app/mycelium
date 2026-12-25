@@ -37,17 +37,19 @@ import androidx.compose.ui.unit.dp
 import mycelium.api.ActionBlock
 import mycelium.api.ActionLog
 import mycelium.api.ActionRedact
+import mycelium.api.FirewallAllowance
 import mycelium.api.FirewallEvent
 import mycelium.api.WayIncoming
 import mycelium.api.WayOutgoing
 import mycelium.state.AppState
-import mycelium.state.FirewallAllowance
 import mycelium.state.FirewallFilter
 import mycelium.state.FirewallMask
 import mycelium.state.Store
+import mycelium.state.allowanceFor
 import mycelium.state.eventsFor
 import mycelium.state.inGroup
 import mycelium.state.matchParts
+import mycelium.state.saved
 import mycelium.state.utcStamp
 
 private const val FirewallEventsList = "firewall-events"
@@ -69,7 +71,7 @@ private fun agentOf(event: FirewallEvent, state: AppState): EventAgent {
     return EventAgent(assistant?.name ?: conversation?.title ?: "An agent", assistant?.groupId ?: conversation?.groupId)
 }
 
-private fun actionDone(action: String): String = when (action) {
+internal fun actionDone(action: String): String = when (action) {
     ActionBlock -> "Blocked"
     ActionRedact -> "Redacted"
     else -> "Logged"
@@ -192,7 +194,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
 
                 if (beside && current != null) {
                     Column(Modifier.width(detailWidth).fillMaxHeight().background(MyTheme.colors.bgPanel).verticalScrollWithBar().padding(Tokens.Space.S4)) {
-                        EventDetail(store, current, agentOf(current, state), colours, firewall.allowed[current.id])
+                        EventDetail(store, current, agentOf(current, state), colours, firewall.allowanceFor(current))
                     }
                 }
             }
@@ -201,7 +203,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
         if (sheetOpen && !beside && current != null) {
             BottomSheet({ sheetOpen = false }) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2)) {
-                    EventDetail(store, current, agentOf(current, state), colours, firewall.allowed[current.id])
+                    EventDetail(store, current, agentOf(current, state), colours, firewall.allowanceFor(current))
                 }
             }
         }
@@ -283,11 +285,17 @@ private fun EventDetail(store: Store, event: FirewallEvent, agent: EventAgent, c
         Field("Where it matched") { BasicText(excerpt, style = code) }
 
         if (allowance != null) {
-            StatusMark(if (allowance == FirewallAllowance.Once) "Allowed once" else "Allowed for this agent", Tone.Done, MyIcon.Check, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
+                StatusMark(if (allowance.once) "Allowed once" else "Allowed for this agent", Tone.Done, MyIcon.Check, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+
+                if (allowance.saved) {
+                    MyButton({ store.firewall.stopAllowing(event, allowance) }, text = "Stop allowing", size = ButtonSize.Sm, muted = true)
+                }
+            }
         } else if (event.action != ActionLog) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                MyButton({ store.firewall.allow(event, FirewallAllowance.Once) }, text = "Allow once", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-                MyButton({ store.firewall.allow(event, FirewallAllowance.Agent) }, text = "Allow for this agent", size = ButtonSize.Sm, muted = true)
+                MyButton({ store.firewall.allow(event, once = true) }, text = "Allow once", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+                MyButton({ store.firewall.allow(event, once = false) }, text = "Allow for this agent", size = ButtonSize.Sm, muted = true)
             }
         }
     }

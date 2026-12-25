@@ -34,27 +34,40 @@ data class FirewallRule(
     val kind: String,
     val name: String,
     val way: String,
-    val action: String,
+    @SerialName("network_action") val networkAction: String,
+    @SerialName("mcp_action") val mcpAction: String,
     val pattern: String? = null,
     val scope: RuleScope = EveryAgent,
     val enabled: Boolean = true,
 )
 
 @Serializable
-data class FirewallRules(val rules: List<FirewallRule>)
+data class FirewallAllowance(
+    val id: String,
+    @SerialName("rule_id") val ruleId: String,
+    @SerialName("assistant_id") val assistantId: String? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    val destination: String? = null,
+    val once: Boolean,
+)
+
+@Serializable
+data class FirewallRules(val rules: List<FirewallRule>, val allowances: List<FirewallAllowance> = emptyList())
 
 @Serializable
 data class CreateFirewallRuleRequest(
     val name: String,
     val way: String,
-    val action: String,
+    @SerialName("network_action") val networkAction: String,
+    @SerialName("mcp_action") val mcpAction: String,
     val pattern: String,
     val scope: RuleScope,
 )
 
 @Serializable
 data class PatchFirewallRuleRequest(
-    val action: String? = null,
+    @SerialName("network_action") val networkAction: String? = null,
+    @SerialName("mcp_action") val mcpAction: String? = null,
     val scope: RuleScope? = null,
     val enabled: Boolean? = null,
     val name: String? = null,

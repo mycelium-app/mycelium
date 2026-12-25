@@ -1186,7 +1186,7 @@ class MyceliumApi(
             }
         }.body()
 
-    suspend fun firewallRules(): List<FirewallRule> = call("/firewall/rules") { client.get(it) { authorise() } }.body<FirewallRules>().rules
+    suspend fun firewallRules(): FirewallRules = call("/firewall/rules") { client.get(it) { authorise() } }.body()
 
     suspend fun createFirewallRule(request: CreateFirewallRuleRequest): FirewallRule =
         call("/firewall/rules") { client.post(it) { authorise(); json(request) } }.body()
@@ -1210,8 +1210,11 @@ class MyceliumApi(
             }
         }.body()
 
-    suspend fun allowFirewallEvent(id: String, once: Boolean) {
-        call("/firewall/events/$id/allow") { client.post(it) { authorise(); json(AllowFirewallEventRequest(once)) } }
+    suspend fun allowFirewallEvent(id: String, once: Boolean): FirewallAllowance =
+        call("/firewall/events/$id/allow") { client.post(it) { authorise(); json(AllowFirewallEventRequest(once)) } }.body()
+
+    suspend fun deleteFirewallAllowance(id: String) {
+        call("/firewall/allowances/$id") { client.delete(it) { authorise() } }
     }
 
     suspend fun schedules(): List<Schedule> = call("/schedules") { client.get(it) { authorise() } }.body()

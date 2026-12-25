@@ -53,6 +53,9 @@ private sealed interface RuleDialogOf {
 
 private fun actionName(action: String): String = RuleActions.first { it.second == action }.first
 
+private fun actionText(rule: FirewallRule): String =
+    if (rule.networkAction == rule.mcpAction) actionName(rule.networkAction) else "${actionDone(rule.networkAction)} on network · ${actionDone(rule.mcpAction)} on MCP"
+
 private fun scopeText(scope: RuleScope, state: AppState): String {
     if (scope.type != ScopeOnly) {
         return "All agents"
@@ -92,9 +95,9 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2)) {
                 Table(
                     listOf(
-                        Col("Rule", 96.dp, weight = 1f),
+                        Col("Rule", 120.dp, weight = 1f),
                         Col("Text to match", 96.dp, max = 260.dp, priority = 1),
-                        Col("Action", 56.dp, rigid = true),
+                        Col("Action", 56.dp, max = 260.dp, overflow = Overflow.Wrap),
                         Col(ScopeLabel, 72.dp, max = 260.dp, priority = 1),
                         Col("State", 32.dp, rigid = true),
                     ),
@@ -105,16 +108,21 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
                         when (column) {
                             0 -> TableCell.Text(rule.name)
                             1 -> TableCell.Text(rule.pattern.orEmpty(), Tokens.Type.Code)
-                            2 -> TableCell.Slot(actionName(rule.action), Tokens.Space.S3) { Tag(actionName(rule.action), colour = actionColour(rule.action)) }
+                            2 -> if (rule.networkAction == rule.mcpAction) {
+                                TableCell.Slot(actionText(rule), Tokens.Space.S3) { Tag(actionText(rule), colour = actionColour(rule.networkAction)) }
+                            } else {
+                                TableCell.Text(actionText(rule), Tokens.Type.Meta)
+                            }
                             3 -> TableCell.Text(scopeText(rule.scope, state), color = colors.textMuted)
                             else -> TableCell.Text(if (rule.enabled) "On" else "Off", color = colors.textMuted)
                         }
                     },
                     lazy = false,
                     card = false,
+                    centred = true,
                     rowKey = { rules[it].id },
                     onRow = { index -> rules[index].takeIf { it.saved }?.let { dialog = RuleDialogOf.Existing(it) } },
-                    rowDescription = { "${rules[it].name}, ${actionName(rules[it].action)}, ${scopeText(rules[it].scope, state)}, ${if (rules[it].enabled) "on" else "off"}" },
+                    rowDescription = { "${rules[it].name}, ${actionText(rules[it])}, ${scopeText(rules[it].scope, state)}, ${if (rules[it].enabled) "on" else "off"}" },
                 )
             }
         }
@@ -128,12 +136,21 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
 }
 
 @Composable
+private fun ActionChoice(name: String, action: String, onChoose: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+        Label(name, style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)
+        Segmented(RuleActions.map { it.first }, actionName(action), { label -> onChoose(RuleActions.first { it.first == label }.second) }, groupLabel = name)
+    }
+}
+
+@Composable
 private fun RuleDialog(store: Store, state: AppState, way: String, rule: FirewallRule?, colours: Map<String?, Color>, onDismiss: () -> Unit) {
     val colors = MyTheme.colors
     val custom = rule?.builtIn != true
     var name by remember { mutableStateOf(rule?.name.orEmpty()) }
     var pattern by remember { mutableStateOf(rule?.pattern.orEmpty()) }
-    var action by remember { mutableStateOf(rule?.action ?: ActionBlock) }
+    var networkAction by remember { mutableStateOf(rule?.networkAction ?: ActionBlock) }
+    var mcpAction by remember { mutableStateOf(rule?.mcpAction ?: ActionBlock) }
     var limited by remember { mutableStateOf(rule?.scope?.type == ScopeOnly) }
     var groups by remember { mutableStateOf(rule?.scope?.groups.orEmpty().toSet()) }
     var assistants by remember { mutableStateOf(rule?.scope?.assistants.orEmpty().toSet()) }
@@ -153,13 +170,13 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
         val scope = if (limited) RuleScope(ScopeOnly, assistants.toList(), groups.toList()) else EveryAgent
 
         if (rule == null) {
-            store.firewall.createRule(name.trim(), way, action, pattern, scope, enabled)
+            store.firewall.createRule(name.trim(), way, networkAction, mcpAction, pattern, scope, enabled)
         } else {
             val unchanged = scope.type == rule.scope.type && scope.groups.toSet() == rule.scope.groups.toSet() && scope.assistants.toSet() == rule.scope.assistants.toSet()
 
             store.firewall.updateRule(
                 rule,
-                rule.copy(name = if (custom) name.trim() else rule.name, pattern = if (custom) pattern else rule.pattern, action = action, scope = if (unchanged) rule.scope else scope, enabled = enabled),
+                rule.copy(name = if (custom) name.trim() else rule.name, pattern = if (custom) pattern else rule.pattern, networkAction = networkAction, mcpAction = mcpAction, scope = if (unchanged) rule.scope else scope, enabled = enabled),
             )
         }
 
@@ -174,10 +191,8 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
             TextInput(pattern, { pattern = it }, label = "Text to match", mono = true, error = if (checked && patternMissing) "Enter the text to match" else null, onSubmit = ::save)
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-            Label("Action", style = Tokens.Type.MetaStrong, color = colors.textMuted)
-            Segmented(RuleActions.map { it.first }, actionName(action), { label -> action = RuleActions.first { it.first == label }.second }, groupLabel = "Action")
-        }
+        ActionChoice("On network requests", networkAction) { networkAction = it }
+        ActionChoice("On MCP calls", mcpAction) { mcpAction = it }
 
         Column(Modifier.selectableGroup().semantics { contentDescription = ScopeLabel }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label(ScopeLabel, style = Tokens.Type.MetaStrong, color = colors.textMuted)
