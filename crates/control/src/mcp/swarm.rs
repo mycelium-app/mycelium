@@ -147,6 +147,11 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let Some(group_id) = named_group.or(own_group) else {
                 return Ok(nothing("This conversation is not in a group, so the swarm cannot tell which group the agent belongs to. Ask the person to put it in a group.".to_string()));
             };
+
+            if let Some(refusal) = swarm::off_refusal(state, &[group_id]).await? {
+                return Ok(ToolReply::text(&refusal, true));
+            }
+
             let group_name = sqlx::query_scalar::<_, String>("select name from groups where id = $1").bind(group_id).fetch_one(&state.pool).await?;
             let place = match (field("project"), field("node")) {
                 (Some(project), node) => match super::conversations::project_place(state, owner, project, node, group_id, &group_name).await? {

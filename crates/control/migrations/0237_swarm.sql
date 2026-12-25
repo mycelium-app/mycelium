@@ -36,3 +36,5 @@ alter table message_proposals add column held_reason text;
 alter table message_proposals add column messenger_id uuid references assistants(id) on delete set null;
 
 alter table conversations add column left_swarm_at timestamptz;
+
+alter table groups add column in_swarm boolean not null default false;

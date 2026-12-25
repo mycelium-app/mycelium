@@ -79,6 +79,7 @@ fn conversation() -> Conversation {
         resume_at: None,
         snoozed_until: None,
         managed_by: None,
+        in_swarm: false,
         flagged_at: None,
         flag_reason: None,
         action_items: vec![],
