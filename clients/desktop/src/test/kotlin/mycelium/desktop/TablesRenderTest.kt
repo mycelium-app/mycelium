@@ -110,25 +110,27 @@ class TablesRenderTest {
 
     @OptIn(InternalComposeUiApi::class)
     private fun renderWidth(name: String, dark: Boolean, width: Int, height: Int = 700, content: @Composable () -> Unit) {
-        val scene = ImageComposeScene(width, height, Density(1f)) {
-            MyceliumTheme(dark) {
-                CompositionLocalProvider(LocalTouch provides (width < 480)) {
-                    Column(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(if (width < 480) 8.dp else 16.dp)) { content() }
+        val scene = onUiThread {
+            ImageComposeScene(width, height, Density(1f)) {
+                MyceliumTheme(dark) {
+                    CompositionLocalProvider(LocalTouch provides (width < 480)) {
+                        Column(Modifier.fillMaxSize().background(MyTheme.colors.bgContent).padding(if (width < 480) 8.dp else 16.dp)) { content() }
+                    }
                 }
             }
         }
 
-        var image = scene.render(0)
+        var image = onUiThread { scene.render(0) }
 
         for (frame in 1..40) {
             Thread.sleep(50)
-            image = scene.render(frame * 16_000_000L)
+            image = onUiThread { scene.render(frame * 16_000_000L) }
         }
 
         val out = File("build/screens/tables-$name-$width-${if (dark) "dark" else "light"}.png")
         out.parentFile.mkdirs()
         out.writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
-        scene.close()
+        onUiThread { scene.close() }
 
         assertTrue(out.length() > 2_000, name)
     }

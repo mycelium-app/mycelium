@@ -96,7 +96,7 @@ class TerminalPanelTest {
         var frame = 0
 
         while (!done() && frame < 500) {
-            scene?.render(frame * 16_000_000L)
+            onUiThread { scene?.render(frame * 16_000_000L) }
             frame++
             Thread.sleep(10)
         }
@@ -108,8 +108,10 @@ class TerminalPanelTest {
     fun openingThePanelStartsATerminalSizedToItsAreaAndClosingItStopsIt() {
         val conversation = MyceliumJson.decodeFromString(Conversation.serializer(), ConversationJson)
         val store = store()
-        val scene = ImageComposeScene(600, 700, Density(1f)) {
-            MyceliumTheme(true) { TerminalPanel(store, AppState(), conversation, Modifier.width(440.dp).fillMaxHeight()) }
+        val scene = onUiThread {
+            ImageComposeScene(600, 700, Density(1f)) {
+                MyceliumTheme(true) { TerminalPanel(store, AppState(), conversation, Modifier.width(440.dp).fillMaxHeight()) }
+            }
         }
 
         waitFor(scene, "the terminal to start") { requests.any { it == "POST /api/v1/conversations/c1/terminal" } }
@@ -118,8 +120,8 @@ class TerminalPanelTest {
         assertTrue(size.getValue("cols").jsonPrimitive.int in 50..70, "cols were $size")
         assertTrue(size.getValue("rows").jsonPrimitive.int in 28..40, "rows were $size")
 
-        repeat(10) { scene.render(it * 16_000_000L + 10_000_000_000L) }
-        scene.close()
+        repeat(10) { onUiThread { scene.render(it * 16_000_000L + 10_000_000_000L) } }
+        onUiThread { scene.close() }
         Thread.sleep(300)
 
         assertTrue(!requests.contains("DELETE /api/v1/terminals/t1"), "leaving the panel must not stop the terminal")
@@ -143,15 +145,17 @@ class TerminalPanelTest {
         val store = store()
         var state by mutableStateOf(AppState())
         var closed = false
-        val scene = ImageComposeScene(600, 700, Density(1f)) {
-            MyceliumTheme(true) { TerminalPanel(store, state, conversation, Modifier.width(440.dp).fillMaxHeight(), onExited = { closed = true }) }
+        val scene = onUiThread {
+            ImageComposeScene(600, 700, Density(1f)) {
+                MyceliumTheme(true) { TerminalPanel(store, state, conversation, Modifier.width(440.dp).fillMaxHeight(), onExited = { closed = true }) }
+            }
         }
 
         waitFor(scene, "the terminal to start") { requests.any { it == "POST /api/v1/conversations/c1/terminal" } }
-        repeat(5) { scene.render(it * 16_000_000L + 1_000_000_000L) }
+        repeat(5) { onUiThread { scene.render(it * 16_000_000L + 1_000_000_000L) } }
         state = AppState(exitedTerminals = setOf("t1"))
         waitFor(scene, "the panel to ask to close") { closed }
-        scene.close()
+        onUiThread { scene.close() }
     }
 
     @Test
@@ -159,15 +163,17 @@ class TerminalPanelTest {
         val conversation = MyceliumJson.decodeFromString(Conversation.serializer(), ConversationJson)
         val store = store()
         var state by mutableStateOf(AppState())
-        val scene = ImageComposeScene(600, 700, Density(1f)) {
-            MyceliumTheme(true) { TerminalPanel(store, state, conversation, Modifier.width(440.dp).fillMaxHeight()) }
+        val scene = onUiThread {
+            ImageComposeScene(600, 700, Density(1f)) {
+                MyceliumTheme(true) { TerminalPanel(store, state, conversation, Modifier.width(440.dp).fillMaxHeight()) }
+            }
         }
 
         waitFor(scene, "the terminal to start") { requests.any { it == "POST /api/v1/conversations/c1/terminal" } }
-        repeat(5) { scene.render(it * 16_000_000L + 1_000_000_000L) }
+        repeat(5) { onUiThread { scene.render(it * 16_000_000L + 1_000_000_000L) } }
         state = AppState(terminalOutput = mapOf("t1" to TerminalFeed().with(Base64.getEncoder().encodeToString("\u001b[6n".toByteArray()))))
         waitFor(scene, "the cursor position to be sent") { typedInput() == "\u001b[1;1R" }
-        scene.close()
+        onUiThread { scene.close() }
     }
 
     private fun typedInput(): String =
