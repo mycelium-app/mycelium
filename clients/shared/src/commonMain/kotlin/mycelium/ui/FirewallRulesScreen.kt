@@ -97,7 +97,7 @@ private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allo
         }
 
         if (allowance.saved) {
-            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = "Remove ${agent.name} from ${rule.name}", size = ButtonSize.Sm, muted = true)
+            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = listOfNotNull("Remove ${agent.name} from ${rule.name}", allowance.destination).joinToString(), size = ButtonSize.Sm, muted = true)
         }
     }
 }

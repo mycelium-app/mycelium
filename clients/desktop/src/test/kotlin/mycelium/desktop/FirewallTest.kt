@@ -175,7 +175,7 @@ class FirewallTest {
     private val envRule = ".env values, Blocked, agents: Each its own, on"
     private val consAllowance = allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43")
     private val consAllowed = "api.telegram.org · since 12:43 UTC"
-    private val removeCons = "Remove Cons & meets owner from Agent secrets"
+    private val removeCons = "Remove Cons & meets owner from Agent secrets, api.telegram.org"
     private val atlasRule = "Atlas sites, Logged, agents: All, on"
 
     private fun ComposeUiTest.has(description: String) = onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
@@ -339,11 +339,26 @@ class FirewallTest {
     }
 
     @Test
+    fun removingOneHostKeepsTheAgentsOtherHost() {
+        allowances += consAllowance
+        allowances += allowance("al5", "r-secrets", "as-cons", "Cons & meets owner", "example.org", "12:45")
+
+        show(outgoing) {
+            awaitDescription(removeCons)
+            onNodeWithContentDescription("Remove Cons & meets owner from Agent secrets, example.org").performClick()
+
+            waitUntil(timeoutMillis = 5_000) { !shown("example.org · since") }
+            assertTrue(has(removeCons))
+            waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances").map { it.first } == listOf("DELETE /firewall/allowances/al5") }
+        }
+    }
+
+    @Test
     fun anIncomingRuleListsItsAllowances() {
         allowances += allowance("al3", "r-private", "as-myc", "Mycelium owner", "GitLab · get_file", "11:41")
 
         show(incoming) {
-            awaitDescription("Remove Mycelium owner from Private keys")
+            awaitDescription("Remove Mycelium owner from Private keys, GitLab · get_file")
             onNodeWithText("GitLab · get_file · since 11:41 UTC").assertExists()
         }
     }
