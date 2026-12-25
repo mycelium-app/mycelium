@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
 use mycelium_proto::conversation::{ResetCredits, UsageWindow};
-#[cfg(target_os = "linux")]
 use crate::agents::vibe_key;
 use crate::codex_app_server::read_reset_credits;
 use std::collections::HashMap;
