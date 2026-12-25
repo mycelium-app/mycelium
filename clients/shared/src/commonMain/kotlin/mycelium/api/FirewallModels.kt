@@ -60,6 +60,7 @@ data class FirewallAllowance(
     val once: Boolean,
     @SerialName("agent_name") val agentName: String = "",
     @SerialName("created_at") val createdAt: String? = null,
+    val automatic: Boolean = false,
 )
 
 @Serializable

@@ -84,7 +84,7 @@ private fun scopeText(rule: FirewallRule, state: AppState): String {
 private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allowance: FirewallAllowance, colours: Map<String?, Color>) {
     val colors = MyTheme.colors
     val agent = agentOf(allowance.assistantId, allowance.conversationId, state, allowance.agentName)
-    val since = allowance.createdAt?.let { "since ${utcStamp(it, LocalClock.current.now())}" }
+    val origin = if (allowance.automatic) "automatic" else allowance.createdAt?.let { "since ${utcStamp(it, LocalClock.current.now())}" }
 
     Row(
         Modifier.fillMaxWidth().heightIn(min = rowHeight()).padding(start = Tokens.Space.S8, end = Tokens.Space.S2, top = Tokens.Space.S1, bottom = Tokens.Space.S1),
@@ -95,7 +95,7 @@ private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allo
             Label("Allowed", style = Tokens.Type.Meta, color = colors.textMuted)
             AgentName(agent, colours)
             allowance.variable?.let { Label(it, style = Tokens.Type.Code) }
-            Label(listOfNotNull(allowance.destination, since).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted)
+            Label(listOfNotNull(allowance.destination, origin).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted)
         }
 
         if (allowance.saved) {

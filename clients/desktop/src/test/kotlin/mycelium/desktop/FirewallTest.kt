@@ -355,15 +355,18 @@ class FirewallTest {
 
     @Test
     fun anAutomaticAllowanceShowsItsVariableAndHostAndCanBeRemoved() {
+        allowances += consAllowance
         allowances += allowance("al6", "r-secrets", "as-myc", "Mycelium owner", "api.github.com", "12:10", variable = "GITHUB_TOKEN", automatic = true)
 
         show(outgoing) {
             awaitDescription("Remove Mycelium owner from Agent secrets, GITHUB_TOKEN, api.github.com")
-            onNodeWithText("api.github.com · since 12:10 UTC").assertExists()
+            onNodeWithText("api.github.com · automatic").assertExists()
+
+            onNodeWithText(consAllowed).assertExists()
 
             val variable = onNodeWithText("GITHUB_TOKEN").fetchSemanticsNode().boundsInWindow
 
-            assertTrue(variable.right <= onNodeWithText("api.github.com · since 12:10 UTC").fetchSemanticsNode().boundsInWindow.left)
+            assertTrue(variable.right <= onNodeWithText("api.github.com · automatic").fetchSemanticsNode().boundsInWindow.left)
 
             onNodeWithContentDescription("Remove Mycelium owner from Agent secrets, GITHUB_TOKEN, api.github.com").performClick()
             waitUntil(timeoutMillis = 5_000) { !shown("GITHUB_TOKEN") }
@@ -684,7 +687,7 @@ class FirewallTest {
     private fun renderOutgoing(width: Int, texts: List<String>) {
         allowances += consAllowance
         allowances += allowance("al4", "r-env", "as-fuzz", "FuzzFinder owner", "registry.npmjs.org", "12:25", variable = "HUB_SECRET", automatic = true)
-        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "TELEGRAM_TOKEN", "HUB_SECRET", "Remove") + texts, width)
+        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "TELEGRAM_TOKEN", "HUB_SECRET", "registry.npmjs.org · automatic", "Remove") + texts, width)
     }
 
     @Test
