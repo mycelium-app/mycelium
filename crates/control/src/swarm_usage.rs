@@ -70,6 +70,8 @@ struct Tokens {
     quarter_hour: i64,
     hour: i64,
     day: i64,
+    per_minute: i64,
+    last_turn_at: Option<DateTime<Utc>>,
     cost: f64,
 }
 
@@ -124,6 +126,8 @@ struct Row {
     tokens_5m: i64,
     tokens_1h: i64,
     tokens_24h: i64,
+    tokens_per_minute: i64,
+    last_turn_at: Option<DateTime<Utc>>,
     cost_24h: f64,
     turn_seconds: Option<i64>,
     commits_1h: Option<i64>,
@@ -349,9 +353,9 @@ async fn tokens_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, Tok
         "select t.agent_id, coalesce(sum(t.tokens) filter (where t.ended_at > now() - interval '5 minutes'), 0)::bigint as five_minutes,
                 coalesce(sum(t.tokens) filter (where t.ended_at > now() - interval '15 minutes'), 0)::bigint as quarter_hour,
                 coalesce(sum(t.tokens) filter (where t.ended_at > now() - interval '1 hour'), 0)::bigint as hour,
-                sum(t.tokens)::bigint as day, coalesce(sum(t.cost_usd), 0)::float8 as cost
+                sum(t.tokens)::bigint as day, coalesce(sum(t.written * 60000 / greatest(t.working_ms, 60000)) filter (where t.ended_at > now() - interval '1 minute'), 0)::bigint as per_minute, max(t.ended_at) as last_turn_at, coalesce(sum(t.cost_usd), 0)::float8 as cost
          from (
-             select coalesce(c.assistant_id, c.id) as agent_id, u.ended_at, u.cost_usd, u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens as tokens
+             select coalesce(c.assistant_id, c.id) as agent_id, u.ended_at, u.cost_usd, u.output_tokens as written, coalesce(u.working_ms, 0) as working_ms, u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens as tokens
              from usage_turns u join conversations c on c.id = u.conversation_id
              where u.owner = $1 and u.day >= ((now() - interval '24 hours') at time zone 'utc')::date and u.ended_at > now() - interval '24 hours'
          ) t group by t.agent_id",
@@ -553,6 +557,8 @@ pub async fn usage_for(state: &AppState, owner: Uuid, group: Option<Uuid>) -> Ap
                 tokens_5m: used.five_minutes,
                 tokens_1h: used.hour,
                 tokens_24h: used.day,
+                tokens_per_minute: used.per_minute,
+                last_turn_at: used.last_turn_at,
                 cost_24h: used.cost,
                 turn_seconds: agent.turn_seconds,
                 commits_1h: agent.commits_1h,

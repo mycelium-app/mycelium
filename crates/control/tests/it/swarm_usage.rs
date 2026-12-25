@@ -133,6 +133,21 @@ async fn swarm_usage_sums_each_agents_reported_turns_over_five_minutes_an_hour_a
 }
 
 #[tokio::test]
+async fn swarm_usage_gives_the_tokens_a_minute_written_by_turns_that_ended_in_the_last_minute() {
+    let mut swarm = Swarm::start().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    let triage = swarm.agent("Triage atlas", "/work/slop/atlas").await;
+    swarm.used(billing, 0, 9_000).await;
+    swarm.used(triage, 3, 9_000).await;
+    sqlx::query("update usage_turns set output_tokens = 3720, working_ms = 180000").execute(&swarm.server.pool).await.unwrap();
+
+    let (writing, quiet) = (swarm.row(billing).await, swarm.row(triage).await);
+
+    assert_eq!((writing["tokens_per_minute"].clone(), quiet["tokens_per_minute"].clone()), (json!(1_240), json!(0)));
+    assert!(writing["last_turn_at"].is_string(), "{writing}");
+}
+
+#[tokio::test]
 async fn swarm_usage_lists_only_managed_conversations_and_assistants_and_a_group_narrows_it() {
     let mut swarm = Swarm::start().await;
     let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;

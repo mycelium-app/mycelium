@@ -258,6 +258,26 @@ async fn the_swarm_graph_lists_agents_by_kind_edges_over_the_last_day_and_workfl
 }
 
 #[tokio::test]
+async fn an_edge_names_the_sender_and_time_of_its_three_latest_messages_in_either_direction() {
+    let swarm = swarm().await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 1).await;
+    swarm.sent(swarm.infrastructure_chat, swarm.slop_chat, 2).await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 3).await;
+    swarm.sent(swarm.infrastructure_chat, swarm.slop_chat, 4).await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 0).await;
+
+    let edge = swarm.graph().await["edges"][0].clone();
+
+    let latest = edge["latest"].as_array().unwrap();
+    let senders: Vec<Value> = latest.iter().map(|message| message["from"].clone()).collect();
+    assert_eq!(senders, [json!(swarm.slop_chat), json!(swarm.slop_chat), json!(swarm.infrastructure_chat)], "{edge}");
+    let times: Vec<chrono::DateTime<chrono::Utc>> = latest.iter().map(|message| message["at"].as_str().unwrap().parse().unwrap()).collect();
+    assert!(times.is_sorted_by(|newer, older| newer > older), "{edge}");
+    assert_eq!(edge["messages"], 5);
+    assert!(edge["today"].as_u64().is_some_and(|today| (1..=5).contains(&today)), "{edge}");
+}
+
+#[tokio::test]
 async fn a_person_post_reaches_the_stream_and_only_the_overseer_may_stop_an_agent_it_did_not_start() {
     let mut swarm = swarm().await;
     let (_, overseer_chat) = swarm.overseer("Overseer").await;

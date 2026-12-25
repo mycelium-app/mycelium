@@ -24,6 +24,7 @@ const LONGEST_POST: usize = 4000;
 const LONGEST_COMMAND: usize = 300;
 const TURN_EVENTS_READ: i64 = 500;
 const LATEST_RESULT_CHARACTERS: i32 = 1000;
+const EDGE_MESSAGES_SENT: usize = 3;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
 pub const DEFAULT_WINDOW_LIMITS: (f64, f64) = (50.0, 70.0);
@@ -171,7 +172,22 @@ struct Subagent {
 struct Edge {
     a: Uuid,
     b: Uuid,
+    #[serde(flatten)]
+    traffic: Traffic,
+}
+
+#[derive(Serialize, Default)]
+struct Traffic {
     messages: u64,
+    today: u64,
+    latest: Vec<EdgeMessage>,
+}
+
+#[derive(Serialize)]
+struct EdgeMessage {
+    id: Uuid,
+    from: Uuid,
+    at: DateTime<Utc>,
 }
 
 #[derive(Serialize)]
@@ -780,28 +796,36 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         agents.push(Agent { id, kind: "agent", name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(None, Some(&status)), doing: latest.remove(&id), assistant_id: None, manager_id, connection: None, stall: stalls.remove(&id).unwrap_or_default() });
     }
 
-    let counted = sqlx::query_as::<_, (Uuid, Uuid, i64)>(
-        "select coalesce(s.assistant_id, s.id), coalesce(t.assistant_id, t.id), count(*) from message_proposals m join conversations s on s.id = m.conversation_id join conversations t on t.id = m.target_id
+    let counted = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, Vec<Uuid>, Vec<DateTime<Utc>>)>(
+        "select coalesce(s.assistant_id, s.id), coalesce(t.assistant_id, t.id), count(*), count(*) filter (where (m.decided_at at time zone 'utc')::date = (now() at time zone 'utc')::date),
+                (array_agg(m.id order by m.decided_at desc, m.id))[1:$2], (array_agg(m.decided_at order by m.decided_at desc, m.id))[1:$2]
+         from message_proposals m join conversations s on s.id = m.conversation_id join conversations t on t.id = m.target_id
          where m.owner = $1 and m.state = 'sent' and m.decided_at > now() - interval '24 hours' group by 1, 2",
     )
     .bind(owner)
+    .bind(EDGE_MESSAGES_SENT as i32)
     .fetch_all(&state.pool)
     .await?;
-    let mut pairs: BTreeMap<(Uuid, Uuid), u64> = BTreeMap::new();
+    let mut pairs: BTreeMap<(Uuid, Uuid), Traffic> = BTreeMap::new();
 
-    for (from, to, count) in counted {
+    for (from, to, count, today, ids, times) in counted {
         if from == to || !agent_ids.contains(&from) || !agent_ids.contains(&to) {
             continue;
         }
 
-        *pairs.entry((from.min(to), from.max(to))).or_default() += count as u64;
+        let traffic = pairs.entry((from.min(to), from.max(to))).or_default();
+        traffic.messages += count as u64;
+        traffic.today += today as u64;
+        traffic.latest.extend(ids.into_iter().zip(times).map(|(id, at)| EdgeMessage { id, from, at }));
+        traffic.latest.sort_by_key(|message| std::cmp::Reverse(message.at));
+        traffic.latest.truncate(EDGE_MESSAGES_SENT);
     }
 
     for (agent, manager) in agents.iter().filter_map(|agent| agent.manager_id.map(|manager| (agent.id, manager))) {
         pairs.entry((agent.min(manager), agent.max(manager))).or_default();
     }
 
-    let edges = pairs.into_iter().map(|((a, b), messages)| Edge { a, b, messages }).collect();
+    let edges = pairs.into_iter().map(|((a, b), traffic)| Edge { a, b, traffic }).collect();
     let subagents = steps.into_iter().filter(|(id, _, _, starter)| agent_ids.contains(starter) && !agent_ids.contains(id)).map(|(id, title, status, parent_id)| Subagent { id, parent_id, title, status }).collect();
     let groups = sqlx::query_as::<_, (Uuid, String)>("select id, name from groups where owner = $1 order by created_at, id").bind(owner).fetch_all(&state.pool).await?.into_iter().filter(|(id, _)| enabled(Some(*id))).map(|(id, name)| Group { id, name, colour: None }).collect();
     let messages_today = sqlx::query_scalar::<_, i64>("select count(*) from message_proposals where owner = $1 and state = 'sent' and (decided_at at time zone 'utc')::date = (now() at time zone 'utc')::date").bind(owner).fetch_one(&state.pool).await?;
