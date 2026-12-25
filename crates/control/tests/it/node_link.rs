@@ -853,6 +853,30 @@ async fn an_acknowledged_prompt_is_not_sent_again() {
 }
 
 #[tokio::test]
+async fn a_prompt_sent_while_the_turn_before_it_is_still_being_closed_is_sent_again_after_a_lost_link() {
+    let server = Server::start().await;
+    let (mut link, conversation_id, _) = conversation_awaiting_prompt_acknowledgement(&server).await;
+    let mut closing = server.pool.begin().await.unwrap();
+    sqlx::query("lock table usage_turns in share mode").execute(&mut *closing).await.unwrap();
+
+    link.send(NodeToControl::TurnEnd { conversation_id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the first turn to end", || async { (server.conversation(conversation_id).await["status"] == "review").then_some(()) }).await;
+    let sent = server.user.send(server.user.post(&format!("/api/v1/conversations/{conversation_id}/prompt")).json(&json!({"text": "second"}))).await;
+    assert_eq!(sent.status(), 204);
+
+    closing.rollback().await.unwrap();
+    link.barrier(conversation_id, 2).await;
+    let mut returned = reconnect_reporting_live(&server, link, conversation_id).await;
+
+    let resent = common::next_matching(&mut returned, |message| match message {
+        ControlToNode::Prompt { text, .. } => Some(text.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(resent, "second");
+}
+
+#[tokio::test]
 async fn a_prompt_acknowledged_by_another_node_does_not_count() {
     let server = Server::start().await;
     let (link, conversation_id, prompt_id) = conversation_awaiting_prompt_acknowledgement(&server).await;

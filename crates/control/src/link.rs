@@ -1507,6 +1507,7 @@ async fn settle_background_work(state: &AppState, conversation_id: Uuid, from: C
 }
 
 pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: Uuid, seq: Option<i64>, stop_reason: String, usage: Option<Value>) -> ApiResult<()> {
+    let prompts_of_this_turn = state.hub.unacknowledged_prompts_of(conversation_id);
     let keeps_working = stop_reason != "cancelled" && has_agents_out(state, conversation_id).await?;
     let asked = !keeps_working && waiting_on_person(state, conversation_id).await?;
     let status = match (keeps_working, asked) {
@@ -1550,7 +1551,9 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
         tracing::warn!("could not reset the limit resumes of {conversation_id}: {error}");
     }
 
-    state.hub.forget_prompts_of(conversation_id);
+    for prompt in prompts_of_this_turn {
+        state.hub.acknowledge_prompt(prompt.node_id, conversation_id, prompt.prompt_id);
+    }
 
     match sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await {
         Ok(owner) => {

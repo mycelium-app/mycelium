@@ -977,6 +977,10 @@ impl Hub {
         }
     }
 
+    pub fn unacknowledged_prompts_of(&self, conversation_id: Uuid) -> Vec<UnacknowledgedPrompt> {
+        self.unacknowledged.lock().map(|unacknowledged| unacknowledged.iter().filter(|prompt| prompt.conversation_id == conversation_id).cloned().collect()).unwrap_or_default()
+    }
+
     pub fn unacknowledged_prompts_on(&self, node_id: Uuid, live: &HashSet<Uuid>) -> Vec<UnacknowledgedPrompt> {
         let Ok(mut unacknowledged) = self.unacknowledged.lock() else {
             return Vec::new();
