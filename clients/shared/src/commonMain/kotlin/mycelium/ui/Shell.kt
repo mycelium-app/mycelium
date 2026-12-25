@@ -616,9 +616,15 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
 
 @Composable
 private fun NothingOpen(onNew: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = Tokens.Space.S4), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Label("Choose a conversation or start a new one.", color = MyTheme.colors.textMuted)
-        MyButton(onNew, Modifier.padding(top = Tokens.Space.S3), text = "New conversation", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
+    Column(Modifier.fillMaxSize()) {
+        if (LocalOpenList.current != null) {
+            Bar { OpenListButton() }
+        }
+
+        Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Tokens.Space.S4), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Label("Choose a conversation or start a new one.", color = MyTheme.colors.textMuted)
+            MyButton(onNew, Modifier.padding(top = Tokens.Space.S3), text = "New conversation", icon = MyIcon.Plus, variant = ButtonVariant.Outline)
+        }
     }
 }
 
