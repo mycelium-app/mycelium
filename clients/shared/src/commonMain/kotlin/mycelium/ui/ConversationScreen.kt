@@ -8,7 +8,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import mycelium.api.ModelChoice
 import mycelium.state.startableAgents
 import mycelium.state.sessionOpenOn
+import mycelium.state.agentIsWorking
 import mycelium.state.awaitingPickUp
+import mycelium.state.waitingMessages
 import mycelium.state.runningTools
 import mycelium.state.withoutReturned
 import kotlinx.coroutines.delay
@@ -104,7 +106,6 @@ import mycelium.state.attachmentProblem
 import mycelium.state.hasOlderEvents
 import mycelium.state.mediaTypeOf
 import mycelium.state.AppState
-import mycelium.state.Delivery
 import mycelium.state.messageWithAnnotations
 import mycelium.state.pathWithoutLine
 import mycelium.state.parentFolder
@@ -445,7 +446,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     val sideKind = { kind: String -> if (conversation.runsOnModel) "side" else kind }
     val threadBuilder = remember(id) { ThreadBuilder() }
     val thread = remember(state.events[id]) { threadBuilder.build(state.events[id].orEmpty()) }
-    val agentWorking = turnIsOpen(state.events[id].orEmpty()) || (conversation.agentActive && conversation.status == ConversationStatus.Working)
+    val agentWorking = state.agentIsWorking(id)
     var stopping by remember(id) { mutableStateOf(false) }
     var stopFailed by remember(id) { mutableStateOf(false) }
     val closing = turnIsOpen(state.events[id].orEmpty()) && conversation.status != ConversationStatus.Working && conversation.status != ConversationStatus.Input
@@ -465,22 +466,10 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
         }
     }
 
-    val pending = state.outbox[id].orEmpty()
-    val deliveredPrompts = state.events[id].orEmpty().filter { it.kind == mycelium.api.EventKinds.UserMessage }.mapNotNull { event ->
-        val payload = event.payload as? kotlinx.serialization.json.JsonObject
-        val promptId = payload?.get("prompt_id") as? JsonPrimitive
-
-        promptId?.content
-    }.toSet()
-    val queue = state.queues[id].orEmpty().filterNot { it.id in deliveredPrompts }
-    val starting = thread.none { it is ThreadItem.UserMessage } && !state.hasOlderEvents(id)
-    val initialQueued = if (starting) queue.minByOrNull { it.position } else null
+    val waiting = state.waitingMessages(id, thread)
+    val queue = waiting.undelivered
+    val shownQueue = waiting.queue
     val unexplainedFailure = ThreadItem.Failure("failed", "The agent stopped with an error.").takeIf { conversation.status == ConversationStatus.Failed && thread.none { it is ThreadItem.Failure } }
-    val initialMessage = initialQueued?.let { ThreadItem.UserMessage("queued:${it.id}", it.text, files = it.attachments) }
-    val shownQueue = queue.filter { it.id != initialQueued?.id }
-    val parksMessages = agentWorking || shownQueue.isNotEmpty()
-    val parked = if (parksMessages) pending else emptyList()
-    val outgoing = if (parksMessages) emptyList() else pending
     val outboxControls = OutboxControls(retry = { store.retry(id, it) }, discard = { store.discard(id, it) })
     var queueEditing by remember(id) { mutableStateOf<QueueEditing?>(null) }
     val loadAttachmentBytes = LocalAttachmentBytes.current
@@ -528,7 +517,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
             queueEditing = QueueEditing(item.id, stash)
         }
     }
-    val queuedTrailing: (@Composable () -> Unit)? = if (shownQueue.isEmpty() && parked.isEmpty()) null else ({
+    val queuedTrailing: (@Composable () -> Unit)? = if (shownQueue.isEmpty() && waiting.parked.isEmpty()) null else ({
         QueuedMessages(
             queue = shownQueue.map { if (it.id == queueEditing?.queueId) it.copy(editing = true) else it },
             failures = state.queueFailures,
@@ -536,7 +525,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
             onEdit = editQueued,
             onMove = { queueId, index -> store.moveQueued(id, queueId, queue.indexOfFirst { it.id == shownQueue[index].id }) },
             onRemove = { queueId -> store.removeQueued(id, queueId) },
-            parked = parked,
+            parked = waiting.parked,
             outbox = outboxControls,
         )
     })
@@ -852,7 +841,7 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
 
                 CompositionLocalProvider(LocalResponseActions provides responses, LocalPausedWorkflow provides PausedWorkflow(conversation.agent, limitActions), LocalStoppedBy provides offlineHandOver?.node?.name) {
                     ThreadView(
-                        items = awaitingPickUp(withoutReturned(thread, queue), agentWorking) + listOfNotNull(unexplainedFailure) + listOfNotNull(initialMessage) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) },
+                        items = awaitingPickUp(withoutReturned(thread, queue), agentWorking) + listOfNotNull(unexplainedFailure) + waiting.asThreadItems,
                         outbox = outboxControls,
                         hasOlder = state.hasOlderEvents(id),
                         loadingOlder = id in state.loadingOlderEvents,

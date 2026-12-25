@@ -43,6 +43,7 @@ import mycelium.api.Event
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
+import mycelium.api.QueuedPrompt
 import mycelium.api.StreamMessage
 import mycelium.state.Store
 import mycelium.ui.LocalTouch
@@ -116,7 +117,7 @@ private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }): Store {
     var settings = """{"daily_token_cap":5000000,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
@@ -137,6 +138,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
             path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to overseerEvents(reply)
             path.endsWith("/conversations/c-ov") -> HttpStatusCode.OK to OverseerChat
+            path.endsWith("/conversations/c-ov/prompt") -> if (refusePrompt()) HttpStatusCode.Conflict to """{"error":"conversation_moving","message":"The conversation is moving."}""" else HttpStatusCode.OK to "{}"
             path.endsWith("/assistants/ov/prompt") -> HttpStatusCode.OK to OverseerChat
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/projects") -> HttpStatusCode.OK to "[]"
             path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
@@ -180,12 +182,13 @@ class SwarmTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
     private var refusePost = false
     private var refuseStop = false
+    private var refusePrompt = false
 
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
     private fun swarm(width: Int = 1280, reply: String = PlainReply, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply)
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt })
         val platform = SwarmPlatform()
 
         setContent {
@@ -330,7 +333,7 @@ class SwarmTest {
         assertTrue(dockAfter.height > dockBefore, "the dock grew from $dockBefore to ${dockAfter.height}")
         assertTrue(graphAfter.height < graphBefore, "the graph shrank from $graphBefore to ${graphAfter.height}")
         assertTrue(graphAfter.bottom <= dockAfter.top, "the dock covers the graph: ${graphAfter.bottom} > ${dockAfter.top}")
-        assertTrue(requests.any { it.first == "POST /api/v1/assistants/ov/prompt" && it.second.contains("Stop the idle agents") }, "the overseer was sent the message")
+        assertTrue(requests.any { it.first == "POST /api/v1/conversations/c-ov/prompt" && it.second.contains("Stop the idle agents") }, "the overseer was sent the message")
 
         onNodeWithContentDescription("Collapse").performClick()
         waitUntil(timeoutMillis = 5_000) { onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height == graphBefore }
@@ -364,6 +367,66 @@ class SwarmTest {
         reply.assert(hasAnyDescendant(hasText("Done")) and hasAnyDescendant(hasText("Line 1 is ready")) and !hasAnyDescendant(hasText("How busy is the swarm?")))
         onNodeWithText("Line 40 is ready").performScrollTo().assertIsDisplayed()
         reply.assert(hasAnyDescendant(hasText("Overseer · 20:30 UTC")))
+    }
+
+    private fun Store.append(seq: Long, kind: String, payload: String) = receive(StreamMessage.EventAppended(Event("c-ov", seq, kind, MyceliumJson.parseToJsonElement(payload))))
+
+    private fun ComposeUiTest.sendToTheOverseer(text: String) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Message").performTextInput(text)
+        onNodeWithContentDescription("Send").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aMessageSentWhileTheOverseerWorksShowsOnceWhileSendingQueuedAndDelivered() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { store.state.value.events["c-ov"].orEmpty().size == 3 }
+        store.append(4, "user_message", """{"text":"Check the queue"}""")
+
+        sendToTheOverseer("Stop the idle agents")
+        onNodeWithText("Stop the idle agents").assertExists()
+        onNodeWithText("Sending").assertExists()
+
+        store.receive(StreamMessage.QueueChanged("c-ov", listOf(QueuedPrompt("q1", "c-ov", 0, "Stop the idle agents", "2026-12-24T20:32:00Z"))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Send queued message 1 now").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+        assertTrue(onAllNodesWithText("Sending").fetchSemanticsNodes().isEmpty(), "a queued message still says it is sending")
+
+        store.append(5, "turn_end", """{"stop_reason":"end_turn"}""")
+        store.append(6, "user_message", """{"text":"Stop the idle agents","prompt_id":"q1"}""")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Send queued message 1 now").fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+
+        store.receive(StreamMessage.QueueChanged("c-ov", emptyList()))
+        waitForIdle()
+        onNodeWithText("Stop the idle agents").assertExists()
+    }
+
+    @Test
+    fun aQueuedMessageCanBeRemovedFromTheDock() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+        store.receive(StreamMessage.QueueChanged("c-ov", listOf(QueuedPrompt("q1", "c-ov", 0, "Stop the idle agents", "2026-12-24T20:32:00Z"))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Stop the idle agents").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Actions for queued message 1").performClick()
+        onNodeWithText("Remove").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Stop the idle agents").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun aRefusedMessageStaysInTheDockAndCanBeSentAgain() = swarm {
+        refusePrompt = true
+        sendToTheOverseer("Stop the idle agents")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not sent.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+
+        refusePrompt = false
+        onNodeWithText("Retry").performClick()
+        waitUntil(timeoutMillis = 5_000) { requests.count { it.first == "POST /api/v1/conversations/c-ov/prompt" } == 2 }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not sent.", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

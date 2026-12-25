@@ -92,6 +92,8 @@ import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
 import mycelium.state.ThreadItem
+import mycelium.state.agentIsWorking
+import mycelium.state.awaitingPickUp
 import mycelium.state.buildThread
 import mycelium.state.dutyLine
 import mycelium.state.firstMarkdownLine
@@ -108,6 +110,8 @@ import mycelium.state.swarmIn
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
 import mycelium.state.utcClock
+import mycelium.state.waitingMessages
+import mycelium.state.withoutReturned
 
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
@@ -566,7 +570,11 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
     }
 
     val events = conversationId?.let { state.events[it] }.orEmpty()
-    val turns = remember(events) { buildThread(events).filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage } }
+    val target = conversationId ?: assistant?.id.orEmpty()
+    val thread = remember(events) { buildThread(events) }
+    val waiting = state.waitingMessages(target, thread)
+    val turns = awaitingPickUp(withoutReturned(thread, waiting.undelivered), state.agentIsWorking(target)).filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage } + waiting.asThreadItems
+    val outbox = OutboxControls(retry = { store.retry(target, it) }, discard = { store.discard(target, it) })
     val latest = remember(events) { events.lastOrNull { it.kind == EventKinds.TurnEnd || it.kind == EventKinds.AcpUpdate }?.createdAt }
     val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.ifBlank { null }
     val firstLine = remember(reply) { reply?.let { firstMarkdownLine(parsedMarkdown(it)) } }
@@ -586,7 +594,7 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             if (expanded) {
                 val list = rememberLazyListState()
 
-                rememberFollowNewest(list, turns.size to turns.lastOrNull())
+                rememberFollowNewest(list, listOf(turns.size, turns.lastOrNull(), waiting.queue, waiting.parked))
 
                 LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max = threadHeight).semantics { contentDescription = "Overseer messages" },
@@ -595,11 +603,26 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                     reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
                 ) {
+                    if (waiting.queue.isNotEmpty() || waiting.parked.isNotEmpty()) {
+                        item(key = "queued") {
+                            QueuedMessages(
+                                queue = waiting.queue,
+                                failures = state.queueFailures,
+                                onSendNow = { store.sendQueuedNow(target, it) },
+                                onEdit = null,
+                                onMove = { queueId, index -> store.moveQueued(target, queueId, waiting.undelivered.indexOfFirst { it.id == waiting.queue[index].id }) },
+                                onRemove = { store.removeQueued(target, it) },
+                                parked = waiting.parked,
+                                outbox = outbox,
+                            )
+                        }
+                    }
+
                     items(turns.asReversed(), key = { it.key }) { turn ->
                         when (turn) {
                             is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                 Box(Modifier.fillMaxWidth(PersonBubbleShare), contentAlignment = Alignment.CenterEnd) {
-                                    UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, waiting = turn.waiting, fill = false)
+                                    UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, outbox, turn.waiting, fill = false)
                                 }
                             }
 
@@ -633,7 +656,12 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                     return
                 }
 
-                store.promptAssistant(assistant, draft.text)
+                if (conversationId == null) {
+                    store.promptAssistant(assistant, draft.text)
+                } else {
+                    store.send(conversationId, draft.text)
+                }
+
                 draft = TextFieldValue("")
                 onExpanded(true)
             }
