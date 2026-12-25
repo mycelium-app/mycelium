@@ -123,7 +123,7 @@ class AttachmentsTest {
     fun sendingFilesUploadsEachThenPostsThePromptNamingThem() = runTest {
         val seen = mutableListOf<Triple<HttpMethod, String, String>>()
         val engine = MockEngine { request ->
-            seen += Triple(request.method, request.url.encodedPath + "?" + request.url.encodedQuery, String(request.body.toByteArray()))
+            seen += Triple(request.method, request.url.encodedPath + "?" + request.url.encodedQuery, request.body.toByteArray().decodeToString())
 
             if (request.url.encodedPath.endsWith("/attachments")) {
                 respond("""{"sha256":"abc","name":"shot.png","media_type":"image/png","size":11}""", HttpStatusCode.Created, headersOf(HttpHeaders.ContentType, "application/json"))

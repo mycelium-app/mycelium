@@ -21,7 +21,7 @@ class WorktreesApiTest {
     fun aConversationInANewWorktreeSendsTheProjectAndBranch() = runTest {
         var body = ""
         val engine = MockEngine { request ->
-            body = String(request.body.toByteArray())
+            body = request.body.toByteArray().decodeToString()
             respond("{}", HttpStatusCode.BadRequest, Json)
         }
 

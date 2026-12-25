@@ -62,7 +62,7 @@ class OutboxTest {
                 throw Exception("connection dropped")
             }
 
-            bodies.update { it + String(request.body.toByteArray()) }
+            bodies.update { it + request.body.toByteArray().decodeToString() }
 
             respond("", HttpStatusCode.NoContent)
         }
@@ -82,7 +82,7 @@ class OutboxTest {
     fun aRetryAfterASuccessTheClientNeverSawReusesTheClientId() = runTest {
         val bodies = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
-            bodies.update { it + String(request.body.toByteArray()) }
+            bodies.update { it + request.body.toByteArray().decodeToString() }
 
             if (prompts(bodies.value).size <= 2) {
                 throw Exception("the answer never arrived")

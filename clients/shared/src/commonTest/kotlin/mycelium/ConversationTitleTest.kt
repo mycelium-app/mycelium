@@ -25,7 +25,7 @@ class ConversationTitleTest {
 
     private fun storeAnswering(body: String, sent: MutableStateFlow<List<String>>, scope: kotlinx.coroutines.CoroutineScope): Store {
         val engine = MockEngine { request ->
-            sent.update { it + String(request.body.toByteArray()) }
+            sent.update { it + request.body.toByteArray().decodeToString() }
 
             respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }

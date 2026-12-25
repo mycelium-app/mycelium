@@ -61,7 +61,7 @@ class ApiTest {
 
         assertEquals("t1", started.terminalId)
         assertEquals("/api/v1/conversations/c1/terminal", seen.single().url.encodedPath)
-        assertEquals("""{"cols":80,"rows":24}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"cols":80,"rows":24}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -76,8 +76,8 @@ class ApiTest {
             listOf(HttpMethod.Post to "/api/v1/terminals/t1/input", HttpMethod.Post to "/api/v1/terminals/t1/resize", HttpMethod.Delete to "/api/v1/terminals/t1"),
             seen.map { it.method to it.url.encodedPath },
         )
-        assertEquals("""{"data":"bHM="}""", String(seen[0].body.toByteArray()))
-        assertEquals("""{"cols":100,"rows":30}""", String(seen[1].body.toByteArray()))
+        assertEquals("""{"data":"bHM="}""", seen[0].body.toByteArray().decodeToString())
+        assertEquals("""{"cols":100,"rows":30}""", seen[1].body.toByteArray().decodeToString())
     }
 
     @Test
@@ -165,7 +165,7 @@ class ApiTest {
         val request = seen.single()
         assertEquals(HttpMethod.Post, request.method)
         assertEquals("/api/v1/conversations/c1/prompt", request.url.encodedPath)
-        assertEquals("""{"text":"Also run the linter"}""", String(request.body.toByteArray()))
+        assertEquals("""{"text":"Also run the linter"}""", request.body.toByteArray().decodeToString())
     }
 
     @Test
@@ -188,7 +188,7 @@ class ApiTest {
 
         api.answerPermission("c1", "r1", "allow")
 
-        assertEquals("""{"request_id":"r1","option_id":"allow"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"request_id":"r1","option_id":"allow"}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -245,7 +245,7 @@ class ApiTest {
         assertEquals(5L, response.interval)
         assertEquals(
             """{"kind":"client","label":"Desktop","hostname":"host","os":"linux","arch":"x86_64"}""",
-            String(seen.single().body.toByteArray()),
+            seen.single().body.toByteArray().decodeToString(),
         )
     }
 
@@ -278,7 +278,7 @@ class ApiTest {
 
         assertEquals(HttpMethod.Patch, seen.single().method)
         assertEquals("https://mycelium.test/api/v1/memories/m1", seen.single().url.toString())
-        assertEquals("""{"text":"Staging listens on 5433"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"text":"Staging listens on 5433"}""", seen.single().body.toByteArray().decodeToString())
         assertEquals("m1", saved.id)
     }
 
@@ -324,7 +324,7 @@ class ApiTest {
         val forge = api.connectForge(ConnectForgeRequest("gitlab", "https://gitlab.example.com", "glpat-1"))
 
         assertEquals(HttpMethod.Post, seen.single().method)
-        assertEquals("""{"kind":"gitlab","base_url":"https://gitlab.example.com","token":"glpat-1"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"kind":"gitlab","base_url":"https://gitlab.example.com","token":"glpat-1"}""", seen.single().body.toByteArray().decodeToString())
         assertEquals("f1", forge.id)
     }
 
@@ -334,7 +334,7 @@ class ApiTest {
 
         api.connectForge(ConnectForgeRequest("github", null, "ghp_1"))
 
-        assertEquals("""{"kind":"github","token":"ghp_1"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"kind":"github","token":"ghp_1"}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -405,7 +405,7 @@ class ApiTest {
 
         val project = api.createProject(CreateProjectRequest("n1", "f1", "acme-org/acme-backups"))
 
-        assertEquals("""{"node_id":"n1","forge_id":"f1","repository":"acme-org/acme-backups"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"node_id":"n1","forge_id":"f1","repository":"acme-org/acme-backups"}""", seen.single().body.toByteArray().decodeToString())
         assertEquals("p1", project.id)
     }
 
@@ -415,7 +415,7 @@ class ApiTest {
 
         api.createProject(CreateProjectRequest("n1", path = "work/app"))
 
-        assertEquals("""{"node_id":"n1","path":"work/app"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"node_id":"n1","path":"work/app"}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -434,7 +434,7 @@ class ApiTest {
 
         api.createConversation(CreateConversationRequest("n1", "claude", projectId = "p1"))
 
-        assertEquals("""{"node_id":"n1","agent":"claude","project_id":"p1"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"node_id":"n1","agent":"claude","project_id":"p1"}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -443,7 +443,7 @@ class ApiTest {
 
         api.createConversation(CreateConversationRequest("n1", "claude", cwd = "/work/midden"))
 
-        assertEquals("""{"node_id":"n1","agent":"claude","cwd":"/work/midden"}""", String(seen.single().body.toByteArray()))
+        assertEquals("""{"node_id":"n1","agent":"claude","cwd":"/work/midden"}""", seen.single().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -474,7 +474,7 @@ class ApiTest {
         assertEquals(3, mycelium.ui.pendingImports(status))
         assertEquals(5, result.total)
         assertEquals(true, result.running)
-        assertEquals("""{"node_id":"n1","agent":"claude"}""", String(seen.last().body.toByteArray()))
+        assertEquals("""{"node_id":"n1","agent":"claude"}""", seen.last().body.toByteArray().decodeToString())
     }
 
     @Test
@@ -554,8 +554,8 @@ class ApiTest {
             listOf("stage", "unstage", "stage-all", "commit", "fetch", "undo").map { HttpMethod.Post to "/api/v1/conversations/c1/git/$it" },
             seen.map { it.method to it.url.encodedPath },
         )
-        assertEquals("""{"paths":["a","b"]}""", String(seen[0].body.toByteArray()))
-        assertEquals("""{"message":"Fix it"}""", String(seen[3].body.toByteArray()))
+        assertEquals("""{"paths":["a","b"]}""", seen[0].body.toByteArray().decodeToString())
+        assertEquals("""{"message":"Fix it"}""", seen[3].body.toByteArray().decodeToString())
     }
 
     @Test

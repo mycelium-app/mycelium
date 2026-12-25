@@ -147,7 +147,7 @@ class ArtifactsTest {
     fun refreshingLoadsTheArtifactsAndRenamingPatchesTheTitle() = runTest {
         val requests = mutableListOf<Triple<String, String, String>>()
         val engine = MockEngine { request ->
-            requests += Triple(request.method.value, request.url.encodedPath, String(request.body.toByteArray()))
+            requests += Triple(request.method.value, request.url.encodedPath, request.body.toByteArray().decodeToString())
 
             when {
                 request.method == HttpMethod.Patch -> respond(artifactJson("a1", title = "Pricing"), HttpStatusCode.OK, Json)
@@ -167,7 +167,7 @@ class ArtifactsTest {
     fun makingAnArtifactPublicPatchesPublicAndDeletingRemovesIt() = runTest {
         val requests = mutableListOf<Triple<String, String, String>>()
         val engine = MockEngine { request ->
-            requests += Triple(request.method.value, request.url.encodedPath, String(request.body.toByteArray()))
+            requests += Triple(request.method.value, request.url.encodedPath, request.body.toByteArray().decodeToString())
 
             when (request.method) {
                 HttpMethod.Patch -> respond(artifactJson("a1", isPublic = true), HttpStatusCode.OK, Json)

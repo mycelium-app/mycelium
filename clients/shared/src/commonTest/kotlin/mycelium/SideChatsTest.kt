@@ -106,7 +106,7 @@ class SideChatsTest {
     fun startingASideChatPostsItsKindAndTextToTheConversation() = runTest {
         val seen = mutableListOf<Pair<String, String>>()
         val engine = MockEngine { request ->
-            seen += "${request.method.value} ${request.url.encodedPath}" to String(request.body.toByteArray())
+            seen += "${request.method.value} ${request.url.encodedPath}" to request.body.toByteArray().decodeToString()
 
             respond("""{"id":"s1","owner":"u","node_id":"n","agent":"claude","cwd":"/work","title":"Side chat","status":"done","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","parent_id":"c1","side_kind":"btw"}""", HttpStatusCode.Created, headersOf(HttpHeaders.ContentType, "application/json"))
         }

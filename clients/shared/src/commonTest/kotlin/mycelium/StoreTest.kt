@@ -70,7 +70,7 @@ class StoreTest {
     fun typedTerminalInputReachesTheNodeInOrderAndIsBatched() = runTest {
         val posted = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
-            posted.update { it + "${request.url.encodedPath} ${String(request.body.toByteArray())}" }
+            posted.update { it + "${request.url.encodedPath} ${request.body.toByteArray().decodeToString()}" }
 
             respond("", HttpStatusCode.NoContent)
         }
@@ -106,7 +106,7 @@ class StoreTest {
     fun changingTheTerminalLayoutSavesItToTheServerOnceTheChangesStop() = runTest {
         val saved = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
-            saved.update { it + "${request.method.value} ${request.url.encodedPath} ${String(request.body.toByteArray())}" }
+            saved.update { it + "${request.method.value} ${request.url.encodedPath} ${request.body.toByteArray().decodeToString()}" }
 
             respond("", HttpStatusCode.NoContent)
         }

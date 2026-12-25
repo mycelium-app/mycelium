@@ -39,7 +39,7 @@ class MovesTest {
     fun theMoveCallsUseTheConversationsMoveAddresses() = runTest {
         val seen = mutableListOf<Triple<String, String, String>>()
         val engine = MockEngine { request ->
-            seen += Triple(request.method.value, request.url.encodedPath + (request.url.parameters["node_id"]?.let { "?node_id=$it" } ?: ""), String(request.body.toByteArray()))
+            seen += Triple(request.method.value, request.url.encodedPath + (request.url.parameters["node_id"]?.let { "?node_id=$it" } ?: ""), request.body.toByteArray().decodeToString())
             val body = when {
                 request.url.encodedPath.endsWith("/move-plan") -> """{"movable":true,"branch":"main","changed_files":2,"project_on_target":false,"clones_project":true,"agent_session":true,"stays_ports":[5173],"stays_processes":["node"]}"""
                 request.method == HttpMethod.Delete -> ""

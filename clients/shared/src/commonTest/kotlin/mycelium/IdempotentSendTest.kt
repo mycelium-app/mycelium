@@ -28,7 +28,7 @@ class IdempotentSendTest {
         val bodies = MutableStateFlow(emptyList<String>())
         val answer = CompletableDeferred<Unit>()
         val engine = MockEngine { request ->
-            bodies.update { it + String(request.body.toByteArray()) }
+            bodies.update { it + request.body.toByteArray().decodeToString() }
             answer.await()
 
             respond("", HttpStatusCode.NoContent)
@@ -48,7 +48,7 @@ class IdempotentSendTest {
     fun aRetryAfterADroppedConnectionReusesTheClientId() = runTest {
         val bodies = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
-            bodies.update { it + String(request.body.toByteArray()) }
+            bodies.update { it + request.body.toByteArray().decodeToString() }
 
             if (bodies.value.size == 1) {
                 throw Exception("connection dropped")
@@ -69,7 +69,7 @@ class IdempotentSendTest {
     fun twoSeparateSendsOfTheSameWordsGetDifferentClientIds() = runTest {
         val bodies = MutableStateFlow(emptyList<String>())
         val engine = MockEngine { request ->
-            bodies.update { it + String(request.body.toByteArray()) }
+            bodies.update { it + request.body.toByteArray().decodeToString() }
 
             respond("", HttpStatusCode.NoContent)
         }

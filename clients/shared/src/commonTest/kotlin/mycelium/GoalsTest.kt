@@ -332,7 +332,7 @@ class GoalsTest {
     fun theGoalAndWalkthroughCallsUseTheConversationsAddresses() = runTest {
         val seen = mutableListOf<Triple<String, String, String>>()
         val engine = MockEngine { request ->
-            seen += Triple(request.method.value, request.url.encodedPath, String(request.body.toByteArray()))
+            seen += Triple(request.method.value, request.url.encodedPath, request.body.toByteArray().decodeToString())
             val body = when {
                 request.method == HttpMethod.Delete -> ""
                 request.url.encodedPath.endsWith("/walkthrough") -> "null"

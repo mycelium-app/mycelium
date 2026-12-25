@@ -24,7 +24,7 @@ class ProjectIconsTest {
 
     private fun store(scope: kotlinx.coroutines.CoroutineScope): Store {
         val engine = MockEngine { request ->
-            requests += Triple(request.method.value, request.url.encodedPath, String(request.body.toByteArray()))
+            requests += Triple(request.method.value, request.url.encodedPath, request.body.toByteArray().decodeToString())
 
             respond(Updated, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }
