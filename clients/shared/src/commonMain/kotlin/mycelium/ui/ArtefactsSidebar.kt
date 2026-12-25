@@ -56,7 +56,7 @@ private sealed interface CollectionDialogOf {
 
 @Composable
 internal fun GroupDots(groupIds: List<String>, colours: Map<String?, Color>, modifier: Modifier = Modifier) {
-    Row(modifier.widthIn(min = DotsWidth), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1 - Tokens.Size.Hairline), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1 - Tokens.Size.Hairline), verticalAlignment = Alignment.CenterVertically) {
         for (id in groupIds) {
             Dot(colours[id] ?: MyTheme.colors.textMuted, size = Tokens.Space.S2)
         }
@@ -146,7 +146,7 @@ internal fun ArtefactsSidebar(store: Store, state: AppState, groupFilter: String
                     onClick = { store.knowledge.toggle(collection.id) },
                     expanded = expanded,
                     description = (listOf(collection.name) + collection.groupIds.mapNotNull { state.groups[it]?.name }).joinToString(", "),
-                    leading = { GroupDots(if (collection.restricted) collection.groupIds else emptyList(), colours) },
+                    leading = { GroupDots(if (collection.restricted) collection.groupIds else emptyList(), colours, Modifier.widthIn(min = DotsWidth)) },
                     menu = if (editable) {
                         { close ->
                             MenuItem("New page", onClick = { close(); store.knowledge.createPage(collection.id, null) { onRoute(Route.KnowledgePage(it)) } }, leading = MyIcon.Plus)
