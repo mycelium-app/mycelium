@@ -219,7 +219,18 @@ class SwarmTest {
 
         onNodeWithContentDescription("Patch scout").performTouchInput { up() }
         waitForIdle()
-        assertTrue(label("Patch scout").center.x < graph.right - 91f && label("Patch scout").bottom <= graph.bottom, "${label("Patch scout")} in $graph")
+        assertTrue(!label("Patch scout").overlapsOutside(graph.deflate(31f)), "${label("Patch scout")} in $graph")
+    }
+
+    @Test
+    fun theGraphOpensFillingItsAreaWithEveryAgentClearOfTheEdges() = swarm {
+        waitForIdle()
+        val graph = onNodeWithContentDescription("Swarm graph").fetchSemanticsNode().boundsInRoot
+        val agents = SwarmAgentNames.map { label(it) }
+        val bounds = Rect(agents.minOf { it.left }, agents.minOf { it.top }, agents.maxOf { it.right }, agents.maxOf { it.bottom })
+
+        assertTrue(bounds.width >= graph.width * 0.8f || bounds.height >= graph.height * 0.8f, "$bounds in $graph")
+        assertTrue(!bounds.overlapsOutside(graph.deflate(31f)), "$bounds in $graph")
     }
 
     private fun ComposeUiTest.emptySpot(): Offset {

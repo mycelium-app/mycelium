@@ -1,5 +1,6 @@
 package mycelium.ui
 
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -82,12 +84,14 @@ import mycelium.state.Store
 import mycelium.state.SubagentOrbit
 import mycelium.state.SwarmBody
 import mycelium.state.SwarmBox
+import mycelium.state.SwarmFit
 import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
 import mycelium.state.ThreadItem
 import mycelium.state.buildThread
 import mycelium.state.dutyLine
+import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
@@ -231,21 +235,40 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     var scene by motion
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var fit by remember { mutableStateOf<SwarmFit?>(null) }
     var area by remember { mutableStateOf(IntSize.Zero) }
     val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer) {
         area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, density, it) }
     }
     val drawnIds by remember { derivedStateOf { scene.bodies.keys } }
     val moving by remember { derivedStateOf { scene.moving } }
+    val held by remember { derivedStateOf { scene.hold != null } }
     val known = remember { mutableMapOf<String, SwarmAgent>() }
     val chosen = shown.agents.firstOrNull { it.id == selectedId }
     val select by rememberUpdatedState(onSelect)
 
     known.putAll(shown.agents.associateBy { it.id })
 
-    LaunchedEffect(shape, reducedMotion) {
-        if (shape != null) {
-            scene = reshapeSwarm(scene, shape).let { if (reducedMotion) settleSwarm(it) else it }
+    LaunchedEffect(shape, held, reducedMotion) {
+        if (shape == null) {
+            return@LaunchedEffect
+        }
+
+        scene = reshapeSwarm(scene, shape).let { if (reducedMotion) settleSwarm(it) else it }
+
+        val from = fit
+        val movedByHand = zoom != 1f || pan != Offset.Zero
+
+        if (from != null && (held || movedByHand)) {
+            return@LaunchedEffect
+        }
+
+        val next = fitSwarm(settleSwarm(scene))
+
+        if (from == null || reducedMotion) {
+            fit = next
+        } else {
+            animate(0f, 1f) { progress, _ -> fit = SwarmFit(lerp(from.scale, next.scale, progress), lerp(from.x, next.x, progress), lerp(from.y, next.y, progress)) }
         }
     }
 
@@ -268,13 +291,15 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val currentShape by rememberUpdatedState(shape)
     val stillMotion by rememberUpdatedState(reducedMotion)
 
-    fun scale(): Float = zoom / (currentShape?.spread ?: 1f)
+    fun scale(): Float = zoom * (fit?.scale ?: 1f)
 
     fun markScale(): Float = min(scale(), 1f)
 
-    fun screen(body: SwarmBody): Offset = Offset(area.width / 2f, area.height / 2f) + pan + Offset(body.x, body.y) * (scale() * density.density)
+    fun origin(): Offset = Offset(area.width / 2f, area.height / 2f) + pan + Offset(fit?.x ?: 0f, fit?.y ?: 0f) * (zoom * density.density)
 
-    fun world(at: Offset): SwarmPoint = ((at - pan - Offset(area.width / 2f, area.height / 2f)) / (scale() * density.density)).let { SwarmPoint(it.x, it.y) }
+    fun screen(body: SwarmBody): Offset = origin() + Offset(body.x, body.y) * (scale() * density.density)
+
+    fun world(at: Offset): SwarmPoint = ((at - origin()) / (scale() * density.density)).let { SwarmPoint(it.x, it.y) }
 
     fun agentAt(at: Offset): String? = currentShape?.boxes?.lastOrNull { box ->
         val from = scene.bodies[box.id]?.let { at - screen(it) } ?: return@lastOrNull false
