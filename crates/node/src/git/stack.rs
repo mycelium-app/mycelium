@@ -145,6 +145,17 @@ pub(super) fn stack(cwd: &Path) -> Result<Value> {
     Ok(json!({"current": current, "main": main, "inferred": !recorded, "git_town_available": git_town_available, "branches": rows}))
 }
 
+pub fn unmerged_commits(cwd: &Path) -> Option<u64> {
+    let current = String::from_utf8_lossy(&git(cwd, &["branch", "--show-current"], &[]).ok()?).trim().to_string();
+    let listing = git(cwd, &["for-each-ref", "--format=%(refname:short)", "refs/heads"], &[]).ok()?;
+    let listing = String::from_utf8_lossy(&listing);
+    let names: Vec<&str> = listing.lines().collect();
+    let parent = recorded_lineage(cwd).remove(&current).filter(|parent| names.contains(&parent.as_str())).or_else(|| main_branch(cwd, &names))?;
+    let counted = git(cwd, &["rev-list", "--count", &format!("refs/heads/{parent}..HEAD")], &[]).ok()?;
+
+    String::from_utf8_lossy(&counted).trim().parse().ok()
+}
+
 fn commit_count(cwd: &Path, range: &str) -> u64 {
     git(cwd, &["rev-list", "--count", range], &[]).ok().and_then(|output| String::from_utf8_lossy(&output).trim().parse().ok()).unwrap_or(0)
 }
@@ -288,6 +299,23 @@ mod tests {
 
         assert_eq!(stack["inferred"], true);
         assert_eq!(town_stack(&dir), vec![("main".into(), 0, 0, false), ("one".into(), 1, 1, false), ("two".into(), 2, 1, false)]);
+    }
+
+    #[test]
+    fn a_snapshot_counts_the_commits_not_in_the_recorded_parent_or_else_the_main_branch() {
+        let dir = stacked_repository();
+        let unmerged = || run(dir.path(), GitCommand::Snapshot { session_id: None, sync: Default::default() }).unwrap()["unmerged_commits"].clone();
+        git(dir.path(), &["switch", "two"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(2));
+
+        git(dir.path(), &["config", "git-town-branch.two.parent", "one"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(1));
+
+        git(dir.path(), &["branch", "-f", "one", "two"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(0));
     }
 
     #[test]

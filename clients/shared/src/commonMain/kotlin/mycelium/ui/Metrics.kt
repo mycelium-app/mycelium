@@ -36,7 +36,7 @@ data class TableColumn(val title: String, val weight: Float = 1f, val numeric: B
 
 private val ChartHeight = 96.dp
 private val MeterHeight = 6.dp
-private const val AttentionPercent = 90
+private const val FailedPercent = 90
 
 private val KpiWidth = 220.dp
 
@@ -67,20 +67,20 @@ fun Kpi(title: String, value: String, modifier: Modifier = Modifier, caption: St
 private val MarkerWidth = 2.dp
 
 @Composable
-internal fun meterColour(percent: Int, attention: Boolean): Color {
+internal fun meterColour(percent: Int, attention: Boolean, failedFrom: Int = FailedPercent): Color {
     val colors = MyTheme.colors
 
     return when {
-        percent >= AttentionPercent -> colors.statusFailed
+        percent >= failedFrom -> colors.statusFailed
         attention -> colors.statusAttention
         else -> colors.accent
     }
 }
 
 @Composable
-fun Meter(percent: Int, description: String, modifier: Modifier = Modifier, attention: Boolean = false, markerPercent: Int? = null, height: Dp = MeterHeight) {
+fun Meter(percent: Int, description: String, modifier: Modifier = Modifier, attention: Boolean = false, markerPercent: Int? = null, height: Dp = MeterHeight, failedFrom: Int = FailedPercent) {
     val colors = MyTheme.colors
-    val fill = meterColour(percent, attention)
+    val fill = meterColour(percent, attention, failedFrom)
 
     Canvas(
         modifier

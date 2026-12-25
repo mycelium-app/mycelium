@@ -40,6 +40,8 @@ sealed interface StreamMessage {
 
     data object SwarmChanged : StreamMessage
 
+    data object SwarmUsageChanged : StreamMessage
+
     data class ActionProposalChanged(val proposal: ActionProposal) : StreamMessage
 
     data class AssistantChangeChanged(val change: AssistantChange) : StreamMessage
@@ -163,6 +165,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "duty_changed" -> StreamMessage.DutyChanged(element.requireString("assistant_id"))
         "swarm_post" -> StreamMessage.SwarmPosted(MyceliumJson.decodeFromJsonElement(SwarmPost.serializer(), element))
         "swarm_changed" -> StreamMessage.SwarmChanged
+        "swarm_usage_changed" -> StreamMessage.SwarmUsageChanged
         "action_proposal" -> StreamMessage.ActionProposalChanged(MyceliumJson.decodeFromJsonElement(ActionProposal.serializer(), element))
         "assistant_change" -> StreamMessage.AssistantChangeChanged(MyceliumJson.decodeFromJsonElement(AssistantChange.serializer(), element))
         "feed_post" -> StreamMessage.FeedPosted(MyceliumJson.decodeFromJsonElement(InboxPost.serializer(), element))

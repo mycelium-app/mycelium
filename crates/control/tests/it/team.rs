@@ -11,13 +11,13 @@ use uuid::Uuid;
 const DUTY: &str = "Prepare patches for open issues";
 const SANDBOXING_NODE: &str = "0.34.170";
 
-struct TeamAgent {
-    id: String,
-    conversation: Uuid,
+pub(crate) struct TeamAgent {
+    pub(crate) id: String,
+    pub(crate) conversation: Uuid,
     token: String,
 }
 
-async fn fast_server() -> Server {
+pub(crate) async fn fast_server() -> Server {
     Server::start_with(|config| config.scheduler_tick = Duration::from_millis(50)).await
 }
 
@@ -47,7 +47,7 @@ async fn fast_server_with_registry(github_api_url: &str, registry_url: &str) -> 
     .await
 }
 
-async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
+pub(crate) async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
     allow_any_model_on(server, link).await;
     let assistant = create(&server.user, json!({"name": "Patch scout", "instructions": "Prepare patches."})).await;
     let id = assistant["id"].as_str().unwrap().to_string();
@@ -67,13 +67,13 @@ async fn team_agent(server: &Server, link: &mut NodeLink) -> TeamAgent {
     TeamAgent { id, conversation, token }
 }
 
-async fn end_turn(server: &Server, link: &mut NodeLink, conversation: Uuid, stop_reason: &str) {
+pub(crate) async fn end_turn(server: &Server, link: &mut NodeLink, conversation: Uuid, stop_reason: &str) {
     let seq = server.events(conversation).await.iter().filter_map(|event| event["seq"].as_i64()).max().unwrap_or(0) + 1;
     link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq, stop_reason: stop_reason.into(), usage: None }).await;
     link.barrier(conversation, seq + 1).await;
 }
 
-async fn next_prompt(link: &mut NodeLink, conversation: Uuid) -> String {
+pub(crate) async fn next_prompt(link: &mut NodeLink, conversation: Uuid) -> String {
     next_matching(link, |message| match message {
         ControlToNode::Prompt { conversation_id, text, .. } if *conversation_id == conversation => Some(text.clone()),
         _ => None,
@@ -81,7 +81,7 @@ async fn next_prompt(link: &mut NodeLink, conversation: Uuid) -> String {
     .await
 }
 
-async fn put_duty(server: &Server, agent: &TeamAgent, body: Value) -> Value {
+pub(crate) async fn put_duty(server: &Server, agent: &TeamAgent, body: Value) -> Value {
     let (status, duty) = server.user.json(server.user.put(&format!("/api/v1/assistants/{}/duty", agent.id)).json(&body)).await;
     assert_eq!(status, 200, "{duty}");
 
@@ -117,7 +117,7 @@ async fn wake_now(server: &Server, agent: &TeamAgent) {
     sqlx::query("update duties set sleep_until = now() where assistant_id = $1::uuid").bind(&agent.id).execute(&server.pool).await.unwrap();
 }
 
-async fn report_windows(link: &mut NodeLink, five_hour: f64, weekly: f64) {
+pub(crate) async fn report_windows(link: &mut NodeLink, five_hour: f64, weekly: f64) {
     let window = |name: &str, used: f64| UsageWindow { name: name.into(), used_percent: used, resets_at: None, rate_per_hour: None, runs_out_at: None };
     let login = LoginInfo { managed: false, plan: None, usage_note: None, agent: AgentId::Claude, account: Some("sam@example.com".into()), method: "token".into(), state: LoginState::SignedIn, usage_left: None, windows: vec![window("five_hour", five_hour), window("seven_day", weekly)], usage_read_at: Some(chrono::Utc::now()), reset_credits: None, out_of_credits: None };
     link.send(NodeToControl::Logins { logins: vec![login] }).await;

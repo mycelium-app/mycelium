@@ -665,6 +665,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
              hand_over_by_itself = coalesce($17, hand_over_by_itself),
              snoozed_until = case when $13 then null else coalesce($14, snoozed_until) end,
              managed_by = case when $15 then null else managed_by end,
+             left_swarm_at = case when $15 then now() else left_swarm_at end,
              flagged_at = case when $15 or $16 then null else flagged_at end,
              flag_reason = case when $15 or $16 then null else flag_reason end,
              pull_request_label = case when $10 or $11 is not null then null else pull_request_label end,
@@ -728,6 +729,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     };
     let conversation = row.to_proto()?;
     state.publish(Some(user.id), StreamMessage::Conversation(conversation.clone()));
+    crate::swarm::changed(&state, user.id);
 
     if request.project_id.is_some() || request.clear_project == Some(true) {
         spawn_branch_refresh(&state, id);
@@ -765,7 +767,8 @@ pub async fn manage(state: &AppState, owner: Uuid, manager: Uuid, target: Uuid) 
 
 pub async fn set_manager(state: &AppState, owner: Uuid, manager: Uuid, target: Uuid) -> ApiResult<ConversationRow> {
     crate::watches::watch_conversation(state, owner, manager, target, false).await?;
-    let managed = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2 where id = $1 returning {CONVERSATION_COLUMNS}"))).bind(target).bind(manager).fetch_one(&state.pool).await?;
+    let managed = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!("update conversations set managed_by = $2, left_swarm_at = null where id = $1 returning {CONVERSATION_COLUMNS}"))).bind(target).bind(manager).fetch_one(&state.pool).await?;
+    crate::swarm::changed(state, owner);
 
     Ok(managed)
 }
@@ -780,6 +783,7 @@ pub async fn archive_for(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<C
     .await?;
     put_away(state, &before).await?;
     state.publish(Some(owner), StreamMessage::Conversation(row.to_proto()?));
+    crate::swarm::changed(state, owner);
 
     Ok(row)
 }

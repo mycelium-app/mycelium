@@ -5,7 +5,7 @@ use crate::state::AppState;
 use crate::store::CONVERSATION_GROUP_SQL;
 use axum::Json;
 use axum::extract::{Path, State};
-use mycelium_proto::api::{ApproveStartProposalRequest, HarnessModel, StartProposal, StartProposalNode, StartProposalState, StartProposalStep, WorkflowPlan, WorkflowStep};
+use mycelium_proto::api::{ApproveStartProposalRequest, HarnessModel, StartProposal, StartProposalNode, StartProposalState, StartProposalStep, WorkflowActor, WorkflowPlan, WorkflowStep};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -164,7 +164,18 @@ async fn signed_in_accounts(state: &AppState, node_id: Uuid, agent: &str) -> Api
     Ok(sqlx::query_scalar::<_, String>("select account from logins where node_id = $1 and agent = $2 and state = 'signed_in' and account is not null order by account").bind(node_id).bind(agent).fetch_all(&state.pool).await?)
 }
 
-pub async fn propose(state: &AppState, owner: Uuid, conversation_id: Uuid, kind: &str, plan: Value, target_group: Option<Uuid>) -> ApiResult<Result<StartProposal, String>> {
+struct Draft {
+    plan: WorkflowPlan,
+    choices: Value,
+    target_group: Option<Uuid>,
+}
+
+pub enum Start {
+    Now(Uuid),
+    Card(StartProposal),
+}
+
+async fn draft(state: &AppState, owner: Uuid, conversation_id: Uuid, kind: &str, plan: Value, target_group: Option<Uuid>) -> ApiResult<Result<Draft, String>> {
     let mut plan = plan;
     let mut choices = serde_json::Map::new();
     let steps = plan.get_mut("steps").and_then(Value::as_array_mut);
@@ -276,17 +287,45 @@ pub async fn propose(state: &AppState, owner: Uuid, conversation_id: Uuid, kind:
         target_group = reached.first().copied();
     }
 
+    Ok(Ok(Draft { plan: parsed, choices: Value::Object(choices), target_group }))
+}
+
+async fn show_card(state: &AppState, owner: Uuid, conversation_id: Uuid, kind: &str, draft: Draft) -> ApiResult<StartProposal> {
     let id = sqlx::query_scalar::<_, Uuid>("insert into start_proposals (owner, conversation_id, kind, plan, choices, target_group_id) values ($1, $2, $3, $4, $5, $6) returning id")
         .bind(owner)
         .bind(conversation_id)
         .bind(kind)
-        .bind(json!(parsed))
-        .bind(Value::Object(choices))
-        .bind(target_group)
+        .bind(json!(draft.plan))
+        .bind(draft.choices)
+        .bind(draft.target_group)
         .fetch_one(&state.pool)
         .await?;
 
-    Ok(Ok(publish(state, owner, find_owned(state, id, owner).await?).await?))
+    publish(state, owner, find_owned(state, id, owner).await?).await
+}
+
+pub async fn propose(state: &AppState, owner: Uuid, conversation_id: Uuid, kind: &str, plan: Value, target_group: Option<Uuid>) -> ApiResult<Result<StartProposal, String>> {
+    Ok(match draft(state, owner, conversation_id, kind, plan, target_group).await? {
+        Ok(draft) => Ok(show_card(state, owner, conversation_id, kind, draft).await?),
+        Err(message) => Err(message),
+    })
+}
+
+pub async fn start_subagent_now(state: &AppState, owner: Uuid, conversation_id: Uuid, plan: Value) -> ApiResult<Result<Start, String>> {
+    let draft = match draft(state, owner, conversation_id, "subagent", plan, None).await? {
+        Ok(draft) => draft,
+        Err(message) => return Ok(Err(message)),
+    };
+
+    if draft.target_group.is_some() {
+        return Ok(Ok(Start::Card(show_card(state, owner, conversation_id, "subagent", draft).await?)));
+    }
+
+    let name = sqlx::query_scalar::<_, String>("select coalesce((select a.name from assistants a where a.id = assistant_id), title) from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+    let started_by = WorkflowActor { kind: "assistant".into(), name };
+    let workflow = crate::workflows::create_owned(state, owner, None, Some(conversation_id), draft.plan, started_by, None).await?;
+
+    Ok(Ok(Start::Now(workflow)))
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<StartProposal>>> {
@@ -388,6 +427,10 @@ pub async fn approve_for(state: &AppState, owner: Uuid, id: Uuid, request: Appro
                     false => crate::conversations::set_manager(state, owner, source, conversation.id).await?,
                 };
                 state.publish(Some(owner), StreamMessage::Conversation(managed.to_proto()?));
+
+                if let Some(reason) = &step.reason {
+                    crate::swarm::started(state, owner, conversation.id, source, &step.title, reason).await?;
+                }
 
                 return publish(state, owner, find_owned(state, id, owner).await?).await;
             }

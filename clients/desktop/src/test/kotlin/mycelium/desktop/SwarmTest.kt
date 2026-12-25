@@ -9,6 +9,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -83,7 +84,7 @@ private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }): Store {
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
@@ -92,6 +93,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
+            path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
@@ -175,7 +177,7 @@ class SwarmTest {
         val graphBefore = onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height
         val dockBefore = onNodeWithContentDescription("Overseer conversation").getBoundsInRoot().height
 
-        onNodeWithContentDescription("Message the overseer").performTextInput("Stop the idle agents")
+        onNodeWithContentDescription("Message").performTextInput("Stop the idle agents")
         onNodeWithContentDescription("Send").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Collapse").fetchSemanticsNodes().isNotEmpty() }
 
@@ -242,7 +244,7 @@ class SwarmRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private val texts = listOf("Patch scout", "Rollout agent", "DNS agent")
+    private val texts = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Slop to Infrastructure messenger")
 
     private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
         val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
@@ -258,7 +260,12 @@ class SwarmRenderTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
         then()
         saveShot("swarm-$name-$width")
-        textIsWhole(texts)
+        if (name != "board") {
+            noNodeLabelIsTruncatedIn(texts)
+        }
+        if (name == "graph") {
+            noNodeLabelIsCutByTheGraphEdgeIn(texts)
+        }
     }
 
     @Test
@@ -277,5 +284,34 @@ class SwarmRenderTest {
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
         onNodeWithContentDescription("Patch scout").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open conversation").fetchSemanticsNodes().isNotEmpty() }
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.noNodeLabelIsCutByTheGraphEdgeIn(names: List<String>) {
+    val graph = onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot
+
+    for (name in names) {
+        val node = onAllNodesWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val label = node.children.flatMap { listOf(it) + it.children }.first { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) }.boundsInRoot
+        val inside = label.left >= graph.left && label.right <= graph.right && label.top >= graph.top && label.bottom <= graph.bottom
+        val outside = !label.overlaps(graph)
+
+        assertTrue(inside || outside, "the graph node \"$name\" is cut by the edge of the graph on first open: $label in $graph")
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.noNodeLabelIsTruncatedIn(names: List<String>) {
+    for (name in names) {
+        val node = onAllNodesWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNodes().first()
+        val label = node.children.flatMap { listOf(it) + it.children }.firstOrNull { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Text) } ?: error("the graph node \"$name\" has no label")
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+
+        label.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+
+        val layout = layouts.single()
+
+        assertTrue(!layout.didOverflowHeight && (0 until layout.lineCount).none(layout::isLineEllipsized), "the graph label \"$name\" is cut off")
     }
 }

@@ -764,6 +764,8 @@ class MyceliumApi(
         call("/swarm/agents/$id/stop") { client.post(it) { authorise() } }
     }
 
+    suspend fun swarmUsage(): SwarmUsage = call("/swarm/usage") { client.get(it) { authorise() } }.body()
+
     suspend fun createOverseer(): Assistant = call("/swarm/overseer") { client.post(it) { authorise() } }.body()
 
     suspend fun swarmSettings(): SwarmSettings = call("/settings/swarm") { client.get(it) { authorise() } }.body()
@@ -1247,17 +1249,12 @@ class MyceliumApi(
         }.body<JsonElement>().let(::pageFrom)
     }
 
-    suspend fun conversationsWhere(parent: String? = null, assistant: String? = null, managed: Boolean = false, query: String? = null, status: String? = null, archived: Boolean = false, limit: Int? = null): List<Conversation> = withContext(Dispatchers.Default) {
+    suspend fun conversationsWhere(parent: String? = null, assistant: String? = null, query: String? = null, status: String? = null, archived: Boolean = false, limit: Int? = null): List<Conversation> = withContext(Dispatchers.Default) {
         call("/conversations") {
             client.get(it) {
                 authorise()
                 parent?.let { id -> parameter("parent", id) }
                 assistant?.let { id -> parameter("assistant", id) }
-
-                if (managed) {
-                    parameter("managed", true)
-                }
-
                 query?.let { text -> parameter("q", text) }
                 status?.let { value -> parameter("status", value) }
                 parameter("archived", archived)

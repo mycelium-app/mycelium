@@ -46,3 +46,5 @@ create table swarm_holds (
     conversation_id uuid primary key references conversations(id) on delete cascade,
     held_at timestamptz not null default now()
 );
+
+alter table conversations add column left_swarm_at timestamptz;

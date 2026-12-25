@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -382,6 +383,10 @@ class Store(
             swarmChanged()
         }
 
+        if (message is StreamMessage.SwarmUsageChanged) {
+            swarmUsageChanges.tryEmit(Unit)
+        }
+
         if (message is StreamMessage.ScreenOpened) {
             mutableScreenRequests.tryEmit(message.route)
         }
@@ -425,7 +430,7 @@ class Store(
 
         val queued = !before.queues[updated.id].isNullOrEmpty()
 
-        val finished = finishedWording(updated.status).takeIf { previous.status == ConversationStatus.Working && updated.sideKind == null && !queued && !isManaged(updated, before.conversations) }
+        val finished = finishedWording(updated.status).takeIf { previous.status == ConversationStatus.Working && updated.sideKind == null && !queued && !updated.inSwarm }
         val outcome = if (flagged) updated.flagReason else addedItem?.text ?: finished
 
         if (outcome == null) {
@@ -511,9 +516,9 @@ class Store(
         }
     }
 
-    fun loadConversationsWhere(parent: String? = null, assistant: String? = null, managed: Boolean = false, query: String? = null, status: String? = null, limit: Int? = null) {
+    fun loadConversationsWhere(parent: String? = null, assistant: String? = null, query: String? = null, status: String? = null, limit: Int? = null) {
         act {
-            val found = api.conversationsWhere(parent = parent, assistant = assistant, managed = managed, query = query, status = status, limit = limit)
+            val found = api.conversationsWhere(parent = parent, assistant = assistant, query = query, status = status, limit = limit)
             mutableState.update { it.copy(conversations = merged(it.conversations, found)) }
         }
     }
@@ -561,8 +566,18 @@ class Store(
         this + (target to this[target].orEmpty().mapNotNull { if (it.clientId == clientId) change(it) else it })
 
     private fun deliver(target: String, outgoing: Outgoing, settled: () -> Unit = {}) {
+        var takingOver = state.value.conversations[target]?.takeIf { it.managedBy != null }
+
+        takingOver?.let { managed -> mutableState.update { it.copy(conversations = it.conversations + (target to managed.copy(managedBy = null, flaggedAt = null, flagReason = null))) } }
         scope.launch {
             try {
+                if (takingOver != null) {
+                    val taken = api.patchConversation(target, PatchConversationRequest(takeOver = true))
+
+                    takingOver = null
+                    mutableState.update { it.copy(conversations = it.conversations + (target to taken)) }
+                }
+
                 if (outgoing.assistant) {
                     reusingIdAfterDroppedConnection { api.promptAssistant(target, outgoing.text, outgoing.clientId, outgoing.model, outgoing.nodeId) }
                     updateOutbox { it.replacing(target, outgoing.clientId) { null } }
@@ -579,6 +594,14 @@ class Store(
                 throw cancelled
             } catch (failure: Exception) {
                 val reason = if (failure is ApiException && failure !is ConnectionLost) failure.message else Offline
+
+                takingOver?.let { managed ->
+                    mutableState.update { current ->
+                        val latest = current.conversations[target] ?: managed
+
+                        current.copy(conversations = current.conversations + (target to latest.copy(managedBy = managed.managedBy, flaggedAt = managed.flaggedAt, flagReason = managed.flagReason)))
+                    }
+                }
 
                 updateOutbox { it.replacing(target, outgoing.clientId) { held -> held.copy(failure = reason) } }
             } finally {
@@ -778,6 +801,7 @@ class Store(
         mutableState.update { it.copy(assistantActions = it.assistantActions + (assistantId to actions)) }
     }
 
+    private val swarmUsageChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var swarmRefreshing = false
     private var swarmStale = false
 
@@ -791,6 +815,17 @@ class Store(
         val posts = api.swarmPosts()
 
         mutableState.update { current -> current.copy(swarmPosts = posts.fold(current.swarmPosts.filter { it.id.startsWith(PendingSwarmPost) }) { list, post -> withSwarmPost(list, post) }) }
+    }
+
+    suspend fun refreshSwarmUsage() {
+        val usage = api.swarmUsage()
+
+        mutableState.update { it.copy(swarmUsage = usage) }
+    }
+
+    suspend fun followSwarmUsage() {
+        load { refreshSwarmUsage() }
+        swarmUsageChanges.collect { orNull { refreshSwarmUsage() } }
     }
 
     suspend fun loadOlderSwarmPosts() {
