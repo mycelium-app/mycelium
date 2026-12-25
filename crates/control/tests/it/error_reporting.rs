@@ -442,7 +442,7 @@ async fn a_pool_timeout_report_names_the_connections_in_use_and_what_the_databas
     let server = Server::start_with(|config| {
         config.operators = vec!["dev@example.com".into()];
         config.database_pool_size = 3;
-        config.database_acquire_timeout = std::time::Duration::from_secs(1);
+        config.database_acquire_timeout = std::time::Duration::from_millis(250);
         config.scheduler_tick = std::time::Duration::from_millis(200);
     })
     .await;
@@ -464,6 +464,6 @@ async fn a_pool_timeout_report_names_the_connections_in_use_and_what_the_databas
 
     holder.rollback().await.unwrap();
 
-    assert!(report.contains("3 of 3"), "{report}");
+    assert!(report.contains("1 of 1"), "{report}");
     assert!(report.contains("on Lock/"), "{report}");
 }

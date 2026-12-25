@@ -48,7 +48,7 @@ pub async fn watch_regularly(state: AppState) {
 pub fn pool_in_use(state: &AppState) -> String {
     let idle = state.pool.num_idle() as u32;
 
-    format!("{} of {}", state.pool.size().saturating_sub(idle), state.config.database_pool_size)
+    format!("{} of {}", state.pool.size().saturating_sub(idle), state.pool.options().get_max_connections())
 }
 
 pub fn recent(state: &AppState) -> String {

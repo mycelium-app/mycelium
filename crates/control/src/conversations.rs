@@ -620,9 +620,21 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         interrupted = crate::prompts::interrupt(&state, user.id, id).await?;
     }
 
+    let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty());
+    let signed_in = match account {
+        Some(account) => {
+            let row = find_owned(&state.pool, id, user.id).await?;
+
+            require_signed_in_account(&state, row.node_id, parse_enum(&row.agent)?, account).await
+        }
+        None => Ok(()),
+    };
+    let project = match request.project_id {
+        Some(project_id) => Some(projects::find_owned(&state, project_id, user.id).await),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
     let before = lock_owned(&mut tx, id, user.id).await?;
-    let account = request.account.as_deref().map(str::trim).filter(|account| !account.is_empty());
     let use_default = request.use_default_account == Some(true);
 
     if use_default && before.acp_session_id.is_some() && before.account.is_some() {
@@ -634,19 +646,17 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
             return Err(ApiError::conflict("account_locked", "This conversation has already started with its account. Start a new conversation to use another one."));
         }
 
-        require_signed_in_account(&state, before.node_id, parse_enum(&before.agent)?, account).await?;
+        signed_in?;
     }
 
     if (request.project_id.is_some() || request.clear_project == Some(true)) && chats::is_chat(&before) {
         return Err(ApiError::bad_request("not_a_workspace", "Only a workspace conversation belongs to a project."));
     }
 
-    if let Some(project_id) = request.project_id {
-        let project = projects::find_owned(&state, project_id, user.id).await?;
-
-        if project.checkout_on(before.node_id).is_none() {
-            return Err(projects::not_on_node());
-        }
+    if let Some(project) = project
+        && project?.checkout_on(before.node_id).is_none()
+    {
+        return Err(projects::not_on_node());
     }
 
     let switched_provider = switched_to.as_ref().map(|(provider, _)| provider.id);

@@ -77,6 +77,7 @@ mod node_updates;
 mod nodes;
 mod opencode;
 mod paperless;
+mod pool_use;
 mod project_icons;
 mod projects;
 mod projects_merge;

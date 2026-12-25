@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{BACKGROUND_ACQUIRE_PATIENCE, BACKGROUND_POOL_DIVISOR, Config};
 use crate::error::ApiResult;
 use crate::forge_cache::ForgeCache;
 use crate::rate_limit::RateLimiter;
@@ -25,7 +25,8 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 pub fn new_state(config: Config) -> Result<AppState> {
-    let pool = PgPoolOptions::new().max_connections(config.database_pool_size).acquire_timeout(config.database_acquire_timeout).connect_lazy(&config.database_url)?;
+    let requests_share = config.database_pool_size.saturating_sub(background_share(&config)).max(1);
+    let pool = PgPoolOptions::new().max_connections(requests_share).acquire_timeout(config.database_acquire_timeout).connect_lazy(&config.database_url)?;
     let (stream, _) = broadcast::channel(config.stream_capacity);
     let forge_cache = Arc::new(ForgeCache::new(config.forge_cache_ttl));
     let http_public = crate::outbound::public_client(&config.public_fetch)?;
@@ -45,6 +46,17 @@ pub fn new_state(config: Config) -> Result<AppState> {
         issue_replies: Arc::default(),
         database_waits: Arc::default(),
     })
+}
+
+fn background_share(config: &Config) -> u32 {
+    (config.database_pool_size / BACKGROUND_POOL_DIVISOR).max(1)
+}
+
+pub fn background_state(state: &AppState) -> Result<AppState> {
+    let config = &state.config;
+    let pool = PgPoolOptions::new().max_connections(background_share(config)).acquire_timeout(config.database_acquire_timeout * BACKGROUND_ACQUIRE_PATIENCE).connect_lazy(&config.database_url)?;
+
+    Ok(AppState { pool, ..state.clone() })
 }
 
 fn set_readiness(state: &AppState, readiness: Readiness) {
@@ -131,8 +143,8 @@ async fn apply_migrations(state: &AppState) -> Result<()> {
 
     sqlx::query("select pg_advisory_lock($1)").bind(MIGRATION_LOCK_KEY).execute(&mut *connection).await?;
 
-    let migrated = match MIGRATOR.run(&state.pool).await {
-        Ok(()) => crate::secrets::reseal(&state.pool, &crate::secrets::installed_ring()?).await.map(|_| ()),
+    let migrated = match MIGRATOR.run_direct(None, &mut *connection, false).await {
+        Ok(()) => crate::secrets::reseal(&mut connection, &crate::secrets::installed_ring()?).await.map(|_| ()),
         Err(error) => Err(error.into()),
     };
     let unlocked = sqlx::query("select pg_advisory_unlock($1)").bind(MIGRATION_LOCK_KEY).execute(&mut *connection).await;

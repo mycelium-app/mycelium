@@ -531,7 +531,7 @@ impl Server {
             lost_session_grace: mycelium_control::LOST_SESSION_GRACE,
             tools_listing_grace: mycelium_control::TOOLS_LISTING_GRACE,
             client_tool_timeout: mycelium_control::CLIENT_TOOL_TIMEOUT,
-            database_pool_size: 30,
+            database_pool_size: 2,
             database_acquire_timeout: std::time::Duration::from_secs(30),
             stream_recheck_interval: mycelium_control::STREAM_RECHECK_INTERVAL,
             stream_heartbeat_interval: mycelium_control::STREAM_HEARTBEAT_INTERVAL,

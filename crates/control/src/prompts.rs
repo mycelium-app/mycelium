@@ -195,7 +195,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
     if from_goal {
         message["origin"] = json!(crate::goals::GOAL_ORIGIN);
         message["sent_at"] = json!(chrono::Utc::now());
-        let (nudge, why) = crate::goals::sending(state, conversation_id).await?;
+        let (nudge, why) = crate::goals::sending(&mut *tx, conversation_id).await?;
         message["nudge"] = json!(nudge);
         message["why"] = json!(why);
     }
@@ -324,14 +324,16 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
         return Err(ApiError::bad_request("read_only", "A subagent chat is read-only. Message the conversation it belongs to instead."));
     }
 
-    let held = match row.status == "failed" && !chats::is_chat(&row) {
-        true => crate::usage_limits::held_until(state, &row, origin).await?,
-        false => None,
-    };
+    let mut held = None;
 
-    if row.status == "failed" && held.is_none() && !chats::is_chat(&row) {
+    if row.status == "failed" && !chats::is_chat(&row) {
         tx.commit().await?;
-        retry_failed(state, owner, id).await?;
+        held = crate::usage_limits::held_until(state, &row, origin).await?;
+
+        if held.is_none() {
+            retry_failed(state, owner, id).await?;
+        }
+
         tx = state.pool.begin().await?;
         row = lock_owned(&mut tx, id, owner).await?;
     }
@@ -547,6 +549,7 @@ pub async fn continue_unless_queued(state: &AppState, owner: Uuid, id: Uuid, tex
 
     let mut connection = state.pool.acquire().await?;
     enqueue(&mut connection, id, text, &[], None).await?;
+    drop(connection);
     pump(state, id, false).await?;
     publish_queue(state, owner, id).await
 }
@@ -612,6 +615,10 @@ pub async fn queue(State(state): State<AppState>, user: AuthUser, Path(id): Path
 pub async fn edit_queued(State(state): State<AppState>, user: AuthUser, Path((id, queue_id)): Path<(Uuid, Uuid)>, Json(request): Json<PatchQueueRequest>) -> ApiResult<StatusCode> {
     find_owned(&state.pool, id, user.id).await?;
 
+    let replaced = match &request.attachments {
+        Some(requested) => Some(attachments::confirm(&state, user.id, requested).await?),
+        None => None,
+    };
     let mut tx = state.pool.begin().await?;
     let held = sqlx::query_as::<_, (String, sqlx::types::Json<Vec<Attachment>>)>("select text, attachments from queued_prompts where id = $2 and conversation_id = $1 for update")
         .bind(id)
@@ -624,10 +631,7 @@ pub async fn edit_queued(State(state): State<AppState>, user: AuthUser, Path((id
     };
 
     let text = request.text.as_deref().map(str::trim).unwrap_or(&held_text);
-    let attachments = match &request.attachments {
-        Some(requested) => attachments::confirm(&state, user.id, requested).await?,
-        None => held_attachments,
-    };
+    let attachments = replaced.unwrap_or(held_attachments);
 
     if text.is_empty() && attachments.is_empty() {
         return Err(ApiError::bad_request("text_required", "Enter a message to send."));

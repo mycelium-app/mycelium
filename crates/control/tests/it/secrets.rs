@@ -91,8 +91,9 @@ async fn rotating_to_a_new_key_re_encrypts_every_secret_and_the_old_key_is_no_lo
     let rotated = KeyRing::parse(&new_key, &[TEST_SECRET_KEY.to_string()]).unwrap();
     let only_new = KeyRing::parse(&new_key, &[]).unwrap();
 
-    let changed = reseal(&server.pool, &rotated).await.unwrap();
-    let changed_again = reseal(&server.pool, &rotated).await.unwrap();
+    let mut connection = server.pool.acquire().await.unwrap();
+    let changed = reseal(&mut connection, &rotated).await.unwrap();
+    let changed_again = reseal(&mut connection, &rotated).await.unwrap();
 
     assert_eq!((changed, changed_again), (FIXTURES.len() as u64, 0));
 

@@ -19,6 +19,7 @@ use croner::parser::{CronParser, Seconds};
 use mycelium_proto::api::{ConfirmScheduleRequest, CreateConversationRequest, CreateScheduleRequest, EachRun, PatchScheduleRequest, PromptRequest, RunOutcome, Schedule, ScheduleRun, SetTimeZoneRequest};
 use mycelium_proto::stream::StreamMessage;
 use sqlx::PgConnection;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 pub const SCHEDULE_ORIGIN: &str = "schedule";
@@ -26,6 +27,7 @@ pub const SCHEDULE_ORIGIN: &str = "schedule";
 const SCHEDULE_COLUMNS: &str = "id, owner, node_id, agent, cwd, project_id, prompt, cron, each_run, paused, time_zone, proposed, conversation_id, next_run_at, last_run_at, last_conversation_id, created_at, assistant_id, action_id, action_inputs, account, routing, model";
 const RUN_COLUMNS: &str = "id, schedule_id, ran_at, outcome, reason, conversation_id";
 const DUE_BATCH: i64 = 20;
+const DUE: &str = "not paused and not proposed and next_run_at <= now()";
 const RECENT_RUNS: i64 = 50;
 
 #[derive(sqlx::FromRow)]
@@ -492,19 +494,30 @@ pub async fn run_regularly(state: AppState) {
 }
 
 async fn run_due(state: &AppState) -> ApiResult<()> {
+    let due = sqlx::query_as::<_, (Uuid, Uuid)>(sqlx::AssertSqlSafe(format!("select id, owner from schedules where {DUE} order by next_run_at limit {DUE_BATCH}"))).fetch_all(&state.pool).await?;
+
+    if due.is_empty() {
+        return Ok(());
+    }
+
+    let mut held = HashSet::new();
+
+    for (id, owner) in &due {
+        if crate::wellness::schedule_closure(state, *owner, *id).await?.is_some_and(|settings| settings.quiet_hold_schedules) {
+            held.insert(*id);
+        }
+    }
+
     let ready = {
         let mut tx = state.pool.begin().await?;
-        let due = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
-            "select {SCHEDULE_COLUMNS} from schedules where not paused and not proposed and next_run_at <= now() order by next_run_at limit {DUE_BATCH} for update skip locked",
-        )))
+        let claimed = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!("select {SCHEDULE_COLUMNS} from schedules where id = any($1) and {DUE} order by next_run_at for update skip locked")))
+        .bind(due.iter().map(|(id, _)| *id).collect::<Vec<_>>())
         .fetch_all(&mut *tx)
         .await?;
         let mut ready = Vec::new();
 
-        for row in due {
-            let held = crate::wellness::schedule_closure(state, row.owner, row.id).await?.is_some_and(|settings| settings.quiet_hold_schedules);
-
-            if held {
+        for row in claimed {
+            if held.contains(&row.id) {
                 record_held(&mut tx, row.id).await?;
 
                 continue;
