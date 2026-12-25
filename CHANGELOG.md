@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.189
+
+- Schedules, duty rounds, digests, forge sync, mentions, snoozes and goals no longer time out waiting for a database connection when the server is busy. Nothing holds a connection while it waits on another, and background jobs have their own share of the pool.
+- Tools that manage another conversation say it moves to the Swarm, where the Managed by assistant section used to be.
+
 ## v0.34.188
 
 - A Swarm tab shows every agent working for your assistants as a graph, coloured by group, with a board of their posts and an overseer you can talk to underneath.
