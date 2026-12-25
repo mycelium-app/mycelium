@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -380,6 +381,10 @@ class Store(
 
         if (message is StreamMessage.SwarmChanged) {
             swarmChanged()
+        }
+
+        if (message is StreamMessage.SwarmUsageChanged) {
+            swarmUsageChanges.tryEmit(Unit)
         }
 
         if (message is StreamMessage.ScreenOpened) {
@@ -796,6 +801,7 @@ class Store(
         mutableState.update { it.copy(assistantActions = it.assistantActions + (assistantId to actions)) }
     }
 
+    private val swarmUsageChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var swarmRefreshing = false
     private var swarmStale = false
 
@@ -809,6 +815,17 @@ class Store(
         val posts = api.swarmPosts()
 
         mutableState.update { current -> current.copy(swarmPosts = posts.fold(current.swarmPosts.filter { it.id.startsWith(PendingSwarmPost) }) { list, post -> withSwarmPost(list, post) }) }
+    }
+
+    suspend fun refreshSwarmUsage() {
+        val usage = api.swarmUsage()
+
+        mutableState.update { it.copy(swarmUsage = usage) }
+    }
+
+    suspend fun followSwarmUsage() {
+        load { refreshSwarmUsage() }
+        swarmUsageChanges.collect { orNull { refreshSwarmUsage() } }
     }
 
     suspend fun loadOlderSwarmPosts() {

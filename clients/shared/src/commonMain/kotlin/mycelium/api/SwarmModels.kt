@@ -78,3 +78,63 @@ data class NewSwarmPost(
 
 @Serializable
 data class SwarmSettings(@SerialName("daily_token_cap") val dailyTokenCap: Long)
+
+@Serializable
+data class SwarmUsage(
+    val budget: SwarmUsageBudget = SwarmUsageBudget(),
+    val windows: List<SwarmUsageWindow> = emptyList(),
+    val rows: List<SwarmUsageRow> = emptyList(),
+)
+
+@Serializable
+data class SwarmUsageBudget(
+    @SerialName("daily_tokens") val dailyTokens: Long = 0,
+    @SerialName("used_today") val usedToday: Long = 0,
+    val groups: List<SwarmGroupBudget> = emptyList(),
+)
+
+@Serializable
+data class SwarmGroupBudget(
+    @SerialName("group_id") val groupId: String,
+    @SerialName("daily_tokens") val dailyTokens: Long,
+    @SerialName("used_today") val usedToday: Long = 0,
+)
+
+@Serializable
+data class SwarmUsageWindow(
+    val label: String,
+    val agent: String,
+    val account: String? = null,
+    @SerialName("five_hour_percent") val fiveHourPercent: Double? = null,
+    @SerialName("weekly_percent") val weeklyPercent: Double? = null,
+)
+
+@Serializable
+data class SwarmUsageRow(
+    @SerialName("agent_id") val agentId: String,
+    @SerialName("conversation_id") val conversationId: String,
+    val name: String,
+    val kind: String,
+    @SerialName("group_id") val groupId: String? = null,
+    val runner: SwarmRunner,
+    val state: String = "idle",
+    @SerialName("tokens_5m") val tokensFiveMinutes: Long = 0,
+    @SerialName("tokens_1h") val tokensHour: Long = 0,
+    @SerialName("tokens_24h") val tokensDay: Long = 0,
+    @SerialName("cost_24h") val costDay: Double? = null,
+    @SerialName("turn_seconds") val turnSeconds: Long? = null,
+    @SerialName("commits_1h") val commitsHour: Int? = null,
+    val queued: Int = 0,
+    val flags: List<SwarmFlag> = emptyList(),
+)
+
+@Serializable
+data class SwarmRunner(
+    val agent: String,
+    val account: String? = null,
+    val model: String? = null,
+    val label: String,
+)
+
+@Serializable
+data class SwarmFlag(val kind: String, val text: String)
