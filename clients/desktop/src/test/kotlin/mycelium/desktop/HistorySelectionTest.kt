@@ -139,7 +139,7 @@ class HistorySelectionTest {
 
     private fun opens(title: String) = rule.onAllNodesWithContentDescription("Open $title").fetchSemanticsNodes().isNotEmpty()
 
-    private fun segment(label: String) = rule.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+    private fun segment(label: String) = rule.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
 
     private fun showArchivedOnly() {
         segment("Archived").performClick()

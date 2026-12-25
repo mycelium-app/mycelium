@@ -118,7 +118,7 @@ fun WellnessScreen(store: Store, platform: Platform, section: WellnessSection = 
         }
 
         Bar {
-            OpenListButton()
+            OpenListButton("Wellness sections")
             Icon(MyIcon.Leaf, MyTheme.colors.leaf, Tokens.Size.IconMd)
             BarTitle("Wellness & Learning")
             Box(Modifier.weight(1f))

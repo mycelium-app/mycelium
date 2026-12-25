@@ -110,7 +110,7 @@ private fun FilterMenu(allLabel: String, description: String, options: List<Stri
 fun HistoryToolbar(
     layout: HistoryLayout,
     onLayout: (HistoryLayout) -> Unit,
-    options: HistoryOptions,
+    agents: List<String>,
     views: List<HistoryView>,
     onViews: (List<HistoryView>) -> Unit,
     activeView: String?,
@@ -134,10 +134,7 @@ fun HistoryToolbar(
                 return@FlowRow
             }
 
-            Segmented(PastFilter.entries.map { it.label }, filters.state.label, { picked -> onLayout(layout.copy(filters = filters.copy(state = PastFilter.entries.first { it.label == picked }))) }, groupLabel = "State")
-            FilterMenu("All projects", "Filter by project", options.projects, filters.project) { onLayout(layout.copy(filters = filters.copy(project = it))) }
-            FilterMenu("All nodes", "Filter by node", options.nodes, filters.node) { onLayout(layout.copy(filters = filters.copy(node = it))) }
-            FilterMenu("All agents", "Filter by agent", options.agents, filters.agent) { onLayout(layout.copy(filters = filters.copy(agent = it))) }
+            FilterMenu("All agents", "Filter by agent", agents, filters.agent) { onLayout(layout.copy(filters = filters.copy(agent = it))) }
 
             ToolbarMenu(layout.grouping.label, null, "Group conversations") { close ->
                 for (grouping in HistoryGrouping.entries) {

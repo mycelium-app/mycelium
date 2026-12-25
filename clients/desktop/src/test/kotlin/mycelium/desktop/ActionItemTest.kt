@@ -28,10 +28,12 @@ import mycelium.api.MyceliumApi
 import mycelium.api.MyceliumJson
 import mycelium.api.StreamMessage
 import mycelium.state.Store
+import mycelium.ui.InboxSection
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import mycelium.ui.inboxMemory
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -92,6 +94,7 @@ class ActionItemTest {
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
 
         runBlocking { store.refresh() }
+        inboxMemory(store).section = InboxSection.ToDo
         rule.setContent { CompositionLocalProvider(LocalTouch provides phone, LocalClipboardManager provides clipboard) { MyceliumTheme(true) { Shell(store, AppsPlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText(ItemText).fetchSemanticsNodes().isNotEmpty() }
 
@@ -187,7 +190,7 @@ class ActionItemTest {
         rule.mainClock.advanceTimeBy(5_000)
         rule.waitForIdle()
 
-        rule.onNodeWithText("Nothing needs you").assertExists()
+        rule.onNodeWithText("Nothing to do").assertExists()
     }
 
     @Test

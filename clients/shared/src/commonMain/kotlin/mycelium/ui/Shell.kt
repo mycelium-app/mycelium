@@ -470,7 +470,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
         store.wellness.presence = activityTargetOf(route, state)
     }
     var drawerOpen by remember { mutableStateOf(false) }
-    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = false }
+    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = it != Route.Swarm }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
@@ -699,7 +699,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
-                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory()) })
+                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
                     is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
@@ -806,6 +806,9 @@ internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 internal const val SwarmMode = "Swarm"
 
+private const val InboxTab = "Inbox"
+private const val IssuesTab = "Issues"
+private const val HistoryTab = "History"
 private const val AppsTab = "Apps"
 private const val UsageTab = "Usage"
 private const val ActivityPageTab = "Activity"
@@ -843,6 +846,9 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
 }
 
 private fun pageTabOf(route: Route): String? = when (route) {
+    Route.Inbox -> InboxTab
+    Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
+    Route.Archive -> HistoryTab
     Route.Apps, is Route.App -> AppsTab
     is Route.UsageHistory -> UsageTab
     is Route.Activity -> ActivityPageTab
@@ -927,6 +933,9 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             val fill = Modifier.weight(1f).fillMaxWidth()
 
             when (mode) {
+                InboxTab -> InboxSidebar(store, state, scope, onRoute, fill)
+                IssuesTab -> IssuesSidebar(store, state, scope, onRoute, fill)
+                HistoryTab -> HistorySidebar(store, state, onRoute, fill)
                 AppsTab -> AppsSidebar(store, state, route, onRoute, fill)
                 UsageTab -> UsageSidebar(store, state, route, onRoute, fill)
                 ActivityPageTab -> ActivitySidebar(route, onRoute, fill)

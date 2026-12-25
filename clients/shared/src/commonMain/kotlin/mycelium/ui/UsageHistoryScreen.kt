@@ -61,7 +61,7 @@ fun UsageHistoryScreen(store: Store, accountKey: String? = null) {
 
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Usage sections")
             BarTitle("Usage history")
             Box(Modifier.weight(1f))
             Segmented(ActivityRanges.map { it.first }, ActivityRanges.first { it.second == range }.first, { label -> range = ActivityRanges.first { it.first == label }.second }, groupLabel = "Period")
@@ -76,6 +76,8 @@ fun UsageHistoryScreen(store: Store, accountKey: String? = null) {
         }
 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+            TokenSpend(store)
+
             if (loaded.accounts.isEmpty()) {
                 Label("No account has reported usage yet.", color = colors.textMuted)
 

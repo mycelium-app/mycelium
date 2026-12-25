@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,14 +35,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import mycelium.api.GroupIssue
 import mycelium.api.IssueStatus
-import mycelium.api.IssueView
 import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.IssueAuthorYou
 import mycelium.state.IssueContext
 import mycelium.state.IssueSort
 import mycelium.state.IssueTreeRow
-import mycelium.state.NeedsViewPrefix
 import mycelium.state.PendingPrefix
 import mycelium.state.Store
 import mycelium.state.blockers
@@ -52,17 +48,14 @@ import mycelium.state.hiddenRows
 import mycelium.state.inGroup
 import mycelium.state.issueMatches
 import mycelium.state.issueTree
-import mycelium.state.issueViewChips
 import mycelium.state.parseIssueQuery
 import mycelium.state.qualifierValue
-import mycelium.state.sameIssueQuery
 import mycelium.state.sortedIssues
 import mycelium.state.utcStamp
 import mycelium.state.withQualifier
 
 private const val DefaultIssueQuery = "is:open"
 private const val SkeletonRows = 3
-private val ViewChipShape = RoundedCornerShape(percent = 50)
 
 fun issueContext(state: AppState, issue: GroupIssue) = IssueContext(issue.projectId?.let { state.projects[it]?.name }, state.groups[issue.groupId]?.name, issue.participants, issueTypeOf(state, issue)?.name)
 
@@ -77,7 +70,6 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     var sort by remember { mutableStateOf(IssueSort.Newest) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var editingLabels by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
     val loaded by store.loaded.collectAsState()
     val loadFailures by store.loadFailures.collectAsState()
     val pending by store.rowActions.pending.collectAsState()
@@ -105,42 +97,18 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     val groups = inScope.mapNotNull { state.groups[it.groupId]?.name }.distinct().sortedBy { it.lowercase() }
     val groupIds = state.groups.keys.filter { inGroup(it, group) }
     val chosenGroup = qualifierValue(query, "group")
-    val projects = inScope.filter { issue -> chosenGroup == null || state.groups[issue.groupId]?.name.equals(chosenGroup, ignoreCase = true) }.mapNotNull { issue -> issue.projectId?.let { state.projects[it]?.name } }.distinct().sortedBy { it.lowercase() }
     val types = groupIds.flatMap { state.issueTypes[it].orEmpty() }.sortedBy { it.position }.map { it.name }.distinctBy { it.lowercase() }
     val authors = (listOf(IssueAuthorYou) + inScope.flatMap { it.participants }).distinct()
     val busy = hiddenRows(pending)
     val chosen = shown.filter { it.id in selected }
-    val views = issueViewChips(labels.map { it.first }, state.issueViews)
 
     Column(Modifier.fillMaxSize()) {
         Bar {
-            OpenListButton()
+            OpenListButton("Issues sections")
             BarTitle("Issues")
         }
 
         Column(Modifier.fillMaxSize().verticalScroll(memory.scroll).padding(if (touch) Tokens.Space.S3 else Tokens.Space.S8, Tokens.Space.S6), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-            FlowRow(
-                Modifier.fillMaxWidth().semantics { contentDescription = "Views" },
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (chip in views) {
-                    val count = if (chip.id.startsWith(NeedsViewPrefix)) inScope.count { it.open && issueMatches(parseIssueQuery(chip.query), it, issueContext(state, it)) } else null
-                    val chosenView = sameIssueQuery(chip.query, query)
-                    val saving = chip.id in busy || chip.id.startsWith(PendingPrefix)
-                    val view = chip.view
-
-                    if (view == null) {
-                        ViewChip(chip.name, count, chosenView, saving) { query = chip.query }
-                    } else {
-                        SavedViewChip(store, view, chosenView, saving, query) { query = view.query }
-                    }
-                }
-
-                ViewChip("Save view", null, selected = false, busy = false, icon = MyIcon.Plus) { naming = true }
-            }
-
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 TextInput(query, { query = it }, label = "Search issues", modifier = Modifier.weight(1f), showLabel = false, leadingIcon = MyIcon.Search, placeholder = "is:open type:Bug")
 
@@ -178,7 +146,6 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
                     FilterMenu("Label", labels.map { it.first }, qualifierValue(query, "label")) { query = withQualifier(query, "label", it) }
                     FilterMenu("Type", types, qualifierValue(query, "type")) { query = withQualifier(query, "type", it) }
                     FilterMenu("Group", groups, chosenGroup) { query = withQualifier(query, "group", it) }
-                    FilterMenu("Project", projects, qualifierValue(query, "project")) { query = withQualifier(query, "project", it) }
                     FilterMenu("Status", IssueStatus.entries.map { it.label }, qualifierValue(query, "status")) { query = withQualifier(query, "status", it) }
                     SortMenu(sort) { sort = it }
 
@@ -242,83 +209,11 @@ fun IssuesScreen(store: Store, state: AppState, onOpen: (String) -> Unit, onNew:
     if (editingLabels) {
         LabelsAndTypesDialog(store, state, groupIds, labels, qualifierValue(query, "label"), onFilterLabel = { query = withQualifier(query, "label", it) }, onDismiss = { editingLabels = false })
     }
-
-    if (naming) {
-        ViewNameDialog("Save view", "") { name ->
-            naming = false
-            name?.let { store.saveIssueView(it, query) }
-        }
-    }
 }
 
 class IssuesListMemory {
     var query by mutableStateOf(DefaultIssueQuery)
     val scroll = ScrollState(0)
-}
-
-@Composable
-private fun ViewNameDialog(title: String, initial: String, onDone: (String?) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    val save = {
-        if (name.isBlank()) {
-            failure = "Enter a name for the view"
-        } else {
-            onDone(name.trim())
-        }
-    }
-
-    RenameDialog(title, "View name", name, { name = it; failure = null }, save, onDismiss = { onDone(null) }, failure = failure, onDismissFailure = { failure = null })
-}
-
-@Composable
-private fun ViewChip(text: String, count: Int?, selected: Boolean, busy: Boolean, modifier: Modifier = Modifier, icon: MyIcon? = null, onClick: () -> Unit) {
-    val colors = MyTheme.colors
-    val tint = if (selected && !busy) colors.text else colors.textMuted
-    val description = listOfNotNull(text, count?.let { "$it open" }).joinToString(", ")
-
-    Row(
-        modifier
-            .heightIn(min = touchMin(Tokens.Size.ControlMd))
-            .pressable(onClick, description = description, shape = ViewChipShape, base = if (icon != null) Color.Transparent else if (selected) colors.bgSelected else colors.bgRaised, selected = selected, stateDescription = if (busy) "Saving" else if (icon != null) null else if (selected) "Selected" else "Not selected")
-            .padding(horizontal = Tokens.Space.S3),
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(icon, colors.textMuted, Tokens.Size.IconSm)
-        }
-
-        Label(text, style = Tokens.Type.UiStrong, color = tint, maxLines = 1)
-
-        if (count != null) {
-            Label(count.toString(), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun SavedViewChip(store: Store, view: IssueView, selected: Boolean, busy: Boolean, query: String, onClick: () -> Unit) {
-    val menu = rememberRowMenuState()
-    var renaming by remember(view.id) { mutableStateOf(false) }
-
-    Box(if (view.id.startsWith(PendingPrefix)) Modifier else Modifier.rowContextMenu(menu)) {
-        ViewChip(view.name, null, selected, busy, onClick = onClick)
-
-        RowMenuPopup(menu) { close ->
-            MenuItem("Rename", onClick = { close(); renaming = true }, leading = MyIcon.Pencil)
-            MenuItem("Update to current filter", onClick = { close(); store.updateIssueView(view, query = query) }, leading = MyIcon.Refresh)
-            Hairline(Modifier.padding(vertical = Tokens.Space.S1))
-            MenuItem("Delete view", onClick = { close(); store.deleteIssueView(view) }, leading = MyIcon.Trash, danger = true)
-        }
-    }
-
-    if (renaming) {
-        ViewNameDialog("Rename view", view.name) { name ->
-            renaming = false
-            name?.takeIf { it != view.name }?.let { store.updateIssueView(view, name = it) }
-        }
-    }
 }
 
 @Composable

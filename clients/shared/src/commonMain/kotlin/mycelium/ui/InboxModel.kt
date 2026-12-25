@@ -57,6 +57,8 @@ data class InboxItem(
     val thread: List<ThreadItem>,
 ) {
     val name: String get() = assistant?.name ?: conversation?.title ?: (request as? InboxRequest.Join)?.let { "${it.device.label} wants to join" }.orEmpty()
+
+    val place: String? get() = projectName.takeIf { conversation != null }
 }
 
 private val RunningOrSucceeded = setOf("running", "succeeded")

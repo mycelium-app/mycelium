@@ -26,6 +26,7 @@ import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
@@ -68,7 +69,7 @@ class SidebarModeTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
 
         rule.onNodeWithText("Fix the build").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix the build").fetchSemanticsNodes().size == 2 }
@@ -97,7 +98,7 @@ class SidebarModeTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
 
         rule.onNode(sidebarMode("Chats")).performClick()
         rule.onNodeWithText("Plan the trip").performClick()
@@ -124,7 +125,7 @@ class SidebarModeTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Garden helper, Idle").fetchSemanticsNodes().isNotEmpty() }
 
         val assistants = rule.onNode(hasText("Assistants") and isHeading()).getBoundsInRoot()
@@ -152,7 +153,7 @@ class SidebarModeTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("All groups").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onAllNodes(sidebarMode("Assistants")).assertCountEquals(0)
@@ -178,7 +179,7 @@ class SidebarModeTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, ModePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         rule.onNode(sidebarMode("Chats")).performClick()
         rule.onNode(sidebarMode("Workspaces")).performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Show all assistants").fetchSemanticsNodes().isNotEmpty() }

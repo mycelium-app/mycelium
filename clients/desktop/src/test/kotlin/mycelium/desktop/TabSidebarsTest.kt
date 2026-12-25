@@ -206,11 +206,11 @@ class TabSidebarsTest {
 
     @Test
     fun onAPhoneTheDrawerHoldsTheTabsOwnSidebar() = shell(360) {
-        onNodeWithContentDescription("Conversations").performClick()
+        onNodeWithContentDescription("Inbox sections").performClick()
         openTab("Activity")
         awaitText("Tokens per hour, last 7 days")
 
-        onNodeWithContentDescription("Conversations").performClick()
+        onNodeWithContentDescription("Activity sections").performClick()
         waitForIdle()
         onNodeWithContentDescription("Nodes").performClick()
 
@@ -226,7 +226,7 @@ class TabSidebarsTest {
             saveShot("206-$shot-1280")
         }
         shell(360) {
-            onNodeWithContentDescription("Conversations").performClick()
+            onNodeWithContentDescription("Inbox sections").performClick()
             openTab(tab)
 
             if (tab == "Usage") {
@@ -234,7 +234,7 @@ class TabSidebarsTest {
                 waitForIdle()
             }
 
-            onNodeWithContentDescription("Conversations").performClick()
+            onNodeWithContentDescription("${tab.substringBefore(" ")} sections").performClick()
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription(row).fetchSemanticsNodes().isNotEmpty() }
             saveShot("206-$shot-360")
             onNodeWithContentDescription(row).performClick()
