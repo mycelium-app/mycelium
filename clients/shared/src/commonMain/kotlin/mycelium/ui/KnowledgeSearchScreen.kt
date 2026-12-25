@@ -137,7 +137,7 @@ internal fun KnowledgeSearchScreen(store: Store, state: AppState, onOpenPage: (S
         val side = if (LocalTouch.current) Tokens.Space.S3 else Tokens.Space.S6
 
         Column(Modifier.widthIn(max = SearchWidth).fillMaxWidth().weight(1f).padding(start = side, end = side, top = Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2_5)) {
-            SearchField(search.query, { store.knowledge.lookFor(search.copy(query = it)) }, onMove = { active = (active + it).coerceIn(0, (results.size - 1).coerceAtLeast(0)) }, onOpen = { results.getOrNull(active)?.let(::open) })
+            SearchField(search, { store.knowledge.lookFor(search.copy(query = it)) }, onMove = { active = (active + it).coerceIn(0, (results.size - 1).coerceAtLeast(0)) }, onOpen = { results.getOrNull(active)?.let(::open) })
 
             SearchFilters(search, knowledge.collections.orEmpty().filter { it.kind == PagesCollection }.map { it.id to it.name }, store.knowledge::lookFor)
 
@@ -157,12 +157,19 @@ internal fun KnowledgeSearchScreen(store: Store, state: AppState, onOpenPage: (S
 }
 
 @Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, onMove: (Int) -> Unit, onOpen: () -> Unit) {
+private fun SearchField(search: KnowledgeSearch, onQuery: (String) -> Unit, onMove: (Int) -> Unit, onOpen: () -> Unit) {
     val colors = MyTheme.colors
+    val touch = LocalTouch.current
     val focus = remember { FocusRequester() }
-    var value by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    var value by remember { mutableStateOf(TextFieldValue(search.query, TextRange(search.query.length))) }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
+
+    LaunchedEffect(search.kind, search.collectionId) {
+        if (!touch) {
+            focus.requestFocus()
+        }
+    }
 
     BasicTextField(
         value,

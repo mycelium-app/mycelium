@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -370,6 +371,8 @@ class KnowledgeTest {
         onAllNodesWithText("Homelab").onLast().performClick()
         waitUntil(timeoutMillis = 5_000) { uris.any { it.contains("kind=pages") && it.contains("collection=k-lab") } }
 
+        waitForIdle()
+        onNodeWithContentDescription("Search pages, artefacts and memories").assertIsFocused()
         onNodeWithContentDescription("Search pages, artefacts and memories").performKeyInput { pressKey(Key.Enter) }
         awaitDescription("Page text")
     }
@@ -471,12 +474,11 @@ class KnowledgeTest {
     }
 
     private fun renderAccess(width: Int) = show(Route.Artifacts(), width) { store ->
-        waitUntil(timeoutMillis = 5_000) { store.state.value.swarm != null }
-
         if (width < 600) {
             openDrawer()
         }
 
+        waitUntil(timeoutMillis = 5_000) { store.state.value.swarm != null }
         openAccess("Agent playbooks, Slop, Infrastructure")
         saveShot("206-knowledge-access-$width")
     }
