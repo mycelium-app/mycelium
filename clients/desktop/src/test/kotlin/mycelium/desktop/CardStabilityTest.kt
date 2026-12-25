@@ -1,5 +1,6 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -52,7 +53,8 @@ import mycelium.ui.ArtifactAccessDialog
 import mycelium.ui.ConversationWorkflows
 import mycelium.ui.GateChoice
 import mycelium.ui.GateDecisionDialog
-import mycelium.ui.InstructionProposals
+import mycelium.ui.InboxRequest
+import mycelium.ui.RequestCard
 import mycelium.ui.LimitActions
 import mycelium.ui.LocalApiAccessRequests
 import mycelium.ui.LocalAppDeployments
@@ -405,8 +407,12 @@ class CardStabilityTest {
                 else -> "{}"
             }
         }
-        runBlocking { store.refreshExperiments() }
-        rule.setContent { MyceliumTheme(true) { InstructionProposals(store) } }
+        runBlocking { store.refreshExperiments(); store.refreshInstructionProposals() }
+        rule.setContent {
+            val state by store.state.collectAsState()
+
+            MyceliumTheme(true) { Column { for (held in state.instructionProposals.values.filter { it.waiting }) { RequestCard(store, state, "c1", InboxRequest.Instructions(held), onOpenConversation = {}) } } }
+        }
         val decline = "Decline the proposed edit to the Global instructions"
         waitForDescription(decline)
 
@@ -418,26 +424,6 @@ class CardStabilityTest {
         assertEquals(before.left.value, after.left.value, 0.5f, "the confirming Decline moved sideways")
         assertEquals(before.top.value, after.top.value, 0.5f, "the confirming Decline moved up or down")
         assertTrue(rule.onNodeWithContentDescription("Note to the agent (optional)").place().top >= after.bottom, "the note sits below the buttons")
-    }
-
-    @Test
-    fun showingDecidedProposalsKeepsTheToggleTheSameWidth() {
-        val store = store { _, path ->
-            when {
-                path.endsWith("/experiments") -> EnabledExperiments
-                path.endsWith("/instruction-proposals") -> "[${instructionJson("p1", "proposed")},${instructionJson("p2", "approved")}]"
-                else -> "{}"
-            }
-        }
-        runBlocking { store.refreshExperiments() }
-        rule.setContent { MyceliumTheme(true) { InstructionProposals(store) } }
-        waitForText("Show decided (1)")
-
-        val toggle = rule.onNodeWithText("Show decided (1)").place()
-        rule.onNodeWithText("Show decided (1)").performClick()
-        waitForText("Hide decided")
-
-        assertSamePlace(toggle, rule.onNodeWithText("Hide decided").place(), "the decided toggle")
     }
 
     @Test

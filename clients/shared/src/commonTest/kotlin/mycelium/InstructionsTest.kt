@@ -11,9 +11,7 @@ import kotlinx.coroutines.test.runTest
 import mycelium.api.MyceliumApi
 import mycelium.api.NodeSummary
 import mycelium.api.SetInstructionSourceRequest
-import mycelium.api.InstructionLayer
 import mycelium.state.heldVersion
-import mycelium.state.layerFile
 import mycelium.state.olderSessions
 import mycelium.state.shortVersion
 import kotlin.test.Test
@@ -45,30 +43,22 @@ class InstructionsTest {
     }
 
     @Test
-    fun aLayerFileNamesTheRepositoryAndPathOrSaysItIsStoredInMycelium() {
-        val layer = InstructionLayer("global", "Global", "AGENTS.md")
-
-        assertEquals("agents-md / AGENTS.md", layerFile(layer, "slop/agents-md"))
-        assertEquals("Stored in Mycelium", layerFile(InstructionLayer("global", "Global"), null))
-    }
-
-    @Test
-    fun savingALayerPutsItsTextAndPullingPostsToTheSourceEndpoint() = runTest {
+    fun savingAPagePatchesItsTextWithTheTextItWasMadeOnAndPullingPostsToTheSourceEndpoint() = runTest {
         val seen = mutableListOf<Triple<HttpMethod, String, String>>()
         val engine = MockEngine { request ->
             seen += Triple(request.method, request.url.encodedPath, request.body.toByteArray().decodeToString())
 
-            val body = if (request.url.encodedPath.endsWith("/instructions/global")) """{"layer":"global","name":"Global","text":"# Rules"}""" else """{"layers":[]}"""
+            val body = if (request.url.encodedPath.endsWith("/pages/instructions:global")) """{"id":"instructions:global","collection_id":"instructions","title":"Global","body":"# Rules"}""" else """{"layers":[]}"""
 
             respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         }
         val api = MyceliumApi("https://mycelium.test", "token", engine)
 
-        api.saveInstructions("global", "# Rules")
+        api.saveInstructionsPage("global", "# Rules", "")
         api.pullInstructions()
         api.setInstructionSource(SetInstructionSourceRequest("f1", "slop/agents-md"))
 
-        assertEquals(Triple(HttpMethod.Put, "/api/v1/instructions/global", """{"text":"# Rules"}"""), seen[0])
+        assertEquals(Triple(HttpMethod.Patch, "/api/v1/knowledge/pages/instructions:global", """{"body":"# Rules","base":""}"""), seen[0])
         assertEquals(HttpMethod.Post to "/api/v1/instructions/pull", seen[1].first to seen[1].second)
         assertEquals(HttpMethod.Put to "/api/v1/instruction-source", seen[2].first to seen[2].second)
     }

@@ -774,9 +774,6 @@ class MyceliumApi(
 
     suspend fun groups(): List<Group> = call("/groups") { client.get(it) { authorise() } }.body()
 
-    suspend fun groupInstructions(id: String): InstructionLayer =
-        call("/groups/$id/instructions") { client.get(it) { authorise() } }.body()
-
     suspend fun createGroup(name: String, icon: String? = null): Group =
         call("/groups") { client.post(it) { authorise(); json(GroupRequest(name, icon)) } }.body()
 
@@ -792,9 +789,6 @@ class MyceliumApi(
     suspend fun closeGroupOpening(id: String) {
         call("/groups/$id/open") { client.delete(it) { authorise() } }
     }
-
-    suspend fun saveGroupInstructions(id: String, text: String): InstructionLayer =
-        call("/groups/$id/instructions") { client.put(it) { authorise(); json(SaveInstructionsRequest(text)) } }.body()
 
     suspend fun deleteGroup(id: String) {
         call("/groups/$id") { client.delete(it) { authorise() } }
@@ -945,9 +939,6 @@ class MyceliumApi(
 
     suspend fun instructions(): Instructions = call("/instructions") { client.get(it) { authorise() } }.body()
 
-    suspend fun saveInstructions(layer: String, text: String): InstructionLayer =
-        call("/instructions/$layer") { client.put(it) { authorise(); json(SaveInstructionsRequest(text)) } }.body()
-
     suspend fun pullInstructions(): Instructions = call("/instructions/pull") { client.post(it) { authorise() } }.body()
 
     suspend fun instructionProposals(): List<InstructionProposal> = call("/instruction-proposals") { client.get(it) { authorise() } }.body()
@@ -957,6 +948,21 @@ class MyceliumApi(
 
     suspend fun declineInstructionProposal(id: String, request: DeclineInstructionProposalRequest): InstructionProposal =
         call("/instruction-proposals/$id/decline") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun knowledgeCollections(): List<KnowledgeCollection> = call("/knowledge/collections") { client.get(it) { authorise() } }.body()
+
+    suspend fun instructionsPage(layer: String): KnowledgePage = call("/knowledge/pages/instructions:$layer") { client.get(it) { authorise() } }.body()
+
+    suspend fun saveInstructionsPage(layer: String, body: String, base: String): KnowledgePage =
+        call("/knowledge/pages/instructions:$layer") { client.patch(it) { authorise(); json(SaveInstructionsPageRequest(body, base)) } }.body()
+
+    suspend fun acceptInstructionsPageProposal(layer: String, id: String) {
+        call("/knowledge/pages/instructions:$layer/proposals/$id/accept") { client.post(it) { authorise() } }
+    }
+
+    suspend fun declineInstructionsPageProposal(layer: String, id: String) {
+        call("/knowledge/pages/instructions:$layer/proposals/$id/decline") { client.post(it) { authorise(); json(DeclineInstructionProposalRequest()) } }
+    }
 
     suspend fun conversationConnections(): List<ConversationConnection> = call("/conversation-connections") { client.get(it) { authorise() } }.body()
 

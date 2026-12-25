@@ -36,14 +36,14 @@ import mycelium.api.Extensions
 import mycelium.api.Forge
 import mycelium.api.InstructionLayer
 import mycelium.api.Instructions
+import mycelium.api.KnowledgePageRef
 import mycelium.api.SetInstructionSourceRequest
 import mycelium.state.Store
 import mycelium.state.heldVersion
-import mycelium.state.layerFile
+import mycelium.state.instructionsPages
 import mycelium.state.olderSessions
 import mycelium.state.shortVersion
-
-private const val GlobalLayer = "global"
+import mycelium.state.utcStamp
 
 private fun forgeLabel(forge: Forge): String = "${if (forge.kind == "github") "GitHub" else "GitLab"} ${forge.account}"
 
@@ -102,10 +102,11 @@ internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel
 }
 
 @Composable
-fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) {
+fun InstructionsSettings(store: Store) {
     val colors = MyTheme.colors
     val state by store.state.collectAsState()
     var document by remember { mutableStateOf<Instructions?>(null) }
+    var pages by remember { mutableStateOf<List<KnowledgePageRef>>(emptyList()) }
     var forges by remember { mutableStateOf<List<Forge>>(emptyList()) }
     var loadingForges by remember { mutableStateOf(true) }
     var extensions by remember { mutableStateOf<Extensions?>(null) }
@@ -115,8 +116,6 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
     var sourcePath by remember { mutableStateOf("") }
     var forgeMenu by remember { mutableStateOf(false) }
 
-    val layers = document?.layers.orEmpty()
-    val layer = layers.firstOrNull { it.layer == GlobalLayer }
     val source = document?.source
 
     val runner = rememberAction()
@@ -125,6 +124,7 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
         store.load {
             try {
                 document = store.api.instructions()
+                pages = instructionsPages(store.api.knowledgeCollections())
                 forges = store.api.forges()
             } finally {
                 loadingForges = false
@@ -139,15 +139,21 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-        SectionTitle("Instructions")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle("Instructions", Modifier.weight(1f))
 
-        runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
+            if (document != null) {
+                RowMenu("instructions") { close ->
+                    if (source != null) {
+                        MenuItem("Pull from ${source.repository}", onClick = {
+                            close()
+                            runner {
+                                document = store.api.pullInstructions()
+                                pages = instructionsPages(store.api.knowledgeCollections())
+                            }
+                        })
+                    }
 
-        if (layer != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Global instructions", Modifier.weight(1f).semantics { heading() }, Tokens.Type.Title)
-
-                RowMenu("${layer.name} instructions") { close ->
                     MenuItem(if (source != null) "Change repository" else "Connect a repository", onClick = {
                         close()
                         choosingSource = !choosingSource
@@ -157,7 +163,11 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
                     })
                 }
             }
+        }
 
+        runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
+
+        if (document != null) {
             if (choosingSource) {
                 Box(Modifier.widthIn(max = Tokens.Size.FormColumn)) {
                     if (forges.isEmpty()) {
@@ -227,21 +237,24 @@ fun InstructionsSettings(store: Store, onOpenGroup: ((String) -> Unit)? = null) 
             }
         }
 
-        if (layer != null) {
-            InstructionsEditor(
-                layer = layer,
-                file = layerFile(layer, source?.repository),
-                saveLabel = if (source != null) "Save and commit" else "Save",
-                onSave = { text -> runner { store.api.saveInstructions(layer.layer, text); document = store.api.instructions() } },
-                actions = {
-                    if (source != null) {
-                        MyButton({ runner { document = store.api.pullInstructions() } }, text = "Pull", muted = true)
+        if (pages.isNotEmpty()) {
+            Table(
+                listOf(Col("Page", 140.dp, weight = 1f), Col("Edited (UTC)", 120.dp, max = 200.dp), Col("Proposals", 72.dp, preferred = 88.dp, priority = 1)),
+                pages.size,
+                { row, column ->
+                    val page = pages[row]
+                    val waiting = state.instructionProposals.values.count { it.waiting && it.layer == page.id }
+
+                    when (column) {
+                        0 -> TableCell.Text(page.title)
+                        1 -> TableCell.Text(page.editedAt?.let { utcStamp(it).removeSuffix(" UTC") } ?: "Not yet", color = colors.textMuted)
+                        else -> if (waiting > 0) TableCell.Slot { CountBadge(waiting, "$waiting proposed ${if (waiting == 1) "edit" else "edits"} to the ${page.title} instructions") } else TableCell.Text("")
                     }
                 },
+                onRow = { row -> store.openScreen("instructions/${pages[row].id}") },
+                rowDescription = { row -> "Open the ${pages[row].title} instructions" },
             )
         }
-
-        InstructionProposals(store, onOpenGroup)
 
         extensions?.let { held ->
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {

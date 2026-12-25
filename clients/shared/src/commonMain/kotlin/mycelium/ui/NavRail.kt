@@ -141,7 +141,7 @@ internal fun NavRail(
                             RailButton({ onRoute(Route.Apps) }, MyIcon.AppWindow, "Apps", selected = route == Route.Apps || route is Route.App)
                         }
 
-                        RailButton({ onRoute(Route.Artifacts) }, MyIcon.Layers, "Artefacts", selected = route == Route.Artifacts || route is Route.Artefact)
+                        RailButton({ onRoute(Route.Artifacts) }, MyIcon.Layers, "Artefacts", selected = route == Route.Artifacts || route is Route.Artefact || route is Route.InstructionsPage)
                     }
                 }
 

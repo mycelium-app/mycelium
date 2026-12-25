@@ -130,6 +130,7 @@ class AssistantRenderTest {
             "/queue" to "[]",
             "/reflections" to "[$Reflection]",
             "/instruction-proposals" to "[]",
+            "/knowledge/collections" to InstructionsCollectionJson,
         )
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -212,7 +213,7 @@ class AssistantRenderTest {
     @Test
     fun instructionsSettings() {
         show(Route.AssistantSettings("as1", AssistantSection.Instructions))
-        waitFor("Proposed edits")
+        waitFor("Change")
         snap("7.7-instructions")
     }
 

@@ -273,6 +273,7 @@ private val Extra = linkedMapOf(
     "/watch" to Resources,
     "/issues" to Issues,
     "/instructions" to Instructions,
+    "/knowledge/collections" to InstructionsCollectionJson,
     "/sessions" to Sessions,
     "/model-providers" to Providers,
     "/memories" to Memories,
