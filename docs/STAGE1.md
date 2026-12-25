@@ -766,6 +766,8 @@ own proxy settings to go out.
 - Event streams are checked one event at a time, so a keyword split over two events, as in a model's streamed words, is not found. An answer of unknown length that is still open after 2 seconds is passed on line by line.
 - A provider's own credential (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MISTRAL_API_KEY` and the like, or an OpenCode provider's key) is not matched on requests to that provider. It is matched everywhere else.
 - The `Authorization` header is not checked on requests to the control plane.
+- Requests to a model host, and its answers, are never changed: Redact acts as Log there, and Block still applies. Rewriting a request would break the signed thinking blocks each turn sends again. A Log or Redact match on a model host is recorded once per conversation, rule and destination, kept in `<state_dir>/firewall/recorded.json`. A block is recorded every time.
+- The model hosts are `api.anthropic.com`, `api.openai.com` (also its `eu.` and `us.` hosts), `chatgpt.com`, `api.mistral.ai`, `codestral.mistral.ai`, the address of the OpenCode provider, and the hosts in `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` when the node starts the agent with them. An address set only in an agent's own configuration file is not one of them, so Redact changes requests to it.
 
 What passes through the proxy on each runtime:
 
@@ -774,21 +776,25 @@ What passes through the proxy on each runtime:
 | Linux node, team agent (keeper sandbox) | Requests by programs that follow the proxy variables: Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python, curl, git over HTTPS, Go | The general list below. The sandbox limits files and Unix sockets, not network connections, so it does not force traffic through the proxy |
 | Linux node, other agents | The same | The general list below, and anything asked of a local service over a Unix socket, such as Docker |
 | Kubernetes pods | The same, when `proxy_host` is set, as the generated manifests do | Everything, when `proxy_host` is not set: outposts installed before this need their manifests applied again. `.env` values are never matched, because the project folder is in the pod. The general list below |
-| macOS node | Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python, curl, git over HTTPS | The general list below. Programs that trust only the system keychain, such as Go programs, fail to connect over HTTPS |
+| macOS node | Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python, curl, git over HTTPS | The general list below. Programs that trust only the system keychain, such as Go programs (`gh`), fail to connect over HTTPS |
 | Windows node | Claude Code, Codex, Vibe, OpenCode's model calls, Node, Python | The general list below. Programs that trust only the Windows certificate store, such as PowerShell, `curl.exe` and Go programs, fail to connect over HTTPS. An allowed `.envrc` can replace the proxy variables |
 
-On every runtime these are not checked:
+The general list, on every runtime unless a row names one:
 
-- A program that ignores the proxy variables, or a command that unsets or replaces them, including a shell profile that does.
-- Raw sockets and other protocols: SSH, git over SSH, databases, DNS, UDP and QUIC.
-- Requests to localhost and to the control plane's host, which the proxy variables leave out. The control plane checks calls to its own MCP servers.
-- What passes over a WebSocket once it is open. The opening request and answer are checked.
-- Sign-in, the check for which models an agent offers, terminals, SSH sessions and desktop environments, which do not run as an agent's session.
-
-A program that pins certificates, trusts only its own list, or signs in with a client certificate (`kubectl`
-with a kubeconfig, for example) refuses the node's certificate and its connection fails. The daemon logs the
-host. HTTP/2 is not offered, so gRPC fails. A server whose certificate the node does not trust answers 502,
-even when the program was told not to check it.
+| Not covered | What happens |
+|---|---|
+| Programs that ignore the proxy variables, or a command or shell profile that unsets or replaces them | Connect directly, unchecked |
+| SSH, git over SSH, databases, DNS, UDP, QUIC and other raw sockets | Connect directly, unchecked |
+| Requests to localhost and to the control plane's host | Connect directly. The control plane checks calls to its own MCP servers |
+| WebSocket frames | Pass unchecked once the connection is open. The opening request and answer are checked |
+| Traffic that needs HTTP/2, such as gRPC | Fails |
+| A match split over two streamed events, as in a model's streamed words | Not found |
+| Terminals, SSH sessions and desktop environments | Connect directly, unchecked |
+| Signing an agent in, and the check for which models it offers | Connect directly, unchecked |
+| Session pods on an outpost installed before the proxy | Connect directly, unchecked, until its manifests are applied again. The daemon logs a warning at each start |
+| Windows: a project's allowed `.envrc` that sets the proxy variables | Replaces them, so the agent can connect directly, unchecked |
+| Programs that reject the node's certificate: `kubectl` with a cluster certificate in its kubeconfig, programs that pin certificates or sign in with a client certificate; on macOS and Windows, Go programs such as `gh`; on Windows, PowerShell and `curl.exe` | Blocked: the HTTPS connection fails, and the daemon logs the host |
+| A server whose certificate the node does not trust, even when the program was told not to check it (`curl -k`) | Answers 502 |
 
 ### ACP client
 
