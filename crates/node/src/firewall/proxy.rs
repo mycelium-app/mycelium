@@ -925,6 +925,7 @@ mod tests {
     const OWNER: Uuid = Uuid::from_u128(2);
     const HOST: &str = "atlas.example.com";
     const MODEL_HOST: &str = "models.example.org";
+    const CONTROL_HOST: &str = "mycelium.example.com";
 
     #[derive(Clone, Default)]
     struct Answer {
@@ -961,15 +962,15 @@ mod tests {
 
         let (out, events) = mpsc::unbounded_channel();
         let firewall = Firewall::open(folders[0].path(), out);
-        firewall.update(OWNER, RuleSet { rules, mycelium_key_prefixes: vec!["myc_session_".into()], allowances });
+        firewall.update(OWNER, RuleSet { rules, mycelium_key_prefixes: vec!["myc_session_".into()], control_host: Some(CONTROL_HOST.into()), allowances });
         firewall.set_agent(CONVERSATION, OWNER, None, None, vec!["HUB_SECRET".into(), "ANTHROPIC_API_KEY".into()]);
         let token = firewall.start_session(CONVERSATION, vec![("HUB_SECRET".into(), SECRET.into())], None);
 
         let trusted = reqwest::Certificate::from_pem(site.certificate().as_bytes()).unwrap();
         let http = reqwest::Client::builder().no_proxy().tls_certs_only([trusted]);
-        let http = [HOST, MODEL_HOST, "api.anthropic.com"].into_iter().fold(http, |http, host| http.resolve(host, (Ipv4Addr::LOCALHOST, port).into()));
+        let http = [HOST, MODEL_HOST, "api.anthropic.com", "api.github.com", "api.telegram.org", "example.org", CONTROL_HOST].into_iter().fold(http, |http, host| http.resolve(host, (Ipv4Addr::LOCALHOST, port).into()));
         let authority = Authority::open(folders[0].path(), None).unwrap();
-        let proxy = Proxy::start(firewall, authority, http, "https://mycelium.example.com", false).await.unwrap();
+        let proxy = Proxy::start(firewall, authority, http, &format!("https://{CONTROL_HOST}"), false).await.unwrap();
         let through = reqwest::Proxy::all(proxy.url("127.0.0.1", &token)).unwrap();
         let node = reqwest::Certificate::from_pem(proxy.certificate().as_bytes()).unwrap();
         let client = reqwest::Client::builder().proxy(through).tls_certs_only([node]).build().unwrap();
@@ -1021,7 +1022,17 @@ mod tests {
         rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None)
     }
 
+    fn automatic(rule: &FirewallRule, variable: &str, host: &str) -> Allowance {
+        Allowance { id: Uuid::new_v4(), rule_id: rule.id, assistant_id: None, conversation_id: Some(CONVERSATION), destination: Some(host.into()), variable: Some(variable.into()), once: false, automatic: true }
+    }
+
     impl Setup {
+        fn give(&mut self, variable: &str, value: &str) {
+            self.proxy.firewall.set_agent(CONVERSATION, OWNER, None, None, vec![variable.into()]);
+            self.proxy.firewall.add_environment(CONVERSATION, &[(variable.into(), value.into())]);
+            assert!(matches!(self.events.try_recv(), Ok(NodeToControl::FirewallKnownSecrets { .. })));
+        }
+
         fn event(&mut self) -> FirewallEvent {
             match self.events.try_recv() {
                 Ok(NodeToControl::FirewallEvent(event)) => event,
@@ -1176,13 +1187,61 @@ mod tests {
     #[tokio::test]
     async fn allow_once_lets_exactly_one_request_through_however_many_parts_match() {
         let held = block_secrets();
-        let once = Allowance { id: Uuid::new_v4(), rule_id: held.id, assistant_id: None, conversation_id: Some(CONVERSATION), destination: None, once: true };
+        let once = Allowance { id: Uuid::new_v4(), rule_id: held.id, assistant_id: None, conversation_id: Some(CONVERSATION), destination: None, variable: None, once: true, automatic: false };
         let mut setup = setup("http", vec![held], vec![once.clone()], plain()).await;
         let send = || setup.client.post(&setup.address).header("x-key", SECRET).body(SECRET).send();
 
         assert_eq!(send().await.unwrap().status(), StatusCode::OK);
         assert_eq!(send().await.unwrap().status(), StatusCode::FORBIDDEN);
         assert_eq!(setup.events.try_recv().unwrap(), NodeToControl::AllowanceUsed { id: once.id });
+    }
+
+    #[tokio::test]
+    async fn a_known_secret_reaches_its_own_service_and_no_other_host() {
+        let held = block_secrets();
+        let mut setup = setup("http", vec![held.clone()], vec![automatic(&held, "GITHUB_TOKEN", "api.github.com")], plain()).await;
+        setup.give("GITHUB_TOKEN", "ghp_fedcba9876543210");
+        let send = |host: &str| setup.client.post(format!("http://{host}/user")).header("authorization", "Bearer ghp_fedcba9876543210").send();
+
+        assert_eq!(send("api.github.com").await.unwrap().status(), StatusCode::OK);
+        assert_eq!(send("example.org").await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(setup.received.lock().unwrap().len(), 1);
+
+        let event = setup.event();
+        assert_eq!((event.variable.as_deref(), event.destination.as_str()), (Some("GITHUB_TOKEN"), "example.org"));
+        assert!(setup.events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn another_secret_does_not_travel_with_the_one_a_service_knows() {
+        let held = block_secrets();
+        let mut setup = setup("http", vec![held.clone()], vec![automatic(&held, "GITHUB_TOKEN", "api.github.com")], plain()).await;
+        setup.give("GITHUB_TOKEN", "ghp_fedcba9876543210");
+        let answer = setup.client.post("http://api.github.com/user").header("authorization", "Bearer ghp_fedcba9876543210").body(SECRET).send().await.unwrap();
+
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        assert!(setup.received.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bot_token_in_the_address_reaches_its_own_service_and_no_other_host() {
+        let held = block_secrets();
+        let mut setup = setup("http", vec![held.clone()], vec![automatic(&held, "TELEGRAM_BOT_TOKEN", "api.telegram.org")], plain()).await;
+        setup.give("TELEGRAM_BOT_TOKEN", "123456:placeholder-bot-token");
+        let send = |host: &str| setup.client.get(format!("http://{host}/bot123456:placeholder-bot-token/getMe")).send();
+
+        assert_eq!(send("api.telegram.org").await.unwrap().status(), StatusCode::OK);
+        assert_eq!(setup.received.lock().unwrap().pop().unwrap().target, "/bot123456:placeholder-bot-token/getMe");
+        assert_eq!(send("example.org").await.unwrap().status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_mycelium_api_key_reaches_the_control_plane_and_no_other_host() {
+        let setup = setup("http", vec![rule(RuleKind::MyceliumKeys, Way::Outgoing, FirewallAction::Block, None)], vec![], plain()).await;
+        let send = |host: &str| setup.client.post(format!("http://{host}/api/v1/me")).header("x-api-key", "myc_session_0123456789abcdef0123456789abcdef").send();
+
+        assert_eq!(send(CONTROL_HOST).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(send("example.org").await.unwrap().status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

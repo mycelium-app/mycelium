@@ -47,6 +47,7 @@ import mycelium.state.FirewallMask
 import mycelium.state.Store
 import mycelium.state.allowanceFor
 import mycelium.state.eventsFor
+import mycelium.state.everyAgent
 import mycelium.state.inGroup
 import mycelium.state.matchParts
 import mycelium.state.saved
@@ -286,7 +287,7 @@ private fun EventDetail(store: Store, event: FirewallEvent, agent: FirewallAgent
 
         if (allowance != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
-                StatusMark(if (allowance.once) "Allowed once" else "Allowed for this agent", Tone.Done, MyIcon.Check, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                StatusMark(if (allowance.once) "Allowed once" else if (allowance.everyAgent) "Allowed for all agents" else "Allowed for this agent", Tone.Done, MyIcon.Check, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
                 if (allowance.saved) {
                     MyButton({ store.firewall.stopAllowing(event.label, allowance) }, text = "Stop allowing", size = ButtonSize.Sm, muted = true)

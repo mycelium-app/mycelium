@@ -63,16 +63,16 @@ private val FirewallAgents = listOf(
 ).joinToString(prefix = "[", postfix = "]")
 
 private fun event(id: String, time: String, way: String, agent: String, destination: String, rule: String, label: String, action: String, request: String, excerpt: String) =
-    """{"id":"$id","at":"2026-12-25T$time:00Z","way":"$way","conversation_id":"c-$agent","assistant_id":"$agent","destination":"$destination","kind":"network","rule_id":"r-secrets","rule_name":"$rule","label":"$label","action":"$action","request":"$request","excerpt":"$excerpt","value":"$PlacedSecret"}"""
+    """{"id":"$id","at":"2026-12-25T$time:00Z","way":"$way","conversation_id":"c-$agent","assistant_id":"$agent","destination":"$destination","kind":"network","rule_id":"r-secrets","rule_name":"$rule","label":"$label",${if (label.startsWith("Secret ") || label.startsWith(".env value ")) "\"variable\":\"${label.substringAfterLast(" ")}\"," else ""}"action":"$action","request":"$request","excerpt":"$excerpt","value":"$PlacedSecret"}"""
 
 private val Events = listOf(
     event("e1", "12:41", "outgoing", "as-cons", "api.telegram.org", "Agent secrets", "Secret TELEGRAM_TOKEN", "block", "POST https://api.telegram.org/bot$FirewallMask/sendMessage", "{\\\"url\\\": \\\"…/bot$FirewallMask/sendMessage\\\"}"),
     event("e2", "12:38", "outgoing", "as-myc", "github.com", "Emails", "Email $FirewallMask", "redact", "POST https://github.com/api", "author: $FirewallMask"),
-    event("e3", "12:30", "incoming", "as-infra", "Outline · search", "Internal pages", "Keyword internal-only", "redact", "search", "This page is $FirewallMask"),
+    event("e3", "12:30", "incoming", "as-infra", "Outline · search", "Internal pages", "Custom string", "redact", "search", "This page is $FirewallMask"),
     event("e4", "12:22", "outgoing", "as-fuzz", "registry.npmjs.org", ".env values", ".env value HUB_SECRET", "block", "PUT https://registry.npmjs.org/fuzz", "token=$FirewallMask"),
-    event("e5", "12:09", "outgoing", "as-myc", "sentry.io", "Atlas sites", "Keyword atlas.example.org", "log", "POST https://sentry.io/envelope", "host: $FirewallMask"),
+    event("e5", "12:09", "outgoing", "as-myc", "sentry.io", "Atlas sites", "Custom string", "log", "POST https://sentry.io/envelope", "host: $FirewallMask"),
     event("e6", "11:57", "outgoing", "as-infra", "api.cloudflare.com", "Mycelium API keys", "Mycelium API key", "block", "GET https://api.cloudflare.com/zones", "Bearer $FirewallMask"),
-    event("e7", "11:40", "incoming", "as-myc", "GitLab · get_file", "Private keys", "Keyword PRIVATE KEY", "block", "get_file", "BEGIN $FirewallMask"),
+    event("e7", "11:40", "incoming", "as-myc", "GitLab · get_file", "Private keys", "Custom string", "block", "get_file", "BEGIN $FirewallMask"),
 ).joinToString(prefix = """{"events":[""", postfix = """],"today":7}""")
 
 private fun rule(id: String, kind: String, name: String, action: String, way: String = "outgoing", patterns: List<String> = emptyList(), scope: String = """{"type":"all"}""", mcpAction: String = action) =
@@ -88,8 +88,8 @@ private val Rules = listOf(
     rule("r-private", "custom", "Private keys", "block", "incoming", listOf("PRIVATE KEY", "BEGIN CERTIFICATE", "internal.example.org")),
 ).joinToString(prefix = "[", postfix = "]")
 
-private fun allowance(id: String, rule: String, agent: String, name: String, destination: String, time: String, once: Boolean = false) =
-    """{"id":"$id","rule_id":"$rule","assistant_id":"$agent","destination":"$destination","once":$once,"agent_name":"$name","created_at":"2026-12-25T$time:00Z"}"""
+private fun allowance(id: String, rule: String, agent: String?, name: String?, destination: String, time: String, once: Boolean = false, variable: String? = null, automatic: Boolean = false) =
+    """{"id":"$id","rule_id":"$rule",${agent?.let { "\"assistant_id\":\"$it\"," }.orEmpty()}"destination":"$destination",${variable?.let { "\"variable\":\"$it\"," }.orEmpty()}"automatic":$automatic,"once":$once,"agent_name":${name?.let { "\"$it\"" }},"created_at":"2026-12-25T$time:00Z"}"""
 
 private const val AuditConversation = """{"id":"k1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"Triage support inbox","status":"review","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
 
@@ -123,7 +123,7 @@ class FirewallTest {
 
             when {
                 method != "GET" && path.contains("/firewall/") && refused -> HttpStatusCode.InternalServerError to """{"error":"internal","message":"The server had a problem."}"""
-                path.endsWith("/allow") -> HttpStatusCode.Created to allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", body.contains("true")).also(allowances::add)
+                path.endsWith("/allow") -> HttpStatusCode.Created to allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", body.contains("true"), "TELEGRAM_TOKEN").also(allowances::add)
                 path.endsWith("/firewall/events") -> HttpStatusCode.OK to Events
                 path.endsWith("/firewall/rules") && method == "POST" -> HttpStatusCode.Created to rule("r-new", "custom", "Orion host", "redact", patterns = listOf("orion.example.org"))
                 path.endsWith("/firewall/rules") -> HttpStatusCode.OK to """{"rules":$Rules,"allowances":$allowances,"today":{"r-secrets":3}}"""
@@ -173,9 +173,9 @@ class FirewallTest {
     private val emailsRule = "Emails, $emailsSplit, agents: All, on"
     private val secretsRule = "Agent secrets, Blocked, agents: Each its own, on"
     private val envRule = ".env values, Blocked, agents: Each its own, on"
-    private val consAllowance = allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43")
+    private val consAllowance = allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", variable = "TELEGRAM_TOKEN")
     private val consAllowed = "api.telegram.org · since 12:43 UTC"
-    private val removeCons = "Remove Cons & meets owner from Agent secrets, api.telegram.org"
+    private val removeCons = "Remove Cons & meets owner from Agent secrets, TELEGRAM_TOKEN, api.telegram.org"
     private val atlasRule = "Atlas sites, Logged, agents: All, on"
 
     private fun ComposeUiTest.has(description: String) = onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
@@ -243,9 +243,9 @@ class FirewallTest {
     fun selectingAnEventShowsItsDetail() = show {
         awaitText("Secret TELEGRAM_TOKEN held back")
 
-        open("Keyword internal-only, Homelab keeper, 12:30 UTC")
+        open("Custom string, Homelab keeper, 12:30 UTC")
 
-        awaitText("Keyword internal-only redacted")
+        awaitText("Custom string redacted")
         onNodeWithText("12:30 UTC · incoming").assertExists()
         onNodeWithText("Internal pages").assertExists()
 
@@ -341,15 +341,76 @@ class FirewallTest {
     @Test
     fun removingOneHostKeepsTheAgentsOtherHost() {
         allowances += consAllowance
-        allowances += allowance("al5", "r-secrets", "as-cons", "Cons & meets owner", "example.org", "12:45")
+        allowances += allowance("al5", "r-secrets", "as-cons", "Cons & meets owner", "example.org", "12:45", variable = "TELEGRAM_TOKEN")
 
         show(outgoing) {
             awaitDescription(removeCons)
-            onNodeWithContentDescription("Remove Cons & meets owner from Agent secrets, example.org").performClick()
+            onNodeWithContentDescription("Remove Cons & meets owner from Agent secrets, TELEGRAM_TOKEN, example.org").performClick()
 
             waitUntil(timeoutMillis = 5_000) { !shown("example.org · since") }
             assertTrue(has(removeCons))
             waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances").map { it.first } == listOf("DELETE /firewall/allowances/al5") }
+        }
+    }
+
+    @Test
+    fun anAutomaticAllowanceShowsItsVariableAndHostAndCanBeRemoved() {
+        allowances += consAllowance
+        allowances += allowance("al6", "r-secrets", "as-myc", "Mycelium owner", "api.github.com", "12:10", variable = "GITHUB_TOKEN", automatic = true)
+
+        show(outgoing) {
+            awaitDescription("Remove Mycelium owner from Agent secrets, GITHUB_TOKEN, api.github.com")
+            onNodeWithText("api.github.com · automatic").assertExists()
+
+            onNodeWithText(consAllowed).assertExists()
+
+            val variable = onNodeWithText("GITHUB_TOKEN").fetchSemanticsNode().boundsInWindow
+
+            assertTrue(variable.right <= onNodeWithText("api.github.com · automatic").fetchSemanticsNode().boundsInWindow.left)
+
+            onNodeWithContentDescription("Remove Mycelium owner from Agent secrets, GITHUB_TOKEN, api.github.com").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shown("GITHUB_TOKEN") }
+            waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances/al6").size == 1 }
+        }
+    }
+
+    @Test
+    fun anAllowanceForEveryAgentReadsAllAgentsAndCanBeRemoved() {
+        allowances += allowance("al8", "r-secrets", null, null, "git.example.org", "12:10", variable = "GITLAB_TOKEN", automatic = true)
+
+        show(outgoing) {
+            awaitDescription("Remove All agents from Agent secrets, GITLAB_TOKEN, git.example.org")
+            onNodeWithText("All agents").assertExists()
+            onNodeWithText("git.example.org · automatic").assertExists()
+
+            onNodeWithContentDescription("Remove All agents from Agent secrets, GITLAB_TOKEN, git.example.org").performClick()
+            waitUntil(timeoutMillis = 5_000) { !shown("All agents") }
+            waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances/al8").size == 1 }
+        }
+    }
+
+    @Test
+    fun anEventAllowedForEveryAgentSaysSo() {
+        allowances += allowance("al9", "r-secrets", null, null, "api.telegram.org", "12:10", variable = "TELEGRAM_TOKEN", automatic = true)
+
+        show {
+            awaitText("Secret TELEGRAM_TOKEN held back")
+            awaitText("Allowed for all agents")
+            assertFalse(shown("Allow for this agent"))
+        }
+    }
+
+    @Test
+    fun anAllowanceForOneSecretDoesNotCoverAnotherAtTheSameHost() {
+        allowances += allowance("al7", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", variable = "ORION_KEY")
+
+        show { store ->
+            awaitText("Secret TELEGRAM_TOKEN held back")
+            waitUntil(timeoutMillis = 5_000) { store.firewall.state.value.allowances.isNotEmpty() }
+            waitForIdle()
+
+            onNodeWithText("Allow for this agent").assertExists()
+            assertFalse(shown("Allowed for this agent"))
         }
     }
 
@@ -390,9 +451,9 @@ class FirewallTest {
 
     @Test
     fun aLoggedEventHasNothingToAllow() = show {
-        open("Keyword atlas.example.org, Mycelium owner, 12:09 UTC")
+        open("Custom string, Mycelium owner, 12:09 UTC")
 
-        awaitText("Keyword atlas.example.org logged")
+        awaitText("Custom string logged")
         assertFalse(shown("Allow once"))
         assertFalse(shown("Allow for this agent"))
     }
@@ -403,12 +464,12 @@ class FirewallTest {
         choose("Incoming")
 
         assertFalse(has(firstEvent))
-        assertTrue(has("Keyword PRIVATE KEY, Mycelium owner, 11:40 UTC"))
+        assertTrue(has("Custom string, Mycelium owner, 11:40 UTC"))
         waitUntil(timeoutMillis = 5_000) { uris.any { it.contains("/firewall/events") && it.contains("way=incoming") } }
 
         choose("Redacted")
-        assertFalse(has("Keyword PRIVATE KEY, Mycelium owner, 11:40 UTC"))
-        assertTrue(has("Keyword internal-only, Homelab keeper, 12:30 UTC"))
+        assertFalse(has("Custom string, Mycelium owner, 11:40 UTC"))
+        assertTrue(has("Custom string, Homelab keeper, 12:30 UTC"))
         waitUntil(timeoutMillis = 5_000) { uris.any { it.contains("way=incoming") && it.contains("action=redact") } }
     }
 
@@ -651,8 +712,9 @@ class FirewallTest {
 
     private fun renderOutgoing(width: Int, texts: List<String>) {
         allowances += consAllowance
-        allowances += allowance("al4", "r-env", "as-fuzz", "FuzzFinder owner", "registry.npmjs.org", "12:25")
-        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "Remove") + texts, width)
+        allowances += allowance("al4", "r-env", "as-fuzz", "FuzzFinder owner", "registry.npmjs.org", "12:25", variable = "HUB_SECRET", automatic = true)
+        allowances += allowance("al8", "r-secrets", null, null, "git.example.org", "12:10", variable = "GITLAB_TOKEN", automatic = true)
+        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "TELEGRAM_TOKEN", "HUB_SECRET", "All agents", "GITLAB_TOKEN", "registry.npmjs.org · automatic", "Remove") + texts, width)
     }
 
     @Test
