@@ -4,6 +4,7 @@ import mycelium.api.LoginState
 import mycelium.api.NewSwarmPost
 import mycelium.api.SwarmAgent
 import mycelium.api.SwarmPost
+import mycelium.api.SwarmSettings
 import mycelium.api.CreateGroupIssueRequest
 import mycelium.api.GroupIssue
 import mycelium.api.GroupIssueDraft
@@ -160,6 +161,7 @@ class Store(
     private val remoteImageCache = mutableMapOf<Pair<String, String>, ByteArray>()
     private val previewCache = LinkedHashMap<String, ByteArray>()
     private val experimentsLock = Mutex()
+    private val swarmSettingsLock = Mutex()
 
     val wellness = WellnessStore(api, scope, platform)
     val speech = SpeechStore(api, platform)
@@ -568,7 +570,7 @@ class Store(
     private fun deliver(target: String, outgoing: Outgoing, settled: () -> Unit = {}) {
         var takingOver = state.value.conversations[target]?.takeIf { it.managedBy != null }
 
-        takingOver?.let { managed -> mutableState.update { it.copy(conversations = it.conversations + (target to managed.copy(managedBy = null, flaggedAt = null, flagReason = null))) } }
+        takingOver?.let { managed -> mutableState.update { it.copy(conversations = it.conversations + (target to managed.copy(managedBy = null, swarmMember = false, flaggedAt = null, flagReason = null))) } }
         scope.launch {
             try {
                 if (takingOver != null) {
@@ -599,7 +601,7 @@ class Store(
                     mutableState.update { current ->
                         val latest = current.conversations[target] ?: managed
 
-                        current.copy(conversations = current.conversations + (target to latest.copy(managedBy = managed.managedBy, flaggedAt = managed.flaggedAt, flagReason = managed.flagReason)))
+                        current.copy(conversations = current.conversations + (target to latest.copy(managedBy = managed.managedBy, swarmMember = managed.swarmMember, flaggedAt = managed.flaggedAt, flagReason = managed.flagReason)))
                     }
                 }
 
@@ -719,6 +721,32 @@ class Store(
                     mutableState.update { it.copy(experiments = saved) }
                 } catch (failure: Exception) {
                     mutableState.update { it.copy(experiments = before) }
+                    throw failure
+                }
+            }
+        }
+    }
+
+    suspend fun refreshSwarmSettings() {
+        val settings = api.swarmSettings()
+
+        mutableState.update { it.copy(swarmSettings = settings) }
+    }
+
+    fun updateSwarmSettings(change: (SwarmSettings) -> SwarmSettings) {
+        act {
+            swarmSettingsLock.withLock {
+                val before = state.value.swarmSettings ?: return@withLock
+                val changed = change(before)
+
+                mutableState.update { it.copy(swarmSettings = changed) }
+
+                try {
+                    val saved = api.putSwarmSettings(changed)
+
+                    mutableState.update { it.copy(swarmSettings = saved) }
+                } catch (failure: Exception) {
+                    mutableState.update { it.copy(swarmSettings = before) }
                     throw failure
                 }
             }

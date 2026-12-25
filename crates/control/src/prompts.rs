@@ -136,10 +136,18 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         None if crate::todos::carried_and_unsent(state, conversation_id).await? => continuation::todo_section(state, conversation_id).await?,
         None => None,
     };
+    let board = match text.starts_with('/') {
+        true => None,
+        false => Box::pin(crate::swarm::managed_round_board(state, owner, conversation_id)).await?,
+    };
+    let round_text = match board {
+        Some(board) => format!("{}\n\n{text}", board.trim_start()),
+        None => text.clone(),
+    };
     let sent_text = match (handoff_marker, carried) {
-        (Some(marker), _) => format!("{}\n\n{text}", continuation::handoff(state, conversation_id, marker).await?),
-        (None, Some(todos)) => format!("{todos}\n\n{text}"),
-        (None, None) => text.clone(),
+        (Some(marker), _) => format!("{}\n\n{round_text}", continuation::handoff(state, conversation_id, marker).await?),
+        (None, Some(todos)) => format!("{todos}\n\n{round_text}"),
+        (None, None) => round_text,
     };
     let loaded = attachments::for_node(state, &attachments).await?;
     let loads_tools_at_start = LOADS_TOOLS_AT_START.iter().any(|loads| loads.as_str() == agent);

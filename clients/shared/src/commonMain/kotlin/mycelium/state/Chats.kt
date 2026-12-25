@@ -39,7 +39,7 @@ fun Conversation.sessionOpenOn(node: NodeSummary?): Boolean = hasSession && node
 
 val Conversation.isAssistantSession: Boolean get() = assistantId != null
 
-val Conversation.inSwarm: Boolean get() = managedBy != null && flaggedAt == null
+val Conversation.inSwarm: Boolean get() = swarmMember ?: (managedBy != null && flaggedAt == null)
 
 val Conversation.waitsToBeOpened: Boolean get() = status == ConversationStatus.Review || unread
 

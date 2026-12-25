@@ -464,6 +464,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             let in_swarm = crate::swarm::is_swarm_agent(state, conversation_id).await?;
             let shown_title = request.title.clone().unwrap_or_else(|| format!("A conversation in {target_name}"));
 
+            if in_swarm && let Some(refusal) = crate::swarm::off_refusal(state, &[target_group]).await? {
+                return Ok(ToolReply::text(&refusal, true));
+            }
+
             if in_swarm && let Some(refusal) = crate::swarm::start_refused(state, owner, conversation_id, &shown_title).await? {
                 return Ok(ToolReply::text(&refusal, true));
             }

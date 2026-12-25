@@ -872,7 +872,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
     Column(modifier.background(colors.bgPanel)) {
         if (mode != ChatsMode && state.groups.isNotEmpty()) {
-            val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds }
+            val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds && (mode != SwarmMode || state.swarm?.enabledGroups?.contains(it.id) != false) }
             val chosen = chosenGroups(groupsShown)
             val chosenNames = groupNames(groupsShown, state.groups)
             val choices = listOf(Choice(AllGroups, "All groups")) +

@@ -19,7 +19,7 @@ const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 8192;
 const ANTHROPIC_PREFERRED: [&str; 3] = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
-const PROVIDER_COLUMNS: &str = "id, kind, name, base_url, api_key, admin_key, models, default_model, created_at, model_class";
+const PROVIDER_COLUMNS: &str = "id, kind, name, base_url, api_key, admin_key, models, default_model, created_at, model_class, hosted_in_eu";
 
 #[derive(sqlx::FromRow)]
 pub struct ProviderRow {
@@ -33,6 +33,7 @@ pub struct ProviderRow {
     pub default_model: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub model_class: String,
+    pub hosted_in_eu: bool,
 }
 
 pub enum ProviderError {
@@ -251,6 +252,7 @@ impl ProviderRow {
             default_model: self.default_model.clone(),
             created_at: self.created_at,
             model_class: parse_enum(&self.model_class)?,
+            hosted_in_eu: self.hosted_in_eu,
             speech_model: self.recognised_models(SpeechUse::SpeechToText).into_iter().next(),
             speech_to_text_models: self.recognised_models(SpeechUse::SpeechToText),
             used_by_opencode: false,
@@ -672,7 +674,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
         }
         None => None,
     };
-    let draft = ProviderRow { id: Uuid::nil(), kind: enum_text(&request.kind), name: name.to_string(), base_url: base_url.clone(), api_key: key.map(crate::secrets::Sealed::from), admin_key: admin_key.map(crate::secrets::Sealed::from), models: Vec::new(), default_model: None, created_at: chrono::Utc::now(), model_class: "cloud".into() };
+    let draft = ProviderRow { id: Uuid::nil(), kind: enum_text(&request.kind), name: name.to_string(), base_url: base_url.clone(), api_key: key.map(crate::secrets::Sealed::from), admin_key: admin_key.map(crate::secrets::Sealed::from), models: Vec::new(), default_model: None, created_at: chrono::Utc::now(), model_class: "cloud".into(), hosted_in_eu: false };
     let mut models = draft.list_models(&state.http).await?.map_err(|error| error.into_api(name, &draft.address().unwrap_or_default()))?;
 
     if models.is_empty() && request.kind == ModelProviderKind::Anthropic {
@@ -791,7 +793,7 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         current.check_admin_key(&state.http, admin_key).await?;
     }
 
-    let row = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set name = coalesce($3, name), model_class = coalesce($4, model_class), admin_key = case when $5 then $6 else admin_key end, api_key = case when $7 then $8 else api_key end, models = case when $7 then $9 else models end, default_model = case when $7 then $10 else default_model end where id = $1 and owner = $2 returning {PROVIDER_COLUMNS}")))
+    let row = sqlx::query_as::<_, ProviderRow>(sqlx::AssertSqlSafe(format!("update model_providers set name = coalesce($3, name), model_class = coalesce($4, model_class), admin_key = case when $5 then $6 else admin_key end, api_key = case when $7 then $8 else api_key end, models = case when $7 then $9 else models end, default_model = case when $7 then $10 else default_model end, hosted_in_eu = coalesce($11, hosted_in_eu) where id = $1 and owner = $2 returning {PROVIDER_COLUMNS}")))
         .bind(id)
         .bind(user.id)
         .bind(name)
@@ -802,6 +804,7 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         .bind(keyed.as_ref().and(current.api_key.as_ref()))
         .bind(keyed.as_ref().map(|(models, _)| models))
         .bind(keyed.as_ref().and_then(|(_, chosen)| chosen.as_ref()))
+        .bind(request.hosted_in_eu)
         .fetch_optional(&state.pool)
         .await?;
     let Some(row) = row else {

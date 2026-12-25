@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -84,7 +85,9 @@ private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }): Store {
+    var settings = """{"daily_token_cap":5000000,"enabled_groups":["g-slop"],"group_budgets":[]}"""
+
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
@@ -94,6 +97,8 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
+            path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
+            path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings
             path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
@@ -314,4 +319,54 @@ private fun ComposeUiTest.noNodeLabelIsTruncatedIn(names: List<String>) {
 
         assertTrue(!layout.didOverflowHeight && (0 until layout.lineCount).none(layout::isLineEllipsized), "the graph label \"$name\" is cut off")
     }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class SwarmSettingsTest {
+    @get:Rule
+    val scopes = TestScopes()
+
+    private val planes = mutableListOf<FakeControlPlane>()
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+    private var refuse = false
+
+    @After
+    fun closePlanes() = planes.forEach(FakeControlPlane::close)
+
+    private fun settings(width: Int = 1280, then: ComposeUiTest.() -> Unit) = runDesktopComposeUiTest(width = width, height = 800) {
+        val store = swarmStore(scopes, planes, requests, refuseSettings = { refuse })
+
+        setContent {
+            CompositionLocalProvider(LocalTouch provides (width < 600)) {
+                MyceliumTheme(true) { mycelium.ui.SettingsScreen(store, Me("u", "sam@example.com", "Sam"), "https://mycelium.example.com", startOn = mycelium.ui.SettingsSection.Swarm, onSignOut = {}) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Groups").fetchSemanticsNodes().isNotEmpty() }
+        then()
+    }
+
+    @Test
+    fun turningAGroupOnSavesItAtOnce() = settings {
+        onNodeWithContentDescription("Infrastructure").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off"))
+        onNodeWithContentDescription("Infrastructure").performClick()
+
+        onNodeWithContentDescription("Infrastructure").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") && it.second.contains("g-infra") } }
+        onNodeWithContentDescription("Slop").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
+    }
+
+    @Test
+    fun aRefusedSaveTurnsTheGroupBackOff() = settings {
+        refuse = true
+        onNodeWithContentDescription("Infrastructure").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") } }
+        waitUntil(timeoutMillis = 5_000) { runCatching { onNodeWithContentDescription("Infrastructure").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Off")) }.isSuccess }
+    }
+
+    @Test
+    fun theSectionIsWholeAtDesktopWidth() = settings(1280) { saveShot("swarm-settings-1280") }
+
+    @Test
+    fun theSectionIsWholeAtPhoneWidth() = settings(360) { saveShot("swarm-settings-360") }
 }

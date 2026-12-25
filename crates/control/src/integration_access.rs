@@ -13,17 +13,18 @@ use uuid::Uuid;
 pub struct Audience {
     pub group: Option<Uuid>,
     pub group_name: Option<String>,
-    pub local: bool,
+    pub class: ModelClass,
+    pub hosted_in_eu: bool,
     pub chosen: Option<Vec<Uuid>>,
 }
 
 impl Audience {
     pub fn new(group: Option<Uuid>, class: ModelClass) -> Audience {
-        Audience { group, group_name: None, local: class == ModelClass::Private, chosen: None }
+        Audience { group, group_name: None, class, hosted_in_eu: false, chosen: None }
     }
 
     pub async fn of_conversation(state: &AppState, conversation_id: Uuid) -> ApiResult<Audience> {
-        let (group, group_name, class, chosen) = sqlx::query_as::<_, (Option<Uuid>, Option<String>, Option<String>, Option<Vec<Uuid>>)>(sqlx::AssertSqlSafe(format!("select c.group_id, (select g.name from groups g where g.id = c.group_id), (select p.model_class from model_providers p where p.id = c.provider_id), c.chat_tool_servers from (select {CONVERSATION_GROUP_SQL} as group_id, provider_id, chat_tool_servers from conversations where id = $1) c")))
+        let (group, group_name, class, hosted_in_eu, chosen) = sqlx::query_as::<_, (Option<Uuid>, Option<String>, Option<String>, bool, Option<Vec<Uuid>>)>(sqlx::AssertSqlSafe(format!("select c.group_id, (select g.name from groups g where g.id = c.group_id), (select p.model_class from model_providers p where p.id = c.provider_id), coalesce((select p.hosted_in_eu from model_providers p where p.id = c.provider_id), false), c.chat_tool_servers from (select {CONVERSATION_GROUP_SQL} as group_id, provider_id, chat_tool_servers from conversations where id = $1) c")))
             .bind(conversation_id)
             .fetch_one(&state.pool)
             .await?;
@@ -32,7 +33,7 @@ impl Audience {
             None => ModelClass::Cloud,
         };
 
-        Ok(Audience { group_name, chosen, ..Audience::new(group, class) })
+        Ok(Audience { group_name, hosted_in_eu, chosen, ..Audience::new(group, class) })
     }
 
     pub async fn of_group(state: &AppState, owner: Uuid, group_id: Uuid, class: ModelClass) -> ApiResult<Audience> {
@@ -49,10 +50,16 @@ impl ServerRow {
     }
 
     pub fn access_block(&self, audience: &Audience) -> Option<&'static str> {
-        let model = match audience.local {
-            true if self.blocked.local => Some("Blocked for local models"),
-            false if self.blocked.cloud => Some("Blocked for cloud models"),
-            _ => None,
+        let places = [
+            (audience.class != ModelClass::Private, self.blocked.cloud),
+            (audience.class != ModelClass::Cloud, self.blocked.zdr),
+            (audience.hosted_in_eu, self.blocked.eu),
+            (audience.class == ModelClass::Private, self.blocked.local),
+        ];
+        let model = match (places.iter().any(|(belongs, blocked)| *belongs && !blocked), audience.class) {
+            (true, _) => None,
+            (false, ModelClass::Private) => Some("Blocked for local models"),
+            (false, _) => Some("Blocked for cloud models"),
         };
         let group = match (&self.blocked.chosen_groups, audience.group) {
             (Some(_), None) => Some("Offered only in chosen groups"),
@@ -154,18 +161,20 @@ pub struct AccessQuery {
 }
 
 pub async fn check(State(state): State<AppState>, user: AuthUser, Query(query): Query<AccessQuery>) -> ApiResult<Json<Vec<IntegrationAccessAnswer>>> {
-    let class = match query.provider_id {
+    let (class, hosted_in_eu) = match query.provider_id {
         Some(provider_id) => {
-            let stored = sqlx::query_scalar::<_, String>("select model_class from model_providers where id = $1 and owner = $2").bind(provider_id).bind(user.id).fetch_optional(&state.pool).await?;
+            let stored = sqlx::query_as::<_, (String, bool)>("select model_class, hosted_in_eu from model_providers where id = $1 and owner = $2").bind(provider_id).bind(user.id).fetch_optional(&state.pool).await?;
+            let (class, hosted_in_eu) = stored.ok_or_else(|| ApiError::not_found("That model provider"))?;
 
-            parse_enum(&stored.ok_or_else(|| ApiError::not_found("That model provider"))?)?
+            (parse_enum(&class)?, hosted_in_eu)
         }
-        None => ModelClass::Cloud,
+        None => (ModelClass::Cloud, false),
     };
     let audience = match query.group_id {
         Some(group_id) => Audience::of_group(&state, user.id, group_id, class).await?,
         None => Audience::new(None, class),
     };
+    let audience = Audience { hosted_in_eu, ..audience };
     let servers = list_owned(&state, user.id).await?;
 
     Ok(Json(
@@ -207,6 +216,8 @@ pub async fn set_all(State(state): State<AppState>, user: AuthUser, Json(request
 async fn apply(state: &AppState, owner: Uuid, ids: &[Uuid], request: SetIntegrationAccessRequest) -> ApiResult<()> {
     let (scope, group) = match request.scope {
         AccessScope::Cloud => ("cloud", None),
+        AccessScope::Zdr => ("zdr", None),
+        AccessScope::Eu => ("eu", None),
         AccessScope::Local => ("local", None),
         AccessScope::Group { group_id } => ("group", Some(group_id)),
     };

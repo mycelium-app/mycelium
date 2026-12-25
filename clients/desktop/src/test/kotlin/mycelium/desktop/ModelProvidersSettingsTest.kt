@@ -1,5 +1,6 @@
 package mycelium.desktop
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
@@ -9,7 +10,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -34,6 +35,7 @@ import mycelium.ui.SettingsScreen
 import mycelium.ui.SettingsSection
 import mycelium.ui.ModelProvidersSettings
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.ToastHost
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -59,7 +61,7 @@ class ModelProvidersSettingsTest {
     private var postAnswer: Pair<HttpStatusCode, String> = HttpStatusCode.Created to AnthropicJson
     private var patchAnswer: Pair<HttpStatusCode, String>? = null
 
-    private fun show(experiments: String = "{}", waitFor: String = "Ollama") {
+    private fun show(experiments: String = "{}", waitFor: String = "Ollama"): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             bodies += String(request.body.toByteArray())
@@ -78,10 +80,15 @@ class ModelProvidersSettingsTest {
         kotlinx.coroutines.runBlocking { store.refreshExperiments() }
         rule.setContent {
             MyceliumTheme(true) {
-                ModelProvidersSettings(store, manageProviders = true)
+                Column {
+                    ModelProvidersSettings(store, manageProviders = true)
+                    ToastHost(store, phone = false, raised = false)
+                }
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText(waitFor).fetchSemanticsNodes().isNotEmpty() }
+
+        return store
     }
 
     @Test
@@ -92,6 +99,33 @@ class ModelProvidersSettingsTest {
         rule.waitUntil(5_000) { requests.any { it.method == HttpMethod.Patch } }
 
         assertEquals(true, bodies.any { it.contains("\"model_class\":\"private\"") })
+    }
+
+    @Test
+    fun markingAProviderAsHostedInTheEuShowsAtOnceAndIsSaved() {
+        patchAnswer = HttpStatusCode.OK to OllamaJson.dropLast(1) + ""","hosted_in_eu":true}"""
+        show()
+        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Ollama hosted in the EU"))
+        hosted.assert(hasStateDescription("Off"))
+        hosted.performClick()
+
+        hosted.assert(hasStateDescription("On"))
+        rule.waitUntil(5_000) { requests.any { it.method == HttpMethod.Patch } }
+        assertEquals("""{"hosted_in_eu":true}""", bodies.last { it.isNotEmpty() })
+        rule.waitForIdle()
+        hosted.assert(hasStateDescription("On"))
+    }
+
+    @Test
+    fun aRefusedEuChangeRollsBackAndOffersTryAgain() {
+        patchAnswer = HttpStatusCode.BadRequest to """{"error":"refused","message":"That could not be saved."}"""
+        val store = show()
+        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Ollama hosted in the EU"))
+        hosted.performClick()
+
+        rule.waitUntil(5_000) { store.rowActions.failure.value != null }
+        hosted.assert(hasStateDescription("Off"))
+        rule.onNodeWithText("Try again").assertExists()
     }
 
     @Test

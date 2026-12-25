@@ -1119,7 +1119,7 @@ async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_a
     let rig = rig(vec![Reply::Say("Hello.")]).await;
     let provider = rig.provider["id"].as_str().unwrap().to_string();
     rig.server.user.json(rig.server.user.patch(&format!("/api/v1/model-providers/{provider}")).json(&json!({"model_class": "private"}))).await;
-    rig.server.user.json(rig.server.user.put(&format!("/api/v1/chat-tool-servers/{}/access", rig.lab().await)).json(&json!({"scope": {"kind": "local"}, "allowed": false}))).await;
+    rig.switch_on_only(&[]).await;
     let id = rig.chat("What can you reach?").await;
     rig.turns_ended(&id, 1).await;
     let shown = rig.model.request(0)["messages"][0]["content"].as_str().unwrap().contains("- Lab:");
@@ -1131,6 +1131,97 @@ async fn an_account_blocked_for_local_models_is_hidden_from_a_private_provider_a
     assert_eq!(answers[0]["name"], json!("Lab"));
     assert!(answers[0]["description"].as_str().unwrap().contains("get_weather"), "{answers}");
     assert_eq!(answers[0].as_object().unwrap().keys().collect::<Vec<_>>(), ["allowed", "blocked_tools", "description", "limits", "name", "reason", "server_id", "tool_prefix"]);
+}
+
+impl Rig {
+    async fn switch_on_only(&self, places: &[&str]) {
+        let access = format!("/api/v1/chat-tool-servers/{}/access", self.lab().await);
+
+        for place in ["cloud", "zdr", "eu", "local"] {
+            let (status, saved) = self.server.user.json(self.server.user.put(&access).json(&json!({"scope": {"kind": place}, "allowed": places.contains(&place)}))).await;
+            assert_eq!(status, 200, "{saved}");
+        }
+    }
+
+    async fn describe_provider(&self, body: Value) {
+        let (status, saved) = self.server.user.json(self.server.user.patch(&format!("/api/v1/model-providers/{}", self.provider["id"].as_str().unwrap())).json(&body)).await;
+        assert_eq!(status, 200, "{saved}");
+
+        for (field, value) in body.as_object().unwrap() {
+            assert_eq!(&saved[field], value);
+        }
+    }
+
+    async fn provider_reaches_lab(&self) -> bool {
+        let (_, answers) = self.server.user.json(self.server.user.get(&format!("/api/v1/chat-tool-servers/access?provider_id={}", self.provider["id"].as_str().unwrap()))).await;
+
+        answers[0]["allowed"].as_bool().unwrap()
+    }
+
+    async fn new_chat_is_offered_lab(&self, request: usize) -> bool {
+        let id = self.chat("What can you reach?").await;
+        self.turns_ended(&id, 1).await;
+
+        self.model.request(request)["messages"][0]["content"].as_str().unwrap().contains("- Lab:")
+    }
+}
+
+#[tokio::test]
+async fn with_only_zdr_models_on_a_zero_retention_provider_gets_the_account_and_a_cloud_provider_does_not() {
+    let rig = rig(vec![Reply::Say("Hello."), Reply::Say("Hello.")]).await;
+    rig.switch_on_only(&["zdr"]).await;
+    let cloud = (rig.new_chat_is_offered_lab(0).await, rig.provider_reaches_lab().await);
+    rig.describe_provider(json!({"model_class": "zdr"})).await;
+    let zdr = (rig.new_chat_is_offered_lab(1).await, rig.provider_reaches_lab().await);
+    rig.describe_provider(json!({"model_class": "private"})).await;
+    let private = rig.provider_reaches_lab().await;
+
+    assert_eq!((cloud, zdr, private), ((false, false), (true, true), true));
+}
+
+#[tokio::test]
+async fn with_only_eu_models_on_a_provider_marked_as_hosted_in_the_eu_gets_the_account() {
+    let rig = rig(vec![Reply::Say("Hello."), Reply::Say("Hello.")]).await;
+    rig.switch_on_only(&["eu"]).await;
+    let unmarked = (rig.new_chat_is_offered_lab(0).await, rig.provider_reaches_lab().await);
+    rig.describe_provider(json!({"hosted_in_eu": true})).await;
+    let marked = (rig.new_chat_is_offered_lab(1).await, rig.provider_reaches_lab().await);
+    let (_, agent) = rig.server.user.json(rig.server.user.get("/api/v1/chat-tool-servers/access")).await;
+    rig.describe_provider(json!({"name": "Willow"})).await;
+    let renamed = rig.provider_reaches_lab().await;
+    rig.describe_provider(json!({"hosted_in_eu": false})).await;
+    let cleared = rig.provider_reaches_lab().await;
+
+    assert_eq!((unmarked, marked, renamed, cleared), ((false, false), (true, true), true, false));
+    assert_eq!(agent[0]["allowed"], json!(false));
+}
+
+#[tokio::test]
+async fn a_model_in_two_places_gets_the_account_when_either_is_on() {
+    let rig = rig(vec![]).await;
+    rig.describe_provider(json!({"model_class": "zdr", "hosted_in_eu": true})).await;
+    let mut reached = Vec::new();
+
+    for places in [&["zdr"][..], &["eu"], &["zdr", "eu"], &["cloud"], &["local"], &[]] {
+        rig.switch_on_only(places).await;
+        reached.push(rig.provider_reaches_lab().await);
+    }
+
+    assert_eq!(reached, [true, true, true, true, false, false]);
+}
+
+#[tokio::test]
+async fn an_account_blocked_for_a_model_place_before_the_migration_starts_blocked_for_zdr_and_eu_models() {
+    for (before, after) in [(Some("cloud"), json!({"cloud": true, "zdr": true, "eu": true})), (Some("local"), json!({"local": true, "zdr": true, "eu": true})), (None, json!({}))] {
+        let rig = rig(vec![]).await;
+        let pool = &rig.server.pool;
+        sqlx::query("alter table model_providers drop column hosted_in_eu").execute(pool).await.unwrap();
+        sqlx::query("insert into integration_blocks (server_id, scope) select $1, $2 where $2 is not null").bind(rig.lab().await.parse::<Uuid>().unwrap()).bind(before).execute(pool).await.unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0238_zdr_and_eu_model_access.sql")).execute(pool).await.unwrap();
+        let (_, servers) = rig.server.user.json(rig.server.user.get("/api/v1/chat-tool-servers")).await;
+
+        assert_eq!(servers[0]["blocked"], after);
+    }
 }
 
 async fn new_group(server: &Server, name: &str) -> Uuid {

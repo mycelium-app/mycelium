@@ -6,6 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -92,7 +96,8 @@ class IntegrationsTest {
     private fun store(): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
-            bodies += String(request.body.toByteArray())
+            val body = String(request.body.toByteArray())
+            bodies += body
             requests += request
             val path = request.url.encodedPath
 
@@ -102,7 +107,7 @@ class IntegrationsTest {
                 path.endsWith("/forges") -> respond(forges, HttpStatusCode.OK, json)
                 path.endsWith("/forges/f1/mcp") -> respond(GithubForge.replace("\"mcp_error\":null", "\"mcp_error\":\"GitHub's MCP server refused this token. It needs a fine-grained token with the MCP permission.\""), HttpStatusCode.OK, json)
                 path.endsWith("/access") && refuseAccess -> respond("""{"error":"group_invalid","message":"Choose a group you own."}""", HttpStatusCode.BadRequest, json)
-                path.endsWith("/o1/access") -> respond(DocsServer.replace("\"enabled\":true", "\"enabled\":true,\"blocked\":{\"cloud\":true}"), HttpStatusCode.OK, json)
+                path.endsWith("/o1/access") -> respond(DocsServer.replace("\"enabled\":true", "\"enabled\":true,\"blocked\":{\"${Regex("\"kind\":\"([^\"]+)\"").find(body)!!.groupValues[1]}\":true}"), HttpStatusCode.OK, json)
                 request.method == HttpMethod.Patch || request.method == HttpMethod.Put -> respond(servers.first { path.contains("/${Regex("\"id\":\"([^\"]+)\"").find(it)!!.groupValues[1]}") }, HttpStatusCode.OK, json)
                 path.endsWith("/chat-tool-servers") -> respond("[${servers.joinToString(",")}]", HttpStatusCode.OK, json)
                 else -> respond("{}", HttpStatusCode.OK, json)
@@ -277,6 +282,40 @@ class IntegrationsTest {
         assertEquals("""{"scope":{"kind":"cloud"},"allowed":false}""", bodies.last { it.isNotEmpty() })
         rule.waitForIdle()
         rule.onNode(docs).assert(hasStateDescription("Off"))
+    }
+
+    @Test
+    fun theModelPlacesAreCloudZdrEuAndLocalInThatOrder() {
+        show()
+        rule.onNodeWithText("Access").performClick()
+        val places = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText("models", substring = true)
+        rule.waitUntil(5_000) { rule.onAllNodes(places).fetchSemanticsNodes().isNotEmpty() }
+
+        val shown = rule.onAllNodes(places).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }.map { node -> node.config[SemanticsProperties.Text].joinToString(" ") }
+        assertEquals(listOf("Cloud models 5 of 5", "ZDR models 5 of 5", "EU models 5 of 5", "Local models 5 of 5"), shown)
+    }
+
+    @Test
+    fun switchingAnAccountOffForZdrModelsSavesOnlyThatPlace() = switchesOffOnly("ZDR models", "zdr", "EU models")
+
+    @Test
+    fun switchingAnAccountOffForEuModelsSavesOnlyThatPlace() = switchesOffOnly("EU models", "eu", "ZDR models")
+
+    private fun switchesOffOnly(place: String, kind: String, other: String) {
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        show()
+        rule.onNodeWithText("Access").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(tab and hasText(place)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(tab and hasText(place)).performClick()
+        val docs = hasContentDescription("docs.test/mcp for $place", substring = true)
+        rule.onNode(docs).performClick()
+
+        rule.onNode(docs).assert(hasStateDescription("Off"))
+        rule.waitUntil(5_000) { requests.any { it.method == HttpMethod.Put && it.url.encodedPath.endsWith("/chat-tool-servers/o1/access") } }
+        assertEquals("""{"scope":{"kind":"$kind"},"allowed":false}""", bodies.last { it.isNotEmpty() })
+        rule.waitForIdle()
+        rule.onNode(tab and hasText(place)).assert(hasText("4 of 5"))
+        rule.onNode(tab and hasText(other)).assert(hasText("5 of 5"))
     }
 
     @Test

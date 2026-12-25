@@ -7,7 +7,7 @@ use uuid::Uuid;
 use mycelium_control::test_support::model_providers::*;
 
 fn provider(kind: ModelProviderKind, base_url: &str) -> ProviderRow {
-    ProviderRow { id: Uuid::nil(), kind: enum_text(&kind), name: "p".into(), base_url: Some(base_url.into()), api_key: None, admin_key: None, models: vec![], default_model: None, created_at: chrono::Utc::now(), model_class: "cloud".into() }
+    ProviderRow { id: Uuid::nil(), kind: enum_text(&kind), name: "p".into(), base_url: Some(base_url.into()), api_key: None, admin_key: None, models: vec![], default_model: None, created_at: chrono::Utc::now(), model_class: "cloud".into(), hosted_in_eu: false }
 }
 
 fn user(text: &str) -> ChatMessage {

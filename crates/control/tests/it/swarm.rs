@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 const CAP_REFUSAL: &str = "The swarm's daily token cap of 1,000 is used up (1,200 today). It resets at 00:00 UTC.";
+const INFRASTRUCTURE_OFF: &str = "The Swarm is off for Infrastructure. Turn it on in Settings, Swarm.";
 
 struct Swarm {
     server: Server,
@@ -26,10 +27,24 @@ async fn swarm() -> Swarm {
     let slop_chat = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
     let infrastructure_chat = working_conversation(&server, &mut link, "Fix billing export", "/work/infrastructure/app").await;
 
-    Swarm { server, link, slop, infrastructure, slop_chat, infrastructure_chat }
+    let swarm = Swarm { server, link, slop, infrastructure, slop_chat, infrastructure_chat };
+    swarm.enable(&[slop, infrastructure]).await;
+
+    swarm
+}
+
+async fn enable_groups(server: &Server, groups: &[Uuid]) -> Value {
+    let (status, settings) = server.user.json(server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 5_000_000, "enabled_groups": groups}))).await;
+    assert_eq!(status, 200, "{settings}");
+
+    settings
 }
 
 impl Swarm {
+    async fn enable(&self, groups: &[Uuid]) -> Value {
+        enable_groups(&self.server, groups).await
+    }
+
     async fn call(&self, conversation: Uuid, tool: &str, arguments: Value) -> Value {
         call_tool(&self.server, &self.link.token, conversation, tool, arguments).await
     }
@@ -65,7 +80,7 @@ impl Swarm {
 
     async fn managed(&self) -> Uuid {
         let managed = self.server.create_conversation(self.link.id, None).await.id;
-        sqlx::query("update conversations set managed_by = $2, status = 'done' where id = $1").bind(managed).bind(self.slop_chat).execute(&self.server.pool).await.unwrap();
+        sqlx::query("update conversations set managed_by = $2, status = 'done', cwd = '/work/slop/app' where id = $1").bind(managed).bind(self.slop_chat).execute(&self.server.pool).await.unwrap();
 
         managed
     }
@@ -119,6 +134,13 @@ impl Swarm {
         sqlx::query_scalar("select id from message_proposals where message = $1").bind(message).fetch_one(&self.server.pool).await.unwrap()
     }
 
+    async fn message_cards(&self) -> Value {
+        let (status, cards) = self.server.user.json(self.server.user.get("/api/v1/message-proposals")).await;
+        assert_eq!(status, 200, "{cards}");
+
+        cards
+    }
+
     async fn posts(&self) -> Vec<Value> {
         let (status, posts) = self.server.user.json(self.server.user.get("/api/v1/swarm/posts")).await;
         assert_eq!(status, 200, "{posts}");
@@ -160,6 +182,9 @@ async fn a_message_a_messenger_holds_never_reaches_the_other_group_and_the_board
     let mut swarm = swarm().await;
     let (_, messenger_chat) = swarm.messenger().await;
     let message_id = swarm.send_across("The atlas export is ready").await;
+    let vetting = queue(&swarm.server, messenger_chat).await;
+    assert!(vetting.iter().any(|prompt| prompt.to_string().contains(&message_id.to_string()) && prompt.to_string().contains("The atlas export is ready")), "{vetting:?}");
+    assert_eq!(swarm.message_cards().await, json!([]));
 
     let held = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": "It names a customer"})).await;
 
@@ -167,6 +192,9 @@ async fn a_message_a_messenger_holds_never_reaches_the_other_group_and_the_board
     let target_events = swarm.server.events(swarm.infrastructure_chat).await;
     assert!(!target_events.iter().any(|event| event.to_string().contains("The atlas export is ready")));
     assert!(queue(&swarm.server, swarm.infrastructure_chat).await.is_empty());
+    assert_eq!(swarm.message_cards().await, json!([]));
+    let told = queue(&swarm.server, swarm.slop_chat).await;
+    assert!(told.iter().any(|prompt| prompt.to_string().contains("Courier held back your message to Fix billing export, so it was not delivered: It names a customer")), "{told:?}");
     let posts = swarm.posts().await;
     assert!(posts.iter().any(|post| post["text"] == "Held back a message from Plan the release to Fix billing export: It names a customer" && post["author_name"] == "Courier"), "{posts:?}");
     let passed_after_hold = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": message_id.to_string()})).await;
@@ -299,6 +327,36 @@ async fn a_message_a_messenger_passes_is_delivered_and_the_board_records_it_with
     assert_eq!(posts[0]["text"], "Passed on \"The atlas export is ready\" from Plan the release to Fix billing export. No customer data in it.");
     let also_passed = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": second.to_string()})).await;
     assert_eq!(also_passed["isError"], false, "{also_passed}");
+}
+
+#[tokio::test]
+async fn a_message_the_messenger_sends_itself_is_delivered_without_vetting() {
+    let mut swarm = swarm().await;
+    let (_, messenger_chat) = swarm.messenger().await;
+
+    let sent = swarm.call(messenger_chat, "send_to_conversation", json!({"conversation": swarm.infrastructure_chat.to_string(), "message": "The willow notes are ready", "reason": "You asked for them"})).await;
+
+    assert_eq!(sent["isError"], false, "{sent}");
+    assert!(!text(&sent).contains("Handed to"), "{sent}");
+    let waiting = queue(&swarm.server, swarm.infrastructure_chat).await;
+    assert!(waiting.iter().any(|prompt| prompt.to_string().contains("The willow notes are ready")), "{waiting:?}");
+    assert!(queue(&swarm.server, messenger_chat).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_verdict_too_long_for_the_board_is_refused_and_the_message_still_waits_for_the_messenger() {
+    let mut swarm = swarm().await;
+    let (_, messenger_chat) = swarm.messenger().await;
+    let message_id = swarm.send_across("The atlas export is ready").await;
+    let long = "a".repeat(4000);
+
+    let passed = swarm.call(messenger_chat, "messenger_pass", json!({"message_id": message_id.to_string(), "note": long})).await;
+    let held = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": long})).await;
+
+    assert_eq!((&passed["isError"], &held["isError"]), (&json!(true), &json!(true)), "{passed} {held}");
+    assert!(queue(&swarm.server, swarm.infrastructure_chat).await.is_empty());
+    let held_again = swarm.call(messenger_chat, "messenger_hold", json!({"message_id": message_id.to_string(), "reason": "It names a customer"})).await;
+    assert_eq!(held_again["isError"], false, "{held_again}");
 }
 
 #[tokio::test]
@@ -465,6 +523,8 @@ async fn a_round_starts_with_the_board_and_the_overseer_also_gets_the_graph() {
     let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
     let agent = team::team_agent(&server, &mut link).await;
     sqlx::query("update assistants set group_id = $2 where id = $1::uuid").bind(&agent.id).bind(slop).execute(&server.pool).await.unwrap();
+    let (status, settings) = server.user.json(server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 5_000_000, "enabled_groups": [slop]}))).await;
+    assert_eq!(status, 200, "{settings}");
 
     for (group_id, text) in [(slop, "Release notes drafted"), (infrastructure, "Rotated the willow certificates")] {
         let (status, post) = server.user.json(server.user.post("/api/v1/swarm/posts").json(&json!({"text": text, "group_id": group_id}))).await;
@@ -541,8 +601,13 @@ async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_
     .await;
     let mut link = server.online_node_as("willow", "0.34.170").await;
     let overseer = team::team_agent(&server, &mut link).await;
-    let idle = working_conversation(&server, &mut link, "Triage atlas", "/work/slop/app").await;
-    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
+    let slop = group(&server, "Slop", "/work/slop").await;
+    enable_groups(&server, &[slop]).await;
+    let idle = server.create_conversation(link.id, Some("Triage the atlas issues")).await.id;
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { conversation_id, .. } if *conversation_id == idle).then_some(())).await;
+    link.start_session(idle, "acp-2").await;
+    team::next_prompt(&mut link, idle).await;
+    sqlx::query("update conversations set title = 'Triage atlas', cwd = '/work/slop/app', managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
     link.send(NodeToControl::WorkingCopy { conversation_id: idle, copy: json!({"branch": "triage-atlas", "head": "0123456789abcdef0123456789abcdef01234567", "changed_files": 3, "unmerged_commits": 2, "patch": "", "bundle": null, "ignored_files": []}) }).await;
     team::end_turn(&server, &mut link, idle, "end_turn").await;
     events_were(&server, idle, 600).await;
@@ -575,6 +640,8 @@ async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_
 async fn a_running_turn_shows_how_long_it_has_been_silent_and_the_command_it_is_running() {
     let server = Server::start_with(|config| config.clock = noon).await;
     let mut link = server.online_node("willow").await;
+    let slop = group(&server, "Slop", "/work/slop").await;
+    enable_groups(&server, &[slop]).await;
     let running = working_conversation(&server, &mut link, "Fix billing export", "/work/slop/app").await;
     let updates = [
         json!({"sessionUpdate": "tool_call", "toolCallId": "first", "title": "git fetch", "kind": "execute", "status": "pending", "rawInput": {"command": "git fetch"}}),
@@ -594,4 +661,221 @@ async fn a_running_turn_shows_how_long_it_has_been_silent_and_the_command_it_is_
 
     assert_eq!((&agent["silent_seconds"], &agent["running_command"]), (&json!(1200), &json!("cargo nextest run")), "{agent}");
     assert_eq!(agent["idle_seconds"], Value::Null, "{agent}");
+}
+
+#[tokio::test]
+async fn a_new_group_is_off_in_the_swarm_until_the_person_turns_it_on() {
+    let swarm = swarm().await;
+    let orion = group(&swarm.server, "Orion", "/work/orion").await;
+    let user = swarm.server.user.clone();
+
+    let (status, before) = user.json(user.get("/api/v1/settings/swarm")).await;
+    assert_eq!((status, before["enabled_groups"].clone()), (200, json!([swarm.slop, swarm.infrastructure])), "{before}");
+
+    let mut stream = user.stream().await;
+    let after = swarm.enable(&[swarm.slop, orion]).await;
+
+    assert_eq!(after["enabled_groups"], json!([swarm.slop, orion]));
+    assert_eq!(swarm.graph().await["enabled_groups"], json!([swarm.slop, orion]));
+    stream.until(|message| matches!(message, StreamMessage::SwarmChanged).then_some(())).await;
+
+    let (_, capped) = user.json(user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 1000}))).await;
+    assert_eq!(capped["enabled_groups"], json!([swarm.slop, orion]));
+}
+
+#[tokio::test]
+async fn a_group_that_is_off_is_absent_from_the_swarm_graph_and_the_overseer_snapshot() {
+    let server = team::fast_server().await;
+    let mut link = server.online_node_as("willow", "0.34.170").await;
+    let slop = group(&server, "Slop", "/work/slop").await;
+    let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
+    let slop_chat = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
+    let infrastructure_chat = working_conversation(&server, &mut link, "Fix billing export", "/work/infrastructure/app").await;
+    let overseer = team::team_agent(&server, &mut link).await;
+    let swarm = Swarm { server, link, slop, infrastructure, slop_chat, infrastructure_chat };
+    swarm.sent(slop_chat, infrastructure_chat, 1).await;
+    let subagent = swarm.server.create_conversation(swarm.link.id, None).await.id;
+    sqlx::query("insert into workflows (id, owner, conversation_id, title, status, plan, steps) select $2, owner, $1, 'Survey atlas', 'running', '{}', jsonb_build_array(jsonb_build_object('conversation_id', $3::uuid)) from conversations where id = $1")
+        .bind(infrastructure_chat)
+        .bind(Uuid::new_v4())
+        .bind(subagent)
+        .execute(&swarm.server.pool)
+        .await
+        .unwrap();
+    swarm.enable(&[slop]).await;
+
+    let graph = swarm.graph().await;
+
+    let ids: Vec<&Value> = graph["agents"].as_array().unwrap().iter().map(|agent| &agent["id"]).collect();
+    assert!(ids.contains(&&json!(slop_chat)) && !ids.contains(&&json!(infrastructure_chat)), "{graph}");
+    assert_eq!((graph["edges"].clone(), graph["subagents"].clone()), (json!([]), json!([])), "{graph}");
+    let groups: Vec<&Value> = graph["groups"].as_array().unwrap().iter().map(|group| &group["id"]).collect();
+    assert_eq!(groups, [&json!(slop)]);
+
+    let Swarm { server, mut link, .. } = swarm;
+    team::put_duty(&server, &overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let round = team::next_prompt(&mut link, overseer.conversation).await;
+
+    assert!(round.contains("- Plan the release (agent"), "{round}");
+    assert!(!round.contains("- Fix billing export (agent"), "{round}");
+}
+
+#[tokio::test]
+async fn starting_an_agent_in_a_group_that_is_off_is_refused_by_every_start_tool_naming_the_group() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    connect(&swarm.server, swarm.slop, swarm.infrastructure).await;
+    swarm.enable(&[swarm.slop]).await;
+    let conversations = || async { sqlx::query_scalar::<_, i64>("select count(*) from conversations").fetch_one(&swarm.server.pool).await.unwrap() };
+    let before = conversations().await;
+
+    let calls = [
+        (swarm.infrastructure_chat, "swarm_start_agent", json!({"title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})),
+        (scout, "start_subagent", json!({"step": {"title": "Triage atlas", "prompt": "Triage the atlas issues", "agent": "claude", "cwd": "/work/infrastructure/app"}})),
+        (scout, "start_conversation", json!({"group": "Infrastructure", "node": "willow", "folder": "/work/infrastructure/app", "title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})),
+    ];
+
+    for (starter, tool, arguments) in calls {
+        let refused = swarm.call(starter, tool, arguments).await;
+        assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), INFRASTRUCTURE_OFF), "{tool}: {refused}");
+    }
+
+    assert_eq!(conversations().await, before);
+    assert_eq!(swarm.cards().await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_messenger_to_a_group_that_is_off_is_refused_naming_the_group() {
+    let mut swarm = swarm().await;
+    let (_, connection) = connect(&swarm.server, swarm.slop, swarm.infrastructure).await;
+    let (courier, _) = swarm.assistant("Courier", swarm.slop, "/work/slop/courier").await;
+    swarm.enable(&[swarm.slop]).await;
+    let user = swarm.server.user.clone();
+    let path = format!("/api/v1/group-connections/{}/messenger", connection["id"].as_str().unwrap());
+
+    let (status, refused) = user.json(user.put(&path).json(&json!({"assistant_id": courier}))).await;
+
+    assert_eq!((status, refused["message"].clone()), (409, json!(INFRASTRUCTURE_OFF)), "{refused}");
+    let (cleared, _) = user.json(user.put(&path).json(&json!({"assistant_id": null}))).await;
+    assert_eq!(cleared, 200);
+}
+
+#[tokio::test]
+async fn a_message_over_a_messenger_connection_to_a_group_that_is_off_waits_on_a_card() {
+    let mut swarm = swarm().await;
+    swarm.messenger().await;
+    swarm.enable(&[swarm.slop]).await;
+
+    let sent = swarm.call(swarm.slop_chat, "send_to_conversation", json!({"conversation": swarm.infrastructure_chat.to_string(), "message": "The atlas export is ready", "reason": "You asked for it"})).await;
+
+    assert_eq!(sent["isError"], false, "{sent}");
+    assert!(queue(&swarm.server, swarm.infrastructure_chat).await.is_empty());
+    let (_, cards) = swarm.server.user.json(swarm.server.user.get("/api/v1/message-proposals")).await;
+    assert_eq!((cards[0]["message"].clone(), cards[0]["state"].clone()), (json!("The atlas export is ready"), json!("proposed")), "{cards}");
+}
+
+#[tokio::test]
+async fn a_managed_conversation_is_in_the_swarm_only_while_its_group_is_on_and_the_change_is_streamed() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    swarm.enable(&[swarm.infrastructure]).await;
+    let off = swarm.server.conversation(scout).await;
+    assert_eq!((off["in_swarm"].clone(), off["managed_by"].clone()), (json!(false), json!(swarm.slop_chat)));
+    let mut stream = swarm.server.user.stream().await;
+
+    swarm.enable(&[swarm.slop, swarm.infrastructure]).await;
+
+    stream.until(|message| match message {
+        StreamMessage::Conversation(conversation) if conversation.id == scout && conversation.in_swarm => Some(conversation),
+        _ => None,
+    })
+    .await;
+    assert_eq!(swarm.server.conversation(scout).await["in_swarm"], true);
+    assert_eq!(swarm.server.conversation(swarm.slop_chat).await["in_swarm"], false);
+}
+
+#[tokio::test]
+async fn a_managed_agents_round_starts_with_the_board_posts_its_group_may_read() {
+    let mut swarm = swarm().await;
+
+    for (group_id, text) in [(swarm.slop, "Release notes drafted"), (swarm.infrastructure, "Rotated the willow certificates")] {
+        let (status, post) = swarm.server.user.json(swarm.server.user.post("/api/v1/swarm/posts").json(&json!({"text": text, "group_id": group_id}))).await;
+        assert_eq!(status, 201, "{post}");
+    }
+
+    let starter = swarm.swarm_agent("Release scout").await;
+    let agent = swarm.starts(starter, "Triage atlas").await;
+    swarm.link.start_session(agent, "acp-triage").await;
+    let first = team::next_prompt(&mut swarm.link, agent).await;
+
+    assert!(first.contains("Triage the atlas issues") && first.contains("Swarm board") && first.contains("Release notes drafted"), "{first}");
+    assert!(first.contains("Post what you find this round with swarm_post"), "{first}");
+    assert!(!first.contains("Rotated the willow certificates"), "{first}");
+    let shown = swarm.server.events(agent).await;
+    assert!(!shown.iter().any(|event| event.to_string().contains("Swarm board")), "{shown:?}");
+
+    connect(&swarm.server, swarm.infrastructure, swarm.slop).await;
+    team::end_turn(&swarm.server, &mut swarm.link, agent, "end_turn").await;
+    let sent = swarm.call(starter, "send_to_conversation", json!({"conversation": agent.to_string(), "message": "Look at orion next", "reason": "It is waiting"})).await;
+    assert_eq!(sent["isError"], false, "{sent}");
+    let second = team::next_prompt(&mut swarm.link, agent).await;
+
+    assert!(second.ends_with("Look at orion next") && second.contains("Rotated the willow certificates"), "{second}");
+
+    swarm.enable(&[swarm.infrastructure]).await;
+    team::end_turn(&swarm.server, &mut swarm.link, agent, "end_turn").await;
+    let sent = swarm.call(starter, "send_to_conversation", json!({"conversation": agent.to_string(), "message": "Then look at willow", "reason": "It is waiting"})).await;
+    assert_eq!(sent["isError"], false, "{sent}");
+    let switched_off = team::next_prompt(&mut swarm.link, agent).await;
+
+    assert!(switched_off.ends_with("Then look at willow") && !switched_off.contains("Swarm board"), "{switched_off}");
+}
+
+#[tokio::test]
+async fn the_overseer_posts_the_agents_it_starts_and_stops() {
+    let mut swarm = swarm().await;
+    let (_, overseer_chat) = swarm.overseer("Overseer").await;
+
+    let started = swarm.call(overseer_chat, "swarm_start_agent", json!({"title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})).await;
+    assert_eq!(started["isError"], false, "{started}");
+    let agent: Uuid = sqlx::query_scalar("select conversation_id from swarm_agents where started_by_conversation = $1").bind(overseer_chat).fetch_one(&swarm.server.pool).await.unwrap();
+    let stopped = swarm.call(overseer_chat, "swarm_stop_agent", json!({"conversation": agent.to_string()})).await;
+    assert_eq!(stopped["isError"], false, "{stopped}");
+
+    let posts = swarm.posts().await;
+    let posted: Vec<(&str, &str)> = posts.iter().map(|post| (post["author_name"].as_str().unwrap(), post["text"].as_str().unwrap())).collect();
+    assert_eq!(posted, [("Overseer", "Stopped Triage atlas."), ("Overseer", "Overseer started Triage atlas: Issues are waiting")]);
+}
+
+#[tokio::test]
+async fn naming_another_overseer_also_streams_the_duty_that_lost_the_role() {
+    let mut swarm = swarm().await;
+    let (successor, _) = swarm.assistant("Steward", swarm.slop, "/work/slop/steward").await;
+    let (first, _) = swarm.assistant("Overseer", swarm.slop, "/work/slop/overseer").await;
+    sqlx::query("insert into duties (assistant_id, owner, text, state, paused, branch_prefix, swarm_overseer) select id, owner, 'Keep the swarm running', 'paused', true, 'team/', true from assistants where id = $1").bind(first).execute(&swarm.server.pool).await.unwrap();
+    let user = swarm.server.user.clone();
+    let mut stream = user.stream().await;
+
+    let (status, named) = user.json(user.put(&format!("/api/v1/assistants/{successor}/duty")).json(&json!({"text": "Keep the swarm running", "swarm_overseer": true}))).await;
+    assert_eq!(status, 200, "{named}");
+
+    stream.until(|message| matches!(message, StreamMessage::DutyChanged { assistant_id } if assistant_id == first).then_some(())).await;
+    let (_, duty) = user.json(user.get(&format!("/api/v1/assistants/{first}/duty"))).await;
+    assert_eq!(duty["swarm_overseer"], false);
+}
+
+#[tokio::test]
+async fn an_overseer_can_be_set_up_again_once_the_last_one_is_archived() {
+    let swarm = swarm().await;
+    let user = &swarm.server.user;
+    let (_, archived) = user.json(user.post("/api/v1/swarm/overseer")).await;
+    let (status, body) = user.json(user.patch(&format!("/api/v1/assistants/{}", archived["id"].as_str().unwrap())).json(&json!({"archived": true}))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(swarm.graph().await["overseer_id"], Value::Null);
+
+    let (status, overseer) = user.json(user.post("/api/v1/swarm/overseer")).await;
+
+    assert_eq!(status, 201, "{overseer}");
+    assert_eq!(overseer["name"], "Overseer 2");
+    assert_eq!(swarm.graph().await["overseer_id"], overseer["id"]);
 }
