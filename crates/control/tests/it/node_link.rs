@@ -854,7 +854,7 @@ async fn an_acknowledged_prompt_is_not_sent_again() {
 
 #[tokio::test]
 async fn a_prompt_sent_while_the_turn_before_it_is_still_being_closed_is_sent_again_after_a_lost_link() {
-    let server = Server::start().await;
+    let server = Server::start_with(|config| config.database_pool_size = 8).await;
     let (mut link, conversation_id, _) = conversation_awaiting_prompt_acknowledgement(&server).await;
     let mut closing = server.pool.begin().await.unwrap();
     sqlx::query("lock table usage_turns in share mode").execute(&mut *closing).await.unwrap();

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.192
+
+- A prompt sent while the previous turn is still closing is sent again after the node's link drops, instead of being lost.
+
 ## v0.34.191
 
 - A Firewall tab, below Artefacts, checks what agents send and receive: their outgoing network requests and MCP tool call arguments, and the results and responses that come back. The Activity page lists what was caught, newest first, with filters by way and action.
