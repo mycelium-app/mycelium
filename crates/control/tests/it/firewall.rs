@@ -137,7 +137,7 @@ fn holds_part_of_the_secret(text: &str) -> bool {
 }
 
 fn keyword(way: &str, action: &str, pattern: &str) -> Value {
-    json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "pattern": pattern, "scope": {"type": "all"}})
+    json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "patterns": [pattern], "scope": {"type": "all"}})
 }
 
 async fn rules_changed(stream: &mut StreamClient) {
@@ -186,8 +186,33 @@ async fn a_tool_result_with_a_blocked_keyword_never_reaches_the_agent() {
     let events = rig.get("events").await;
 
     assert_eq!(answer, (true, "Mycelium's firewall held back this call: Internal names.".to_string()));
-    assert_eq!((events["events"][0]["way"].clone(), events["events"][0]["label"].clone()), (json!("incoming"), json!("Keyword internal-only")));
+    assert_eq!((events["events"][0]["way"].clone(), events["events"][0]["label"].clone()), (json!("incoming"), json!("Custom string")));
     assert_eq!(events["events"][0]["excerpt"], format!("Harbour plans, {MASK}"));
+}
+
+#[tokio::test]
+async fn a_custom_rule_catches_each_of_its_strings_and_the_event_names_only_the_rule() {
+    let rig = rig().await;
+    let mut rule = keyword("outgoing", "block", "harbour");
+    rule["patterns"] = json!(["harbour", " ", "lantern", "harbour"]);
+    let rule = rig.create(rule).await;
+
+    let answers = [rig.search("the harbour").await.0, rig.search("the lantern").await.0, rig.search("the coast").await.0];
+    let events = rig.get("events").await["events"].clone();
+    let (_, changed) = rig.change(&rule, json!({"patterns": ["lantern"]})).await;
+    let after = [rig.search("the harbour").await.0, rig.search("the lantern").await.0];
+
+    assert_eq!(rule["patterns"], json!(["harbour", "lantern"]));
+    assert_eq!(answers, [true, true, false]);
+    assert_eq!(events.as_array().unwrap().len(), 2);
+
+    for event in events.as_array().unwrap() {
+        assert_eq!((event["rule_name"].clone(), event["excerpt"].clone()), (json!("Internal names"), json!(format!("the {MASK}"))));
+        assert!(!event.to_string().contains("harbour") && !event.to_string().contains("lantern"), "{event}");
+    }
+
+    assert_eq!(changed["patterns"], json!(["lantern"]));
+    assert_eq!(after, [false, true]);
 }
 
 #[tokio::test]
@@ -323,7 +348,7 @@ async fn rules_can_be_added_changed_and_removed_while_built_in_ones_only_change_
 
     let created = rig.create(keyword("incoming", "log", "internal-only")).await;
     let (_, renamed) = rig.change(&created, json!({"name": "Harbour", "mcp_action": "block", "enabled": false})).await;
-    assert_eq!((renamed["name"].clone(), renamed["network_action"].clone(), renamed["mcp_action"].clone(), renamed["enabled"].clone(), renamed["pattern"].clone()), (json!("Harbour"), json!("log"), json!("block"), json!(false), json!("internal-only")));
+    assert_eq!((renamed["name"].clone(), renamed["network_action"].clone(), renamed["mcp_action"].clone(), renamed["enabled"].clone(), renamed["patterns"].clone()), (json!("Harbour"), json!("log"), json!("block"), json!(false), json!(["internal-only"])));
     assert_eq!(rig.get("rules").await["rules"][4], renamed);
 
     let secrets = rig.built_in("agent_secrets").await;
@@ -419,7 +444,7 @@ async fn a_node_gets_the_rules_when_it_connects_and_after_each_change() {
     };
 
     assert_eq!((status, on_connect.len()), (201, 4));
-    assert_eq!((after[4].kind, after[4].pattern.as_deref()), (RuleKind::Custom, Some("willow")));
+    assert_eq!((after[4].kind, after[4].patterns.clone()), (RuleKind::Custom, vec!["willow".to_string()]));
 }
 
 #[tokio::test]
