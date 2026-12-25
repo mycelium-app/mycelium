@@ -1184,6 +1184,7 @@ pub async fn connect(State(state): State<AppState>, user: AuthUser, Json(request
     let linked = find_owned(&state, row.id, user.id).await?;
     let mut forge = linked.to_proto()?;
     forge.mcp_error = mcp_error;
+    crate::firewall::changed(&state, user.id).await?;
 
     Ok((StatusCode::CREATED, Json(forge)))
 }
@@ -1264,6 +1265,7 @@ pub async fn disconnect(State(state): State<AppState>, user: AuthUser, Path(id):
 
     state.forge_cache.invalidate(id);
     state.hub.tools_changed(user.id);
+    crate::firewall::changed(&state, user.id).await?;
     state.publish(Some(user.id), mycelium_proto::stream::StreamMessage::IntegrationsChanged);
 
     Ok(StatusCode::NO_CONTENT)

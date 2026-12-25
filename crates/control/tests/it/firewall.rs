@@ -1,12 +1,13 @@
 use crate::api_access::insert_token;
 use crate::common::{NodeLink, Server, StreamClient, call_tool, eventually, serve};
+use crate::forges::{GITLAB_TOKEN, connect_without_mcp, fake_gitlab};
 use crate::group_connections::working_conversation;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{DateTime, TimeZone, Utc};
-use mycelium_proto::firewall::{EventKind, FirewallAction, FirewallEvent, MASK, RuleKind, Way};
+use mycelium_proto::firewall::{EventKind, FirewallAction, FirewallEvent, KnownSecret, MASK, RuleKind, Way};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
@@ -109,6 +110,15 @@ impl Rig {
         self.get("rules").await["rules"].as_array().unwrap().iter().find(|rule| rule["kind"] == kind).unwrap().clone()
     }
 
+    async fn automatic(&self) -> Vec<Value> {
+        self.get("rules").await["allowances"].as_array().unwrap().iter().filter(|allowance| allowance["automatic"] == true).cloned().collect()
+    }
+
+    async fn stop_allowing(&self, allowance: &Value) {
+        let (status, _) = self.server.user.json(self.server.user.delete(&format!("/api/v1/firewall/allowances/{}", allowance["id"].as_str().unwrap()))).await;
+        assert_eq!(status, 204);
+    }
+
     fn received(&self) -> Vec<Value> {
         self.atlas.received.lock().unwrap().clone()
     }
@@ -125,6 +135,7 @@ impl Rig {
             rule_id,
             rule_name: "Agent secrets".into(),
             label: "Secret HUB_SECRET".into(),
+            variable: Some("HUB_SECRET".into()),
             action: FirewallAction::Block,
             request: "POST https://example.com/".into(),
             excerpt: MASK.into(),
@@ -265,6 +276,66 @@ async fn mycelium_s_own_tools_are_checked_too() {
 }
 
 #[tokio::test]
+async fn a_mycelium_key_passes_to_mycelium_s_own_tools_and_not_to_an_integration() {
+    let rig = rig().await;
+    let text = "Use myc_client_0123456789abcdef";
+
+    let own = call_tool(&rig.server, &rig.link.token, rig.conversation, "remember", json!({"text": text})).await;
+    let elsewhere = rig.search(text).await;
+
+    assert_ne!(own["isError"], true, "{own}");
+    assert_eq!(elsewhere, (true, "Mycelium's firewall held back this call: Mycelium API keys.".to_string()));
+}
+
+#[tokio::test]
+async fn a_forge_s_token_is_allowed_at_the_forge_until_the_person_removes_it() {
+    let rig = rig().await;
+    let gitlab = serve(fake_gitlab()).await;
+    let host = gitlab.trim_start_matches("http://");
+    let (status, _) = rig.server.user.json(rig.server.user.put(&format!("/api/v1/assistants/{}/secrets/WILLOW_KEY", rig.assistant)).json(&json!({"value": GITLAB_TOKEN}))).await;
+    assert_eq!(status, 200);
+
+    connect_without_mcp(&rig.server, &gitlab).await;
+    let allowed = rig.automatic().await;
+    let find = |rows: &[Value], variable: &str, rule: &Value| rows.iter().find(|row| row["variable"] == variable && row["rule_id"] == rule["id"]).cloned();
+    let (secrets, env_values) = (rig.built_in("agent_secrets").await, rig.built_in("env_values").await);
+    let by_name = find(&allowed, "GITLAB_TOKEN", &secrets).unwrap();
+    let by_value = find(&allowed, "WILLOW_KEY", &secrets).unwrap();
+
+    assert_eq!(allowed.len(), 3);
+    assert!(allowed.iter().all(|row| row["destination"] == host));
+    assert!(find(&allowed, "GITLAB_TOKEN", &env_values).is_some());
+    assert_eq!((by_name["agent_name"].clone(), by_name.get("assistant_id")), (json!("All agents"), None));
+    assert_eq!((by_value["agent_name"].clone(), by_value["assistant_id"].clone()), (json!("Orion"), json!(rig.assistant)));
+
+    rig.stop_allowing(&by_name).await;
+    connect_without_mcp(&rig.server, &gitlab).await;
+
+    let after = rig.automatic().await;
+    assert_eq!((after.len(), find(&after, "GITLAB_TOKEN", &secrets)), (2, None));
+}
+
+#[tokio::test]
+async fn a_node_s_well_known_secrets_are_allowed_only_at_their_own_service_and_stay_removed() {
+    let mut rig = rig().await;
+    let known = |variable: &str, hosts: &[&str]| KnownSecret { rule_kind: RuleKind::EnvValues, variable: variable.into(), hosts: hosts.iter().map(ToString::to_string).collect() };
+    let report = NodeToControl::FirewallKnownSecrets { conversation_id: rig.conversation, variables: vec![known("TELEGRAM_BOT_TOKEN", &["api.telegram.org", "example.org"]), known("HUB_SECRET", &["example.org"])] };
+    let rule_id = rig.built_in("env_values").await["id"].as_str().unwrap().parse().unwrap();
+
+    rig.link.send(report.clone()).await;
+    let allowed = eventually("the allowance", || async { Some(rig.automatic().await).filter(|allowed| !allowed.is_empty()) }).await;
+    rig.stop_allowing(&allowed[0]).await;
+    rig.link.send(report).await;
+    let after = rig.from_the_node(rule_id);
+    rig.link.send(NodeToControl::FirewallEvent(after)).await;
+    eventually("the event after the second report", || async { rig.get("events").await["events"].as_array().unwrap().first().cloned() }).await;
+
+    assert_eq!(allowed.len(), 1);
+    assert_eq!((allowed[0]["variable"].clone(), allowed[0]["destination"].clone()), (json!("TELEGRAM_BOT_TOKEN"), json!("api.telegram.org")));
+    assert_eq!(rig.automatic().await, Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn allow_once_lets_exactly_one_call_through() {
     let rig = rig().await;
     rig.search(SECRET).await;
@@ -302,6 +373,7 @@ async fn allowing_an_agent_at_one_destination_lasts_until_the_person_removes_it(
     assert_eq!((first.0, second.0, elsewhere["isError"].clone()), (false, false, json!(true)));
     assert_eq!(listed, json!([allowance]));
     assert_eq!((listed[0]["rule_id"].clone(), listed[0]["destination"].clone()), (rig.built_in("agent_secrets").await["id"].clone(), json!("Atlas · search")));
+    assert_eq!((listed[0]["variable"].clone(), listed[0]["automatic"].clone()), (json!("HUB_SECRET"), json!(false)));
     assert_eq!((listed[0]["assistant_id"].clone(), listed[0]["agent_name"].clone()), (json!(rig.assistant), json!("Orion")));
     assert!(listed[0]["created_at"].as_str().unwrap().parse::<DateTime<Utc>>().is_ok());
     assert_eq!(withdrawn, 204);
@@ -429,7 +501,8 @@ async fn a_node_gets_the_rules_when_it_connects_and_after_each_change() {
     link.hello(vec![]).await;
 
     let on_connect = loop {
-        if let ControlToNode::FirewallRules { rules, mycelium_key_prefixes, .. } = link.raw().await {
+        if let ControlToNode::FirewallRules { rules, mycelium_key_prefixes, control_host, .. } = link.raw().await {
+            assert_eq!(control_host.as_deref(), Some(server.base.trim_start_matches("http://")));
             assert!(mycelium_key_prefixes.contains(&"myc_session_".to_string()));
             break rules;
         }

@@ -13,6 +13,41 @@ pub const LONGEST_EXCERPT: usize = 400;
 const SHORTEST_KEY_BODY: usize = 12;
 const FRAGMENT: usize = 4;
 const EXCERPT_LEAD: usize = 120;
+const KNOWN_HOSTS: [(&[&str], &[&str]); 24] = [
+    (&["GITHUB_TOKEN", "GH_TOKEN"], &["github.com", "api.github.com"]),
+    (&["TELEGRAM_*_TOKEN", "TELEGRAM_TOKEN"], &["api.telegram.org"]),
+    (&["SLACK_*_TOKEN", "SLACK_TOKEN"], &["slack.com"]),
+    (&["DISCORD_*_TOKEN", "DISCORD_TOKEN"], &["discord.com", "gateway.discord.gg"]),
+    (&["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"], &["api.anthropic.com"]),
+    (&["OPENAI_API_KEY"], &["api.openai.com"]),
+    (&["GEMINI_API_KEY"], &["generativelanguage.googleapis.com"]),
+    (&["MISTRAL_API_KEY"], &["api.mistral.ai"]),
+    (&["OPENROUTER_API_KEY"], &["openrouter.ai"]),
+    (&["DEEPSEEK_API_KEY"], &["api.deepseek.com"]),
+    (&["GROQ_API_KEY"], &["api.groq.com"]),
+    (&["XAI_API_KEY"], &["api.x.ai"]),
+    (&["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"], &["huggingface.co"]),
+    (&["NPM_TOKEN"], &["registry.npmjs.org"]),
+    (&["CARGO_REGISTRY_TOKEN"], &["crates.io"]),
+    (&["CLOUDFLARE_API_TOKEN"], &["api.cloudflare.com"]),
+    (&["DIGITALOCEAN_TOKEN", "DIGITALOCEAN_ACCESS_TOKEN"], &["api.digitalocean.com"]),
+    (&["VERCEL_TOKEN"], &["api.vercel.com"]),
+    (&["STRIPE_API_KEY", "STRIPE_SECRET_KEY"], &["api.stripe.com"]),
+    (&["SENTRY_AUTH_TOKEN"], &["sentry.io"]),
+    (&["LINEAR_API_KEY"], &["api.linear.app"]),
+    (&["NOTION_TOKEN", "NOTION_API_KEY"], &["api.notion.com"]),
+    (&["RESEND_API_KEY"], &["api.resend.com"]),
+    (&["SENDGRID_API_KEY"], &["api.sendgrid.com"]),
+];
+
+pub fn known_hosts(variable: &str) -> &'static [&'static str] {
+    let names = |pattern: &str| match pattern.split_once('*') {
+        Some((start, end)) => variable.strip_prefix(start).and_then(|rest| rest.strip_suffix(end)).is_some_and(|middle| !middle.is_empty()),
+        None => variable == pattern,
+    };
+
+    KNOWN_HOSTS.iter().find(|(patterns, _)| patterns.iter().any(|pattern| names(pattern))).map_or(&[], |(_, hosts)| *hosts)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,17 +175,22 @@ pub struct Allowance {
     pub conversation_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
     pub once: bool,
+    #[serde(default)]
+    pub automatic: bool,
 }
 
 impl Allowance {
-    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, destination: &str, stored_destination: &str) -> bool {
+    fn lets_through(&self, rule_id: Uuid, context: &SessionContext, variable: Option<&str>, destination: &str, stored_destination: &str) -> bool {
         let names_agent = self.assistant_id.is_some() || self.conversation_id.is_some();
 
-        names_agent
+        (names_agent || self.automatic)
             && self.rule_id == rule_id
             && self.assistant_id.is_none_or(|id| context.assistant_id == Some(id))
             && self.conversation_id.is_none_or(|id| context.conversation_id == id)
+            && self.variable.as_deref().is_none_or(|allowed| variable == Some(allowed))
             && self.destination.as_deref().is_none_or(|allowed| allowed == destination || allowed == stored_destination)
     }
 }
@@ -168,6 +208,8 @@ pub struct FirewallEvent {
     pub rule_id: Uuid,
     pub rule_name: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
     pub action: FirewallAction,
     pub request: String,
     pub excerpt: String,
@@ -225,6 +267,13 @@ pub struct AllowFirewallEventRequest {
     pub once: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownSecret {
+    pub rule_kind: RuleKind,
+    pub variable: String,
+    pub hosts: Vec<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct SessionContext {
     pub conversation_id: Uuid,
@@ -254,6 +303,7 @@ pub struct Match {
     pub rule_id: Uuid,
     pub rule_name: String,
     pub label: String,
+    pub variable: Option<String>,
     pub action: FirewallAction,
     pub range: Range<usize>,
 }
@@ -287,6 +337,7 @@ pub struct Filtered {
 pub struct RuleSet {
     pub rules: Vec<FirewallRule>,
     pub mycelium_key_prefixes: Vec<String>,
+    pub control_host: Option<String>,
     pub allowances: Vec<Allowance>,
 }
 
@@ -298,17 +349,22 @@ impl RuleSet {
         for rule in self.rules.iter().filter(|rule| rule.enabled && rule.way == way && rule.scope.covers(context.assistant_id, context.group_id)) {
             let found = self.found(rule, context, text);
 
-            if found.is_empty() {
+            let to_control = rule.kind == RuleKind::MyceliumKeys && self.control_host.as_deref() == Some(destination);
+
+            if found.is_empty() || to_control {
                 continue;
             }
 
             let stored_destination = self.masked(context, destination);
-            let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, destination, &stored_destination)).collect();
 
-            match applying.iter().find(|allowance| !allowance.once).or(applying.first()) {
-                Some(allowance) if allowance.once => allowances.push(allowance.id),
-                Some(_) => {}
-                None => matches.extend(found.into_iter().map(|(label, range)| Match { rule_id: rule.id, rule_name: rule.name.clone(), label, action: rule.action_on(kind), range })),
+            for (variable, label, range) in found {
+                let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, variable.as_deref(), destination, &stored_destination)).collect();
+
+                match applying.iter().find(|allowance| !allowance.once).or(applying.first()) {
+                    Some(allowance) if allowance.once && !allowances.contains(&allowance.id) => allowances.push(allowance.id),
+                    Some(_) => {}
+                    None => matches.push(Match { rule_id: rule.id, rule_name: rule.name.clone(), label, variable, action: rule.action_on(kind), range }),
+                }
             }
         }
 
@@ -339,6 +395,7 @@ impl RuleSet {
             rule_id: found.rule_id,
             rule_name: found.rule_name.clone(),
             label: found.label.clone(),
+            variable: found.variable.clone(),
             action: found.action,
             request: mask(exchange.request, &hidden(exchange.request)),
             excerpt: excerpt(text, hidden(text), &found.range),
@@ -386,13 +443,15 @@ impl RuleSet {
         }
     }
 
-    fn found(&self, rule: &FirewallRule, context: &SessionContext, text: &str) -> Vec<(String, Range<usize>)> {
+    fn found(&self, rule: &FirewallRule, context: &SessionContext, text: &str) -> Vec<(Option<String>, String, Range<usize>)> {
+        let named = |values: &[(String, String)], shortest: usize, what: &str| named_ranges(text, values, shortest).into_iter().map(|(name, range)| (Some(name.to_string()), format!("{what} {name}"), range)).collect();
+
         match rule.kind {
-            RuleKind::MyceliumKeys => self.key_ranges(text).into_iter().map(|range| ("Mycelium API key".to_string(), range)).collect(),
-            RuleKind::AgentSecrets => named_ranges(text, &context.secrets, SHORTEST_SECRET, "Secret"),
-            RuleKind::EnvValues => named_ranges(text, &context.env_values, SHORTEST_ENV_VALUE, ".env value"),
-            RuleKind::Emails => email_ranges(text).into_iter().map(|range| (format!("Email {MASK}"), range)).collect(),
-            RuleKind::Custom => rule.patterns.iter().flat_map(|pattern| occurrences(text, pattern)).map(|range| ("Custom string".to_string(), range)).collect(),
+            RuleKind::MyceliumKeys => self.key_ranges(text).into_iter().map(|range| (None, "Mycelium API key".to_string(), range)).collect(),
+            RuleKind::AgentSecrets => named(&context.secrets, SHORTEST_SECRET, "Secret"),
+            RuleKind::EnvValues => named(&context.env_values, SHORTEST_ENV_VALUE, ".env value"),
+            RuleKind::Emails => email_ranges(text).into_iter().map(|range| (None, format!("Email {MASK}"), range)).collect(),
+            RuleKind::Custom => rule.patterns.iter().flat_map(|pattern| occurrences(text, pattern)).map(|range| (None, "Custom string".to_string(), range)).collect(),
         }
     }
 
@@ -411,7 +470,7 @@ impl RuleSet {
 
     fn sensitive(&self, context: &SessionContext, text: &str) -> Vec<Range<usize>> {
         let secrets: Vec<&str> = context.secrets.iter().map(|(_, value)| value.as_str()).collect();
-        let named = named_ranges(text, &context.secrets, SHORTEST_SECRET, "").into_iter().chain(named_ranges(text, &context.env_values, SHORTEST_ENV_VALUE, "")).map(|(_, range)| range);
+        let named = named_ranges(text, &context.secrets, SHORTEST_SECRET).into_iter().chain(named_ranges(text, &context.env_values, SHORTEST_ENV_VALUE)).map(|(_, range)| range);
 
         named.chain(fragment_ranges(text, &secrets)).chain(self.key_ranges(text)).chain(email_ranges(text)).collect()
     }
@@ -483,7 +542,7 @@ fn occurrences(text: &str, wanted: &str) -> Vec<Range<usize>> {
     text.match_indices(wanted).map(|(start, found)| start..start + found.len()).collect()
 }
 
-fn named_ranges(text: &str, named: &[(String, String)], shortest: usize, what: &str) -> Vec<(String, Range<usize>)> {
+fn named_ranges<'a>(text: &str, named: &'a [(String, String)], shortest: usize) -> Vec<(&'a str, Range<usize>)> {
     let mut found = Vec::new();
 
     for (name, value) in named {
@@ -495,7 +554,7 @@ fn named_ranges(text: &str, named: &[(String, String)], shortest: usize, what: &
 
         for form in written_forms(value) {
             for range in occurrences(text, &form) {
-                found.push((format!("{what} {name}"), range));
+                found.push((name.as_str(), range));
             }
         }
     }
@@ -589,7 +648,7 @@ mod tests {
     }
 
     fn rules(rules: Vec<FirewallRule>) -> RuleSet {
-        RuleSet { rules, mycelium_key_prefixes: MYCELIUM_KEY_PREFIXES.map(String::from).to_vec(), allowances: Vec::new() }
+        RuleSet { rules, mycelium_key_prefixes: MYCELIUM_KEY_PREFIXES.map(String::from).to_vec(), control_host: Some("mycelium.example.com".into()), allowances: Vec::new() }
     }
 
     fn session() -> SessionContext {
@@ -662,6 +721,34 @@ mod tests {
     }
 
     #[test]
+    fn a_mycelium_key_passes_to_the_control_plane_only() {
+        let rules = rules(vec![rule(RuleKind::MyceliumKeys, Way::Outgoing, FirewallAction::Block, &[])]);
+        let sent = |destination: &str| rules.check(&session(), Way::Outgoing, EventKind::Network, destination, "Bearer myc_client_0123456789abcdef").action;
+
+        assert_eq!((sent("mycelium.example.com"), sent("example.com")), (None, Some(FirewallAction::Block)));
+    }
+
+    #[test]
+    fn a_secret_passes_to_its_own_service_and_nowhere_else() {
+        let secrets = rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[]);
+        let own = known_hosts("GITHUB_TOKEN").iter().map(|host| Allowance { id: Uuid::new_v4(), rule_id: secrets.id, assistant_id: None, conversation_id: None, destination: Some(host.to_string()), variable: Some("GITHUB_TOKEN".into()), once: false, automatic: true });
+        let rules = RuleSet { allowances: own.collect(), ..rules(vec![secrets]) };
+        let context = SessionContext { secrets: vec![("GITHUB_TOKEN".into(), SECRET.into()), ("HUB_SECRET".into(), "willow-orion-42".into())], ..session() };
+        let sent = |destination: &str, text: &str| rules.check(&context, Way::Outgoing, EventKind::Network, destination, text);
+
+        assert_eq!(sent("api.github.com", SECRET).action, None);
+        assert_eq!(sent("example.org", SECRET).action, Some(FirewallAction::Block));
+        assert_eq!(sent("api.github.com", &format!("{SECRET} willow-orion-42")).matches.iter().map(|found| found.variable.as_deref()).collect::<Vec<_>>(), [Some("HUB_SECRET")]);
+    }
+
+    #[test]
+    fn a_well_known_variable_names_its_service() {
+        assert_eq!(known_hosts("GH_TOKEN"), ["github.com", "api.github.com"]);
+        assert_eq!((known_hosts("TELEGRAM_BOT_TOKEN"), known_hosts("TELEGRAM_TOKEN")), (known_hosts("TELEGRAM_WILLOW_TOKEN"), ["api.telegram.org"].as_slice()));
+        assert!(["TELEGRAM_BOT_NAME", "GITLAB_TOKEN", "MY_GITHUB_TOKEN", ""].iter().all(|variable| known_hosts(variable).is_empty()));
+    }
+
+    #[test]
     fn a_scoped_rule_leaves_other_agents_alone() {
         let context = session();
         let mut keyword = rule(RuleKind::Custom, Way::Incoming, FirewallAction::Block, &["internal-only"]);
@@ -693,7 +780,7 @@ mod tests {
         let context = session();
         let secret = rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[]);
         let keyword = rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Block, &["internal-only"]);
-        let allowance = Allowance { id: Uuid::new_v4(), rule_id: secret.id, assistant_id: context.assistant_id, conversation_id: None, destination: Some("example.com".into()), once: true };
+        let allowance = Allowance { id: Uuid::new_v4(), rule_id: secret.id, assistant_id: context.assistant_id, conversation_id: None, destination: Some("example.com".into()), variable: Some("HUB_SECRET".into()), once: true, automatic: false };
         let mut rules = rules(vec![secret, keyword]);
         rules.allowances = vec![allowance.clone()];
 
