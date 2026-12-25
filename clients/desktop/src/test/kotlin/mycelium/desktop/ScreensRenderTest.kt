@@ -190,6 +190,7 @@ class ScreensRenderTest {
         val store = Store(fakeApi(extra = mapOf("/conversations" to "[$withItems,$flagged]", "/events" to "[]")), scopes.create())
 
         runBlocking { store.refresh() }
+        mycelium.ui.inboxMemory(store).section = mycelium.ui.InboxSection.ToDo
 
         assertTrue(renderAt("inbox-action-items", true, false) { Shell(store, PlatformStub, me, onSignOut = {}, initialRoute = Route.Inbox) }.length() > 10_000)
     }

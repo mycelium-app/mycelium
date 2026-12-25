@@ -91,7 +91,7 @@ fun HistorySort.after(clicked: HistoryColumn): HistorySort {
 }
 
 fun historyOptions(rows: List<HistoryEntry>): HistoryOptions = HistoryOptions(
-    projects = rows.map { it.project }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() },
+    projects = rows.map { it.project }.distinct().sortedWith(compareBy({ it.isEmpty() }, { it.lowercase() })),
     nodes = rows.map { it.node }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() },
     agents = rows.map { it.agent }.filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() },
 )

@@ -101,11 +101,12 @@ class HistoryModelTest {
     }
 
     @Test
-    fun optionsListEachValueOnceWithoutBlanks() {
+    fun optionsListEachValueOnceWithNoProjectLast() {
         val rows = listOf(entry("a", project = "pangolin"), entry("b", project = "Okapi"), entry("c", project = "okapi"), entry("d", project = "", node = ""))
         val options = historyOptions(rows)
 
-        assertEquals(listOf("okapi", "Okapi", "pangolin").sortedBy { it.lowercase() }.toSet(), options.projects.toSet())
+        assertEquals(setOf("okapi", "Okapi", "pangolin", ""), options.projects.toSet())
+        assertEquals("", options.projects.last())
         assertEquals(listOf("laptop"), options.nodes)
         assertEquals(listOf("Claude Code"), options.agents)
     }

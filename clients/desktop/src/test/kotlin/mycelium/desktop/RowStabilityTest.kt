@@ -52,6 +52,7 @@ import mycelium.ui.MyceliumTheme
 import mycelium.ui.NodesSettings
 import mycelium.ui.ProjectFilter
 import mycelium.ui.ProjectIcon
+import mycelium.ui.Route
 import mycelium.ui.Shell
 import mycelium.ui.TextInput
 import mycelium.ui.ThreadImageView
@@ -119,7 +120,7 @@ class RowStabilityTest {
                 else -> "{}"
             }
         }
-        rule.setContent { MyceliumTheme(true) { Shell(store, StablePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, StablePlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Pipeline Steady row").fetchSemanticsNodes().isNotEmpty() }
 
         return store

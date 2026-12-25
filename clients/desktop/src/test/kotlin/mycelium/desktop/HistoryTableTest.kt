@@ -123,7 +123,7 @@ class HistoryTableTest {
     fun filteringByNodeHidesConversationsFromOtherNodes() {
         showHistory()
 
-        pickMenuItem("Filter by node", "laptop")
+        rule.onNodeWithContentDescription("laptop").performClick()
         rule.waitForIdle()
 
         assertEquals(listOf("Plan the rollout"), rowTitles())

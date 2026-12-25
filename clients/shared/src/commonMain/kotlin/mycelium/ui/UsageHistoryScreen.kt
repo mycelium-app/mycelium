@@ -105,6 +105,8 @@ fun UsageHistoryScreen(store: Store) {
         }
 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
+            TokenSpend(store)
+
             if (loaded.accounts.isEmpty()) {
                 Label("No account has reported usage yet.", color = colors.textMuted)
 

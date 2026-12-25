@@ -81,6 +81,7 @@ class RailActiveStateTest {
     }
 
     private fun openTheConversation() {
+        rule.onNode(sidebarMode("Workspaces")).performClick()
         rule.onNodeWithText("Fix the build").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix the build").fetchSemanticsNodes().size == 2 }
     }

@@ -470,7 +470,7 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
         store.wellness.presence = activityTargetOf(route, state)
     }
     var drawerOpen by remember { mutableStateOf(false) }
-    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = false }
+    val tab = rememberSidebarTab(route, state) { route = it; drawerOpen = it != Route.Swarm }
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
@@ -699,7 +699,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
-                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
+                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
                     is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
@@ -808,6 +808,10 @@ internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 internal const val SwarmMode = "Swarm"
 
+private const val InboxTab = "Inbox"
+private const val IssuesTab = "Issues"
+private const val HistoryTab = "History"
+
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
 @Composable
@@ -839,6 +843,13 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     else -> null
 }
 
+private fun pageTabOf(route: Route): String? = when (route) {
+    Route.Inbox -> InboxTab
+    Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
+    Route.Archive -> HistoryTab
+    else -> null
+}
+
 @Composable
 private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, tab: SidebarTabChoice, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val colors = MyTheme.colors
@@ -858,7 +869,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val openChats = if (appClosed) emptyList() else state.conversations.values.filterNot { hours.closed(it.groupId) }
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
-    val mode = tab.value
+    val mode = pageTabOf(route) ?: tab.value
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
@@ -908,6 +919,20 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
         if (mode == SwarmMode) {
             SwarmBoard(store, state, scope, onRoute, Modifier.weight(1f).fillMaxWidth())
+
+            return@Column
+        }
+
+        if (pageTabOf(route) != null) {
+            val fill = Modifier.weight(1f).fillMaxWidth()
+
+            when (mode) {
+                InboxTab -> InboxSidebar(store, state, scope, onRoute, fill)
+                IssuesTab -> IssuesSidebar(store, state, scope, onRoute, fill)
+                HistoryTab -> HistorySidebar(store, state, onRoute, fill)
+            }
+
+            BreakReminder(store)
 
             return@Column
         }
@@ -970,10 +995,15 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        val wellness by store.wellness.state.collectAsState()
-
-        BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
+        BreakReminder(store)
     }
+}
+
+@Composable
+private fun BreakReminder(store: Store) {
+    val wellness by store.wellness.state.collectAsState()
+
+    BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
 }
 
 private fun LazyListScope.conversationRows(

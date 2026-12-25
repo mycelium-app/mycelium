@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import mycelium.api.Me
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
 
@@ -31,7 +32,7 @@ class StartBreakNowTest {
     private fun openWellness() {
         val store = server.store(scopes.create(), platform)
 
-        rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Personal chat").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Wellness & Learning").performClick()
         rule.waitUntil(5_000) { rule.onAllNodes(startBreakNow).fetchSemanticsNodes().isNotEmpty() }
