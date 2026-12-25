@@ -169,7 +169,7 @@ async fn an_address_in_an_agent_s_email_goes_through_unchanged_and_is_logged_mas
     assert_eq!(sent["isError"], false, "{sent}");
     assert!(mail.sent.lock().unwrap()[0].contains("To: grace@example.com"));
     assert_eq!(events.len(), 1);
-    assert_eq!((events[0]["rule_name"].clone(), events[0]["action"].clone(), events[0]["destination"].clone()), (json!("Email addresses"), json!("log"), json!("Mail · send_message")));
+    assert_eq!((events[0]["rule_name"].clone(), events[0]["action"].clone(), events[0]["destination"].clone()), (json!("Emails"), json!("log"), json!("Mail · send_message")));
     assert!(!caught.to_string().contains("grace@"), "{caught}");
 }
 

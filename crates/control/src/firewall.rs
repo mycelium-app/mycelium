@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use mycelium_proto::firewall::{
-    AllowFirewallEventRequest, Allowance, CreateFirewallRuleRequest, EventKind, Exchange, FirewallAction, FirewallEvent, FirewallEvents, FirewallRule, FirewallRules, LONGEST_EXCERPT, MYCELIUM_KEY_PREFIXES, RuleKind, RuleScope, RuleSet, SessionContext, UpdateFirewallRuleRequest, Way,
+    AllowFirewallEventRequest, Allowance, CreateFirewallRuleRequest, EventKind, Exchange, FirewallAction, FirewallEvent, FirewallEvents, FirewallRule, FirewallRules, LONGEST_EXCERPT, ListedAllowance, MYCELIUM_KEY_PREFIXES, RuleKind, RuleScope, RuleSet, SessionContext, UpdateFirewallRuleRequest, Way,
     mask_fragments,
 };
 use mycelium_proto::link::ControlToNode;
@@ -23,12 +23,12 @@ const LONGEST_PATTERN: usize = 500;
 const LONGEST_FIELD: usize = 500;
 const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, pattern, all_agents, assistant_ids, group_ids, enabled";
 const EVENT_COLUMNS: &str = "id, at, way, conversation_id, assistant_id, destination, kind, rule_id, rule_name, label, action, request, excerpt";
-const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, once";
+const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, once, created_at, coalesce((select a.name from assistants a where a.id = firewall_allowances.assistant_id), (select c.title from conversations c where c.id = firewall_allowances.conversation_id), '') as agent_name";
 const BUILT_IN_RULES: [(RuleKind, &str, FirewallAction, FirewallAction); 4] = [
     (RuleKind::MyceliumKeys, "Mycelium API keys", FirewallAction::Block, FirewallAction::Block),
     (RuleKind::AgentSecrets, "Agent secrets", FirewallAction::Block, FirewallAction::Block),
     (RuleKind::EnvValues, ".env values", FirewallAction::Block, FirewallAction::Block),
-    (RuleKind::Emails, "Email addresses", FirewallAction::Redact, FirewallAction::Log),
+    (RuleKind::Emails, "Emails", FirewallAction::Redact, FirewallAction::Log),
 ];
 
 #[derive(sqlx::FromRow)]
@@ -102,11 +102,15 @@ struct AllowanceRow {
     conversation_id: Option<Uuid>,
     destination: Option<String>,
     once: bool,
+    created_at: DateTime<Utc>,
+    agent_name: String,
 }
 
 impl AllowanceRow {
-    fn to_proto(self) -> Allowance {
-        Allowance { id: self.id, rule_id: self.rule_id, assistant_id: self.assistant_id, conversation_id: self.conversation_id, destination: self.destination, once: self.once }
+    fn to_proto(self) -> ListedAllowance {
+        let allowance = Allowance { id: self.id, rule_id: self.rule_id, assistant_id: self.assistant_id, conversation_id: self.conversation_id, destination: self.destination, once: self.once };
+
+        ListedAllowance { allowance, agent_name: self.agent_name, created_at: self.created_at }
     }
 }
 
@@ -185,14 +189,26 @@ async fn owned_rule(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<Firewa
     row.ok_or_else(|| ApiError::not_found("That rule"))?.to_proto()
 }
 
-async fn allowances_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<Allowance>> {
+async fn allowances_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<ListedAllowance>> {
     let rows = sqlx::query_as::<_, AllowanceRow>(sqlx::AssertSqlSafe(format!("select {ALLOWANCE_COLUMNS} from firewall_allowances where owner = $1 and used_at is null order by created_at, id"))).bind(owner).fetch_all(&state.pool).await?;
 
     Ok(rows.into_iter().map(AllowanceRow::to_proto).collect())
 }
 
+async fn rule_set(state: &AppState, owner: Uuid) -> ApiResult<RuleSet> {
+    let allowances = allowances_of(state, owner).await?.into_iter().map(|listed| listed.allowance).collect();
+
+    Ok(RuleSet { rules: rules_of(state, owner).await?, mycelium_key_prefixes: MYCELIUM_KEY_PREFIXES.map(String::from).to_vec(), allowances })
+}
+
+fn midnight(state: &AppState) -> DateTime<Utc> {
+    (state.config.clock)().date_naive().and_time(chrono::NaiveTime::MIN).and_utc()
+}
+
 async fn rules_message(state: &AppState, owner: Uuid) -> ApiResult<ControlToNode> {
-    Ok(ControlToNode::FirewallRules { owner, rules: rules_of(state, owner).await?, mycelium_key_prefixes: MYCELIUM_KEY_PREFIXES.map(String::from).to_vec(), allowances: allowances_of(state, owner).await? })
+    let RuleSet { rules, mycelium_key_prefixes, allowances } = rule_set(state, owner).await?;
+
+    Ok(ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, allowances })
 }
 
 async fn agent_message(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<(Uuid, ControlToNode)>> {
@@ -352,7 +368,7 @@ impl<'a> ToolGuard<'a> {
         let exchange = Exchange { at: (self.state.config.clock)(), way, kind: EventKind::Mcp, destination: &self.destination, request: self.tool };
 
         loop {
-            let rules = RuleSet { rules: rules_of(self.state, self.owner).await?, mycelium_key_prefixes: MYCELIUM_KEY_PREFIXES.map(String::from).to_vec(), allowances: allowances_of(self.state, self.owner).await? };
+            let rules = rule_set(self.state, self.owner).await?;
             let filtered = rules.filter(&self.context, &exchange, value);
 
             if !filtered.allowances.is_empty() {
@@ -379,7 +395,9 @@ impl<'a> ToolGuard<'a> {
 }
 
 pub async fn list_rules(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<FirewallRules>> {
-    Ok(Json(FirewallRules { rules: rules_of(&state, user.id).await?, allowances: allowances_of(&state, user.id).await? }))
+    let caught = sqlx::query_as::<_, (Uuid, i64)>("select rule_id, count(*) from firewall_events where owner = $1 and at >= $2 group by rule_id").bind(user.id).bind(midnight(&state)).fetch_all(&state.pool).await?;
+
+    Ok(Json(FirewallRules { rules: rules_of(&state, user.id).await?, allowances: allowances_of(&state, user.id).await?, today: caught.into_iter().collect() }))
 }
 
 pub async fn create_rule(State(state): State<AppState>, user: AuthUser, Json(request): Json<CreateFirewallRuleRequest>) -> ApiResult<(StatusCode, Json<FirewallRule>)> {
@@ -470,14 +488,13 @@ pub async fn list_events(State(state): State<AppState>, user: AuthUser, Query(qu
     .bind(query.limit.unwrap_or(PAGE).clamp(1, LONGEST_PAGE))
     .fetch_all(&state.pool)
     .await?;
-    let midnight = (state.config.clock)().date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
-    let today = sqlx::query_scalar::<_, i64>("select count(*) from firewall_events where owner = $1 and at >= $2").bind(user.id).bind(midnight).fetch_one(&state.pool).await?;
+    let today = sqlx::query_scalar::<_, i64>("select count(*) from firewall_events where owner = $1 and at >= $2").bind(user.id).bind(midnight(&state)).fetch_one(&state.pool).await?;
     let events = rows.into_iter().map(EventRow::to_proto).collect::<ApiResult<Vec<_>>>()?;
 
     Ok(Json(FirewallEvents { events, today }))
 }
 
-pub async fn allow_event(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<AllowFirewallEventRequest>) -> ApiResult<(StatusCode, Json<Allowance>)> {
+pub async fn allow_event(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<AllowFirewallEventRequest>) -> ApiResult<(StatusCode, Json<ListedAllowance>)> {
     user.require_full_access()?;
 
     let event = sqlx::query_as::<_, EventRow>(sqlx::AssertSqlSafe(format!("select {EVENT_COLUMNS} from firewall_events where id = $1 and owner = $2"))).bind(id).bind(user.id).fetch_optional(&state.pool).await?;
@@ -495,15 +512,14 @@ pub async fn allow_event(State(state): State<AppState>, user: AuthUser, Path(id)
         return Err(ApiError::not_found("That agent"));
     }
 
-    let destination = request.once.then_some(event.destination);
     let existing = sqlx::query_as::<_, AllowanceRow>(sqlx::AssertSqlSafe(format!(
-        "select {ALLOWANCE_COLUMNS} from firewall_allowances where owner = $1 and rule_id = $2 and assistant_id is not distinct from $3 and conversation_id is not distinct from $4 and destination is not distinct from $5 and once = $6 and used_at is null limit 1"
+        "select {ALLOWANCE_COLUMNS} from firewall_allowances where owner = $1 and rule_id = $2 and assistant_id is not distinct from $3 and conversation_id is not distinct from $4 and destination = $5 and once = $6 and used_at is null limit 1"
     )))
     .bind(user.id)
     .bind(event.rule_id)
     .bind(event.assistant_id)
     .bind(conversation_id)
-    .bind(&destination)
+    .bind(&event.destination)
     .bind(request.once)
     .fetch_optional(&state.pool)
     .await?;
@@ -517,7 +533,7 @@ pub async fn allow_event(State(state): State<AppState>, user: AuthUser, Path(id)
         .bind(event.rule_id)
         .bind(event.assistant_id)
         .bind(conversation_id)
-        .bind(&destination)
+        .bind(&event.destination)
         .bind(request.once)
         .fetch_one(&state.pool)
         .await?;

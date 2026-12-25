@@ -1,5 +1,5 @@
 use crate::api_access::insert_token;
-use crate::common::{NodeLink, Server, call_tool, eventually, serve};
+use crate::common::{NodeLink, Server, StreamClient, call_tool, eventually, serve};
 use crate::group_connections::working_conversation;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -140,6 +140,10 @@ fn keyword(way: &str, action: &str, pattern: &str) -> Value {
     json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "pattern": pattern, "scope": {"type": "all"}})
 }
 
+async fn rules_changed(stream: &mut StreamClient) {
+    stream.until(|message| matches!(message, StreamMessage::FirewallRulesChanged).then_some(())).await;
+}
+
 #[tokio::test]
 async fn a_call_carrying_an_agent_secret_is_blocked_and_the_secret_is_stored_nowhere() {
     let rig = rig().await;
@@ -242,10 +246,14 @@ async fn allow_once_lets_exactly_one_call_through() {
 
     let first = rig.allow_latest(true).await;
     let pressed_again = rig.allow_latest(true).await;
+    let mut stream = rig.server.user.stream().await;
     let allowed = rig.search(SECRET).await;
+    rules_changed(&mut stream).await;
+    let left = rig.get("rules").await["allowances"].clone();
     let after = rig.search(SECRET).await;
 
     assert_eq!(first["id"], pressed_again["id"]);
+    assert_eq!(left, json!([]));
     assert_eq!(first["destination"], "Atlas · search");
     assert_eq!(allowed, (false, "Nothing found".to_string()));
     assert_eq!(after, (true, REFUSAL.to_string()));
@@ -253,21 +261,41 @@ async fn allow_once_lets_exactly_one_call_through() {
 }
 
 #[tokio::test]
-async fn allowing_an_agent_lasts_until_the_person_withdraws_it() {
+async fn allowing_an_agent_at_one_destination_lasts_until_the_person_removes_it() {
     let rig = rig().await;
     rig.search(SECRET).await;
 
     let allowance = rig.allow_latest(false).await;
     let first = rig.search(SECRET).await;
     let second = rig.search(SECRET).await;
+    let elsewhere = call_tool(&rig.server, &rig.link.token, rig.conversation, "remember", json!({"text": SECRET})).await;
     let listed = rig.get("rules").await["allowances"].clone();
+    let caught_before = rig.get("events").await["today"].clone();
     let (withdrawn, _) = rig.server.user.json(rig.server.user.delete(&format!("/api/v1/firewall/allowances/{}", allowance["id"].as_str().unwrap()))).await;
     let after = rig.search(SECRET).await;
 
-    assert_eq!((first.0, second.0), (false, false));
+    assert_eq!((first.0, second.0, elsewhere["isError"].clone()), (false, false, json!(true)));
     assert_eq!(listed, json!([allowance]));
+    assert_eq!((listed[0]["rule_id"].clone(), listed[0]["destination"].clone()), (rig.built_in("agent_secrets").await["id"].clone(), json!("Atlas · search")));
+    assert_eq!((listed[0]["assistant_id"].clone(), listed[0]["agent_name"].clone()), (json!(rig.assistant), json!("Orion")));
+    assert!(listed[0]["created_at"].as_str().unwrap().parse::<DateTime<Utc>>().is_ok());
     assert_eq!(withdrawn, 204);
     assert_eq!(after, (true, REFUSAL.to_string()));
+    assert_eq!((caught_before, rig.get("events").await["today"].clone()), (json!(2), json!(3)));
+    assert_eq!(rig.get("rules").await["allowances"], json!([]));
+}
+
+#[tokio::test]
+async fn each_rule_counts_what_it_caught_today() {
+    let rig = rig().await;
+    let quiet = rig.create(keyword("outgoing", "block", "harbour")).await;
+    rig.search(SECRET).await;
+    rig.search(SECRET).await;
+
+    let today = rig.get("rules").await["today"].clone();
+
+    assert_eq!(today[rig.built_in("agent_secrets").await["id"].as_str().unwrap()], 2);
+    assert_eq!(today[quiet["id"].as_str().unwrap()], Value::Null);
 }
 
 #[tokio::test]
@@ -443,15 +471,17 @@ async fn an_event_about_a_conversation_on_another_node_is_dropped() {
 }
 
 #[tokio::test]
-async fn an_allowance_a_node_used_is_gone_everywhere() {
+async fn an_allowance_a_node_used_is_gone_and_the_person_s_apps_are_told() {
     let mut rig = rig().await;
     let rule_id = rig.built_in("agent_secrets").await["id"].as_str().unwrap().parse().unwrap();
     let event = rig.from_the_node(rule_id);
     rig.link.send(NodeToControl::FirewallEvent(event)).await;
     eventually("the event", || async { rig.get("events").await["events"].as_array().unwrap().first().cloned() }).await;
     let allowance = rig.allow_latest(true).await;
+    let mut stream = rig.server.user.stream().await;
 
     rig.link.send(NodeToControl::AllowanceUsed { id: allowance["id"].as_str().unwrap().parse().unwrap() }).await;
 
-    eventually("the allowance to be used up", || async { (rig.get("rules").await["allowances"] == json!([])).then_some(()) }).await;
+    rules_changed(&mut stream).await;
+    assert_eq!(rig.get("rules").await["allowances"], json!([]));
 }
