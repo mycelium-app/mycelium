@@ -22,6 +22,7 @@ enum class RowVerb(val running: String, val infinitive: String) {
     Comment("Commenting", "comment on"),
     Pin("Pinning", "pin"),
     Unpin("Unpinning", "unpin"),
+    Allow("Allowing", "allow"),
 }
 
 data class RowAction(val verb: RowVerb, val ids: Set<String>)
