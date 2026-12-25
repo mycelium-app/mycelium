@@ -85,9 +85,6 @@ data class SwarmSettings(
 )
 
 @Serializable
-data class SwarmGroupBudget(@SerialName("group_id") val groupId: String, @SerialName("daily_tokens") val dailyTokens: Long)
-
-@Serializable
 data class SwarmUsage(
     val budget: SwarmUsageBudget = SwarmUsageBudget(),
     val windows: List<SwarmUsageWindow> = emptyList(),
