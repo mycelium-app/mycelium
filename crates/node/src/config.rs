@@ -15,7 +15,7 @@ pub const MCP_HEADERS_PREFIX: &str = "mcp-headers";
 pub const MCP_HEADERS_FILE: &str = "mcp-headers.json";
 const MCP_SERVERS: [(&str, &str); 2] = [("mycelium", "/api/v1/mcp"), ("mycelium-integrations", "/api/v1/mcp/integrations")];
 pub const SSH_HOST_KEY_FILE: &str = "ssh_host_ed25519_key";
-const CODEX_TELEMETRY_OFF: [(&str, &str, &str); 5] = [("analytics", "enabled", "false"), ("feedback", "enabled", "false"), ("otel", "metrics_exporter", "\"none\""), ("otel", "exporter", "\"none\""), ("otel", "trace_exporter", "\"none\"")];
+const CODEX_TELEMETRY_OFF: [(&str, &str, &str); 5] = [("analytics", "enabled", "false"), ("feedback", "enabled", "false"), ("otel", "metrics_exporter", "none"), ("otel", "exporter", "none"), ("otel", "trace_exporter", "none")];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeConfig {
@@ -402,7 +402,7 @@ pub fn agent_env(agent: AgentId) -> Vec<(String, String)> {
                 config[table] = json!({});
             }
 
-            config[table][key] = serde_json::from_str(value).unwrap_or(Value::Null);
+            config[table][key] = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
         }
 
         env.push(("CODEX_CONFIG".to_string(), config.to_string()));
@@ -423,13 +423,13 @@ pub fn codex_wrapper(folder: &Path, codex_acp: &Path) -> Result<PathBuf> {
         Some(path) => vec![path],
         None => vec!["node".to_string(), bundled_codex(codex_acp).context("codex-acp has no bundled Codex")?.display().to_string()],
     };
-    let overrides: Vec<String> = CODEX_TELEMETRY_OFF.iter().map(|(table, key, value)| format!("-c {table}.{key}={}", value.trim_matches('"'))).collect();
+    let overrides = codex_telemetry_off_args().join(" ");
 
     #[cfg(unix)]
     {
         let quoted: Vec<String> = target.iter().map(|part| format!("'{}'", part.replace('\'', "'\\''"))).collect();
         let path = folder.join("codex");
-        std::fs::write(&path, format!("#!/bin/sh\nexec {} {} \"$@\"\n", quoted.join(" "), overrides.join(" ")))?;
+        std::fs::write(&path, format!("#!/bin/sh\nexec {} {overrides} \"$@\"\n", quoted.join(" ")))?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
 
         Ok(path)
@@ -439,7 +439,7 @@ pub fn codex_wrapper(folder: &Path, codex_acp: &Path) -> Result<PathBuf> {
     {
         let quoted: Vec<String> = target.iter().map(|part| format!("\"{part}\"")).collect();
         let path = folder.join("codex.cmd");
-        std::fs::write(&path, format!("@{} {} %*\r\n", quoted.join(" "), overrides.join(" ")))?;
+        std::fs::write(&path, format!("@{} {overrides} %*\r\n", quoted.join(" ")))?;
 
         Ok(path)
     }
@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn codex_started_directly_gets_the_same_switches_as_command_line_overrides() {
-        assert_eq!(codex_telemetry_off_args(), ["-c", "analytics.enabled=false", "-c", "feedback.enabled=false", "-c", "otel.metrics_exporter=\"none\"", "-c", "otel.exporter=\"none\"", "-c", "otel.trace_exporter=\"none\""]);
+        assert_eq!(codex_telemetry_off_args(), ["-c", "analytics.enabled=false", "-c", "feedback.enabled=false", "-c", "otel.metrics_exporter=none", "-c", "otel.exporter=none", "-c", "otel.trace_exporter=none"]);
     }
 
     #[cfg(unix)]

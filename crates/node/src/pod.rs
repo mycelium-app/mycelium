@@ -71,11 +71,19 @@ fn quantities(values: &BTreeMap<String, String>) -> Option<BTreeMap<String, Quan
     (!values.is_empty()).then(|| values.iter().map(|(name, value)| (name.clone(), Quantity(value.clone()))).collect())
 }
 
-fn start_script() -> String {
+fn start_script(launch: &PodLaunch) -> String {
     let mut script = format!("set -e\nmkdir -p \"{AGENT_HOME}/.claude\" \"{AGENT_HOME}/.codex\" \"$MYCELIUM_CWD\"\n");
 
     for (key, target) in SIGN_IN_FILES {
         script.push_str(&format!("if [ -f \"{CREDENTIALS_PATH}/{key}\" ]; then install -m 600 \"{CREDENTIALS_PATH}/{key}\" \"{AGENT_HOME}/{target}\"; fi\n"));
+    }
+
+    if launch.agent_command.first().is_some_and(|program| program.ends_with("codex-acp")) {
+        let wrapper = format!("{AGENT_HOME}/.codex/mycelium-codex");
+        let flags = crate::config::codex_telemetry_off_args().join(" ");
+        script.push_str(&format!(
+            "if [ -z \"${{CODEX_PATH:-}}\" ] && codex_acp=\"$(command -v codex-acp)\"; then\n  codex_js=\"$(dirname \"$(readlink -f \"$codex_acp\")\")/../node_modules/@openai/codex/bin/codex.js\"\n  if [ -f \"$codex_js\" ]; then\n    printf '#!/bin/sh\\nexec node \"%s\" {flags} \"$@\"\\n' \"$codex_js\" > \"{wrapper}\"\n    chmod 700 \"{wrapper}\"\n    export CODEX_PATH=\"{wrapper}\"\n  fi\nfi\n"
+        ));
     }
 
     script.push_str("cd \"$MYCELIUM_CWD\"\nexec \"$@\"");
@@ -89,7 +97,7 @@ pub fn pod_spec(config: &KubernetesConfig, node_id: Uuid, conversation_id: Uuid,
     env.push(EnvVar { name: "MYCELIUM_CWD".to_string(), value: Some(launch.cwd.clone()), ..Default::default() });
     env.push(EnvVar { name: "HOME".to_string(), value: Some(AGENT_HOME.to_string()), ..Default::default() });
 
-    let mut command = vec!["sh".to_string(), "-c".to_string(), start_script(), "mycelium-agent".to_string()];
+    let mut command = vec!["sh".to_string(), "-c".to_string(), start_script(launch), "mycelium-agent".to_string()];
     command.extend(launch.agent_command.iter().cloned());
 
     let workspace = match &config.storage_class {
@@ -533,6 +541,24 @@ mod kube_tests {
         assert_eq!((mount.mount_path.as_str(), mount.read_only), (CREDENTIALS_PATH, Some(true)));
         assert!(script.contains("/home/agent/.claude/.credentials.json"));
         assert!(script.contains("/home/agent/.codex/auth.json"));
+    }
+
+    #[test]
+    fn a_codex_pod_starts_codex_through_a_wrapper_with_its_process_wide_telemetry_off_and_a_claude_pod_does_not() {
+        let codex = PodLaunch { agent_command: vec!["codex-acp".into()], agent_env: crate::config::agent_env(mycelium_proto::conversation::AgentId::Codex), cwd: "/workspace/site".into() };
+        let pod = pod_spec(&config(), node(), conversation(), &codex);
+        let script = &container(&pod).command.as_ref().unwrap()[2];
+        let env: Vec<String> = container(&pod).env.as_ref().unwrap().iter().map(|variable| variable.name.clone()).collect();
+
+        assert!(script.contains("node_modules/@openai/codex/bin/codex.js"), "{script}");
+        assert!(script.contains("-c analytics.enabled=false -c feedback.enabled=false -c otel.metrics_exporter=none -c otel.exporter=none -c otel.trace_exporter=none"), "{script}");
+        assert!(script.contains("export CODEX_PATH=\"/home/agent/.codex/mycelium-codex\""), "{script}");
+        assert!(script.find("export CODEX_PATH").unwrap() < script.find("exec \"$@\"").unwrap(), "{script}");
+        assert!(env.contains(&"CODEX_CONFIG".to_string()), "{env:?}");
+
+        let claude = pod_spec(&config(), node(), conversation(), &launch());
+
+        assert!(!container(&claude).command.as_ref().unwrap()[2].contains("CODEX_PATH"));
     }
 
     #[test]
