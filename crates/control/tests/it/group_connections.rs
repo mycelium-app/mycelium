@@ -20,9 +20,9 @@ async fn call(server: &Server, link: &NodeLink, conversation: Uuid, tool: &str, 
 
 pub(crate) async fn working_conversation(server: &Server, link: &mut NodeLink, title: &str, folder: &str) -> Uuid {
     let conversation = server.create_conversation(link.id, Some("Plan the release")).await;
-    link.expect_start_session().await;
+    common::next_matching(link, |message| matches!(message, ControlToNode::StartSession { conversation_id, .. } if *conversation_id == conversation.id).then_some(())).await;
     link.start_session(conversation.id, &format!("acp-{}", conversation.id)).await;
-    link.expect_prompt().await;
+    common::next_matching(link, |message| matches!(message, ControlToNode::Prompt { conversation_id, .. } if *conversation_id == conversation.id).then_some(())).await;
     sqlx::query("update conversations set title = $2, cwd = $3 where id = $1").bind(conversation.id).bind(title).bind(folder).execute(&server.pool).await.unwrap();
 
     conversation.id
