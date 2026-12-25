@@ -2,9 +2,11 @@ package mycelium.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -14,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -60,15 +64,21 @@ private val SwarmJson = """{
     ${agent("backup", "Backup checker", "g-infra", status = "sleeping")},
     ${agent("infra", "Infrastructure", "g-infra")},
     ${agent("archivist", "Archivist", "g-home", status = "idle")},
+    ${agent("certs", "Certificate watcher", "g-infra", status = "sleeping")},
+    ${agent("travel", "Travel planner", "g-home", status = "idle")},
+    ${agent("reader", "Paper reader", "g-research")},
+    ${agent("bench", "Benchmark runner", "g-research")},
     ${agent("courier", "Slop to Infrastructure messenger", null, kind = "messenger", status = "sleeping", connection = ",\"connection\":{\"a_group\":\"g-slop\",\"b_group\":\"g-infra\"}")}
   ],
   "subagents":[{"id":"sub-1","parent_id":"scout","title":"Run the specs","status":"working"},{"id":"sub-2","parent_id":"scout","title":"Read the logs","status":"working"}],
-  "edges":[{"a":"scout","b":"harbour","messages":14},{"a":"harbour","b":"ledger","messages":3},{"a":"ov","b":"scout","messages":6},{"a":"courier","b":"harbour","messages":4},{"a":"courier","b":"rollout","messages":4},{"a":"rollout","b":"dns","messages":9},{"a":"ov","b":"wellness","messages":1},{"a":"manager","b":"scout","messages":8},{"a":"manager","b":"kestrel","messages":11},{"a":"manager","b":"harbour","messages":7},{"a":"gardener","b":"manager","messages":2},{"a":"flake","b":"ledger","messages":5},{"a":"ov","b":"manager","messages":9},{"a":"ov","b":"infra","messages":6},{"a":"infra","b":"rollout","messages":12},{"a":"infra","b":"backup","messages":3},{"a":"infra","b":"dns","messages":4},{"a":"courier","b":"infra","messages":5},{"a":"wellness","b":"archivist","messages":3}],
-  "groups":[{"id":"g-slop","name":"Slop"},{"id":"g-infra","name":"Infrastructure"},{"id":"g-home","name":"Personal"}],
+  "edges":[{"a":"scout","b":"harbour","messages":14},{"a":"harbour","b":"ledger","messages":3},{"a":"ov","b":"scout","messages":6},{"a":"courier","b":"harbour","messages":4},{"a":"courier","b":"rollout","messages":4},{"a":"rollout","b":"dns","messages":9},{"a":"ov","b":"wellness","messages":1},{"a":"manager","b":"scout","messages":8},{"a":"manager","b":"kestrel","messages":11},{"a":"manager","b":"harbour","messages":7},{"a":"gardener","b":"manager","messages":2},{"a":"flake","b":"ledger","messages":5},{"a":"ov","b":"manager","messages":9},{"a":"ov","b":"infra","messages":6},{"a":"infra","b":"rollout","messages":12},{"a":"infra","b":"backup","messages":3},{"a":"infra","b":"dns","messages":4},{"a":"courier","b":"infra","messages":5},{"a":"wellness","b":"archivist","messages":3},{"a":"ov","b":"reader","messages":2},{"a":"reader","b":"bench","messages":6}],
+  "groups":[{"id":"g-slop","name":"Slop"},{"id":"g-infra","name":"Infrastructure"},{"id":"g-home","name":"Personal"},{"id":"g-research","name":"Research"}],
   "messages_today":128,
   "overseer_id":"ov",
   "cap":{"daily_tokens":5000000,"used_today":1200000}
 }"""
+
+private val SwarmAgentNames = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Certificate watcher", "Travel planner", "Paper reader", "Benchmark runner", "Slop to Infrastructure messenger")
 
 private fun post(id: String, author: String, group: String?, groupName: String?, text: String, at: String, assistant: String? = null) =
     """{"id":"$id","author_kind":"agent","author_name":"$author",${assistant?.let { "\"assistant_id\":\"$it\"," }.orEmpty()}${group?.let { "\"group_id\":\"$it\",\"group_name\":\"$groupName\"," }.orEmpty()}"text":"$text","created_at":"$at"}"""
@@ -79,7 +89,7 @@ private val PostsJson = listOf(
     post("p1", "Rollout agent", "g-infra", "Infrastructure", "harbour 0.4.2 rolled out. readyz 200.", "2026-12-24T20:12:00Z"),
 ).joinToString(prefix = "[", postfix = "]")
 
-private const val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","created_at":"2026-10-22T10:00:00Z"}"""
+private val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","duty":{"state":"sleeping","paused":false,"sleep_until":"${java.time.LocalDate.now(java.time.ZoneOffset.UTC)}T10:58:00Z"},"created_at":"2026-10-22T10:00:00Z"}"""
 
 private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the swarm?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started Flake hunter for ledger. 12 agents running, 4 sleeping."}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
 
@@ -99,6 +109,8 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings
+            path.endsWith("/team-roles/location") -> HttpStatusCode.OK to "null"
+            path.endsWith("/team-roles/outlines") -> HttpStatusCode.OK to """[{"id":"o-docs","name":"Personal docs"}]"""
             path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
@@ -168,12 +180,106 @@ class SwarmTest {
     fun selectingAnAgentShowsWhatItIsDoingAndEmptySpaceClearsIt() = swarm {
         onNodeWithContentDescription("Patch scout").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Preparing a patch for #212 on harbour").fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithText("Open conversation").assertExists()
+        onNodeWithContentDescription("Open Patch scout").assertExists()
         onNodeWithContentDescription("Stop Patch scout").assertExists()
 
         onNodeWithContentDescription("Swarm graph").performTouchInput { click(Offset(width - 8f, height - 8f)) }
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun theOverseerIsANodeThatShowsWhenItWakesAndOpensItsPage() = swarm {
+        onNodeWithContentDescription("Overseer").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Sleeping until 10:58 UTC").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Open Overseer").performClick()
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first == "GET /api/v1/assistants/ov/duty" } }
+    }
+
+    private fun ComposeUiTest.label(name: String) = onNodeWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+    private fun ComposeUiTest.pull(name: String, by: Offset) {
+        onNodeWithContentDescription(name).performTouchInput {
+            down(center)
+            moveBy(by / 4f)
+            moveBy(by * 0.75f)
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun aNodeFollowsThePointerAndGoesBackToTheMiddleOnRelease() = swarm {
+        val graph = onNodeWithContentDescription("Swarm graph").fetchSemanticsNode().boundsInRoot
+        val before = label("Patch scout").center
+
+        pull("Patch scout", Offset(graph.right - 90f - before.x, graph.bottom - 40f - before.y))
+        assertEquals(graph.right - 90f, label("Patch scout").center.x, 2f)
+        assertEquals(graph.bottom - 40f, label("Patch scout").center.y, 2f)
+
+        onNodeWithContentDescription("Patch scout").performTouchInput { up() }
+        waitForIdle()
+        assertTrue(label("Patch scout").center.x < graph.right - 91f && label("Patch scout").bottom <= graph.bottom, "${label("Patch scout")} in $graph")
+    }
+
+    private fun ComposeUiTest.emptySpot(): Offset {
+        val graph = onNodeWithContentDescription("Swarm graph").fetchSemanticsNode().boundsInRoot
+        val agents = SwarmAgentNames.map { label(it) }
+        val corners = listOf(graph.bottomRight + Offset(-8f, -8f), graph.bottomLeft + Offset(8f, -8f), graph.topRight + Offset(-8f, 8f), graph.topLeft + Offset(8f, 8f))
+
+        return corners.first { corner -> agents.none { it.inflate(4f).contains(corner) } } - graph.topLeft
+    }
+
+    private fun ComposeUiTest.panOnto(name: String, target: Offset) {
+        val node = onNodeWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNode()
+        val by = target - node.positionInRoot - Offset(node.size.width / 2f, node.size.height / 2f)
+
+        val empty = emptySpot()
+
+        onNodeWithContentDescription("Swarm graph").performTouchInput {
+            down(empty)
+            moveBy(by)
+            up()
+        }
+        waitForIdle()
+
+        val moved = onNodeWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNode()
+        val graph = onNodeWithContentDescription("Swarm graph").fetchSemanticsNode().boundsInRoot
+
+        assertTrue((moved.positionInRoot + Offset(moved.size.width / 2f, moved.size.height / 2f) - target).getDistance() < 2f, "$name moved to ${moved.positionInRoot}, not $target")
+        assertTrue(moved.boundsInRoot.isEmpty || !moved.boundsInRoot.overlapsOutside(graph), "$name shows at ${moved.boundsInRoot}, outside $graph")
+    }
+
+    private fun Rect.overlapsOutside(area: Rect) = left < area.left || top < area.top || right > area.right || bottom > area.bottom
+
+    private fun ComposeUiTest.clickAt(at: Offset) {
+        onAllNodes(isRoot()).onFirst().performTouchInput { click(at) }
+        waitForIdle()
+        assertTrue(onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isEmpty(), "the click at $at reached the graph")
+    }
+
+    private fun ComposeUiTest.middleOf(description: String) = onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot.center
+
+    @Test
+    fun aNodePannedPastEachEdgeStaysInTheGraphAndClicksThereReachTheInterface() = swarm {
+        val rail = Offset(24f, 400f)
+        val post = onNodeWithText("Post").fetchSemanticsNode().boundsInRoot.center
+
+        panOnto("Patch scout", rail)
+        panOnto("Patch scout", Offset(1300f, 400f))
+        panOnto("Patch scout", post)
+        clickAt(post)
+        onNodeWithContentDescription("Post to the swarm board").assertExists()
+
+        val message = middleOf("Message")
+        panOnto("Patch scout", message)
+        clickAt(message)
+        onNodeWithContentDescription("Message").assertIsFocused()
+
+        val newAgent = middleOf("New agent")
+        panOnto("Patch scout", newAgent)
+        clickAt(newAgent)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Duty").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -249,8 +355,6 @@ class SwarmRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private val texts = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Slop to Infrastructure messenger")
-
     private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
         val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
         val platform = SwarmPlatform()
@@ -264,12 +368,12 @@ class SwarmRenderTest {
         waitUntil(timeoutMillis = 5_000) { store.state.value.connected }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
         then()
-        saveShot("swarm-$name-$width")
+        saveShot("206-swarm-$name-$width")
         if (name != "board") {
-            noNodeLabelIsTruncatedIn(texts)
+            noNodeLabelIsTruncatedIn(SwarmAgentNames)
         }
         if (name == "graph") {
-            noNodeLabelIsCutByTheGraphEdgeIn(texts)
+            noNodeLabelIsCutByTheGraphEdgeIn(SwarmAgentNames)
         }
     }
 
@@ -278,6 +382,43 @@ class SwarmRenderTest {
 
     @Test
     fun theSwarmGraphIsWholeAtPhoneWidth() = render(360, "graph")
+
+    private fun clipped(width: Int) = render(width, "clipped") {
+        val graph = onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot
+
+        waitForIdle()
+        val by = graph.topLeft + Offset(14f, 6f) - onNodeWithContentDescription("Patch scout").fetchSemanticsNode().boundsInRoot.center
+
+        onNodeWithContentDescription("Patch scout").performTouchInput {
+            down(center)
+            moveBy(by)
+        }
+    }
+
+    @Test
+    fun aNodeDraggedPastTheTopLeftCornerIsCutThereAtDesktopWidth() = clipped(1280)
+
+    @Test
+    fun aNodeDraggedPastTheTopLeftCornerIsCutThereAtPhoneWidth() = clipped(360)
+
+    @Test
+    fun withReducedMotionTheGraphIsStillFromTheFirstFrame() = runDesktopComposeUiTest(width = 1280, height = 900) {
+        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
+        val platform = SwarmPlatform()
+
+        setContent {
+            MyceliumTheme(true) {
+                CompositionLocalProvider(mycelium.ui.LocalReducedMotion provides true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
+        mainClock.autoAdvance = false
+
+        val first = SwarmAgentNames.associateWith { onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot }
+        mainClock.advanceTimeBy(2_000)
+
+        assertEquals(first, SwarmAgentNames.associateWith { onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot })
+    }
 
     @Test
     fun theSwarmBoardIsWholeAtPhoneWidth() = render(360, "board") {
@@ -288,7 +429,7 @@ class SwarmRenderTest {
     @Test
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
         onNodeWithContentDescription("Patch scout").performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Open conversation").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Open Patch scout").fetchSemanticsNodes().isNotEmpty() }
     }
 }
 

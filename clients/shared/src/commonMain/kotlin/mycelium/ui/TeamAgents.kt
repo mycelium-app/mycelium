@@ -28,11 +28,14 @@ import mycelium.api.OutlineAccount
 import mycelium.api.OutlineCollection
 import mycelium.api.PutRolesLocation
 import mycelium.api.RolesLocation
+import mycelium.api.Swarm
 import mycelium.api.TeamRole
 import mycelium.state.AppState
 import mycelium.state.Choice
 import mycelium.state.Store
 import mycelium.state.dutyLine
+import mycelium.state.newAgentGroup
+import mycelium.state.swarmEnabledGroups
 
 private val WakeKinds = listOf(
     "issue" to "A new issue or a comment on an issue",
@@ -72,13 +75,16 @@ private fun FieldHeading(text: String) {
 }
 
 @Composable
-fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onCreated: (Assistant) -> Unit) {
+fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () -> Unit, onOpenSettings: () -> Unit, onCreated: (Assistant) -> Unit) {
     val colors = MyTheme.colors
-    val groupId = LocalGroupFilter.current.takeIf { it in state.groups }
+    val groups = swarmEnabledGroups(swarm)
+    val groupFilter = LocalGroupFilter.current
+    var pickedGroup by remember { mutableStateOf<String?>(null) }
+    val groupId = pickedGroup?.takeIf { id -> groups.any { it.id == id } } ?: newAgentGroup(swarm, groupFilter)
     var roles by remember { mutableStateOf<List<TeamRole>?>(null) }
     var role by remember { mutableStateOf<TeamRole?>(null) }
     var name by remember { mutableStateOf("") }
-    var projects by remember { mutableStateOf(state.projects.values.filter { groupId != null && it.groupId == groupId }.map { it.id }.toSet()) }
+    var projects by remember(groupId) { mutableStateOf(state.projects.values.filter { groupId != null && it.groupId == groupId }.map { it.id }.toSet()) }
     var location by remember { mutableStateOf<RolesLocation?>(null) }
     var locationRead by remember { mutableStateOf(false) }
     var changingLocation by remember { mutableStateOf(false) }
@@ -117,7 +123,7 @@ fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
     }
 
     fun create() {
-        nameError = "Enter a name for the team agent.".takeIf { name.isBlank() }
+        nameError = "Enter a name for the agent.".takeIf { name.isBlank() }
         dutyError = "Enter the duty it works on.".takeIf { duty.isBlank() }
 
         if (nameError != null || dutyError != null) {
@@ -147,7 +153,19 @@ fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
     }
 
     Dialog(onDismiss) {
-        Label("New team agent", Modifier.semantics { heading() }, Tokens.Type.Title)
+        Label("New agent", Modifier.semantics { heading() }, Tokens.Type.Title)
+
+        if (groupId == null) {
+            Label("The Swarm is off for every group. Turn a group on in Settings, Swarm.")
+
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                MyButton(onDismiss, text = "Cancel", muted = true)
+                MyButton(onOpenSettings, text = "Open Settings, Swarm", variant = ButtonVariant.Outline)
+            }
+
+            return@Dialog
+        }
+
         val shownLocation = location.takeUnless { changingLocation }
 
         Label(shownLocation?.let { "Roles are documents under Team in ${it.collectionName} on ${it.integrationName}. Add a document there to add a role." } ?: "Roles are documents under Team in an Outline collection. Choose where they live.", style = Tokens.Type.Meta, color = colors.textMuted)
@@ -185,6 +203,18 @@ fun NewTeamAgentDialog(store: Store, state: AppState, onDismiss: () -> Unit, onC
         }
 
         TextInput(name, { name = it; nameError = null }, label = "Name", placeholder = "Patch scout", error = nameError, modifier = Modifier.fillMaxWidth())
+
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+            FieldHeading("Group")
+            OptionMenu(
+                "Group",
+                groups.map { Choice(it.id, it.name) },
+                groupId,
+                { pickedGroup = it },
+                buttonText = groups.first { it.id == groupId }.name,
+                variant = ButtonVariant.Outline,
+            )
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             FieldHeading("Projects")
@@ -479,7 +509,7 @@ fun TeamSettings(store: Store) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        Label("Where roles live", style = Tokens.Type.UiStrong)
+        SectionTitle("Where roles live")
         loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
 
         if (read) {

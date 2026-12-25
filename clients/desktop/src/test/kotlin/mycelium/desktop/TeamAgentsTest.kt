@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollTo
@@ -30,7 +31,7 @@ import mycelium.state.Store
 import mycelium.ui.AssistantSection
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
-import mycelium.ui.TeamSettings
+import mycelium.ui.SwarmSettingsSection
 import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.After
@@ -81,13 +82,27 @@ private const val Outlines = """[{"id":"o-personal","name":"Personal docs"},{"id
 
 private const val Collections = """[{"id":"col-handbook","name":"Handbook"},{"id":"col-agents","name":"Agents"},{"id":"col-empty","name":"Engineering"}]"""
 
-internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: () -> String, location: () -> String = { Located }, answer: (String) -> String? = { null }): Store {
+private const val ScoutNode = """{"id":"scout","kind":"agent","name":"Patch scout","group_id":"g-slop","status":"sleeping","assistant_id":"scout"}"""
+
+private const val BothGroupsOn = """"enabled_groups":["g-slop","g-infra"],"groups":[{"id":"g-slop","name":"Slop"},{"id":"g-infra","name":"Infrastructure"}]"""
+
+private const val EveryGroupOff = """"enabled_groups":[],"groups":[]"""
+
+private fun createdNode(request: String): String {
+    val field = { name: String -> Regex("\"$name\":\"([^\"]*)\"").find(request)?.groupValues?.get(1) }
+
+    return """{"id":"new","kind":"agent","name":"${field("name")}","group_id":"${field("group_id")}","status":"sleeping","assistant_id":"new"}"""
+}
+
+internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, assistants: MutableList<String>, roles: () -> String, location: () -> String = { Located }, enabledGroups: () -> String = { BothGroupsOn }, answer: (String) -> String? = { null }): Store {
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
         val answered = answer(path)
 
         when {
             answered != null -> HttpStatusCode.OK to answered
+            path.endsWith("/settings/swarm") -> HttpStatusCode.OK to """{"daily_token_cap":5000000}"""
+            path.endsWith("/swarm") -> HttpStatusCode.OK to """{"agents":[${(listOf(ScoutNode) + requests.filter { it.first == "POST /api/v1/assistants" }.map { createdNode(it.second) }).joinToString()}],${enabledGroups()}}"""
             path.endsWith("/usage-limit") -> HttpStatusCode.OK to """{"on_usage_limit":"resume"}"""
             path.endsWith("/indexing") -> HttpStatusCode.OK to """{"conversations":0,"entries":0,"nodes":[]}"""
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
@@ -108,7 +123,8 @@ internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>
             path.matches(Regex(".*/conversations/c-[a-z]+")) -> HttpStatusCode.OK to path.substringAfterLast("/c-").let { owner -> conversation("c-$owner", owner).replace("\"status\"", "\"assistant_id\":\"$owner\",\"status\"") }
             path.endsWith("/assistants/archivist") -> HttpStatusCode.OK to ThreadedArchivist
             path.endsWith("/projects") -> HttpStatusCode.OK to "[${project("p-harbour", "harbour")},${project("p-ledger", "ledger")}]"
-            path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/groups") || path.endsWith("/nodes") || path.endsWith("/conversations") -> HttpStatusCode.OK to "[]"
+            path.endsWith("/groups") -> HttpStatusCode.OK to """[{"id":"g-slop","name":"Slop","created_at":"2026-10-01T10:00:00Z"},{"id":"g-infra","name":"Infrastructure","created_at":"2026-10-02T10:00:00Z"}]"""
+            path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") -> HttpStatusCode.OK to "[]"
             path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
             path.endsWith("/goal") || path.endsWith("/walkthrough") -> HttpStatusCode.OK to "null"
             else -> HttpStatusCode.OK to "{}"
@@ -152,9 +168,10 @@ class TeamAgentsTest {
 
     private var roles = Roles
     private var location = Located
+    private var enabledGroups = BothGroupsOn
 
     private fun shell(assistants: MutableList<String>, route: Route) {
-        val store = teamStore(scopes, planes, requests, assistants, { roles }, { location })
+        val store = teamStore(scopes, planes, requests, assistants, { roles }, { location }, { enabledGroups })
 
         rule.setContent { MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
     }
@@ -164,26 +181,34 @@ class TeamAgentsTest {
     private fun waitForText(text: String) = rule.waitUntil(5_000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
-    fun teamAgentsGetTheirOwnSidebarSectionEachShowingWhatItIsDoingNow() {
+    fun theSidebarHasNoTeamSectionAndLeavesTeamAgentsToTheSwarm() {
         shell(mutableListOf(plainAssistantJson("archivist", "Archivist"), SleepingScout, WorkingGardener, QuotaScribe), Route.Assistants)
 
-        waitForDescription("Patch scout, Sleeping until 14:20 UTC")
-        assertEquals(1, rule.onAllNodesWithContentDescription("Gardener, Testing ui-kit 0.32 on harbour").fetchSemanticsNodes().size)
-        assertEquals(1, rule.onAllNodesWithContentDescription("Scribe, Waiting for spare quota").fetchSemanticsNodes().size)
-        assertEquals(1, rule.onAllNodesWithContentDescription("Archivist, Idle").fetchSemanticsNodes().size)
-        assertEquals(0, rule.onAllNodesWithContentDescription("Open Patch scout").fetchSemanticsNodes().size)
+        waitForDescription("Archivist, Idle")
+        waitForDescription("Open Archivist")
 
-        rule.onNodeWithContentDescription("Show all team agents").performClick()
-        waitForDescription("Open Patch scout")
-        assertEquals(0, rule.onAllNodesWithContentDescription("Open Archivist").fetchSemanticsNodes().size)
+        for (gone in listOf("Show all team agents", "New team agent", "Open Patch scout")) {
+            assertEquals(0, rule.onAllNodesWithContentDescription(gone).fetchSemanticsNodes().size, gone)
+        }
+
+        assertEquals(0, rule.onAllNodesWithText("Team").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Patch scout").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aTeamAgentWhoseGroupIsOffInTheSwarmIsStillReachedFromAllAssistants() {
+        shell(mutableListOf(SleepingScout, WorkingGardener), Route.Assistants)
+
+        waitForDescription("Open Gardener")
+        assertEquals(0, rule.onAllNodesWithContentDescription("Open Patch scout").fetchSemanticsNodes().size)
     }
 
     @Test
     fun pickingARoleFillsTheNameAndDutyAndCreateStartsTheDutyWithTheRolesDefaults() {
-        shell(mutableListOf(), Route.Team)
+        shell(mutableListOf(), Route.Swarm)
 
-        waitForDescription("Show all team agents")
-        rule.onNodeWithContentDescription("New team agent").performClick()
+        waitForDescription("New agent")
+        rule.onNodeWithContentDescription("New agent").performClick()
         waitForText("Prepares a tested patch and a write-up for open issues")
         rule.onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick()
         rule.onNodeWithText("Choose projects").performClick()
@@ -199,11 +224,60 @@ class TeamAgentsTest {
         }
     }
 
+    private fun createScoutFromTheSwarm() {
+        waitForText("Prepares a tested patch and a write-up for open issues")
+        rule.onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick()
+        rule.onNodeWithContentDescription("Name").performTextReplacement("Issue triager")
+        rule.onNodeWithText("Create").performScrollTo().performClick()
+        rule.waitUntil(5_000) { requests.any { it.first == "PUT /api/v1/assistants/new/duty" } }
+    }
+
+    @Test
+    fun aNewAgentWithAllGroupsSelectedJoinsTheFirstEnabledGroupAndIsOnTheGraph() {
+        shell(mutableListOf(), Route.Swarm)
+
+        waitForDescription("New agent")
+        rule.onNodeWithContentDescription("New agent").performClick()
+        createScoutFromTheSwarm()
+
+        assertTrue(requests.first { it.first == "POST /api/v1/assistants" }.second.contains(""""group_id":"g-slop""""))
+        rule.onNodeWithContentDescription("Swarm").performClick()
+        waitForDescription("Issue triager")
+        rule.onNodeWithContentDescription("Issue triager").performClick()
+        waitForDescription("Selected agent")
+        assertTrue(rule.onAllNodesWithText("Slop").fetchSemanticsNodes().size >= 2, "the selected agent names its group")
+    }
+
+    @Test
+    fun aNewAgentJoinsTheGroupPickedInTheDialog() {
+        shell(mutableListOf(), Route.NewAgent)
+
+        waitForText("Prepares a tested patch and a write-up for open issues")
+        rule.onAllNodesWithText("Slop").onLast().performClick()
+        rule.onAllNodesWithText("Infrastructure").onLast().performClick()
+        createScoutFromTheSwarm()
+
+        assertTrue(requests.first { it.first == "POST /api/v1/assistants" }.second.contains(""""group_id":"g-infra""""))
+    }
+
+    @Test
+    fun withEveryGroupOffTheDialogLeadsToTheSwarmSettingsAndCreatesNothing() {
+        enabledGroups = EveryGroupOff
+        shell(mutableListOf(), Route.NewAgent)
+
+        waitForText("The Swarm is off for every group. Turn a group on in Settings, Swarm.")
+        assertEquals(0, rule.onAllNodesWithText("Create").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Open Settings, Swarm").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Where roles live").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, requests.count { it.first == "POST /api/v1/assistants" })
+    }
+
     @Test
     fun beforeRolesHaveAPlaceTheDialogAsksForAnOutlineAccountAndCollectionAndWritesNothing() {
         location = "null"
         roles = """[]"""
-        shell(mutableListOf(), Route.NewTeamAgent)
+        shell(mutableListOf(), Route.NewAgent)
 
         waitForText("Choose an account")
         rule.onNodeWithText("Choose an account").performClick()
@@ -223,7 +297,7 @@ class TeamAgentsTest {
     @Test
     fun anEmptyCollectionGetsTheBaseRolesOnlyWhenThePersonAsksForThem() {
         roles = """[]"""
-        shell(mutableListOf(), Route.NewTeamAgent)
+        shell(mutableListOf(), Route.NewAgent)
 
         waitForText("Add the four base roles here")
         assertEquals(0, requests.count { it.first == "POST /api/v1/team-roles/base" })
@@ -235,7 +309,7 @@ class TeamAgentsTest {
 
     @Test
     fun whereRolesLiveCanBeChangedFromTheDialogAndProjectsSayWhatTheyAreFor() {
-        shell(mutableListOf(), Route.NewTeamAgent)
+        shell(mutableListOf(), Route.NewAgent)
 
         waitForText("Roles are documents under Team in Agents on Personal docs. Add a document there to add a role.")
         waitForText("The repositories it watches and prepares branches in.")
@@ -247,10 +321,10 @@ class TeamAgentsTest {
     }
 
     @Test
-    fun settingsTeamChoosesWhereRolesLive() {
+    fun settingsSwarmChoosesWhereRolesLive() {
         location = "null"
         val store = teamStore(scopes, planes, requests, mutableListOf(), { roles }, { location })
-        rule.setContent { MyceliumTheme(true) { TeamSettings(store) } }
+        rule.setContent { MyceliumTheme(true) { SwarmSettingsSection(store) } }
 
         waitForText("Choose an account")
         rule.onNodeWithText("Choose an account").performClick()
@@ -315,7 +389,7 @@ class TeamAgentsRenderTest {
 
     private val pageText = listOf("Patch scout", "Sleeping until", ScoutDuty, "Wakes on:", "#212 Uploads stall on a flaky connection", "harbour · scout/212-upload-retry", "Retesting", "Read write-up", "Pick up")
     private val dutyText = listOf("From Outline, Agents/Team/Patch scout", "A new issue or a comment on an issue", "A failed CI run on main", "when nothing else woke it", "Only spare quota", "Pause while the weekly window is above", "tokens a day", "Comment the write-up on the Mycelium issue and link the branch", "Post a daily digest to the feed")
-    private val newText = listOf("Roles are documents under Team in Agents on Personal docs", "Change where roles live", "The repositories it watches and prepares branches in.", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "Cancel", "Create")
+    private val newText = listOf("Group", "Roles are documents under Team in Agents on Personal docs", "Change where roles live", "The repositories it watches and prepares branches in.", "Prepares a tested patch and a write-up for open issues", "Tests dependency upgrades and fixes what they break", "Cancel", "Create")
 
     private fun render(width: Int, route: Route, name: String, waitFor: String, texts: List<String>, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = 900) {
         val store = teamStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), mutableListOf(ThreadedArchivist, SleepingScout, WorkingGardener, QuotaScribe), { roles }, { location })
@@ -337,7 +411,7 @@ class TeamAgentsRenderTest {
     }
 
     @Test
-    fun theAgentPageIsWholeAtDesktopWidth() = render(1280, Route.Assistant("scout"), "page", "#212", pageText + listOf("Gardener", "Testing ui-kit 0.32 on harbour", "Waiting for spare quota"))
+    fun theAgentPageIsWholeAtDesktopWidth() = render(1280, Route.Assistant("scout"), "page", "#212", pageText)
 
     @Test
     fun theAgentPageIsWholeAtPhoneWidth() = render(360, Route.Assistant("scout"), "page", "#212", pageText)
@@ -352,10 +426,10 @@ class TeamAgentsRenderTest {
     fun theDutyTabIsWholeAtPhoneWidth() = render(360, Route.AssistantSettings("scout", AssistantSection.Duty), "duty", "From Outline", dutyText)
 
     @Test
-    fun theNewTeamAgentDialogIsWholeAtDesktopWidth() = render(1280, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
+    fun theNewTeamAgentDialogIsWholeAtDesktopWidth() = render(1280, Route.NewAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
 
     @Test
-    fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewTeamAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
+    fun theNewTeamAgentDialogIsWholeAtPhoneWidth() = render(360, Route.NewAgent, "new", "Prepares a tested patch", newText) { onNodeWithText("Prepares a tested patch and a write-up for open issues").performClick(); changeLinkLinesUpWithTheIntro() }
 
     private val chooseText = listOf("Roles are documents under Team in an Outline collection. Choose where they live.", "Outline account", "Choose an account", "Collection", "Choose an account first", "The repositories it watches and prepares branches in.")
     private val emptyText = listOf("Roles are documents under Team in Agents on Personal docs", "Agents has no roles yet.", "Add the four base roles here", "Change where roles live")
@@ -368,16 +442,16 @@ class TeamAgentsRenderTest {
     }
 
     @Test
-    fun theDialogBeforeRolesHaveAPlaceIsWholeAtDesktopWidth() { location = "null"; roles = "[]"; render(1280, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
+    fun theDialogBeforeRolesHaveAPlaceIsWholeAtDesktopWidth() { location = "null"; roles = "[]"; render(1280, Route.NewAgent, "choose", "Choose an account", chooseText) }
 
     @Test
-    fun theDialogBeforeRolesHaveAPlaceIsWholeAtPhoneWidth() { location = "null"; roles = "[]"; render(360, Route.NewTeamAgent, "choose", "Choose an account", chooseText) }
+    fun theDialogBeforeRolesHaveAPlaceIsWholeAtPhoneWidth() { location = "null"; roles = "[]"; render(360, Route.NewAgent, "choose", "Choose an account", chooseText) }
 
     @Test
-    fun theDialogWithAnEmptyCollectionIsWholeAtDesktopWidth() { roles = "[]"; render(1280, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
+    fun theDialogWithAnEmptyCollectionIsWholeAtDesktopWidth() { roles = "[]"; render(1280, Route.NewAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
 
     @Test
-    fun theDialogWithAnEmptyCollectionIsWholeAtPhoneWidth() { roles = "[]"; render(360, Route.NewTeamAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
+    fun theDialogWithAnEmptyCollectionIsWholeAtPhoneWidth() { roles = "[]"; render(360, Route.NewAgent, "empty", "Add the four base roles here", emptyText) { changeLinkLinesUpWithTheIntro() } }
 }
 
 @OptIn(ExperimentalTestApi::class)

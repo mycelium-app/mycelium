@@ -3,6 +3,7 @@ package mycelium.state
 import kotlin.time.Instant
 import mycelium.api.Swarm
 import mycelium.api.SwarmAgent
+import mycelium.api.SwarmGroup
 import mycelium.api.SwarmPost
 
 const val OverseerKind = "overseer"
@@ -34,6 +35,15 @@ fun swarmSummary(shown: Swarm): String {
     val groups = shown.agents.mapNotNull { it.groupId }.toSet().size
 
     return "${plural(agents, "agent")} · ${plural(groups, "group")} · ${plural(shown.messagesToday.toInt(), "message")} today"
+}
+
+fun swarmEnabledGroups(swarm: Swarm): List<SwarmGroup> = swarm.groups.filter { swarm.enabledGroups?.contains(it.id) != false }
+
+fun newAgentGroup(swarm: Swarm, filter: String): String? {
+    val enabled = swarmEnabledGroups(swarm)
+    val picked = chosenGroups(filter)
+
+    return (enabled.firstOrNull { it.id in picked } ?: enabled.firstOrNull())?.id
 }
 
 fun swarmGroupOrder(swarm: Swarm): List<String> = swarm.groups.map { it.id }
