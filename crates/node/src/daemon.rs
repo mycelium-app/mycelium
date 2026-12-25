@@ -6,6 +6,8 @@ use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCac
 use crate::instructions::deliver;
 use crate::config::{NodeConfig, agent_command, codex_command, agent_env, config_path, with_developer_instructions};
 use crate::firewall::Firewall;
+use crate::firewall::authority::{Authority, extra_certificates};
+use crate::firewall::proxy::Proxy;
 use crate::join::hostname;
 use crate::link::{Backoff, Liveness, run_link};
 use crate::login::LoginManager;
@@ -121,6 +123,7 @@ pub struct Daemon {
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
     firewall: Firewall,
     relay_port: u16,
+    proxy: Arc<Proxy>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
     waiting_for_install: Mutex<HashMap<Uuid, Vec<ControlToNode>>>,
     logins: LoginManager,
@@ -299,6 +302,11 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
 
     let firewall = Firewall::open(&config.state_dir, out.clone());
     let relay_port = crate::firewall::relay::serve(firewall.clone()).await?;
+    let extra = extra_certificates();
+    let trusted = extra.as_ref().and_then(|text| reqwest::Certificate::from_pem_bundle(text.as_bytes()).ok()).unwrap_or_default();
+    let authority = Authority::open(&config.state_dir, extra.as_deref())?;
+    let reachable_from_pods = config.kubernetes.enabled && config.kubernetes.proxy_host.is_some();
+    let proxy = Proxy::start(firewall.clone(), authority, reqwest::Client::builder().tls_certs_merge(trusted), &config.control_plane, reachable_from_pods).await?;
     let tmux_dir = cfg!(unix).then(|| config.state_dir.join("tmux"));
     let daemon = Arc::new(Daemon {
         logins: LoginManager::new(out.clone(), login_report),
@@ -319,6 +327,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         working_copy_marks: Mutex::default(),
         launched_secrets: Mutex::new(HashMap::new()),
         relay_port,
+        proxy,
         firewall,
         refused_starts: Mutex::new(std::collections::HashSet::new()),
         waiting_for_install: Mutex::default(),
@@ -1420,6 +1429,7 @@ impl Daemon {
         let uses_pods = pod_folder.is_some();
         let mut first_note = None;
         let mut relayed_servers = Vec::new();
+        let mut claude_settings = None;
         let (env, folder, requested_account, sandbox) = if let Some(folder) = pod_folder {
             let mut env = agent_env(agent);
 
@@ -1427,7 +1437,18 @@ impl Daemon {
                 env = with_developer_instructions(env, text);
             }
 
-            self.firewall.start_session(conversation_id, Vec::new(), None);
+            #[cfg(unix)]
+            {
+                let token = self.firewall.start_session(conversation_id, secrets, None);
+
+                match &self.config.kubernetes.proxy_host {
+                    Some(host) => {
+                        env.extend(self.proxy.pod_environment(host, crate::pod::CERTIFICATES_PATH, &token));
+                        env.push((crate::pod::FIREWALL_CERTIFICATE_ENV.to_string(), self.proxy.certificate().to_string()));
+                    }
+                    None => tracing::warn!(conversation = %conversation_id, "this outpost has no proxy_host, so the firewall does not see what its pods send. Apply its manifests again."),
+                }
+            }
 
             (env, folder, account, None)
         } else {
@@ -1542,7 +1563,6 @@ impl Daemon {
                 }
             }
 
-            agent_command = [crate::direnv::exec_prefix(&folder), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
             if sandboxed && crate::git::credentials_in_urls(&folder) {
                 self.refuse(conversation_id, "A team agent does not start in a folder whose git remote URL holds a token or password. Remove it from the URL, then try again.".into());
 
@@ -1560,6 +1580,35 @@ impl Daemon {
             self.firewall.set_servers(conversation_id, relayed.addresses);
             relayed_servers = relayed.in_plan;
             env = crate::firewall::servers::into_environment(agent, env, relayed.in_config);
+
+            let through_proxy = self.proxy.environment(&token);
+            let provider_key = provider.as_ref().and_then(|provider| provider.key.as_deref().map(|key| (provider.address.as_str(), key)));
+            self.firewall.trust_provider(conversation_id, provider_key);
+
+            let proxy_file = match crate::secrets_file::write_named(&session_dir, "firewall.env", &through_proxy) {
+                Ok(file) => file,
+                Err(error) => {
+                    self.refuse(conversation_id, format!("The node could not save the conversation's firewall settings: {error}"));
+
+                    return;
+                }
+            };
+
+            if agent == AgentId::Claude {
+                let variables: serde_json::Map<String, serde_json::Value> = through_proxy.iter().map(|(name, value)| (name.clone(), value.clone().into())).collect();
+                let file = session_dir.join("claude-settings.json");
+
+                if let Err(error) = crate::config::write_private_file(&file, serde_json::json!({"env": variables}).to_string().as_bytes()) {
+                    self.refuse(conversation_id, format!("The node could not save the conversation's firewall settings: {error:#}"));
+
+                    return;
+                }
+
+                claude_settings = Some(file);
+            }
+
+            env.extend(through_proxy);
+            agent_command = [crate::direnv::exec_prefix(&folder, Some(&proxy_file)), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
 
             (env, folder, requested_account, sandbox)
         };
@@ -1595,6 +1644,7 @@ impl Daemon {
             relay: provider.map(crate::opencode::relay),
             mcp_servers: relayed_servers,
             mcp_in_claude_options,
+            claude_settings,
             mcp_headers_file,
             instructions: instructions.filter(|_| agent == AgentId::Claude),
             cwd: folder,
