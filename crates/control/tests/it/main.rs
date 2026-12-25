@@ -35,6 +35,7 @@ mod field_limits;
 mod environments;
 mod experiments;
 mod file_arguments;
+mod firewall;
 mod forge_cache;
 mod forge_watches;
 mod forge_sync;
