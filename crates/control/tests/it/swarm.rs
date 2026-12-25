@@ -1,7 +1,8 @@
 use crate::common::{NodeLink, Server, call_tool, eventually, next_matching};
 use crate::group_connections::{connect, group, queue, text, working_conversation};
 use crate::team;
-use mycelium_proto::link::ControlToNode;
+use chrono::{DateTime, Utc};
+use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -514,4 +515,83 @@ async fn changing_a_messenger_the_cap_or_the_overseer_and_stopping_an_agent_are_
     })
     .await;
     assert_eq!((stopped.text.as_str(), stopped.author_name.as_str()), ("Stopped Fix billing export.", "Overseer"));
+}
+
+fn noon() -> DateTime<Utc> {
+    DateTime::from_timestamp(1_772_452_800, 0).unwrap()
+}
+
+async fn events_were(server: &Server, conversation: Uuid, seconds_ago: i64) {
+    sqlx::query("update events set created_at = $2 where conversation_id = $1").bind(conversation).bind(noon() - chrono::Duration::seconds(seconds_ago)).execute(&server.pool).await.unwrap();
+}
+
+async fn swarm_agent_of(server: &Server, conversation: Uuid) -> Value {
+    let (status, graph) = server.user.json(server.user.get("/api/v1/swarm")).await;
+    assert_eq!(status, 200, "{graph}");
+
+    graph["agents"].as_array().unwrap().iter().find(|agent| agent["conversation_id"] == json!(conversation)).unwrap().clone()
+}
+
+#[tokio::test]
+async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_what_is_left_on_its_branch() {
+    let server = Server::start_with(|config| {
+        config.clock = noon;
+        config.scheduler_tick = std::time::Duration::from_millis(50);
+    })
+    .await;
+    let mut link = server.online_node_as("willow", "0.34.170").await;
+    let overseer = team::team_agent(&server, &mut link).await;
+    let idle = working_conversation(&server, &mut link, "Triage atlas", "/work/slop/app").await;
+    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
+    link.send(NodeToControl::WorkingCopy { conversation_id: idle, copy: json!({"branch": "triage-atlas", "head": "0123456789abcdef0123456789abcdef01234567", "changed_files": 3, "unmerged_commits": 2, "patch": "", "bundle": null, "ignored_files": []}) }).await;
+    team::end_turn(&server, &mut link, idle, "end_turn").await;
+    events_were(&server, idle, 600).await;
+
+    let agent = swarm_agent_of(&server, idle).await;
+
+    assert_eq!((&agent["idle_seconds"], &agent["uncommitted_files"], &agent["unmerged_commits"]), (&json!(600), &json!(3), &json!(2)), "{agent}");
+    assert_eq!((&agent["silent_seconds"], &agent["running_command"]), (&Value::Null, &Value::Null), "{agent}");
+
+    team::put_duty(&server, &overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let round = team::next_prompt(&mut link, overseer.conversation).await;
+
+    let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
+    assert!(line.ends_with("[idle for 600 s, uncommitted files: 3, unmerged commits: 2]"), "{line}");
+
+    let node = link.id;
+    drop(link);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+
+        nodes.as_array().unwrap().iter().any(|listed| listed["id"] == json!(node) && listed["online"] == false).then_some(())
+    })
+    .await;
+    let offline = swarm_agent_of(&server, idle).await;
+
+    assert_eq!((&offline["idle_seconds"], &offline["uncommitted_files"], &offline["unmerged_commits"]), (&json!(600), &Value::Null, &Value::Null), "{offline}");
+}
+
+#[tokio::test]
+async fn a_running_turn_shows_how_long_it_has_been_silent_and_the_command_it_is_running() {
+    let server = Server::start_with(|config| config.clock = noon).await;
+    let mut link = server.online_node("willow").await;
+    let running = working_conversation(&server, &mut link, "Fix billing export", "/work/slop/app").await;
+    let updates = [
+        json!({"sessionUpdate": "tool_call", "toolCallId": "first", "title": "git fetch", "kind": "execute", "status": "pending", "rawInput": {"command": "git fetch"}}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "first", "status": "completed"}),
+        json!({"sessionUpdate": "tool_call", "toolCallId": "second", "title": "Terminal", "kind": "execute", "status": "pending", "rawInput": {}}),
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "second", "rawInput": {"command": "cargo nextest run"}}),
+    ];
+
+    for (seq, update) in (50..).zip(updates) {
+        link.send(NodeToControl::AcpUpdate { conversation_id: running, seq, update: json!({"sessionId": "acp-1", "update": update}) }).await;
+    }
+
+    link.barrier(running, 60).await;
+    events_were(&server, running, 1200).await;
+
+    let agent = swarm_agent_of(&server, running).await;
+
+    assert_eq!((&agent["silent_seconds"], &agent["running_command"]), (&json!(1200), &json!("cargo nextest run")), "{agent}");
+    assert_eq!(agent["idle_seconds"], Value::Null, "{agent}");
 }

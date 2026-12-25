@@ -16,6 +16,7 @@ use history::{branches, diff, graph, head, log, scope_diff, show, status, switch
 use moves::{apply, apply_left_behind, keep_left_behind, move_plan, snapshot, undo};
 pub use moves::{set_aside, working_tree_fingerprint};
 pub use remotes::credentials_in_urls;
+pub use stack::unmerged_commits;
 use mycelium_proto::link::GitCommand;
 use repository::{add_remote_worktree, add_worktree, clone, existing_worktrees, register};
 use serde_json::Value;

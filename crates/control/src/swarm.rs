@@ -1,7 +1,7 @@
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-use crate::store::CONVERSATION_GROUP_SQL;
+use crate::store::{CONVERSATION_GROUP_SQL, turn_has_ended_of};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use mycelium_proto::api::{Assistant, CreateAssistantRequest, SwarmPost};
 use mycelium_proto::stream::StreamMessage;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -19,10 +20,12 @@ pub const READ_PAGE: i64 = 30;
 const ROUND_POSTS: i64 = 10;
 const OVERSEER_POSTS: i64 = 30;
 const LONGEST_POST: usize = 4000;
+const LONGEST_COMMAND: usize = 300;
+const TURN_EVENTS_READ: i64 = 500;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
 const OVERSEER_NAME: &str = "Overseer";
-const OVERSEER_DUTY: &str = "Keep the swarm running: start agents where work is waiting, stop idle ones, and post each start and stop on the board.";
+const OVERSEER_DUTY: &str = "Keep the swarm running: start agents where work is waiting, stop idle ones, and post each start and stop on the board.\nAn idle agent with open work, or a turn with no output for a long time, is a stall to act on: resume it, stop the turn, or flag the person.";
 const POST_SELECT: &str = "select p.id, p.author_kind, p.author_name, p.assistant_id, p.conversation_id, p.group_id, g.name as group_name, p.project_id, pr.name as project_name, p.text, p.created_at from swarm_posts p left join groups g on g.id = p.group_id left join projects pr on pr.id = p.project_id";
 const VISIBLE: &str = "($2::boolean or p.group_id = $3 or exists (select 1 from group_connections c where c.owner = p.owner and c.revoked_at is null and ((c.source_group_id = p.group_id and c.target_group_id = $3) or (c.both_ways and c.source_group_id = $3 and c.target_group_id = p.group_id))))";
 const SWARM_TOKENS_TODAY: &str = "select coalesce(sum(u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens), 0)::bigint
@@ -105,6 +108,37 @@ pub struct Agent {
     pub assistant_id: Option<Uuid>,
     pub manager_id: Option<Uuid>,
     pub connection: Option<Connection>,
+    #[serde(flatten)]
+    pub stall: Stall,
+}
+
+#[derive(Serialize, Default)]
+pub struct Stall {
+    pub idle_seconds: Option<i64>,
+    pub uncommitted_files: Option<i64>,
+    pub unmerged_commits: Option<i64>,
+    pub silent_seconds: Option<i64>,
+    pub running_command: Option<String>,
+}
+
+impl Stall {
+    fn described(&self) -> String {
+        let known: Vec<String> = [
+            self.idle_seconds.map(|seconds| format!("idle for {seconds} s")),
+            self.silent_seconds.map(|seconds| format!("no output for {seconds} s")),
+            self.running_command.as_ref().map(|command| format!("running: {command}")),
+            self.uncommitted_files.map(|files| format!("uncommitted files: {files}")),
+            self.unmerged_commits.map(|commits| format!("unmerged commits: {commits}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+
+        match known.is_empty() {
+            true => String::new(),
+            false => format!(" [{}]", known.join(", ")),
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Copy)]
@@ -300,7 +334,7 @@ pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, over
     }
 
     let graph = graph_of(state, owner).await?;
-    let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"))).collect();
+    let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}{}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"), agent.stall.described())).collect();
 
     Ok(format!(
         "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent.{agents}{board}",
@@ -488,6 +522,77 @@ async fn latest_lines(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<
     Ok(latest.into_iter().filter_map(|(id, text)| text.lines().map(str::trim).find(|line| !line.is_empty()).map(|line| (id, line.to_string()))).collect())
 }
 
+#[derive(sqlx::FromRow)]
+struct StallRow {
+    id: Uuid,
+    node_id: Uuid,
+    working: bool,
+    turn_running: bool,
+    turn_ended_at: Option<DateTime<Utc>>,
+    last_output_at: Option<DateTime<Utc>>,
+    command: Option<Value>,
+    uncommitted_files: Option<i64>,
+    unmerged_commits: Option<i64>,
+}
+
+fn command_line(command: &Value) -> Option<String> {
+    let line = match command {
+        Value::String(line) => line.clone(),
+        Value::Array(words) => words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+        _ => return None,
+    };
+
+    Some(line.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_COMMAND).collect()).filter(|line: &String| !line.is_empty())
+}
+
+async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<HashMap<Uuid, Stall>> {
+    let turn_has_ended = turn_has_ended_of("c.id");
+    let rows = sqlx::query_as::<_, StallRow>(sqlx::AssertSqlSafe(format!(
+        "select c.id, c.node_id, c.status in ('working', 'input') as working, turn.running as turn_running, ended.created_at as turn_ended_at,
+                case when turn.running then coalesce(
+                    (select e.created_at from events e where e.conversation_id = c.id and e.seq > coalesce(ended.seq, 0) and e.kind in ('acp_update', 'permission_request') order by e.seq desc limit 1),
+                    (select e.created_at from events e where e.conversation_id = c.id and e.seq > coalesce(ended.seq, 0) and e.kind = 'user_message' order by e.seq limit 1)
+                ) end as last_output_at,
+                case when turn.running then (
+                    select called.command from (
+                        select min(recent.seq) as seq, (array_agg(recent.item->'rawInput'->'command' order by recent.seq desc) filter (where recent.item->'rawInput'->'command' is not null))[1] as command,
+                               bool_or(recent.item->>'status' in ('completed', 'failed')) as finished
+                        from (select e.seq, e.payload->'update' as item from events e where e.conversation_id = c.id and e.seq > coalesce(ended.seq, 0) and e.kind = 'acp_update' order by e.seq desc limit $2) recent
+                        where recent.item->>'sessionUpdate' in ('tool_call', 'tool_call_update') and recent.item->>'toolCallId' is not null
+                        group by recent.item->>'toolCallId'
+                    ) called where called.finished is not true and called.command is not null order by called.seq desc limit 1
+                ) end as command,
+                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits
+         from conversations c
+         left join lateral (select e.seq, e.created_at from events e where e.conversation_id = c.id and e.kind in ('turn_end', 'error') order by e.seq desc limit 1) ended on true
+         cross join lateral (select c.agent_active or not ({turn_has_ended}) as running) turn
+         left join working_copies copy on copy.conversation_id = c.id and copy.node_id = c.node_id and not exists (select 1 from sync_pauses p where p.conversation_id = c.id)
+         where c.id = any($1)"
+    )))
+    .bind(conversation_ids)
+    .bind(TURN_EVENTS_READ)
+    .fetch_all(&state.pool)
+    .await?;
+    let now = (state.config.clock)();
+    let seconds_since = |at: DateTime<Utc>| (now - at).num_seconds().max(0);
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let online = state.hub.is_online(row.node_id);
+            let stall = Stall {
+                idle_seconds: row.turn_ended_at.filter(|_| !row.turn_running && !row.working).map(seconds_since),
+                uncommitted_files: row.uncommitted_files.filter(|_| online),
+                unmerged_commits: row.unmerged_commits.filter(|_| online),
+                silent_seconds: row.last_output_at.map(seconds_since),
+                running_command: row.command.as_ref().and_then(command_line),
+            };
+
+            (row.id, stall)
+        })
+        .collect())
+}
+
 type AssistantNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
 type ConversationNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<Uuid>);
 
@@ -529,6 +634,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
     .await?;
     let shown: Vec<Uuid> = assistants.iter().filter_map(|assistant| assistant.5).chain(conversations.iter().map(|conversation| conversation.0)).collect();
     let mut latest = latest_lines(state, &shown).await?;
+    let mut stalls = stalls_of(state, &shown).await?;
     let candidates: HashSet<Uuid> = assistants.iter().map(|assistant| assistant.0).chain(conversations.iter().map(|conversation| conversation.0)).collect();
     let step_ids: HashSet<Uuid> = steps.iter().filter(|(_, _, _, starter)| candidates.contains(starter)).map(|(id, ..)| *id).collect();
     let agent_ids: HashSet<Uuid> = candidates.difference(&step_ids).copied().collect();
@@ -549,12 +655,13 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
 
         let status = agent_status(duty_state.as_deref(), conversation_status.as_deref());
         let doing = reason.or_else(|| conversation_id.and_then(|conversation_id| latest.remove(&conversation_id)));
-        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, assistant_id: Some(id), manager_id: None, connection });
+        let stall = conversation_id.and_then(|conversation_id| stalls.remove(&conversation_id)).unwrap_or_default();
+        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, assistant_id: Some(id), manager_id: None, connection, stall });
     }
 
     for (id, title, group_id, project_id, project_name, status, manager) in conversations.into_iter().filter(|conversation| agent_ids.contains(&conversation.0)) {
         let manager_id = manager.filter(|manager| agent_ids.contains(manager));
-        agents.push(Agent { id, kind: "agent", name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(None, Some(&status)), doing: latest.remove(&id), assistant_id: None, manager_id, connection: None });
+        agents.push(Agent { id, kind: "agent", name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(None, Some(&status)), doing: latest.remove(&id), assistant_id: None, manager_id, connection: None, stall: stalls.remove(&id).unwrap_or_default() });
     }
 
     let counted = sqlx::query_as::<_, (Uuid, Uuid, i64)>(

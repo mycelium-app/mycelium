@@ -535,6 +535,7 @@ impl Server {
             environment: "test".into(),
             trace_kept_in_full: mycelium_control::TRACE_KEPT_IN_FULL,
             git_timeout: mycelium_control::GIT_TIMEOUT,
+            clock: chrono::Utc::now,
             public_fetch: Default::default(),
         };
         configure(&mut config);

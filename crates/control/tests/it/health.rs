@@ -88,6 +88,7 @@ async fn readyz_is_503_and_healthz_stays_200_when_the_database_is_unreachable_at
             environment: "test".into(),
             trace_kept_in_full: mycelium_control::TRACE_KEPT_IN_FULL,
             git_timeout: mycelium_control::GIT_TIMEOUT,
+            clock: chrono::Utc::now,
             public_fetch: Default::default(),
         };
 
@@ -240,6 +241,7 @@ async fn a_failed_migration_keeps_the_process_up_and_reports_the_error() {
             environment: "test".into(),
             trace_kept_in_full: mycelium_control::TRACE_KEPT_IN_FULL,
             git_timeout: mycelium_control::GIT_TIMEOUT,
+            clock: chrono::Utc::now,
             public_fetch: Default::default(),
     };
 
