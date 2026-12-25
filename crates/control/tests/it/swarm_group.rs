@@ -103,7 +103,7 @@ async fn the_overseer_reads_and_messages_agents_only_in_groups_the_swarm_is_on_f
     rig.send(rig.overseer_chat, rig.slop_chat).await;
     assert_eq!(queue(&rig.server, rig.slop_chat).await.len(), 1);
 
-    assert_eq!(rig.read(rig.overseer_chat, rig.personal_chat).await, (false, PERSONAL_OFF.to_string()));
+    assert_eq!(rig.read(rig.overseer_chat, rig.personal_chat).await, (false, format!("Nothing was read. {PERSONAL_OFF}")));
     let waiting = rig.send(rig.overseer_chat, rig.personal_chat).await;
     assert!(waiting.starts_with("Waiting for the person to approve") && waiting.ends_with(PERSONAL_OFF), "{waiting}");
     assert!(queue(&rig.server, rig.personal_chat).await.is_empty());
@@ -116,7 +116,7 @@ async fn switching_a_group_off_cuts_the_overseer_off_from_it_at_once() {
 
     rig.enable(&[]).await;
 
-    assert_eq!(rig.read(rig.overseer_chat, rig.slop_chat).await, (false, "The Swarm is off for Slop. Turn it on in Settings, Swarm.".to_string()));
+    assert_eq!(rig.read(rig.overseer_chat, rig.slop_chat).await, (false, "Nothing was read. The Swarm is off for Slop. Turn it on in Settings, Swarm.".to_string()));
     rig.send(rig.overseer_chat, rig.slop_chat).await;
     assert!(queue(&rig.server, rig.slop_chat).await.is_empty());
     assert_eq!(rig.connections().await, Vec::<Value>::new());
@@ -132,7 +132,7 @@ async fn an_agent_in_an_enabled_group_cannot_read_or_message_the_overseer() {
     let rig = rig().await;
 
     let (readable, refused) = rig.read(rig.slop_chat, rig.overseer_chat).await;
-    assert_eq!((readable, refused.as_str()), (false, "Slop is not allowed to reach Swarm. The Swarm's own connections only go one way."));
+    assert_eq!((readable, refused.as_str()), (false, "Nothing was read. Slop is not allowed to reach Swarm. The Swarm's own connections only go one way."));
 
     rig.send(rig.slop_chat, rig.overseer_chat).await;
     assert!(queue(&rig.server, rig.overseer_chat).await.is_empty());
