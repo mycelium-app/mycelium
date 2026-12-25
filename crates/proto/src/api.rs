@@ -871,6 +871,8 @@ pub struct ModelProvider {
     #[serde(default)]
     pub model_class: ModelClass,
     #[serde(default)]
+    pub hosted_in_eu: bool,
+    #[serde(default)]
     pub speech_model: Option<String>,
     #[serde(default)]
     pub speech_to_text_models: Vec<String>,
@@ -911,6 +913,8 @@ pub struct UpdateModelProviderRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub model_class: Option<ModelClass>,
+    #[serde(default)]
+    pub hosted_in_eu: Option<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub admin_key: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -919,7 +923,7 @@ pub struct UpdateModelProviderRequest {
 
 impl std::fmt::Debug for UpdateModelProviderRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("UpdateModelProviderRequest").field("name", &self.name).field("model_class", &self.model_class).field("admin_key", &self.admin_key.as_ref().map(|_| "<hidden>")).field("api_key", &self.api_key.as_ref().map(|_| "<hidden>")).finish()
+        formatter.debug_struct("UpdateModelProviderRequest").field("name", &self.name).field("model_class", &self.model_class).field("hosted_in_eu", &self.hosted_in_eu).field("admin_key", &self.admin_key.as_ref().map(|_| "<hidden>")).field("api_key", &self.api_key.as_ref().map(|_| "<hidden>")).finish()
     }
 }
 
@@ -1047,6 +1051,10 @@ pub struct IntegrationBlocks {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cloud: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zdr: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub eu: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Uuid>,
@@ -1083,6 +1091,8 @@ pub struct GroupLimits {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AccessScope {
     Cloud,
+    Zdr,
+    Eu,
     Local,
     Group { group_id: Uuid },
 }
@@ -1770,6 +1780,8 @@ pub struct WorkflowStep {
     pub model: Option<String>,
     #[serde(default)]
     pub difficulty: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<crate::routing::Routing>,
 }

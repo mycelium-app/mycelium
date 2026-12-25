@@ -220,32 +220,37 @@ fun HistoryToolbar(
 }
 
 @Composable
-private fun HeaderCell(column: HistoryColumn, sort: HistorySort, numeric: Boolean, onSort: () -> Unit, onResize: (Dp) -> Unit, onWidth: (Dp) -> Unit) {
+internal fun SortHeader(title: String, direction: SortDirection?, numeric: Boolean, onSort: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MyTheme.colors
+
+    Row(
+        modifier.pressable(
+            onSort,
+            description = "Sort by $title",
+            shape = ControlShape,
+            stateDescription = when (direction) {
+                SortDirection.Ascending -> "Sorted ascending"
+                SortDirection.Descending -> "Sorted descending"
+                null -> null
+            },
+        ),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, if (numeric) Alignment.End else Alignment.Start),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Label(title, Modifier.weight(1f, fill = false), Tokens.Type.MetaStrong, colors.textMuted, maxLines = 1)
+
+        if (direction != null) {
+            Icon(if (direction == SortDirection.Ascending) MyIcon.ArrowUp else MyIcon.ArrowDown, colors.textMuted, Tokens.Size.IconSm)
+        }
+    }
+}
+
+@Composable
+private fun HeaderCell(column: HistoryColumn, sort: HistorySort, numeric: Boolean, onSort: () -> Unit, onResize: (Dp) -> Unit, onWidth: (Dp) -> Unit) {
     val density = LocalDensity.current
-    val sorted = sort.column == column
-    val ascending = sort.direction == SortDirection.Ascending
 
     Row(Modifier.fillMaxWidth().height(rowHeight()).onSizeChanged { onWidth(with(density) { it.width.toDp() }) }) {
-        Row(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .pressable(
-                    onSort,
-                    description = "Sort by ${column.title}",
-                    shape = ControlShape,
-                    stateDescription = if (!sorted) null else if (ascending) "Sorted ascending" else "Sorted descending",
-                ),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1, if (numeric) Alignment.End else Alignment.Start),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Label(column.title, Modifier.weight(1f, fill = false), Tokens.Type.MetaStrong, colors.textMuted, maxLines = 1)
-
-            if (sorted) {
-                Icon(if (ascending) MyIcon.ArrowUp else MyIcon.ArrowDown, colors.textMuted, Tokens.Size.IconSm)
-            }
-        }
+        SortHeader(column.title, if (sort.column == column) sort.direction else null, numeric, onSort, Modifier.weight(1f).fillMaxHeight())
 
         ResizeHandle("Resize ${column.title} column", onMove = onResize)
     }

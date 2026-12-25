@@ -383,6 +383,7 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("PUT", "/api/v1/group-connections/{id}/messenger"),
     ("GET", "/api/v1/swarm"),
     ("GET", "/api/v1/swarm/posts"),
+    ("GET", "/api/v1/swarm/usage"),
     ("POST", "/api/v1/swarm/posts"),
     ("POST", "/api/v1/swarm/agents/{id}/stop"),
     ("POST", "/api/v1/swarm/overseer"),

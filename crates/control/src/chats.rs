@@ -310,7 +310,9 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
 
     withdraw_waiting_call(state, owner, id).await?;
 
-    if crate::routing::before_chat_turn(state, owner, id).await? {
+    let held = crate::swarm_usage::is_held(state, id).await?;
+
+    if held || crate::routing::before_chat_turn(state, owner, id).await? {
         let mut queue = state.pool.begin().await?;
         let reopened = match manager {
             Some(_) if lock_owned(&mut queue, id, owner).await?.archived_at.is_some() => Some(crate::prompts::reopen(&mut queue, owner, id, manager).await?),
@@ -324,7 +326,10 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
             crate::prompts::publish_reopened(state, owner, reopened, manager);
         }
 
-        crate::prompts::pump(state, id, false).await?;
+        match held {
+            true => crate::store::publish_queue(state, owner, id).await?,
+            false => crate::prompts::pump(state, id, false).await?,
+        }
 
         return Ok(find_owned(&state.pool, id, owner).await?.to_proto()?);
     }
@@ -333,7 +338,7 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, text: &str,
 }
 
 pub async fn pump_queue(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<bool> {
-    if !crate::prompts::has_queued(&state.pool, id).await? {
+    if !crate::prompts::has_queued(&state.pool, id).await? || crate::swarm_usage::is_held(state, id).await? {
         return Ok(false);
     }
 
@@ -770,6 +775,7 @@ async fn finish(state: &AppState, owner: Uuid, id: Uuid, stop_reason: &str, usag
 
     record_turn(&mut tx, id, reported.as_ref()).await?;
     tx.commit().await?;
+    crate::swarm_usage::changed(state, owner);
 
     if let Some(event) = event {
         state.publish(Some(owner), StreamMessage::Event(event));

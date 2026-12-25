@@ -145,8 +145,48 @@ pub(super) fn stack(cwd: &Path) -> Result<Value> {
     Ok(json!({"current": current, "main": main, "inferred": !recorded, "git_town_available": git_town_available, "branches": rows}))
 }
 
+#[derive(Debug)]
+pub struct BranchCommits {
+    pub unmerged: Option<u64>,
+    pub last_hour: Option<u64>,
+}
+
+pub fn branch_commits(cwd: &Path) -> BranchCommits {
+    let parent = branch_parent(cwd);
+    let range = parent.as_ref().map_or("HEAD".to_string(), |parent| format!("refs/heads/{parent}..HEAD"));
+
+    BranchCommits {
+        unmerged: parent.and_then(|_| counted_commits(cwd, &[&range])),
+        last_hour: is_linked_worktree(cwd).then(|| counted_commits(cwd, &["--since=1 hour ago", &range]).unwrap_or_default()),
+    }
+}
+
+fn is_linked_worktree(cwd: &Path) -> bool {
+    git(cwd, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], &[]).is_ok_and(|directories| {
+        let directories = String::from_utf8_lossy(&directories);
+        let mut lines = directories.lines();
+
+        lines.next() != lines.next()
+    })
+}
+
+fn branch_parent(cwd: &Path) -> Option<String> {
+    let current = String::from_utf8_lossy(&git(cwd, &["branch", "--show-current"], &[]).ok()?).trim().to_string();
+    let listing = git(cwd, &["for-each-ref", "--format=%(refname:short)", "refs/heads"], &[]).ok()?;
+    let listing = String::from_utf8_lossy(&listing);
+    let names: Vec<&str> = listing.lines().collect();
+
+    recorded_lineage(cwd).remove(&current).filter(|parent| names.contains(&parent.as_str())).or_else(|| main_branch(cwd, &names))
+}
+
+fn counted_commits(cwd: &Path, selection: &[&str]) -> Option<u64> {
+    let counted = git(cwd, &[&["rev-list", "--count"][..], selection].concat(), &[]).ok()?;
+
+    String::from_utf8_lossy(&counted).trim().parse().ok()
+}
+
 fn commit_count(cwd: &Path, range: &str) -> u64 {
-    git(cwd, &["rev-list", "--count", range], &[]).ok().and_then(|output| String::from_utf8_lossy(&output).trim().parse().ok()).unwrap_or(0)
+    counted_commits(cwd, &[range]).unwrap_or(0)
 }
 
 fn config_value(cwd: &Path, key: &str) -> Option<String> {
@@ -216,7 +256,7 @@ fn executable_on(path: &std::ffi::OsStr, program: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::run;
+    use crate::git::{git_with_env, run};
     use crate::git::test_support::*;
     use mycelium_proto::link::GitCommand;
 
@@ -288,6 +328,44 @@ mod tests {
 
         assert_eq!(stack["inferred"], true);
         assert_eq!(town_stack(&dir), vec![("main".into(), 0, 0, false), ("one".into(), 1, 1, false), ("two".into(), 2, 1, false)]);
+    }
+
+    #[test]
+    fn a_snapshot_counts_the_commits_not_in_the_recorded_parent_or_else_the_main_branch() {
+        let dir = stacked_repository();
+        let unmerged = || run(dir.path(), GitCommand::Snapshot { session_id: None, sync: Default::default() }).unwrap()["unmerged_commits"].clone();
+        git(dir.path(), &["switch", "two"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(2));
+
+        git(dir.path(), &["config", "git-town-branch.two.parent", "one"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(1));
+
+        git(dir.path(), &["branch", "-f", "one", "two"], &[]).unwrap();
+
+        assert_eq!(unmerged(), json!(0));
+    }
+
+    #[test]
+    fn a_snapshot_of_a_worktree_counts_the_commits_made_on_its_branch_in_the_last_hour() {
+        let project = stacked_repository();
+        let parent = tempfile::tempdir().unwrap();
+        let worktree = parent.path().join("billing");
+        git(project.path(), &["worktree", "add", "-b", "billing", &worktree.to_string_lossy(), "main"], &[]).unwrap();
+        let last_hour = |cwd: &Path| run(cwd, GitCommand::Snapshot { session_id: None, sync: Default::default() }).unwrap()["commits_last_hour"].clone();
+        let commit_dated = |date: &str| git_with_env(&worktree, &["commit", "--allow-empty", "-m", "Fix the totals"], &[], &[("GIT_COMMITTER_DATE".into(), date.into())]).unwrap();
+
+        assert_eq!(last_hour(&worktree), json!(0));
+
+        commit_dated("2020-01-01T00:00:00Z");
+
+        assert_eq!(last_hour(&worktree), json!(0));
+
+        git(&worktree, &["commit", "--allow-empty", "-m", "Fix the rounding"], &[]).unwrap();
+
+        assert_eq!(last_hour(&worktree), json!(1));
+        assert_eq!(last_hour(project.path()), Value::Null);
     }
 
     #[test]

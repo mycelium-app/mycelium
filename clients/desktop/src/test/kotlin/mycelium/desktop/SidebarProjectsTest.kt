@@ -107,18 +107,13 @@ class SidebarProjectsTest {
     }
 
     @Test
-    fun a_managed_conversation_sits_folded_under_managed_by_assistant_and_not_under_its_status() {
+    fun a_managed_conversation_is_not_listed_under_its_status() {
         show("${row("m1", "Plan the release", "p1")},${row("c1", "Release notes", "p1", status = "review", extra = "\"managed_by\":\"m1\",")}")
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Plan the release", substring = true).fetchSemanticsNodes().isNotEmpty() }
 
         assertEquals(0, shown("Ready to review"))
         assertEquals(0, shown("Release notes"))
-
-        rule.onNodeWithContentDescription("Managed by assistant, collapsed").performClick()
-
-        assertEquals(1, shown("Release notes"))
-        assertEquals(0, shown("Ready to review"))
-        rule.captureScreen("sidebar-managed-by-assistant")
+        assertEquals(0, shown("Managed by assistant"))
     }
 
     @Test
@@ -132,11 +127,11 @@ class SidebarProjectsTest {
     }
 
     @Test
-    fun archiving_the_manager_returns_its_conversations_to_their_status() {
-        show("${row("m1", "Plan the release", "p1", archivedAt = "2026-10-22T11:00:00Z")},${row("c1", "Release notes", "p1", status = "failed", extra = "\"managed_by\":\"m1\",")}")
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Release notes", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    fun a_managed_conversation_stays_out_of_the_sidebar_when_its_manager_is_archived() {
+        show("${row("m1", "Plan the release", "p1", archivedAt = "2026-10-22T11:00:00Z")},${row("c1", "Release notes", "p1", status = "failed", extra = "\"managed_by\":\"m1\",")},${row("c2", "Fix login", "p1")}")
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Fix login", substring = true).fetchSemanticsNodes().isNotEmpty() }
 
-        assertEquals(1, shown("Failed"))
-        assertEquals(0, shown("Managed by assistant"))
+        assertEquals(0, shown("Failed"))
+        assertEquals(0, shown("Release notes"))
     }
 }

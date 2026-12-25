@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use chrono::{DateTime, Utc};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -142,6 +143,7 @@ pub struct Config {
     pub environment: String,
     pub trace_kept_in_full: Duration,
     pub git_timeout: Duration,
+    pub clock: fn() -> DateTime<Utc>,
     pub public_fetch: PublicFetchRouting,
 }
 
@@ -267,6 +269,7 @@ impl Config {
             environment: optional(lookup, "MYCELIUM_ENVIRONMENT").unwrap_or_else(|| "production".into()),
             trace_kept_in_full: TRACE_KEPT_IN_FULL,
             git_timeout: GIT_TIMEOUT,
+            clock: Utc::now,
             public_fetch: PublicFetchRouting::default(),
         })
     }

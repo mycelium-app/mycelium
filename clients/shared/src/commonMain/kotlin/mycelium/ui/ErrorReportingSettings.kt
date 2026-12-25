@@ -214,7 +214,7 @@ private fun SavedField(value: String, label: String, placeholder: String, hint: 
 }
 
 @Composable
-private fun LimitField(value: Int, label: String, onSave: (Int) -> Unit) {
+internal fun LimitField(value: Int, label: String, onSave: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     var wasFocused by remember { mutableStateOf(false) }
     val number = text.trim().toIntOrNull()

@@ -242,6 +242,7 @@ pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
     pause_for(&state, id).await?;
+    crate::swarm_usage::stays_paused(&state, id).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -260,6 +261,12 @@ pub async fn pause_for(state: &AppState, id: Uuid) -> ApiResult<()> {
 
 pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     assistants::find_owned(&state, id, user.id).await?;
+    resume_for(&state, id).await?;
+
+    Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn resume_for(state: &AppState, id: Uuid) -> ApiResult<()> {
     sqlx::query(
         "update duties set paused = false, state = case when state = 'paused' then 'sleeping' else state end,
              sleep_until = case when state = 'paused' then now() else sleep_until end,
@@ -269,9 +276,7 @@ pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     .bind(id)
     .execute(&state.pool)
     .await?;
-    changed(&state, &[id]).await?;
-
-    Ok(Json(shown(&state, id).await?))
+    changed(state, &[id]).await
 }
 
 pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Vec<(String, String)>> {
@@ -925,8 +930,12 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         None => String::new(),
     };
     let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
+    let usage = match duty.swarm_overseer {
+        true => crate::swarm_usage::overseer_summary(state, owner).await?,
+        false => String::new(),
+    };
     let text = format!(
-        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
+        "A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
         duty.text
     );
 

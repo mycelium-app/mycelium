@@ -31,6 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -158,6 +160,7 @@ fun Table(
     detail: (@Composable (Int) -> Unit)? = null,
     rowSpan: (Int) -> (@Composable () -> Unit)? = { null },
     rowModifier: @Composable (Int) -> Modifier = { Modifier },
+    rowSelected: ((Int) -> Boolean)? = null,
     onNearEnd: (() -> Unit)? = null,
     stickyFirst: Boolean = false,
     bottomPadding: Dp = 0.dp,
@@ -247,7 +250,9 @@ fun Table(
                 }
             }
 
-            val press = if (!head && onRow != null) Modifier.pressable({ onRow(index) }, description = rowDescription(index)) else Modifier
+            val chosen = if (head) null else rowSelected?.invoke(index)
+            val picked = if (chosen != null) Modifier.semantics { selected = chosen } else Modifier
+            val press = if (!head && onRow != null) Modifier.pressable({ onRow(index) }, description = rowDescription(index), selected = chosen == true).then(picked) else Modifier
 
             val spanned = if (head) null else rowSpan(index)
 

@@ -37,8 +37,10 @@ import mycelium.api.FillIn
 import mycelium.api.GroupLimits
 import mycelium.api.Refuse
 import mycelium.api.CloudModels
+import mycelium.api.EuModels
 import mycelium.api.GroupScope
 import mycelium.api.LocalModels
+import mycelium.api.ZdrModels
 import mycelium.state.RowVerb
 import mycelium.state.Store
 import mycelium.state.allows
@@ -50,7 +52,12 @@ import mycelium.state.withLimits
 data class AccessPlace(val scope: AccessScope, val name: String, val icon: MyIcon)
 
 fun accessPlaces(groups: List<mycelium.api.Group>): List<AccessPlace> =
-    listOf(AccessPlace(AccessScope(CloudModels), "Cloud models", MyIcon.Sliders), AccessPlace(AccessScope(LocalModels), "Local models", MyIcon.Laptop)) +
+    listOf(
+        AccessPlace(AccessScope(CloudModels), "Cloud models", MyIcon.Sliders),
+        AccessPlace(AccessScope(ZdrModels), "ZDR models", MyIcon.Shield),
+        AccessPlace(AccessScope(EuModels), "EU models", MyIcon.Globe),
+        AccessPlace(AccessScope(LocalModels), "Local models", MyIcon.Laptop),
+    ) +
         groups.sortedBy { it.name.lowercase() }.map { AccessPlace(AccessScope(GroupScope, it.id), it.name, MyIcon.Layers) }
 
 private fun accessKey(server: ChatToolServer, scope: AccessScope): String = "access:${server.id}:${scope.kind}:${scope.groupId.orEmpty()}"
@@ -171,6 +178,8 @@ fun IntegrationAccess(store: Store, servers: List<ChatToolServer>, onUpdate: ((L
                 Label(
                     when (place.scope.kind) {
                         CloudModels -> "Agents on Claude, Codex and other hosted models. A tool also needs the conversation's group to allow it."
+                        ZdrModels -> "Chats on model providers set to zero data retention or private. A tool also needs the conversation's group to allow it."
+                        EuModels -> "Chats on model providers hosted in the EU. A tool also needs the conversation's group to allow it."
                         LocalModels -> "Chats on model providers marked private. A tool also needs the conversation's group to allow it."
                         else -> "Conversations in ${place.name}, and Platform Chats presets acting as ${place.name}."
                     },
@@ -207,7 +216,7 @@ fun IntegrationAccess(store: Store, servers: List<ChatToolServer>, onUpdate: ((L
                                 Label("Saving", style = Tokens.Type.Meta, color = MyTheme.colors.textFaint, maxLines = 1)
                             }
 
-                            Checkbox(on, "$name ${accountTitle(server)} for ${place.name.replaceFirstChar { it.lowercase() }}", { set(listOf(server), !on) }, checkedState = "On", uncheckedState = "Off")
+                            Checkbox(on, "$name ${accountTitle(server)} for ${if (place.name.take(2).all { it.isUpperCase() }) place.name else place.name.replaceFirstChar { it.lowercase() }}", { set(listOf(server), !on) }, checkedState = "On", uncheckedState = "Off")
                         }
 
                         if (limits != null && (limits.limits.isNotEmpty() || draft.isNotEmpty())) {

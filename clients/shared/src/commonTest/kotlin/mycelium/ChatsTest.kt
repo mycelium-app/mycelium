@@ -5,7 +5,11 @@ import mycelium.api.ConversationStatus
 import mycelium.state.chatSections
 import mycelium.state.runsOnModel
 import mycelium.state.needsInputIn
+import mycelium.state.pinnedChats
+import mycelium.state.pinnedConversations
+import mycelium.state.sidebarRows
 import mycelium.state.sidebarSections
+import mycelium.state.snoozedConversations
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -74,5 +78,30 @@ class ChatsTest {
         )
 
         assertEquals(2, needsInputIn(all, "g1"))
+    }
+
+    @Test
+    fun swarmAgentsAreNotCountedPinnedOrSnoozedUntilTheyAreFlagged() {
+        val agent = conversation("a", agent = "claude").copy(status = ConversationStatus.Input, groupId = "g1", managedBy = "elsewhere")
+        val flagged = agent.copy(flaggedAt = "2026-10-23T11:00:00Z")
+        val pinned = "2026-10-23T09:00:00Z"
+        val chat = conversation("c", agent = "chat").copy(managedBy = "elsewhere", pinnedAt = pinned)
+
+        assertEquals(0, needsInputIn(listOf(agent), "g1"))
+        assertEquals(1, needsInputIn(listOf(flagged), "g1"))
+        assertTrue(pinnedConversations(listOf(agent.copy(pinnedAt = pinned))).isEmpty())
+        assertTrue(snoozedConversations(listOf(agent.copy(snoozedUntil = "2026-10-24T09:00:00Z"))).isEmpty())
+        assertTrue(pinnedChats(listOf(chat)).isEmpty())
+        assertEquals(listOf("c"), pinnedChats(listOf(chat.copy(flaggedAt = pinned))).map { it.id })
+    }
+
+    @Test
+    fun aSwarmAgentIsNotNestedUnderItsParentButItsOwnSideChatIsListed() {
+        val parent = conversation("parent", agent = "claude")
+        val agent = conversation("agent", agent = "claude").copy(parentId = "parent", managedBy = "parent")
+        val side = conversation("side", agent = "claude").copy(parentId = "agent", sideKind = "side")
+        val all = listOf(parent, agent, side)
+
+        assertEquals(setOf("parent", "side"), sidebarRows(sidebarSections(all).flatMap { it.rows }, all, emptySet()).map { it.conversation.id }.toSet())
     }
 }

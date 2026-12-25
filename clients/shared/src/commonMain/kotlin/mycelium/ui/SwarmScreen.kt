@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -79,9 +84,10 @@ import mycelium.state.utcClock
 private const val PositionsPreference = "swarm-positions"
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
+private const val UsageView = "Usage"
 private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Accent.Rose)
-private val Gold = Color(0xFFE2B45F)
-private val MessengerWhite = Color(0xFFF2F2F2)
+internal val Gold = Color(0xFFE2B45F)
+internal val MessengerWhite = Color(0xFFF2F2F2)
 
 @Composable
 fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean) {
@@ -93,6 +99,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 
     val swarm = state.swarm
     var view by rememberSaveable { mutableStateOf(GraphView) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var usageSort by remember { mutableStateOf(loadSwarmUsageSort(platform)) }
     val shown = swarm?.let { swarmIn(it, groupFilter) }
     val colours = groupColours(swarm)
 
@@ -102,14 +110,20 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             Icon(MyIcon.Swarm, MyTheme.colors.textMuted)
             BarTitle("Swarm")
 
-            if (!phone && shown != null) {
-                Label(swarmSummary(shown), Modifier.weight(1f, fill = false), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
+            if (!phone) {
+                Segmented(listOf(GraphView, UsageView), if (view == UsageView) UsageView else GraphView, { view = it }, "Swarm view")
             }
 
-            Spacer(Modifier.weight(1f))
+            if (!phone && view != UsageView && shown != null) {
+                Label(swarmSummary(shown), Modifier.weight(1f), Tokens.Type.Meta, MyTheme.colors.textMuted, maxLines = 1)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
 
             if (phone) {
-                Segmented(listOf(BoardView, GraphView), view, { view = it }, "Swarm view")
+                Segmented(listOf(BoardView, GraphView, UsageView), view, { view = it }, "Swarm view")
+            } else if (view == UsageView) {
+                Label("Sorted by ${usageSort.column.sortedBy}", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
             } else if (swarm != null) {
                 Legend(swarm, colours)
             }
@@ -134,13 +148,13 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                    SwarmGraph(store, state, platform, swarm, shown, colours, onRoute)
+                when (view) {
+                    UsageView -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                        SwarmUsageView(store, state.swarmUsage, swarm, groupFilter, colours, usageSort, { usageSort = it; saveSwarmUsageSort(platform, it) }, selectedId, { selectedId = it }, phone)
+                    }
 
-                    if (phone) {
-                        Box(Modifier.align(Alignment.TopEnd).padding(Tokens.Space.S2)) {
-                            Legend(swarm, colours, stacked = true)
-                        }
+                    else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
+                        SwarmGraph(store, state, platform, swarm, shown, colours, selectedId, { selectedId = it }, onRoute)
                     }
                 }
 
@@ -151,7 +165,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 }
 
 @Composable
-private fun groupColours(swarm: Swarm?): Map<String?, Color> {
+internal fun groupColours(swarm: Swarm?): Map<String?, Color> {
     val dark = LocalAppearance.current.dark
     val order = swarm?.groups.orEmpty()
 
@@ -165,7 +179,7 @@ private fun groupColours(swarm: Swarm?): Map<String?, Color> {
 }
 
 @Composable
-private fun Legend(swarm: Swarm, colours: Map<String?, Color>, stacked: Boolean = false) {
+private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
     val items: @Composable () -> Unit = {
         for (group in swarm.groups) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
@@ -180,15 +194,11 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>, stacked: Boolean 
         }
     }
 
-    if (stacked) {
-        Column(Modifier.semantics { contentDescription = "Legend" }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) { items() }
-    } else {
-        Row(Modifier.semantics { contentDescription = "Legend" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) { items() }
-    }
+    Row(Modifier.semantics { contentDescription = "Legend" }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) { items() }
 }
 
 @Composable
-private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm: Swarm, shown: Swarm, colours: Map<String?, Color>, onRoute: (Route) -> Unit) {
+private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm: Swarm, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
     val saved = remember { loadPositions(platform) }
@@ -199,13 +209,20 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
             savePositions(platform, saved)
         }
     }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val select by rememberUpdatedState(onSelect)
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var area by remember { mutableStateOf(IntSize.Zero) }
     val chosen = shown.agents.firstOrNull { it.id == selectedId }
     val shownPoints = shown.agents.mapNotNull { agent -> positions[agent.id]?.let { agent.id to it } }.toMap()
-    val fit = fitOf(shownPoints.values, area, density.density)
+    val measurer = rememberTextMeasurer()
+    val labelStyle = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
+    val labelHalves = shown.agents.filter { it.id in shownPoints }.map { agent ->
+        val text = measurer.measure(agent.name, labelStyle, constraints = Constraints(maxWidth = with(density) { NodeTarget.roundToPx() }), maxLines = 2)
+
+        shownPoints.getValue(agent.id) to (text.size.width / 2f + with(density) { Tokens.Space.S1.toPx() })
+    }
+    val fit = fitOf(labelHalves, area, density.density)
     val scale = fit.scale * zoom
 
     fun screen(point: SwarmPoint): Offset = Offset(area.width / 2f + (point.x - fit.centre.x) * scale + pan.x, area.height / 2f + (point.y - fit.centre.y) * scale + pan.y)
@@ -217,7 +234,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
         Modifier
             .fillMaxSize()
             .onSizeChanged { area = it }
-            .pointerInput(Unit) { detectTapGestures { selectedId = null } }
+            .pointerInput(Unit) { detectTapGestures { select(null) } }
             .pointerInput(Unit) { detectTransformGestures { centroid, move, factor, _ -> zoom = (zoom * factor).coerceIn(0.3f, 4f); pan += move + (centroid - Offset(area.width / 2f, area.height / 2f) - pan) * (1 - factor) } }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -310,7 +327,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                         if (agent.kind == OverseerKind && agent.assistantId != null) {
                             onRoute(Route.Assistant(agent.assistantId))
                         } else {
-                            selectedId = agent.id
+                            onSelect(agent.id)
                         }
                     }
                     .semantics {
@@ -321,7 +338,7 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.size(NodeTarget, (radius * 2 + 4).dp))
-                Label(agent.name, style = Tokens.Type.Meta, color = colors.text, maxLines = 1)
+                Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), Tokens.Type.Meta.copy(textAlign = TextAlign.Center), colors.text, maxLines = 2)
             }
         }
 
@@ -332,6 +349,10 @@ private fun SwarmGraph(store: Store, state: AppState, platform: Platform, swarm:
 }
 
 private val NodeTarget = 140.dp
+private const val MinScale = 0.85f
+private const val LabelAbove = 12f
+private const val LabelBelow = 64f
+private val OpeningZooms = listOf(1f, 1.05f, 1.1f, 1.15f, 1.2f, 1.25f, 1.3f)
 
 private fun nodeRadius(agent: SwarmAgent): Float = when (agent.kind) {
     OverseerKind -> 22f
@@ -349,7 +370,9 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
 
 private class Fit(val scale: Float, val centre: SwarmPoint)
 
-private fun fitOf(points: Collection<SwarmPoint>, area: IntSize, density: Float): Fit {
+private fun fitOf(labels: List<Pair<SwarmPoint, Float>>, area: IntSize, density: Float): Fit {
+    val points = labels.map { it.first }
+
     if (points.isEmpty() || area.width == 0) {
         return Fit(density, SwarmPoint(0f, 0f))
     }
@@ -361,9 +384,56 @@ private fun fitOf(points: Collection<SwarmPoint>, area: IntSize, density: Float)
     val margin = 70f * density
     val width = max(maxX - minX, 1f)
     val height = max(maxY - minY, 1f)
-    val scale = min((area.width - 2 * margin) / width, (area.height - 2 * margin) / height).coerceIn(0.85f * density, 1.6f * density)
+    val fitting = min((area.width - 2 * margin) / width, (area.height - 2 * margin) / height)
+    val scale = fitting.coerceIn(MinScale * density, 1.6f * density)
 
-    return Fit(scale, SwarmPoint((minX + maxX) / 2, (minY + maxY) / 2))
+    val above = LabelAbove * density
+    val below = LabelBelow * density
+
+    val widest = labels.maxOf { it.second }
+
+    if (width * scale + 2 * widest <= area.width && height * scale + above + below <= area.height) {
+        return Fit(scale, SwarmPoint((minX + maxX) / 2, (minY + maxY) / 2))
+    }
+
+    val mass = SwarmPoint(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)
+
+    return OpeningZooms.map { zoom ->
+        val trial = scale * zoom
+        val (shiftX, cutsX) = leastCuttingShift(labels.map { (point, half) -> area.width / 2f + (point.x - mass.x) * trial - half to area.width / 2f + (point.x - mass.x) * trial + half }, area.width.toFloat())
+        val (shiftY, cutsY) = leastCuttingShift(points.map { area.height / 2f + (it.y - mass.y) * trial - above to area.height / 2f + (it.y - mass.y) * trial + below }, area.height.toFloat())
+
+        (cutsX + cutsY) to Fit(trial, SwarmPoint(mass.x - shiftX / trial, mass.y - shiftY / trial))
+    }.minBy { it.first }.second
+}
+
+private fun leastCuttingShift(spans: List<Pair<Float, Float>>, edge: Float): Pair<Float, Int> {
+    fun cuts(shift: Float): Int = spans.count { (from, to) ->
+        val start = from + shift
+        val end = to + shift
+
+        (start < 0f && end > 0f) || (start < edge && end > edge)
+    }
+
+    val reach = edge / 2
+    var best = 0f
+    var bestCuts = cuts(0f)
+    var step = 2f
+
+    while (step <= reach && bestCuts > 0) {
+        for (shift in listOf(step, -step)) {
+            val count = cuts(shift)
+
+            if (count < bestCuts) {
+                best = shift
+                bestCuts = count
+            }
+        }
+
+        step += 2f
+    }
+
+    return best to bestCuts
 }
 
 private fun loadPositions(platform: Platform): MutableMap<String, SwarmPoint> = platform.loadPreference(PositionsPreference)
@@ -477,28 +547,23 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                 }
             }
 
-            var draft by rememberSaveable { mutableStateOf("") }
+            var draft by remember { mutableStateOf(TextFieldValue("")) }
+            val source = remember { MutableInteractionSource() }
 
             fun send() {
-                if (draft.isBlank()) {
+                if (draft.text.isBlank()) {
                     return
                 }
 
-                store.promptAssistant(assistant, draft)
-                draft = ""
+                store.promptAssistant(assistant, draft.text)
+                draft = TextFieldValue("")
                 onExpanded(true)
             }
 
-            TextInput(
-                draft,
-                { draft = it },
-                "Message the overseer",
-                Modifier.fillMaxWidth(),
-                placeholder = "Ask the overseer to change the swarm",
-                showLabel = false,
-                onSubmit = ::send,
-                trailing = { MyButton(::send, icon = MyIcon.Send, description = "Send", size = ButtonSize.Sm, muted = true) },
-            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                MessageField(draft, { draft = it }, source, ::send, onPaste = { false }, onKey = { false }, Modifier.weight(1f), placeholder = "Ask the overseer to change the swarm")
+                MyButton(::send, icon = MyIcon.Send, description = "Send", muted = true)
+            }
         }
     }
 }

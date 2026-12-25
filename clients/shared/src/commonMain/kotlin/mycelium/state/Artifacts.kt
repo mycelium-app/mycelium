@@ -5,8 +5,9 @@ import mycelium.api.ArtifactKinds
 
 const val AllArtifacts = "All"
 const val YourArtifacts = "Yours"
+const val PublicArtifacts = "Public"
 
-val ArtifactTabs = listOf(AllArtifacts, YourArtifacts)
+val ArtifactTabs = listOf(AllArtifacts, YourArtifacts, PublicArtifacts)
 
 val ArtifactKindFilters = listOf(
     ArtifactKinds.Design to "Design",
@@ -73,6 +74,7 @@ fun visibleArtifacts(artifacts: Collection<Artifact>, tab: String, ownerId: Stri
 
     return artifacts
         .filter { tab != YourArtifacts || it.owner == ownerId }
+        .filter { tab != PublicArtifacts || it.isPublic }
         .filter { kind == null || it.kind == kind }
         .filter { projectId == null || it.origin?.projectId == projectId }
         .filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }

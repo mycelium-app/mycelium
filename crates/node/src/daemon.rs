@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -49,6 +49,7 @@ const RESOURCE_INTERVAL: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const POD_INTERVAL: Duration = Duration::from_secs(3);
 const WORKING_COPY_INTERVAL: Duration = Duration::from_secs(2);
+const BRANCH_COMMITS_INTERVAL: Duration = Duration::from_secs(30);
 #[cfg(windows)]
 const WINDOWS_ENVIRONMENT_UNAVAILABLE: &str = "Desktop environments are unavailable on this node.";
 const USAGE_INTERVAL: Duration = Duration::from_secs(310);
@@ -392,6 +393,8 @@ async fn follow_transcripts(daemon: Arc<Daemon>) {
 
 async fn follow_working_copies(daemon: Arc<Daemon>) {
     let mut ticker = tokio::time::interval(WORKING_COPY_INTERVAL);
+    let mut commits: HashMap<Uuid, crate::git::BranchCommits> = HashMap::new();
+    let mut commits_read_at: Option<Instant> = None;
 
     loop {
         ticker.tick().await;
@@ -401,9 +404,20 @@ async fn follow_working_copies(daemon: Arc<Daemon>) {
         }
 
         let folders: Vec<(Uuid, PathBuf)> = daemon.session_handles().into_iter().filter(|(_, handle)| handle.running()).filter_map(|(conversation_id, handle)| handle.working_folder().map(|(cwd, _)| (conversation_id, cwd))).collect();
+
+        if commits_read_at.is_none_or(|read_at| read_at.elapsed() >= BRANCH_COMMITS_INTERVAL) {
+            let counted = folders.clone();
+            commits = tokio::task::spawn_blocking(move || counted.into_iter().map(|(conversation_id, cwd)| (conversation_id, crate::git::branch_commits(&cwd))).collect()).await.unwrap_or_default();
+            commits_read_at = Some(Instant::now());
+        }
+
         let fingerprints = tokio::task::spawn_blocking(move || folders.into_iter().filter_map(|(conversation_id, cwd)| crate::git::working_tree_fingerprint(&cwd).ok().map(|fingerprint| (conversation_id, fingerprint))).collect::<Vec<_>>()).await.unwrap_or_default();
 
-        for (conversation_id, fingerprint) in fingerprints {
+        for (conversation_id, mut fingerprint) in fingerprints {
+            if let Some(commits) = commits.get(&conversation_id) {
+                fingerprint.push_str(&format!("\n{commits:?}"));
+            }
+
             let changed = daemon.working_copy_marks.lock().is_ok_and(|mut marks| marks.insert(conversation_id, fingerprint.clone()).as_ref() != Some(&fingerprint));
 
             if changed {

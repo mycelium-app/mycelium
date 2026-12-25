@@ -140,6 +140,12 @@ pub async fn set_messenger(State(state): State<AppState>, user: AuthUser, Path(i
 
     if let Some(assistant_id) = request.assistant_id {
         crate::assistants::find_owned(&state, assistant_id, user.id).await?;
+        let groups = sqlx::query_as::<_, (Uuid, Uuid)>("select source_group_id, target_group_id from group_connections where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).fetch_optional(&state.pool).await?;
+        let (source, target) = groups.ok_or_else(|| ApiError::not_found("That connection"))?;
+
+        if let Some(refusal) = crate::swarm::off_refusal(&state, &[source, target]).await? {
+            return Err(ApiError::conflict("swarm_off", refusal));
+        }
     }
 
     let changed = sqlx::query("update group_connections set messenger_id = $3 where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).bind(request.assistant_id).execute(&state.pool).await?;
