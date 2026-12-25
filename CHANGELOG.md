@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.196
+
+- The firewall checks each string of a JSON request body on its own and encodes it again when it masks or redacts part of it, so the body stays valid JSON. Before, an email or secret right after a line break could leave a broken escape, and the model host refused every later turn of that conversation.
+
 ## v0.34.195
 
 - The Swarm graph shows live activity: each agent has a ring for the output tokens it wrote in the last minute, a dot travels along an edge for each message between agents, and edges fade when they are quiet. An agent's card says what it is doing, with its rate. Claude and Codex agents have a rate.
