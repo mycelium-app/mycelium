@@ -338,7 +338,7 @@ impl NodeLink {
             let message = self.raw().await;
 
             match message {
-                ControlToNode::Ack { .. } | ControlToNode::ErrorReporting { .. } => {}
+                ControlToNode::Ack { .. } | ControlToNode::ErrorReporting { .. } | ControlToNode::FirewallRules { .. } | ControlToNode::FirewallAgent { .. } => {}
                 ControlToNode::Git { request_id, command: mycelium_proto::link::GitCommand::FindLogo, .. } => {
                     self.send(NodeToControl::GitResult { request_id, ok: true, output: Value::Null, error: None }).await;
                 }
@@ -427,7 +427,7 @@ impl NodeLink {
         loop {
             match self.raw().await {
                 ControlToNode::Ack { conversation_id, seq } => return (conversation_id, seq),
-                ControlToNode::ErrorReporting { .. } => {}
+                ControlToNode::ErrorReporting { .. } | ControlToNode::FirewallRules { .. } | ControlToNode::FirewallAgent { .. } => {}
                 other => panic!("expected ack, got {other:?}"),
             }
         }

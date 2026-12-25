@@ -155,6 +155,25 @@ async fn sending_email_delivers_over_smtp_and_a_reply_threads_to_the_original() 
 }
 
 #[tokio::test]
+async fn an_address_in_an_agent_s_email_goes_through_unchanged_and_is_logged_masked() {
+    let server = Server::start().await;
+    let _node = server.online_node("laptop").await;
+    let token = _node.token.clone();
+    let (imap, smtp, mail) = fake_mail().await;
+    add_email(&server, imap, smtp, PASSWORD).await;
+
+    let sent = call(&server, &token, 1, "send_message", json!({"to": ["grace@example.com"], "subject": "Hello", "body": "Hi Grace."})).await;
+    let (_, caught) = server.user.json(server.user.get("/api/v1/firewall/events")).await;
+    let events = caught["events"].as_array().unwrap();
+
+    assert_eq!(sent["isError"], false, "{sent}");
+    assert!(mail.sent.lock().unwrap()[0].contains("To: grace@example.com"));
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0]["rule_name"].clone(), events[0]["action"].clone(), events[0]["destination"].clone()), (json!("Emails"), json!("log"), json!("Mail · send_message")));
+    assert!(!caught.to_string().contains("grace@"), "{caught}");
+}
+
+#[tokio::test]
 async fn a_switched_off_email_integration_refuses_calls() {
     let server = Server::start().await;
     let _node = server.online_node("laptop").await;
