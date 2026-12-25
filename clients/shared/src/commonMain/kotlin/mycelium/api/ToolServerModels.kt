@@ -49,7 +49,7 @@ data class IntegrationCall(
 )
 
 @Serializable
-data class IntegrationBlocks(val cloud: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList(), @SerialName("chosen_groups") val chosenGroups: List<String>? = null, val limits: List<GroupLimits> = emptyList())
+data class IntegrationBlocks(val cloud: Boolean = false, val zdr: Boolean = false, val eu: Boolean = false, val local: Boolean = false, val groups: List<String> = emptyList(), @SerialName("chosen_groups") val chosenGroups: List<String>? = null, val limits: List<GroupLimits> = emptyList())
 
 const val FillIn = "fill"
 const val Refuse = "refuse"
@@ -64,6 +64,8 @@ data class GroupLimits(@SerialName("group_id") val groupId: String, val limits: 
 data class AccessScope(val kind: String, @SerialName("group_id") val groupId: String? = null)
 
 const val CloudModels = "cloud"
+const val ZdrModels = "zdr"
+const val EuModels = "eu"
 const val LocalModels = "local"
 const val GroupScope = "group"
 

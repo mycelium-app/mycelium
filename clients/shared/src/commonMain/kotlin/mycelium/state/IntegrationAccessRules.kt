@@ -3,11 +3,15 @@ package mycelium.state
 import mycelium.api.AccessScope
 import mycelium.api.ChatToolServer
 import mycelium.api.CloudModels
+import mycelium.api.EuModels
 import mycelium.api.GroupLimits
 import mycelium.api.LocalModels
+import mycelium.api.ZdrModels
 
 fun ChatToolServer.allows(scope: AccessScope): Boolean = when (scope.kind) {
     CloudModels -> !blocked.cloud
+    ZdrModels -> !blocked.zdr
+    EuModels -> !blocked.eu
     LocalModels -> !blocked.local
     else -> blocked.chosenGroups?.let { scope.groupId in it } ?: (scope.groupId !in blocked.groups)
 }
@@ -23,6 +27,8 @@ fun ChatToolServer.withAccess(scope: AccessScope, allowed: Boolean): ChatToolSer
 
     return when {
         scope.kind == CloudModels -> copy(blocked = blocked.copy(cloud = !allowed))
+        scope.kind == ZdrModels -> copy(blocked = blocked.copy(zdr = !allowed))
+        scope.kind == EuModels -> copy(blocked = blocked.copy(eu = !allowed))
         scope.kind == LocalModels -> copy(blocked = blocked.copy(local = !allowed))
         chosen != null -> copy(blocked = blocked.copy(chosenGroups = if (allowed) (chosen + group).distinct() else chosen - group))
         else -> copy(blocked = blocked.copy(groups = if (allowed) blocked.groups - group else (blocked.groups + group).distinct()))

@@ -16,6 +16,7 @@ data class ModelProvider(
     @SerialName("default_model") val defaultModel: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("model_class") val modelClass: String = "cloud",
+    @SerialName("hosted_in_eu") val hostedInEu: Boolean = false,
     @SerialName("speech_model") val speechModel: String? = null,
     @SerialName("speech_to_text_models") val speechToTextModels: List<String> = emptyList(),
     @SerialName("used_by_opencode") val usedByOpencode: Boolean = false,
@@ -40,6 +41,7 @@ data class CreateModelProviderRequest(
 data class UpdateModelProviderRequest(
     val name: String? = null,
     @SerialName("model_class") val modelClass: String? = null,
+    @SerialName("hosted_in_eu") val hostedInEu: Boolean? = null,
     @SerialName("admin_key") val adminKey: String? = null,
     @SerialName("api_key") val apiKey: String? = null,
 )
