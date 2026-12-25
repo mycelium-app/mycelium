@@ -797,6 +797,7 @@ The general list, on every runtime unless a row names one:
 | Windows: a project's allowed `.envrc` that sets the proxy variables | Replaces them, so the agent can connect directly, unchecked |
 | Programs that reject the node's certificate: `kubectl` with a cluster certificate in its kubeconfig, programs that pin certificates or sign in with a client certificate; on macOS and Windows, Go programs such as `gh`; on Windows, PowerShell and `curl.exe` | Blocked: the HTTPS connection fails, and the daemon logs the host |
 | A server whose certificate the node does not trust, even when the program was told not to check it (`curl -k`) | Answers 502 |
+| A well-known secret sent in the first moments of a conversation's first session, before the control plane has added its automatic allowance | Blocked like any other secret, and allowed from then on |
 
 ### ACP client
 
