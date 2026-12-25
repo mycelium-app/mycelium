@@ -107,7 +107,7 @@ impl Swarm {
     async fn starts(&mut self, starter: Uuid, title: &str) -> Uuid {
         let started = self.call(starter, "swarm_start_agent", json!({"title": title, "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})).await;
         assert_eq!(started["isError"], false, "{started}");
-        self.link.expect_start_session().await;
+        next_matching(&mut self.link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
 
         sqlx::query_scalar("select s.conversation_id from swarm_agents s join conversations c on c.id = s.conversation_id where s.started_by_conversation = $1 and c.title = $2").bind(starter).bind(title).fetch_one(&self.server.pool).await.unwrap()
     }
@@ -544,9 +544,9 @@ async fn a_swarm_agent_start_waits_while_the_usage_window_is_over_the_limit() {
 const TRIAGE_START: &str = r#"{"title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"}"#;
 
 async fn two_claude_accounts(swarm: &mut Swarm, work: f64, backup: f64) -> String {
+    report_accounts(&swarm.server, &mut swarm.link, vec![account(AgentId::Claude, "work@example.com", 1.0, 1.0)]).await;
     let accounts = vec![account(AgentId::Claude, "work@example.com", work, 10.0), account(AgentId::Claude, "backup@example.com", backup, 10.0)];
     let resets = accounts[0].windows[0].resets_at.unwrap().format("%-d %b %H:%M UTC").to_string();
-    report_accounts(&swarm.server, &mut swarm.link, vec![account(AgentId::Claude, "work@example.com", 1.0, 1.0)]).await;
     swarm.link.send(NodeToControl::Logins { logins: accounts }).await;
     eventually("both accounts", || async { (sqlx::query_scalar::<_, i64>("select count(*) from logins where agent = 'claude' and account in ('work@example.com', 'backup@example.com')").fetch_one(&swarm.server.pool).await.unwrap() == 2).then_some(()) }).await;
 
