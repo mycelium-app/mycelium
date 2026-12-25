@@ -241,13 +241,7 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 
     if let Some(conversation_id) = found.conversation_id {
         let text = format!("I declined the assistant you proposed, {}. Do not propose it again unless I ask.", found.name);
-
-        let told = prompts::continue_unless_queued(&state, user.id, conversation_id, &text).await;
-
-        if let Err(error) = told {
-            let cause = error.into_cause();
-            tracing::warn!("could not tell conversation {conversation_id} about a declined assistant: {}", cause);
-        }
+        prompts::tell_agent(&state, user.id, conversation_id, text).await;
     }
 
     Ok(Json(publish(&state, user.id, row)))
