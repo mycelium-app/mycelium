@@ -162,7 +162,12 @@ class FirewallTest {
                 MyceliumTheme(true) { Shell(store, SwarmPlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) }
             }
         }
-        waitUntil(timeoutMillis = 5_000) { store.state.value.connected && store.state.value.swarm != null }
+        waitUntil("the stream connects", 5_000) { store.state.value.connected }
+
+        if (route is Route.Firewall && route.section != FirewallSection.IntegrationsAudit) {
+            waitUntil("the group colours load", 5_000) { store.state.value.swarm != null }
+        }
+
         then(store)
     }
 
