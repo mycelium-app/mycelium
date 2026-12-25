@@ -104,6 +104,7 @@ data class AppState(
     val chatToolServers: List<mycelium.api.ChatToolServer> = emptyList(),
     val mentionTriggers: List<mycelium.api.MentionTrigger> = emptyList(),
     val apps: List<mycelium.api.AppSummary>? = null,
+    val usageAccounts: List<mycelium.api.UsageHistoryAccount> = emptyList(),
     val events: Map<String, List<Event>> = emptyMap(),
     val outlinePages: Map<String, OutlinePage> = emptyMap(),
     val sessionUpdates: Map<String, List<JsonObject>> = emptyMap(),

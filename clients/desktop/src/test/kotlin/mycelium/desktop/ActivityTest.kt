@@ -106,7 +106,7 @@ class ActivityTest {
         assertEquals(true, shown("~$1,940"))
         assertEquals(true, shown("3h 12m"))
         assertEquals(true, shown("182M"))
-        assertEquals(true, shown("midden"))
+        assertEquals(true, shown("Claude Code"))
         assertEquals(true, shown("claude-opus-5-5"))
         assertEquals("range=7d", asked.last())
     }
@@ -130,17 +130,12 @@ class ActivityTest {
     }
 
     @Test
-    fun choosingARangeAndANodeAsksAgainWithThem() {
+    fun choosingARangeAsksAgainWithIt() {
         showSidebar(Reported)
 
         rule.onNodeWithText("30 days").performClick()
         rule.waitForIdle()
         assertEquals("range=30d", asked.last())
-
-        rule.onNodeWithContentDescription("Choose nodes").performClick()
-        rule.onNodeWithText("atlas").performClick()
-        rule.waitForIdle()
-        assertEquals("range=30d&node_id=n2", asked.last())
     }
 
     @Test

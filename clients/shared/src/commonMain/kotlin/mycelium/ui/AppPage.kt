@@ -43,7 +43,7 @@ const val AppEnvironmentTab = "Environment"
 
 private val AppTabs = listOf(AppOverviewTab, AppDeploymentsTab, AppLogsTab, AppEnvironmentTab)
 
-private const val AppPollMillis = 3_000L
+internal const val AppPollMillis = 3_000L
 
 @Composable
 fun AppPage(
@@ -91,6 +91,7 @@ fun AppPage(
         acting {
             block()
             revision += 1
+            attempt { store.refreshApps() }
         }
     }
 

@@ -237,7 +237,7 @@ class BoardsRenderTest {
     @Test
     fun activity() {
         val activity = mapOf("/activity" to BoardActivity)
-        assertTrue(renderAt("board-activity-view", true, false, content = shell(Route.Activity, activity)).length() > 1_000)
+        assertTrue(renderAt("board-activity-view", true, false, content = shell(Route.Activity(), activity)).length() > 1_000)
     }
 
     @Test

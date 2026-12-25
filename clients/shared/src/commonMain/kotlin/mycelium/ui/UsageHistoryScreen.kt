@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import kotlin.time.Instant
 import mycelium.api.AccountPrice
 import mycelium.api.UsageHistory
@@ -48,27 +47,16 @@ private val WindowColumns = listOf(TableColumn("Window started", 1.4f), TableCol
 private const val WindowRowLimit = 50
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun UsageHistoryScreen(store: Store) {
+fun UsageHistoryScreen(store: Store, accountKey: String? = null) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
     var range by remember { mutableStateOf(ActivityRanges[1].second) }
-    var chosen by remember { mutableStateOf<String?>(null) }
-    var menu by remember { mutableStateOf(false) }
-    var everyAccount by remember { mutableStateOf<UsageHistory?>(null) }
     var history by remember { mutableStateOf<UsageHistory?>(null) }
     var pricing by remember { mutableStateOf<UsageHistoryAccount?>(null) }
     var revision by remember { mutableStateOf(0) }
 
-    LaunchedEffect(range, chosen, revision) {
-        store.act {
-            val loaded = store.api.usageHistory(range, chosen)
-
-            history = loaded
-
-            if (chosen == null) {
-                everyAccount = loaded
-            }
-        }
+    LaunchedEffect(range, accountKey, revision) {
+        store.act { history = store.api.usageHistory(range, accountKey) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -77,23 +65,6 @@ fun UsageHistoryScreen(store: Store) {
             BarTitle("Usage history")
             Box(Modifier.weight(1f))
             Segmented(ActivityRanges.map { it.first }, ActivityRanges.first { it.second == range }.first, { label -> range = ActivityRanges.first { it.first == label }.second }, groupLabel = "Period")
-
-            Box {
-                val choices = everyAccount?.accounts.orEmpty()
-                val selected = choices.firstOrNull { "${it.agent}:${it.account}" == chosen }
-
-                MyButton({ menu = true }, text = selected?.let(::usageAccountName) ?: "All accounts", trailingIcon = MyIcon.ChevronDown, variant = ButtonVariant.Outline, description = "Choose accounts")
-
-                if (menu) {
-                    MenuPopup(onDismiss = { menu = false }) {
-                        MenuItem("All accounts", onClick = { menu = false; chosen = null }, checked = chosen == null)
-
-                        for (account in choices) {
-                            MenuItem(usageAccountName(account), onClick = { menu = false; chosen = "${account.agent}:${account.account}" }, checked = chosen == "${account.agent}:${account.account}", leading = agentIcon(account.agent))
-                        }
-                    }
-                }
-            }
         }
 
         val loaded = history

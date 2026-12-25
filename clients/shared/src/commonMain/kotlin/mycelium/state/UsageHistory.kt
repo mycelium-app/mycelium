@@ -28,6 +28,8 @@ fun approximateDollars(usd: Double): String {
 
 fun usageAccountName(account: UsageHistoryAccount): String = accountShortName(account.account.ifEmpty { agentName(account.agent) })
 
+fun usageAccountKey(account: UsageHistoryAccount): String = "${account.agent}:${account.account}"
+
 fun readingsNote(account: UsageHistoryAccount): String? {
     val since = account.readingsSince?.let { dayLabel(it.take(10)) } ?: return null
 

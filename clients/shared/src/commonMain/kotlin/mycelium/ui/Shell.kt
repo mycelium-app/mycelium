@@ -181,7 +181,7 @@ sealed interface Route {
 
     data class NewIn(val projectId: String) : Route
 
-    data object Wellness : Route
+    data class Wellness(val section: WellnessSection = WellnessSection.Overview) : Route
 
     data class Project(val id: String) : Route
 
@@ -195,9 +195,9 @@ sealed interface Route {
 
     data class Artefact(val id: String) : Route
 
-    data object Activity : Route
+    data class Activity(val section: ActivitySection = ActivitySection.Overview) : Route
 
-    data object UsageHistory : Route
+    data class UsageHistory(val account: String? = null) : Route
 
     data object Assistants : Route
 
@@ -699,7 +699,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
                 } else when (route) {
-                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory) })
+                    Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) }, onOpenUsageHistory = { onRoute(Route.UsageHistory()) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
                     is Route.Issue -> IssueScreen(store, state, route.id, onBack = { onRoute(Route.Issues) }, onRedirect = { onRoute(Route.Issue(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     Route.NewIssue -> NewIssueScreen(store, state, onCancel = { onRoute(Route.Issues) }, onOpened = { onRoute(Route.Issue(it)) })
@@ -728,7 +728,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     }
                     Route.NewChat -> NewChatScreen(store, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenSettings = { onRoute(Route.Settings) }, onOpenNodes = { openNodes(null) })
                     is Route.NewIn -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, projectId = route.projectId, onOpenNodes = { openNodes(null) })
-                    Route.Wellness -> WellnessScreen(store, platform, onOpenAssistant = { onRoute(Route.Assistant(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    is Route.Wellness -> WellnessScreen(store, platform, route.section, onSection = { onRoute(Route.Wellness(it)) }, onOpenAssistant = { onRoute(Route.Assistant(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
                     is Route.Project -> ProjectPage(store, state, route.id, onBack = { onRoute(Route.Archive) }, onNewConversation = { onRoute(Route.NewIn(it)) })
                     Route.Archive -> ArchiveScreen(store, state, onOpen = { onRoute(Route.Chat(it)) })
                     Route.Apps -> AppsScreen(store, state, platform, onOpenApp = { onRoute(Route.App(it)) }, onViewApp = { onRoute(Route.App(it, viewing = true)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onNewConversation = { onRoute(Route.New) })
@@ -740,8 +740,8 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Swarm -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone)
                     is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(Route.Assistants) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(Route.Assistants) }, onBack = { onRoute(Route.Assistant(route.id)) })
-                    Route.Activity -> ActivityScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) })
-                    Route.UsageHistory -> UsageHistoryScreen(store)
+                    is Route.Activity -> ActivityScreen(store, state, route.section, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    is Route.UsageHistory -> UsageHistoryScreen(store, route.account)
                     Route.Settings -> CompositionLocalProvider(LocalOpenConversation provides { onRoute(Route.Chat(it)) }) { key(settingsRequest) { SettingsScreen(store, me, store.api.baseUrl, startOn = settingsStart, startGroup = settingsGroup, startGroupTab = settingsGroupTab, startIntegration = settingsIntegration, startNode = settingsNode, onSignOut = onSignOut) } }
                 }
             }
@@ -780,21 +780,19 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "new" -> Route.New to null
         "nodes" -> Route.Settings to SettingsSection.AccountsAndNodes
         "schedules" -> Route.Settings to SettingsSection.Schedules
-        "wellness" -> Route.Wellness to null
+        "wellness" -> Route.Wellness() to null
         "projects" -> Route.Archive to null
         "archive" -> Route.Archive to null
         "artifacts" -> Route.Artifacts to null
-        "activity" -> Route.Activity to null
-        "usage" -> Route.UsageHistory to null
+        "activity" -> Route.Activity() to null
+        "usage" -> Route.UsageHistory() to null
         else -> null
     }
 }
 
 internal fun settingsKey(section: SettingsSection): String = section.label.lowercase().replace(' ', '-')
 
-private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes
-
-private val HoursExemptRoutes = setOf(Route.Settings, Route.Wellness, Route.Activity, Route.UsageHistory)
+private fun Route.opensBehindHours(): Boolean = this != Route.Settings && this !is Route.Wellness && this !is Route.Activity && this !is Route.UsageHistory
 
 private fun routeGroup(route: Route, state: AppState, selected: String): String = when (route) {
     is Route.Chat -> state.conversations[route.id]?.groupId ?: NoGroup
@@ -807,6 +805,11 @@ private const val LoadMoreWithinRows = 10
 internal const val WorkspacesMode = "Workspaces"
 internal const val ChatsMode = "Chats"
 internal const val SwarmMode = "Swarm"
+
+private const val AppsTab = "Apps"
+private const val UsageTab = "Usage"
+private const val ActivityPageTab = "Activity"
+private const val WellnessTab = "Wellness"
 
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
@@ -839,6 +842,14 @@ private fun sidebarTabOf(route: Route, state: AppState): String? = when (route) 
     else -> null
 }
 
+private fun pageTabOf(route: Route): String? = when (route) {
+    Route.Apps, is Route.App -> AppsTab
+    is Route.UsageHistory -> UsageTab
+    is Route.Activity -> ActivityPageTab
+    is Route.Wellness -> WellnessTab
+    else -> null
+}
+
 @Composable
 private fun Sidebar(store: Store, platform: Platform, shellState: AppState, route: Route, onRoute: (Route) -> Unit, tab: SidebarTabChoice, groupFilter: GroupFilterChoice, hours: HoursView, onOpenOutOfHours: (String?) -> Unit, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val colors = MyTheme.colors
@@ -858,7 +869,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     val openChats = if (appClosed) emptyList() else state.conversations.values.filterNot { hours.closed(it.groupId) }
     val pinnedChatRows = pinnedChats(openChats)
     val chats = chatSections(openChats)
-    val mode = tab.value
+    val mode = pageTabOf(route) ?: tab.value
 
     LaunchedEffect(Unit) {
         store.load { store.refreshGroups() }
@@ -908,6 +919,21 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
 
         if (mode == SwarmMode) {
             SwarmBoard(store, state, scope, onRoute, Modifier.weight(1f).fillMaxWidth())
+
+            return@Column
+        }
+
+        if (pageTabOf(route) != null) {
+            val fill = Modifier.weight(1f).fillMaxWidth()
+
+            when (mode) {
+                AppsTab -> AppsSidebar(store, state, route, onRoute, fill)
+                UsageTab -> UsageSidebar(store, state, route, onRoute, fill)
+                ActivityPageTab -> ActivitySidebar(route, onRoute, fill)
+                WellnessTab -> WellnessSidebar(route, onRoute, fill)
+            }
+
+            BreakReminder(store)
 
             return@Column
         }
@@ -970,10 +996,15 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
             }
         }
 
-        val wellness by store.wellness.state.collectAsState()
-
-        BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
+        BreakReminder(store)
     }
+}
+
+@Composable
+private fun BreakReminder(store: Store) {
+    val wellness by store.wellness.state.collectAsState()
+
+    BreakCard(wellness.clock, wellness.clock.breakLength(wellness.settings), store.wellness::snooze, store.wellness::startBreak, Modifier.padding(Tokens.Space.S1_5))
 }
 
 private fun LazyListScope.conversationRows(

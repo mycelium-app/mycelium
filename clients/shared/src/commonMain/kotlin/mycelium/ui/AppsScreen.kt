@@ -32,7 +32,7 @@ import mycelium.state.appMatches
 import mycelium.state.appRunning
 import mycelium.state.appStatusWord
 
-private const val AppsList = "apps"
+internal const val AppsList = "apps"
 
 val LocalAppsOpener = compositionLocalOf<(() -> Unit)?> { null }
 

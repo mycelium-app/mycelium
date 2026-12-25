@@ -31,6 +31,7 @@ import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.junit.Rule
 
 class ActivityTabTest {
@@ -49,7 +50,7 @@ class ActivityTabTest {
 
         rule.setContent {
             CompositionLocalProvider(LocalTouch provides touch) {
-                MyceliumTheme(true) { WellnessScreen(store, platform, startOn = "activity", onOpenConversation = { opened += it }) }
+                MyceliumTheme(true) { WellnessScreen(store, platform, WellnessSection.Activity, onOpenConversation = { opened += it }) }
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Wednesday 28 October").fetchSemanticsNodes().isNotEmpty() }

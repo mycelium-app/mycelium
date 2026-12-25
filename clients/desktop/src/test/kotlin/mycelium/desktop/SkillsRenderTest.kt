@@ -8,6 +8,7 @@ import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Rule
 import java.io.File
@@ -21,16 +22,16 @@ class SkillsRenderTest {
     @Test
     fun theOverviewAndSkillsTabRenderAtTwoWidths() {
         for (width in listOf(900, 1440)) {
-            for (tab in listOf("overview", "skills")) {
+            for (tab in listOf(WellnessSection.Overview, WellnessSection.Skills)) {
                 val store = Store(LearningRequests().api(), scopes.create())
 
                 runBlocking { store.wellness.load(); store.learning.loadSkills() }
 
-                val scene = ImageComposeScene(width, 900, Density(1f)) { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), startOn = tab) } }
+                val scene = ImageComposeScene(width, 900, Density(1f)) { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), tab) } }
 
                 repeat(8) { scene.render(it * 16_000_000L) }
 
-                val out = File("build/screens/wellness-$tab-$width.png")
+                val out = File("build/screens/wellness-${tab.label.lowercase()}-$width.png")
                 out.parentFile.mkdirs()
                 out.writeBytes(scene.render(200_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes)
                 scene.close()

@@ -29,6 +29,7 @@ import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.junit.Rule
 
 private class PuzzleReadingPlatform : Platform by OpeningPlatform() {
@@ -127,7 +128,7 @@ class PuzzleGamesTest {
         val store = Store(server.api(), scopes.create())
 
         runBlocking { store.wellness.load() }
-        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, platform, startOn = "puzzles") } }
+        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, platform, WellnessSection.Puzzles) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open Wordle").fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -282,7 +283,7 @@ class PuzzleGamesTest {
 
         runBlocking { store.wellness.load() }
         store.wellness.markUnreadable("daily-orbs")
-        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, PuzzleReadingPlatform(), startOn = "puzzles") } }
+        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, PuzzleReadingPlatform(), WellnessSection.Puzzles) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open Wordle").fetchSemanticsNodes().isNotEmpty() }
 
         assertEquals(0, rule.onAllNodesWithText("Record a result").fetchSemanticsNodes().size)
