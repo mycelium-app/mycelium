@@ -137,7 +137,7 @@ fn holds_part_of_the_secret(text: &str) -> bool {
 }
 
 fn keyword(way: &str, action: &str, pattern: &str) -> Value {
-    json!({"name": "Internal names", "way": way, "action": action, "pattern": pattern, "scope": {"type": "all"}})
+    json!({"name": "Internal names", "way": way, "network_action": action, "mcp_action": action, "pattern": pattern, "scope": {"type": "all"}})
 }
 
 #[tokio::test]
@@ -212,6 +212,20 @@ async fn a_logged_match_goes_through_unchanged_and_is_recorded() {
 }
 
 #[tokio::test]
+async fn a_tool_call_follows_the_rule_s_mcp_action_and_not_its_network_action() {
+    let rig = rig().await;
+    let mut rule = keyword("outgoing", "block", "willow");
+    rule["mcp_action"] = json!("log");
+    let rule = rig.create(rule).await;
+
+    let logged = rig.search("willow").await;
+    rig.change(&rule, json!({"network_action": "log", "mcp_action": "block"})).await;
+    let blocked = rig.search("willow").await;
+
+    assert_eq!((logged.0, blocked.0), (false, true));
+}
+
+#[tokio::test]
 async fn mycelium_s_own_tools_are_checked_too() {
     let rig = rig().await;
 
@@ -276,16 +290,16 @@ async fn rules_can_be_added_changed_and_removed_while_built_in_ones_only_change_
     let rig = rig().await;
 
     let before = rig.get("rules").await;
-    let kinds: Vec<(&str, &str)> = before["rules"].as_array().unwrap().iter().map(|rule| (rule["kind"].as_str().unwrap(), rule["action"].as_str().unwrap())).collect();
-    assert_eq!(kinds, [("mycelium_keys", "block"), ("agent_secrets", "block"), ("env_values", "block"), ("emails", "redact")]);
+    let kinds: Vec<(&str, &str, &str)> = before["rules"].as_array().unwrap().iter().map(|rule| (rule["kind"].as_str().unwrap(), rule["network_action"].as_str().unwrap(), rule["mcp_action"].as_str().unwrap())).collect();
+    assert_eq!(kinds, [("mycelium_keys", "block", "block"), ("agent_secrets", "block", "block"), ("env_values", "block", "block"), ("emails", "redact", "log")]);
 
     let created = rig.create(keyword("incoming", "log", "internal-only")).await;
-    let (_, renamed) = rig.change(&created, json!({"name": "Harbour", "action": "block", "enabled": false})).await;
-    assert_eq!((renamed["name"].clone(), renamed["action"].clone(), renamed["enabled"].clone(), renamed["pattern"].clone()), (json!("Harbour"), json!("block"), json!(false), json!("internal-only")));
+    let (_, renamed) = rig.change(&created, json!({"name": "Harbour", "mcp_action": "block", "enabled": false})).await;
+    assert_eq!((renamed["name"].clone(), renamed["network_action"].clone(), renamed["mcp_action"].clone(), renamed["enabled"].clone(), renamed["pattern"].clone()), (json!("Harbour"), json!("log"), json!("block"), json!(false), json!("internal-only")));
     assert_eq!(rig.get("rules").await["rules"][4], renamed);
 
     let secrets = rig.built_in("agent_secrets").await;
-    let (changed, _) = rig.change(&secrets, json!({"action": "log"})).await;
+    let (changed, _) = rig.change(&secrets, json!({"network_action": "log", "mcp_action": "redact"})).await;
     let (renaming, refused) = rig.change(&secrets, json!({"name": "Mine"})).await;
     let (deleting, kept) = rig.delete(&secrets).await;
     assert_eq!((changed, renaming, deleting), (200, 409, 409));
