@@ -1524,6 +1524,8 @@ pub(crate) async fn turn_end(state: &AppState, node_id: Uuid, conversation_id: U
         tracing::warn!("could not record the turn of {conversation_id}: {}", cause);
     }
 
+    crate::swarm_usage::reported(state, conversation_id).await;
+
     crate::conversations::spawn_branch_refresh(state, conversation_id);
 
     let limited = match stop_reason.as_str() {

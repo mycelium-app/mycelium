@@ -40,6 +40,7 @@ pub enum StreamMessage {
     FeedPost(InboxPost),
     SwarmPost(SwarmPost),
     SwarmChanged,
+    SwarmUsageChanged,
     GroupIssue(GroupIssue),
     GroupIssueRemoved {
         issue_id: Uuid,

@@ -148,6 +148,7 @@ mod message_paging;
 mod paging;
 mod stoat;
 mod swarm;
+mod swarm_usage;
 mod tandoor;
 mod team_roles;
 mod web_search;
@@ -693,6 +694,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/group-connections/{id}/messenger", put(group_connections::set_messenger))
         .route("/api/v1/swarm", get(swarm::graph))
         .route("/api/v1/swarm/posts", get(swarm::posts).post(swarm::create_post))
+        .route("/api/v1/swarm/usage", get(swarm_usage::get))
         .route("/api/v1/swarm/agents/{id}/stop", post(swarm::stop))
         .route("/api/v1/swarm/overseer", post(swarm::create_overseer))
         .route("/api/v1/settings/swarm", get(swarm::get_settings).put(swarm::put_settings))

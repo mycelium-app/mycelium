@@ -770,6 +770,7 @@ async fn finish(state: &AppState, owner: Uuid, id: Uuid, stop_reason: &str, usag
 
     record_turn(&mut tx, id, reported.as_ref()).await?;
     tx.commit().await?;
+    crate::swarm_usage::changed(state, owner);
 
     if let Some(event) = event {
         state.publish(Some(owner), StreamMessage::Event(event));
