@@ -41,6 +41,7 @@ import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
 import mycelium.ui.Shell
 import mycelium.ui.Tokens
 import org.junit.Rule
@@ -101,7 +102,7 @@ class GroupSelectorTest {
             MyceliumTheme(true) {
                 CompositionLocalProvider(LocalTouch provides touch) {
                     Box(Modifier.size(width, 740.dp)) {
-                        Shell(store, SavedPlatform(saved), Me("u", "sam@example.com", "Sam"), onSignOut = {})
+                        Shell(store, SavedPlatform(saved), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty)
                     }
                 }
             }

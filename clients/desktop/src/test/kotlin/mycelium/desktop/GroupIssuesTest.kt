@@ -473,7 +473,7 @@ class GroupIssuesTest {
 
         rule.onNodeWithText("Close issue").performClick()
 
-        rule.onNodeWithText("Closed").assertExists()
+        rule.onNode(hasText("Closed") and hasClickAction().not()).assertExists()
         rule.onNodeWithText("Reopen issue").assertExists()
         answers.complete(Unit)
     }
@@ -528,23 +528,20 @@ class GroupIssuesTest {
     fun anEmptyFilterIsAnnouncedAsAny() {
         show(Route.Issues)
 
-        for (name in listOf("Author", "Label", "Project", "Status")) {
+        for (name in listOf("Author", "Label", "Type", "Status")) {
             rule.onNodeWithContentDescription("$name: any").assertExists()
         }
     }
 
     @Test
-    fun theProjectFilterSearchesALongListOfProjects() {
+    fun choosingAProjectInTheSidebarNarrowsTheList() {
         val names = listOf("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta")
         projectsJson = names.mapIndexed { index, name -> """{"id":"p$index","node_id":"$IssueNode","name":"$name","path":"/work/$name","group_id":"g2","created_at":"2026-10-22T10:00:00Z"}""" }.joinToString(",", "[", "]")
         issuesJson = (listOf(Composer) + names.mapIndexed { index, name -> issue("x$index", 30 + index, "Issue in $name", emptyList(), "reported", 0).replace("\"labels\"", "\"project_id\":\"p$index\",\"labels\"") }).joinToString(",", "[", "]")
         show(Route.Issues)
 
-        rule.onNodeWithContentDescription("Project: any").performClick()
-        rule.onNodeWithContentDescription("Search project").performTextInput("thet")
-
-        assertEquals(0, rule.onAllNodesWithText("alpha").fetchSemanticsNodes().size)
-        rule.onNodeWithText("theta").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("theta, 1").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("theta, 1").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Issue in beta").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Issue in theta").assertExists()
     }
@@ -725,17 +722,17 @@ class GroupIssuesTest {
         issuesJson = NeedsIssuesJson
         show(Route.Issues)
 
-        rule.onNodeWithContentDescription("Needs you, 1 open").performClick()
+        rule.onNodeWithContentDescription("Needs you, 1").performClick()
 
         rule.onNodeWithContentDescription("Search issues").assert(hasText("is:open label:\"needs you\""))
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Composer sheet has no edge in dark mode").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Notes page shows 500 Internal Error").assertExists()
-        rule.onNodeWithContentDescription("Needs you, 1 open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
-        rule.onNodeWithContentDescription("All open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+        rule.onNodeWithContentDescription("Needs you, 1").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        rule.onNodeWithContentDescription("All open", substring = true).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
 
         rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:\"needs you\" notes")
 
-        rule.onNodeWithContentDescription("Needs you, 1 open").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+        rule.onNodeWithContentDescription("Needs you, 1").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
     }
 
     @Test
@@ -744,7 +741,7 @@ class GroupIssuesTest {
         show(Route.Issues)
         rule.onNodeWithContentDescription("Search issues").performTextReplacement("is:open label:Health")
 
-        rule.onNodeWithContentDescription("Save view").performClick()
+        rule.onNodeWithText("Save view").performClick()
         rule.onNodeWithText("Save").performClick()
         rule.onNodeWithText("Enter a name for the view", substring = true).assertExists()
         rule.onNodeWithContentDescription("View name").performTextInput("Health checks")
@@ -760,7 +757,7 @@ class GroupIssuesTest {
     fun aBuiltInViewHasNoMenu() {
         show(Route.Issues)
 
-        rule.onNodeWithContentDescription("All open").performMouseInput { rightClick() }
+        rule.onNodeWithContentDescription("All open", substring = true).performMouseInput { rightClick() }
 
         assertEquals(0, rule.onAllNodesWithText("Delete view").fetchSemanticsNodes().size)
     }
@@ -803,9 +800,11 @@ class GroupIssuesTest {
     fun theSavedViewMenuOpensAtTheBottomOfAShortWindowAndItsLastItemWorks() = runDesktopComposeUiTest(width = 360, height = 230) {
         val store = store()
         setContent { CompositionLocalProvider(LocalTouch provides true) { MyceliumTheme(true) { Shell(store, IssuePlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Issues) } } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Issues sections").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Issues sections").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Calendar bugs").fetchSemanticsNodes().isNotEmpty() }
 
-        onNodeWithContentDescription("Calendar bugs").performMouseInput { rightClick() }
+        onNodeWithContentDescription("Calendar bugs").performScrollTo().performMouseInput { rightClick() }
         onNodeWithText("Delete view").assertIsDisplayed().performClick()
 
         waitUntil(timeoutMillis = 5_000) { sent.any { it.first == "DELETE /api/v1/issue-views/v1" } }
@@ -987,8 +986,7 @@ class GroupIssuesTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Chips clip on the phone").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("Ledger totals are off by a day").assertExists()
 
-        rule.onNodeWithContentDescription("Project: any").performClick()
-        rule.onNode(hasText("Ledger") and hasClickAction()).assertExists()
+        rule.onNodeWithContentDescription("Ledger, 1").assertExists()
         rule.onNode(hasText("Jackdaw") and hasClickAction()).assertDoesNotExist()
     }
 

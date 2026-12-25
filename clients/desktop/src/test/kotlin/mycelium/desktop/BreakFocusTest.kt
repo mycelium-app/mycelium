@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import mycelium.api.Me
 import mycelium.ui.MyceliumTheme
+import mycelium.ui.Route
 import mycelium.ui.Shell
 import org.junit.Rule
 import kotlin.test.Test
@@ -27,7 +28,7 @@ class BreakFocusTest {
     fun duringABreakTheKeyboardStaysOnTheBreakScreen() {
         val platform = HoursPlatform("all")
         val store = HoursServer(listOf(hoursGroupJson("g-personal", "personal")), listOf(hoursConversationJson("c1", "Personal chat", "g-personal", "working"))).store(scopes.create(), platform)
-        rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Personal chat").fetchSemanticsNodes().isNotEmpty() }
 
         store.wellness.startBreak()

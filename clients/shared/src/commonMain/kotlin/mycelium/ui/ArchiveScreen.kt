@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import mycelium.state.AllGroups
 import mycelium.state.inGroupFilter
 import mycelium.state.projectName
@@ -18,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +56,7 @@ private const val DoneConversationsShown = 200
 private const val ArchivedMatchesShown = 200
 private const val SearchDebounceMillis = 250L
 
-private const val HistoryColumnsPreference = "history-columns"
+internal const val HistoryColumnsPreference = "history-columns"
 
 private const val HistoryWidthsPreference = "history-widths"
 
@@ -106,14 +106,15 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
     var archivedNext by remember { mutableStateOf<String?>(null) }
     var loadingArchived by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(PastFilter.All) }
-    var query by remember { mutableStateOf("") }
     var usage by remember { mutableStateOf<Map<String, ActivityRow>?>(null) }
     var deleting by remember { mutableStateOf<List<Conversation>>(emptyList()) }
     var selection by remember { mutableStateOf(RowSelection()) }
     val pending by store.rowActions.pending.collectAsState()
     val hidden = hiddenRows(pending)
     val platform = LocalPlatform.current
-    var layout by remember { mutableStateOf(HistoryLayout(columns = decodeHistoryColumns(platform?.loadPreference(HistoryColumnsPreference)))) }
+    val memory = historyMemory(store, platform)
+    var layout by memory::layout
+    var query by memory::query
     var widths by remember { mutableStateOf(decodeHistoryWidths(platform?.loadPreference(HistoryWidthsPreference))) }
     var views by remember { mutableStateOf(decodeHistoryViews(platform?.loadPreference(HistoryViewsPreference))) }
     var activeView by remember { mutableStateOf<String?>(null) }
@@ -184,8 +185,13 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
     val entries = pastConversations(state.withoutConversations(hidden).conversations.values, archived.filter { it.id !in hidden }, filters.state, query, LocalGroupFilter.current)
         .filter { hasTurns(it, usage) }
         .map { HistoryEntry(it, projectName(it.cwd), state.nodes[it.nodeId]?.name.orEmpty(), usage?.get(it.id)) }
+    val options = historyOptions(entries)
     val groups = groupHistory(sortHistory(filterHistory(entries, filters), layout.sort), layout.grouping)
     val selected = (archived + state.conversations.values).distinctBy { it.id }.filter { it.id in selection.ids && it.id !in hidden }
+
+    SideEffect {
+        memory.options = options
+    }
 
     val touch = LocalTouch.current
     val stamp = timestamper()
@@ -224,14 +230,14 @@ fun ArchiveScreen(store: Store, state: AppState, onOpen: (String) -> Unit) {
         },
     ) {
         Bar {
-            OpenListButton()
+            OpenListButton("History sections")
             BarTitle("Past conversations")
         }
 
         HistoryToolbar(
             layout,
             { layout = it },
-            historyOptions(entries),
+            options.agents,
             views,
             { views = it; platform?.savePreference(HistoryViewsPreference, encodeHistoryViews(it)) },
             activeView,

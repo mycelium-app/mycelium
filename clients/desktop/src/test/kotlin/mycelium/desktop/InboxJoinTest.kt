@@ -68,7 +68,7 @@ class InboxJoinTest {
         setContent {
             val state by store.state.collectAsState()
 
-            MyceliumTheme(true) { InboxScreen(store, state, onOpenConversation = {}, onOpenNodes = { opened += "nodes" }, onOpenUsageHistory = {}) }
+            MyceliumTheme(true) { InboxScreen(store, state, onOpenConversation = {}, onOpenNodes = { opened += "nodes" }) }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Nodes willow wants to join").fetchSemanticsNodes().isNotEmpty() }
     }

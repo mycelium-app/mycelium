@@ -64,7 +64,9 @@ import mycelium.ui.LocalStartProposals
 import mycelium.ui.MyTheme
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
+import mycelium.ui.InboxSection
 import mycelium.ui.Shell
+import mycelium.ui.inboxMemory
 import mycelium.ui.SubagentCards
 import mycelium.ui.ThreadSubagents
 import mycelium.ui.ThreadView
@@ -113,14 +115,6 @@ private fun instructionJson(id: String, state: String) =
 
 private const val InputConversation = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work","title":"Tidy the merged branches","status":"input",
 "acp_session_id":null,"mode":null,"model":null,"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:05:00Z","archived_at":null}"""
-
-private val UsageNodes = """[{"id":"n1","name":"laptop","hostname":"laptop","os":"linux","arch":"x86_64","version":"v0.1.13","online":true,"draining":false,
-"agents":[{"agent":"claude","version":"2.1.308","available":true}],
-"logins":[{"agent":"claude","account":"work@example.com","method":"oauth_token","state":"signed_in","usage_read_at":"2099-01-01T10:00:00Z",
-  "windows":[${listOf("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps", "daily", "weekly", "monthly").joinToString(",") { """{"name":"$it","used_percent":40.0,"resets_at":"2099-01-05T10:00:00Z"}""" }}]}],
-"sessions":[]}]"""
-
-private const val TodayActivity = """{"range":"today","totals":{"key":"total","name":"Total","input_tokens":1234567,"output_tokens":7654321}}"""
 
 private const val WalkChat = """{"id":"c1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/app","title":"Strings","status":"done","acp_session_id":"s","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
 
@@ -196,6 +190,7 @@ class CardStabilityTest {
 
     private fun showInbox(store: Store) {
         runBlocking { store.refresh() }
+        inboxMemory(store).section = if (store.state.value.conversations.values.any { it.actionItems.isNotEmpty() }) InboxSection.ToDo else InboxSection.NeedsYou
         rule.setContent { MyceliumTheme(true) { Shell(store, AppsPlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } }
     }
 
@@ -356,33 +351,6 @@ class CardStabilityTest {
         waitForText("Marked as done.")
 
         assertSamePlace(run, rule.onNodeWithContentDescription("Run $ItemCommand on atlas").place(), "the next card's Run")
-    }
-
-    @Test
-    fun theStatsStripKeepsNeedsYouInPlaceWhenTheStatsLoad() {
-        val loaded = CompletableDeferred<Unit>()
-        var nodes = "[]"
-        val store = store(inboxAnswer(commandConversation(commandItemJson())) { path ->
-            when {
-                path.endsWith("/nodes") -> nodes
-                path.endsWith("/activity") -> {
-                    loaded.await()
-                    TodayActivity
-                }
-                else -> null
-            }
-        })
-        showInbox(store)
-        waitForText("All stats")
-
-        val heading = rule.onNodeWithText("Needs you").place()
-        nodes = UsageNodes
-        loaded.complete(Unit)
-        runBlocking { store.refresh() }
-        waitForText("tokens today", substring = true)
-        rule.waitForIdle()
-
-        assertSamePlace(heading, rule.onNodeWithText("Needs you").place(), "the Needs you heading")
     }
 
     @Test

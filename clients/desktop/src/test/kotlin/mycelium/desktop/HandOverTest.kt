@@ -164,7 +164,7 @@ class HandOverTest {
     @Test
     fun aConversationRowOnAnOfflineNodeSaysWhenItLastSyncedAndHandsOverFromItsMenu() {
         val store = store()
-        rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } }
+        rule.setContent { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } }
         waitForText("Settled (1)")
         rule.onNodeWithContentDescription("Settled, 1 conversations, collapsed").performClick()
         waitForText("offline · 22 Oct")
@@ -443,7 +443,7 @@ class HandOverRenderTest {
 
     private fun renderRowMenu(width: Int) = runDesktopComposeUiTest(width = width, height = 800) {
         val store = store("[]", OfflineNodes)
-        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}) } } }
+        setContent { CompositionLocalProvider(LocalTouch provides (width < 600)) { MyceliumTheme(true) { Shell(store, HandOverPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Empty) } } }
 
         if (width < 600) {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Conversations").fetchSemanticsNodes().isNotEmpty() }

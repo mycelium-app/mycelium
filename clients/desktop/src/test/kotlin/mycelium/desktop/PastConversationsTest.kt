@@ -119,7 +119,7 @@ class PastConversationsTest {
         rule.setContent { MyceliumTheme(true) { Shell(store, NoPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Archive) } }
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("okapi").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("okapi").assertExists()
+        rule.onAllNodesWithText("okapi").assertCountEquals(2)
     }
 
     @Test
