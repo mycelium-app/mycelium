@@ -30,7 +30,7 @@ import mycelium.ui.Appearance
 import mycelium.ui.ChatToolsSettings
 import mycelium.ui.DeleteConversationDialog
 import mycelium.ui.IntegrationUsage
-import mycelium.ui.IntegrationsActivity
+import mycelium.ui.IntegrationsAudit
 import mycelium.ui.LocalAppearance
 import mycelium.ui.LocalPlatform
 import mycelium.ui.LocalTouch
@@ -446,7 +446,7 @@ class AllScreensRenderTest {
 
         snap("integrations-home") { Surface { ChatToolsSettings(store) } }
         snap("integration-usage") { Surface { IntegrationUsage(store, docs, {}, {}) } }
-        snap("integrations-activity") { Surface { IntegrationsActivity(store, integrationsOf(servers), docs, {}, {}) } }
+        snap("integrations-audit") { Surface { IntegrationsAudit(store, integrationsOf(servers), docs.key, {}) } }
     }
 
     @Test

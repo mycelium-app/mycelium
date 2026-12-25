@@ -62,7 +62,7 @@ class IntegrationsRenderTest {
 
         for (phone in listOf(false, true)) {
             for (dark in listOf(true, false)) {
-                assertTrue(screen("integrations-home", dark, phone) { IntegrationsHome(servers, actions, {}, {}) {} }.length() > 5_000)
+                assertTrue(screen("integrations-home", dark, phone) { IntegrationsHome(servers, actions, {}) {} }.length() > 5_000)
                 assertTrue(screen("integrations-access", dark, phone) { IntegrationAccess(store, servers) {} }.length() > 5_000)
                 assertTrue(screen("integrations-catalogue", dark, phone) { IntegrationsCatalogue(integrationsOf(servers), emptyList(), {}, {}, {}, {}) }.length() > 5_000)
                 assertTrue(screen("integrations-page", dark, phone) { IntegrationPage(store, integrationsOf(servers).first { it.name == "Email" }, pageActions) {} }.length() > 5_000)

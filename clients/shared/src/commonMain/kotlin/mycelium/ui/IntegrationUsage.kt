@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -14,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -35,6 +37,8 @@ private const val AnyDecision = "Any decision"
 private const val AnyRange = "All time"
 val UsageRanges = listOf("Today" to 1, "7 days" to 7, "30 days" to 30, AnyRange to 0)
 private val DecisionOptions = listOf(AnyDecision, "Approved", "Declined", "Allowed")
+
+val LocalOpenIntegrationsAudit = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 data class UsageRow(
     val conversationId: String?,
@@ -160,7 +164,7 @@ fun IntegrationUsage(store: Store, integration: Integration, onOpenActivity: () 
             }
 
             Spacer(Modifier.weight(1f))
-            MyButton(onOpenActivity, text = "Open in activity log", trailingIcon = MyIcon.ChevronRight, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            MyButton(onOpenActivity, text = "Open in integrations audit", trailingIcon = MyIcon.ChevronRight, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
@@ -242,11 +246,11 @@ fun IntegrationUsage(store: Store, integration: Integration, onOpenActivity: () 
 }
 
 @Composable
-fun IntegrationsActivity(store: Store, integrations: List<Integration>, startOn: Integration?, onBack: () -> Unit, onOpenConversation: (String) -> Unit) {
+fun IntegrationsAudit(store: Store, integrations: List<Integration>, startOn: String?, onOpenConversation: (String) -> Unit) {
     val colors = MyTheme.colors
     val live by store.state.collectAsState()
     var loaded by remember { mutableStateOf<List<IntegrationCall>?>(null) }
-    var integration by remember { mutableStateOf(startOn?.name ?: AnyIntegration) }
+    var integration by remember(startOn) { mutableStateOf(integrations.find { it.key == startOn }?.name ?: AnyIntegration) }
     var conversation by remember { mutableStateOf("") }
     var who by remember { mutableStateOf(AnyWho) }
     var range by remember { mutableStateOf("30 days") }
@@ -259,80 +263,84 @@ fun IntegrationsActivity(store: Store, integrations: List<Integration>, startOn:
 
     val everything = loaded
 
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
-        BackButton("Integrations", onBack, showText = true)
-        Label("Activity", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
-
-        if (everything == null) {
-            Label("Loading activity.", color = colors.textMuted)
-
-            return@Column
+    Column(Modifier.fillMaxSize()) {
+        Bar {
+            OpenListButton(FirewallSections)
+            BarTitle(FirewallSection.IntegrationsAudit.label)
         }
 
-        val conversations = live.conversations
-        val whoOptions = (everything.map { whoUsed(it, it.conversationId?.let { id -> conversations[id] }) }).distinct().sorted()
-        val serverIds = integrations.find { it.name == integration }?.accounts?.map { it.id }
-        val days = UsageRanges.first { it.first == range }.second
-        val shown = everything.filter { call ->
-            val title = call.conversationId?.let { conversations[it]?.title }.orEmpty()
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+            if (everything == null) {
+                Label("Loading activity.", color = colors.textMuted)
 
-            (serverIds == null || call.serverId in serverIds) &&
-                (conversation.isBlank() || conversation.trim().lowercase() in title.lowercase()) &&
-                (who == AnyWho || whoUsed(call, call.conversationId?.let { conversations[it] }) == who) &&
-                inRange(call, days) &&
-                (decision == AnyDecision || decisionWord(call) == decision)
-        }
+                return@Column
+            }
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            FilterMenu("Integration", listOf(AnyIntegration) + integrations.map { it.name }, integration, { integration = it })
-            FilterMenu("Agent or provider", listOf(AnyWho) + whoOptions, who, { who = it })
-            FilterMenu("Range", UsageRanges.map { it.first }, range, { range = it })
-            FilterMenu("Decision", DecisionOptions, decision, { decision = it })
-        }
+            val conversations = live.conversations
+            val whoOptions = (everything.map { whoUsed(it, it.conversationId?.let { id -> conversations[id] }) }).distinct().sorted()
+            val serverIds = integrations.find { it.name == integration }?.accounts?.map { it.id }
+            val days = UsageRanges.first { it.first == range }.second
+            val shown = everything.filter { call ->
+                val title = call.conversationId?.let { conversations[it]?.title }.orEmpty()
 
-        TextInput(conversation, { conversation = it }, label = "Filter by conversation", placeholder = "Filter by conversation", leadingIcon = MyIcon.Search, showLabel = false)
+                (serverIds == null || call.serverId in serverIds) &&
+                    (conversation.isBlank() || conversation.trim().lowercase() in title.lowercase()) &&
+                    (who == AnyWho || whoUsed(call, call.conversationId?.let { conversations[it] }) == who) &&
+                    inRange(call, days) &&
+                    (decision == AnyDecision || decisionWord(call) == decision)
+            }
 
-        if (shown.isEmpty()) {
-            Label("No calls match. Widen the range or clear a filter.", color = colors.textMuted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                FilterMenu("Integration", listOf(AnyIntegration) + integrations.map { it.name }, integration, { integration = it })
+                FilterMenu("Agent or provider", listOf(AnyWho) + whoOptions, who, { who = it })
+                FilterMenu("Range", UsageRanges.map { it.first }, range, { range = it })
+                FilterMenu("Decision", DecisionOptions, decision, { decision = it })
+            }
 
-            return@Column
-        }
+            TextInput(conversation, { conversation = it }, label = "Filter by conversation", placeholder = "Filter by conversation", leadingIcon = MyIcon.Search, showLabel = false)
 
-        Table(
-            listOf(
-                Col("When", 80.dp),
-                Col("Integration", 80.dp, max = 160.dp, priority = 1),
-                Col("Conversation", 120.dp, weight = 1f),
-                Col("Agent or provider", 96.dp, max = 200.dp, priority = 2),
-                Col("Tool", 96.dp, max = 200.dp, priority = 1),
-                Col("Decision", 72.dp),
-                Col("Result", 96.dp, priority = 2),
-            ),
-            shown.size,
-            { row, column ->
-                val call = shown[row]
-                val chat = call.conversationId?.let { conversations[it] }
+            if (shown.isEmpty()) {
+                Label("No calls match. Widen the range or clear a filter.", color = colors.textMuted)
 
-                when (column) {
-                    0 -> TableCell.Text(stamp(call.at, true), color = colors.textMuted)
-                    1 -> TableCell.Text(call.serverName)
-                    2 -> TableCell.Text(chat?.title ?: if (call.conversationId == null) "Outside a conversation" else "A conversation")
-                    3 -> TableCell.Text(whoUsed(call, chat))
-                    4 -> TableCell.Text(call.tool, Tokens.Type.Code)
-                    5 -> TableCell.Text(decisionWord(call) + if (call.isError) ", failed" else "")
-                    else -> TableCell.Text(reviewWord(call), color = colors.textMuted)
+                return@Column
+            }
+
+            Table(
+                listOf(
+                    Col("When", 80.dp),
+                    Col("Integration", 80.dp, max = 160.dp, priority = 1),
+                    Col("Conversation", 120.dp, weight = 1f),
+                    Col("Agent or provider", 96.dp, max = 200.dp, priority = 2),
+                    Col("Tool", 96.dp, max = 200.dp, priority = 1),
+                    Col("Decision", 72.dp),
+                    Col("Result", 96.dp, priority = 2),
+                ),
+                shown.size,
+                { row, column ->
+                    val call = shown[row]
+                    val chat = call.conversationId?.let { conversations[it] }
+
+                    when (column) {
+                        0 -> TableCell.Text(stamp(call.at, true), color = colors.textMuted)
+                        1 -> TableCell.Text(call.serverName)
+                        2 -> TableCell.Text(chat?.title ?: if (call.conversationId == null) "Outside a conversation" else "A conversation")
+                        3 -> TableCell.Text(whoUsed(call, chat))
+                        4 -> TableCell.Text(call.tool, Tokens.Type.Code)
+                        5 -> TableCell.Text(decisionWord(call) + if (call.isError) ", failed" else "")
+                        else -> TableCell.Text(reviewWord(call), color = colors.textMuted)
+                    }
+                },
+                rowKey = { shown[it].id },
+                onRow = { index -> shown[index].conversationId?.let(onOpenConversation) },
+                rowDescription = { "${shown[it].tool} on ${shown[it].serverName}" },
+            )
+
+            if (everything.size >= 100 && everything.size % 100 == 0) {
+                Row {
+                    MyButton({
+                        store.act { loaded = everything + store.api.integrationCalls(before = everything.last().at) }
+                    }, text = "Show older calls", variant = ButtonVariant.Outline)
                 }
-            },
-            rowKey = { shown[it].id },
-            onRow = { index -> shown[index].conversationId?.let(onOpenConversation) },
-            rowDescription = { "${shown[it].tool} on ${shown[it].serverName}" },
-        )
-
-        if (everything.size >= 100 && everything.size % 100 == 0) {
-            Row {
-                MyButton({
-                    store.act { loaded = everything + store.api.integrationCalls(before = everything.last().at) }
-                }, text = "Show older calls", variant = ButtonVariant.Outline)
             }
         }
     }

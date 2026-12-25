@@ -609,12 +609,14 @@ fun Dot(color: Color, hollow: Boolean = false, size: Dp = Tokens.Size.Dot) {
     Box(if (hollow) base.controlEdge(Tokens.Size.Hairline, color, shape) else base.background(color, shape))
 }
 
+private const val TagTint = 0.16f
+
 @Composable
-fun Tag(text: String, icon: MyIcon? = null) {
+fun Tag(text: String, icon: MyIcon? = null, colour: Color? = null) {
     Row(
         Modifier
             .height(Tokens.Size.ControlSm)
-            .background(MyTheme.colors.bgHover, ControlShape)
+            .background(colour?.copy(alpha = TagTint) ?: MyTheme.colors.bgHover, ControlShape)
             .padding(horizontal = Tokens.Space.S1_5),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
         verticalAlignment = Alignment.CenterVertically,
@@ -623,7 +625,7 @@ fun Tag(text: String, icon: MyIcon? = null) {
             Icon(icon, MyTheme.colors.textMuted, Tokens.Size.IconSm, Modifier.clearAndSetSemantics {})
         }
 
-        Label(text, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
+        Label(text, style = Tokens.Type.Meta, color = colour ?: MyTheme.colors.textMuted, maxLines = 1)
     }
 }
 

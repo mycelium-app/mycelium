@@ -105,6 +105,8 @@ import mycelium.Platform
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.Me
+import mycelium.api.WayIncoming
+import mycelium.api.WayOutgoing
 import mycelium.state.GlobalLayer
 import mycelium.state.conversationPullRequestText
 import mycelium.state.hiddenRows
@@ -202,6 +204,8 @@ sealed interface Route {
     data class InstructionsPage(val layerKey: String) : Route
 
     data object KnowledgeSearch : Route
+
+    data class Firewall(val section: FirewallSection = FirewallSection.Activity, val integration: String? = null) : Route
 
     data class Activity(val section: ActivitySection = ActivitySection.Overview) : Route
 
@@ -751,9 +755,15 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Swarm, Route.NewAgent -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone, creating = route == Route.NewAgent, onOpenSettings = { settingsStart = SettingsSection.Swarm; onRoute(Route.Settings) })
                     is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(assistantList(route.id, state)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(assistantList(route.id, state)) }, onBack = { onRoute(Route.Assistant(route.id)) })
+                    is Route.Firewall -> when (route.section) {
+                        FirewallSection.Activity -> FirewallActivityScreen(store, state, groupFilter)
+                        FirewallSection.OutgoingRules -> FirewallRulesScreen(store, state, WayOutgoing)
+                        FirewallSection.IncomingRules -> FirewallRulesScreen(store, state, WayIncoming)
+                        FirewallSection.IntegrationsAudit -> IntegrationsAudit(store, integrationsOf(state.chatToolServers), route.integration, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    }
                     is Route.Activity -> ActivityScreen(store, state, route.section, onOpenConversation = { onRoute(Route.Chat(it)) })
                     is Route.UsageHistory -> UsageHistoryScreen(store, route.account)
-                    Route.Settings -> CompositionLocalProvider(LocalOpenConversation provides { onRoute(Route.Chat(it)) }) { key(settingsRequest) { SettingsScreen(store, me, store.api.baseUrl, startOn = settingsStart, startGroup = settingsGroup, startGroupTab = settingsGroupTab, startIntegration = settingsIntegration, startNode = settingsNode, onSignOut = onSignOut) } }
+                    Route.Settings -> CompositionLocalProvider(LocalOpenConversation provides { onRoute(Route.Chat(it)) }, LocalOpenIntegrationsAudit provides { onRoute(Route.Firewall(FirewallSection.IntegrationsAudit, it)) }) { key(settingsRequest) { SettingsScreen(store, me, store.api.baseUrl, startOn = settingsStart, startGroup = settingsGroup, startGroupTab = settingsGroupTab, startIntegration = settingsIntegration, startNode = settingsNode, onSignOut = onSignOut) } }
                 }
             }
         }
@@ -798,6 +808,7 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "artifacts" -> Route.Artifacts() to null
         "page" -> argument?.let { Route.KnowledgePage(it) to null }
         "instructions" -> argument?.let { Route.InstructionsPage(it) to null }
+        "firewall" -> Route.Firewall() to null
         "activity" -> Route.Activity() to null
         "usage" -> Route.UsageHistory() to null
         else -> null
@@ -824,6 +835,7 @@ private const val InboxTab = "Inbox"
 private const val IssuesTab = "Issues"
 private const val HistoryTab = "History"
 internal const val ArtefactsTab = "Artefacts"
+private const val FirewallTab = "Firewall"
 private const val AppsTab = "Apps"
 private const val UsageTab = "Usage"
 private const val ActivityPageTab = "Activity"
@@ -867,6 +879,7 @@ internal fun pageTabOf(route: Route): String? = when (route) {
     Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
     Route.Archive -> HistoryTab
     is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsTab
+    is Route.Firewall -> FirewallTab
     Route.Apps, is Route.App -> AppsTab
     is Route.UsageHistory -> UsageTab
     is Route.Activity -> ActivityPageTab
@@ -959,6 +972,7 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                 IssuesTab -> IssuesSidebar(store, state, scope, onRoute, fill)
                 HistoryTab -> HistorySidebar(store, state, onRoute, fill)
                 ArtefactsTab -> ArtefactsSidebar(store, state, scope, route, onRoute, fill)
+                FirewallTab -> FirewallSidebar(store, state, route, onRoute, fill)
                 AppsTab -> AppsSidebar(store, state, route, onRoute, fill)
                 UsageTab -> UsageSidebar(store, state, route, onRoute, fill)
                 ActivityPageTab -> ActivitySidebar(route, onRoute, fill)
