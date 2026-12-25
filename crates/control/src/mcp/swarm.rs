@@ -172,7 +172,12 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 return Ok(nothing("The agent is claude, codex, vibe or opencode.".to_string()));
             };
             let limits = swarm::window_limits(state, owner).await?.unwrap_or(swarm::DEFAULT_WINDOW_LIMITS);
-            let routing = crate::routing::for_agent_start(state, owner, place.0, None, None, field("agent").map(|_| agent)).await?;
+            let mut routing = crate::routing::for_agent_start(state, owner, place.0, None, None, field("agent").map(|_| agent)).await?;
+
+            if routing.is_none() {
+                routing = crate::routing::for_agent_start(state, owner, place.0, None, None, Some(agent)).await?;
+            }
+
             let picked = match routing {
                 Some(routing) => {
                     let mut options = crate::routing::start_options(state, owner, place.0, routing, field("model")).await?;

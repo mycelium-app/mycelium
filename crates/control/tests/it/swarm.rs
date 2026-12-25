@@ -541,6 +541,20 @@ async fn a_swarm_agent_starts_on_the_account_under_the_limit_while_another_is_ov
     let started = swarm.starts(scout, "Triage atlas").await;
 
     let started = swarm.server.conversation(started).await;
+    assert_eq!((started["account"].clone(), started["routing"].clone()), (json!("backup@example.com"), json!("claude_any")), "{started}");
+}
+
+#[tokio::test]
+async fn a_swarm_agent_started_from_the_any_model_list_also_takes_the_account_under_the_limit() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    let (status, saved) = swarm.server.user.json(swarm.server.user.put("/api/v1/agent-settings").json(&json!({"default_modes": {}, "any_model": [{"agent": "claude"}]}))).await;
+    assert_eq!(status, 200, "{saved}");
+    two_claude_accounts(&mut swarm, 61.0, 24.0).await;
+
+    let started = swarm.starts(scout, "Triage atlas").await;
+
+    let started = swarm.server.conversation(started).await;
     assert_eq!((started["account"].clone(), started["routing"].clone()), (json!("backup@example.com"), json!("any_model")), "{started}");
 }
 
