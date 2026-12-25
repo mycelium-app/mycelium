@@ -53,10 +53,10 @@ create table firewall_allowances (
     created_at timestamptz not null default now(),
     used_at timestamptz,
     removed_at timestamptz,
-    check (automatic or (assistant_id is null) <> (conversation_id is null)),
+    check (num_nonnulls(assistant_id, conversation_id) = 1 or (automatic and num_nonnulls(assistant_id, conversation_id) = 0)),
     check (not automatic or (not once and variable is not null and destination is not null))
 );
 
-create unique index firewall_allowances_automatic on firewall_allowances (owner, rule_id, assistant_id, variable, destination) nulls not distinct where automatic;
+create unique index firewall_allowances_automatic on firewall_allowances (owner, rule_id, assistant_id, conversation_id, variable, destination) nulls not distinct where automatic;
 
 create index firewall_allowances_open on firewall_allowances (owner) where used_at is null and removed_at is null;

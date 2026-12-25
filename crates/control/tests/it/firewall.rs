@@ -305,8 +305,10 @@ async fn a_forge_s_token_is_allowed_at_the_forge_until_the_person_removes_it() {
     assert_eq!(allowed.len(), 3);
     assert!(allowed.iter().all(|row| row["destination"] == host));
     assert!(find(&allowed, "GITLAB_TOKEN", &env_values).is_some());
-    assert_eq!((by_name["agent_name"].clone(), by_name.get("assistant_id")), (json!("All agents"), None));
-    assert_eq!((by_value["agent_name"].clone(), by_value["assistant_id"].clone()), (json!("Orion"), json!(rig.assistant)));
+
+    for row in [&by_name, &by_value] {
+        assert_eq!((row["agent_name"].clone(), row.get("assistant_id"), row.get("conversation_id")), (Value::Null, None, None));
+    }
 
     rig.stop_allowing(&by_name).await;
     connect_without_mcp(&rig.server, &gitlab).await;
@@ -318,7 +320,7 @@ async fn a_forge_s_token_is_allowed_at_the_forge_until_the_person_removes_it() {
 #[tokio::test]
 async fn a_node_s_well_known_secrets_are_allowed_only_at_their_own_service_and_stay_removed() {
     let mut rig = rig().await;
-    let known = |variable: &str, hosts: &[&str]| KnownSecret { rule_kind: RuleKind::EnvValues, variable: variable.into(), hosts: hosts.iter().map(ToString::to_string).collect() };
+    let known = |variable: &str, hosts: &[&str]| KnownSecret { rule_kind: RuleKind::EnvValues, variable: variable.into(), hosts: hosts.iter().map(ToString::to_string).collect(), forge: false };
     let report = NodeToControl::FirewallKnownSecrets { conversation_id: rig.conversation, variables: vec![known("TELEGRAM_BOT_TOKEN", &["api.telegram.org", "example.org"]), known("HUB_SECRET", &["example.org"])] };
     let rule_id = rig.built_in("env_values").await["id"].as_str().unwrap().parse().unwrap();
 
@@ -332,7 +334,25 @@ async fn a_node_s_well_known_secrets_are_allowed_only_at_their_own_service_and_s
 
     assert_eq!(allowed.len(), 1);
     assert_eq!((allowed[0]["variable"].clone(), allowed[0]["destination"].clone()), (json!("TELEGRAM_BOT_TOKEN"), json!("api.telegram.org")));
+    assert_eq!((allowed[0]["assistant_id"].clone(), allowed[0]["agent_name"].clone()), (json!(rig.assistant), json!("Orion")));
     assert_eq!(rig.automatic().await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_node_s_forge_token_is_allowed_at_the_person_s_configured_forge_with_its_port() {
+    let mut rig = rig().await;
+    let known = |variable: &str| KnownSecret { rule_kind: RuleKind::EnvValues, variable: variable.into(), hosts: Vec::new(), forge: true };
+    sqlx::query("insert into forges (owner, kind, base_url, account, token) select owner, 'gitlab', 'https://GitLab.example.com:8443', 'sam', $1 from conversations where id = $2").bind(GITLAB_TOKEN).bind(rig.conversation).execute(&rig.server.pool).await.unwrap();
+    sqlx::query("insert into forges (owner, kind, base_url, account, token) select owner, 'forgejo', 'https://code.example.org', 'sam', 'willow-token' from conversations where id = $1").bind(rig.conversation).execute(&rig.server.pool).await.unwrap();
+
+    rig.link.send(NodeToControl::FirewallKnownSecrets { conversation_id: rig.conversation, variables: vec![known("GITLAB_TOKEN"), known("GITEA_TOKEN")] }).await;
+    let gitea = eventually("the allowance for GITEA_TOKEN", || async { rig.automatic().await.into_iter().find(|row| row["variable"] == "GITEA_TOKEN") }).await;
+    let env_values = rig.built_in("env_values").await;
+    let gitlab: Vec<Value> = rig.automatic().await.into_iter().filter(|row| row["variable"] == "GITLAB_TOKEN" && row["rule_id"] == env_values["id"]).collect();
+
+    assert_eq!((gitea["destination"].clone(), gitea["agent_name"].clone()), (json!("code.example.org"), json!("Orion")));
+    assert_eq!(gitlab.len(), 1);
+    assert_eq!(gitlab[0]["destination"], "gitlab.example.com:8443");
 }
 
 #[tokio::test]

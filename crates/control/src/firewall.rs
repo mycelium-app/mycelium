@@ -26,7 +26,7 @@ const LONGEST_FIELD: usize = 500;
 const MOST_KNOWN_SECRETS: usize = 200;
 const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids, enabled";
 const EVENT_COLUMNS: &str = "id, at, way, conversation_id, assistant_id, destination, kind, rule_id, rule_name, label, action, request, excerpt, variable";
-const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, variable, once, automatic, created_at, coalesce((select a.name from assistants a where a.id = firewall_allowances.assistant_id), (select c.title from conversations c where c.id = firewall_allowances.conversation_id), case when automatic then 'All agents' else '' end) as agent_name";
+const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, variable, once, automatic, created_at, coalesce((select a.name from assistants a where a.id = firewall_allowances.assistant_id), (select c.title from conversations c where c.id = firewall_allowances.conversation_id)) as agent_name";
 const BUILT_IN_RULES: [(RuleKind, &str, FirewallAction, FirewallAction); 4] = [
     (RuleKind::MyceliumKeys, "Mycelium API keys", FirewallAction::Block, FirewallAction::Block),
     (RuleKind::AgentSecrets, "Agent secrets", FirewallAction::Block, FirewallAction::Block),
@@ -110,7 +110,7 @@ struct AllowanceRow {
     once: bool,
     automatic: bool,
     created_at: DateTime<Utc>,
-    agent_name: String,
+    agent_name: Option<String>,
 }
 
 impl AllowanceRow {
@@ -124,6 +124,7 @@ impl AllowanceRow {
 struct OwnService<'a> {
     rule_kind: RuleKind,
     assistant_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     variable: &'a str,
     destination: &'a str,
     forge_id: Option<Uuid>,
@@ -232,13 +233,19 @@ async fn allow_automatically(state: &AppState, owner: Uuid, services: &[OwnServi
 
     for service in services {
         let inserted = sqlx::query(
-            "insert into firewall_allowances (owner, rule_id, assistant_id, variable, destination, forge_id, server_id, once, automatic)
-             select $1, id, $3, $4, $5, $6, $7, false, true from firewall_rules where owner = $1 and kind = $2
-             on conflict (owner, rule_id, assistant_id, variable, destination) where automatic do nothing",
+            "insert into firewall_allowances (owner, rule_id, assistant_id, conversation_id, variable, destination, forge_id, server_id, once, automatic)
+             select $1, r.id, $3, $4, $5, $6, $7, $8, false, true from firewall_rules r
+             where r.owner = $1 and r.kind = $2 and not exists (
+                 select 1 from firewall_allowances a
+                 where a.owner = $1 and a.rule_id = r.id and a.automatic and a.variable = $5 and a.destination = $6
+                   and (num_nonnulls(a.assistant_id, a.conversation_id) = 0 or num_nonnulls($3, $4) = 0)
+             )
+             on conflict (owner, rule_id, assistant_id, conversation_id, variable, destination) where automatic do nothing",
         )
         .bind(owner)
         .bind(service.rule_kind.as_str())
         .bind(service.assistant_id)
+        .bind(service.conversation_id)
         .bind(service.variable)
         .bind(service.destination)
         .bind(service.forge_id)
@@ -255,8 +262,8 @@ async fn allow_automatically(state: &AppState, owner: Uuid, services: &[OwnServi
 async fn allow_configured_services(state: &AppState, owner: Uuid) -> ApiResult<bool> {
     let forges = sqlx::query_as::<_, (Uuid, String, String, crate::secrets::Sealed)>("select id, kind, base_url, token from forges where owner = $1").bind(owner).fetch_all(&state.pool).await?;
     let servers = sqlx::query_as::<_, (Uuid, String, crate::secrets::Sealed)>("select id, url, bearer_token from chat_tool_servers where owner = $1 and bearer_token is not null").bind(owner).fetch_all(&state.pool).await?;
-    let secrets = sqlx::query_as::<_, (Uuid, String, crate::secrets::Sealed)>("select s.assistant_id, s.name, s.value from assistant_secrets s join assistants a on a.id = s.assistant_id where a.owner = $1 and s.value is not null").bind(owner).fetch_all(&state.pool).await?;
-    let secrets: Vec<(Uuid, String, String)> = secrets.into_iter().map(|(assistant_id, name, value)| (assistant_id, name, value.into_string())).collect();
+    let secrets = sqlx::query_as::<_, (String, crate::secrets::Sealed)>("select s.name, s.value from assistant_secrets s join assistants a on a.id = s.assistant_id where a.owner = $1 and s.value is not null").bind(owner).fetch_all(&state.pool).await?;
+    let secrets: Vec<(String, String)> = secrets.into_iter().map(|(name, value)| (name, value.into_string())).collect();
     let mut configured: Vec<(Option<Uuid>, Option<Uuid>, String, Vec<String>)> = Vec::new();
     let mut conventional: Vec<(Uuid, &str, Vec<String>)> = Vec::new();
 
@@ -267,7 +274,7 @@ async fn allow_configured_services(state: &AppState, owner: Uuid) -> ApiResult<b
             ForgeKind::Forgejo => "FORGEJO_TOKEN",
         };
         let hosts: Vec<String> = match destination_of(&base_url) {
-            Some(host) if host == "github.com" => known_hosts(variable).iter().map(ToString::to_string).collect(),
+            Some(host) if host == "github.com" => known_hosts(variable).into_iter().flat_map(|service| service.hosts).map(ToString::to_string).collect(),
             host => host.into_iter().collect(),
         };
 
@@ -283,13 +290,13 @@ async fn allow_configured_services(state: &AppState, owner: Uuid) -> ApiResult<b
 
     for (forge_id, variable, hosts) in &conventional {
         for rule_kind in [RuleKind::AgentSecrets, RuleKind::EnvValues] {
-            services.extend(hosts.iter().map(|destination| OwnService { rule_kind, assistant_id: None, variable, destination, forge_id: Some(*forge_id), server_id: None }));
+            services.extend(hosts.iter().map(|destination| OwnService { rule_kind, assistant_id: None, conversation_id: None, variable, destination, forge_id: Some(*forge_id), server_id: None }));
         }
     }
 
     for (forge_id, server_id, token, hosts) in &configured {
-        for (assistant_id, name, _) in secrets.iter().filter(|(_, _, value)| !token.trim().is_empty() && value.trim() == token.trim()) {
-            services.extend(hosts.iter().map(|destination| OwnService { rule_kind: RuleKind::AgentSecrets, assistant_id: Some(*assistant_id), variable: name, destination, forge_id: *forge_id, server_id: *server_id }));
+        for (name, _) in secrets.iter().filter(|(_, value)| !token.trim().is_empty() && value.trim() == token.trim()) {
+            services.extend(hosts.iter().map(|destination| OwnService { rule_kind: RuleKind::AgentSecrets, assistant_id: None, conversation_id: None, variable: name, destination, forge_id: *forge_id, server_id: *server_id }));
         }
     }
 
@@ -413,19 +420,28 @@ pub async fn allowance_used(state: &AppState, node_id: Uuid, id: Uuid) -> ApiRes
 }
 
 pub async fn known_secrets(state: &AppState, node_id: Uuid, conversation_id: Uuid, variables: Vec<KnownSecret>) -> ApiResult<()> {
-    let Some(owner) = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1 and node_id = $2").bind(conversation_id).bind(node_id).fetch_optional(&state.pool).await? else {
+    let found = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, assistant_id from conversations where id = $1 and node_id = $2").bind(conversation_id).bind(node_id).fetch_optional(&state.pool).await?;
+    let Some((owner, assistant_id)) = found else {
         return Ok(());
     };
-    let services: Vec<OwnService<'_>> = variables
-        .iter()
-        .take(MOST_KNOWN_SECRETS)
-        .filter(|known| matches!(known.rule_kind, RuleKind::AgentSecrets | RuleKind::EnvValues))
-        .flat_map(|known| {
-            let hosts = known_hosts(&known.variable).iter().filter(move |host| known.hosts.iter().any(|reported| reported == **host));
+    let conversation_id = assistant_id.is_none().then_some(conversation_id);
+    let forges = sqlx::query_as::<_, (Uuid, String, String)>("select id, kind, base_url from forges where owner = $1 order by created_at").bind(owner).fetch_all(&state.pool).await?;
+    let forges: Vec<(Uuid, String, String)> = forges.into_iter().filter_map(|(id, kind, base_url)| Some((id, kind, destination_of(&base_url)?))).collect();
+    let mut services: Vec<OwnService<'_>> = Vec::new();
 
-            hosts.map(move |destination| OwnService { rule_kind: known.rule_kind, assistant_id: None, variable: &known.variable, destination, forge_id: None, server_id: None })
-        })
-        .collect();
+    for known in variables.iter().take(MOST_KNOWN_SECRETS).filter(|known| matches!(known.rule_kind, RuleKind::AgentSecrets | RuleKind::EnvValues)) {
+        let Some(service) = known_hosts(&known.variable) else {
+            continue;
+        };
+        let forge_kind = match known.variable.as_str() {
+            "GITLAB_TOKEN" => "gitlab",
+            _ => "forgejo",
+        };
+        let hosts = service.hosts.iter().filter(|host| known.hosts.iter().any(|reported| reported == **host)).map(|host| (None, *host));
+        let configured = forges.iter().filter(|(_, kind, _)| service.forge && kind == forge_kind).map(|(id, _, host)| (Some(*id), host.as_str()));
+
+        services.extend(hosts.chain(configured).map(|(forge_id, destination)| OwnService { rule_kind: known.rule_kind, assistant_id, conversation_id, variable: &known.variable, destination, forge_id, server_id: None }));
+    }
 
     rules_of(state, owner).await?;
 
