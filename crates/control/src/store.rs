@@ -19,7 +19,7 @@ macro_rules! conversation_group_sql {
 }
 
 pub const CONVERSATION_GROUP_SQL: &str = conversation_group_sql!();
-pub const CONVERSATION_COLUMNS: &str = concat!("id, owner, node_id, agent, cwd, title, title_user_set, status, agent_active, acp_session_id, mode, model, account, options, parent_id, side_kind, imported_from, provider_id, project_id, (select p.name from projects p where p.id = project_id) as project, ", conversation_group_sql!(), " as group_id, created_at, updated_at, archived_at, pinned_at, resume_at, snoozed_until, managed_by, flagged_at, flag_reason, branch, pull_request_label, pull_request_url, pull_request_state, pull_request_number, assistant_id, teach_me, hand_over_by_itself, routing, scratch, last_message_seq > coalesce((select r.seq from conversation_reads r where r.conversation_id = id and r.user_id = owner), 0) as unread, conversation_action_items(id) as action_items");
+pub const CONVERSATION_COLUMNS: &str = concat!("id, owner, node_id, agent, cwd, title, title_user_set, status, agent_active, acp_session_id, mode, model, account, options, parent_id, side_kind, imported_from, provider_id, project_id, (select p.name from projects p where p.id = project_id) as project, ", conversation_group_sql!(), " as group_id, created_at, updated_at, archived_at, pinned_at, resume_at, snoozed_until, managed_by, (managed_by is not null and flagged_at is null and left_swarm_at is null and coalesce(", conversation_group_sql!(), " in (select enabled.id from groups enabled where enabled.in_swarm), false)) as in_swarm, flagged_at, flag_reason, branch, pull_request_label, pull_request_url, pull_request_state, pull_request_number, assistant_id, teach_me, hand_over_by_itself, routing, scratch, last_message_seq > coalesce((select r.seq from conversation_reads r where r.conversation_id = id and r.user_id = owner), 0) as unread, conversation_action_items(id) as action_items");
 pub const TURN_HAS_ENDED: &str = "coalesce((select max(seq) from events where conversation_id = $1 and kind in ('turn_end', 'error')), 0) >= coalesce((select max(seq) from events where conversation_id = $1 and kind = 'user_message'), 0)";
 
 pub const WORKFLOW_AGENT_QUIET_SECONDS: i32 = 15 * 60;
@@ -96,6 +96,7 @@ pub struct ConversationRow {
     pub resume_at: Option<chrono::DateTime<chrono::Utc>>,
     pub snoozed_until: Option<chrono::DateTime<chrono::Utc>>,
     pub managed_by: Option<Uuid>,
+    pub in_swarm: bool,
     pub flagged_at: Option<chrono::DateTime<chrono::Utc>>,
     pub flag_reason: Option<String>,
     pub branch: Option<String>,
@@ -143,6 +144,7 @@ impl ConversationRow {
             resume_at: self.resume_at,
             snoozed_until: self.snoozed_until,
             managed_by: self.managed_by,
+            in_swarm: self.in_swarm,
             flagged_at: self.flagged_at,
             flag_reason: self.flag_reason.clone(),
             action_items: self.action_items.0.clone(),

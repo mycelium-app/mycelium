@@ -316,6 +316,15 @@ pub async fn start_subagent_now(state: &AppState, owner: Uuid, conversation_id: 
         Ok(draft) => draft,
         Err(message) => return Ok(Err(message)),
     };
+    let mut places = Vec::new();
+
+    for step in agent_steps(&draft.plan) {
+        places.extend(place_group(state, owner, step).await?);
+    }
+
+    if let Some(refusal) = crate::swarm::off_refusal(state, &places).await? {
+        return Ok(Err(refusal));
+    }
 
     if draft.target_group.is_some() {
         return Ok(Ok(Start::Card(show_card(state, owner, conversation_id, "subagent", draft).await?)));

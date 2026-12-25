@@ -182,10 +182,15 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
     }
 
     let groups = (crate::group_connections::group_of(state, conversation_id).await?, crate::group_connections::group_of(state, target_id).await?);
+    let messenger = match groups {
+        (Some(from_group), Some(to_group)) if from_group != to_group => crate::group_connections::messenger(state, owner, from_group, to_group).await?,
+        _ => None,
+    };
+    let between: Vec<Uuid> = [groups.0, groups.1].into_iter().flatten().collect();
+    let messenger_off = messenger.is_some() && crate::swarm::off_refusal(state, &between).await?.is_some();
 
-    if let (Some(from_group), Some(to_group)) = groups
-        && from_group != to_group
-        && let Some(messenger_id) = crate::group_connections::messenger(state, owner, from_group, to_group).await?
+    if let Some(messenger_id) = messenger
+        && !messenger_off
         && !messenger_takes_part(state, messenger_id, conversation_id, target_id).await?
     {
         return Box::pin(hand_to_messenger(state, owner, conversation_id, target_id, messenger_id, message, reason, superseded)).await;
@@ -202,7 +207,7 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, target: &str, mess
 
     let proposal = publish(state, owner, find_owned(state, id, owner).await?);
 
-    if crate::conversation_connections::active(state, owner, conversation_id, target_id).await? || crate::group_connections::connected(state, owner, conversation_id, target_id).await? {
+    if crate::conversation_connections::active(state, owner, conversation_id, target_id).await? || (!messenger_off && crate::group_connections::connected(state, owner, conversation_id, target_id).await?) {
         let (sent, delivery) = approve_and_send(state, owner, id).await?;
 
         return Ok(Ok((sent, Delivery::Sent(delivery), superseded)));
