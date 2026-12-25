@@ -92,8 +92,10 @@ import mycelium.state.SwarmShape
 import mycelium.state.ThreadItem
 import mycelium.state.buildThread
 import mycelium.state.dutyLine
+import mycelium.state.firstMarkdownLine
 import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
+import mycelium.state.parsedMarkdown
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
 import mycelium.state.settleSwarm
@@ -561,7 +563,8 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
     val events = conversationId?.let { state.events[it] }.orEmpty()
     val turns = remember(events) { buildThread(events).filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage } }
     val latest = remember(events) { events.lastOrNull { it.kind == EventKinds.TurnEnd || it.kind == EventKinds.AcpUpdate }?.createdAt }
-    val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }
+    val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.ifBlank { null }
+    val firstLine = remember(reply) { reply?.let { firstMarkdownLine(parsedMarkdown(it)) } }
 
     Column(modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
         Hairline()
@@ -592,8 +595,11 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     items(turns, key = { it.key }) { turn ->
                         when (turn) {
-                            is ThreadItem.UserMessage -> Label(turn.text, Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(Tokens.Space.S2), Tokens.Type.Ui)
-                            is ThreadItem.AgentMessage -> Label(turn.text, Modifier.fillMaxWidth(), Tokens.Type.Ui)
+                            is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(Tokens.Space.S2)) {
+                                MarkdownBlocks(parsedMarkdown(turn.text))
+                            }
+
+                            is ThreadItem.AgentMessage -> MarkdownBlocks(parsedMarkdown(turn.text))
                             else -> Unit
                         }
                     }
@@ -601,7 +607,7 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             } else if (reply != null) {
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Expand") { onExpanded(true) }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                     Dot(Gold)
-                    Label("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}: $reply", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
+                    MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
                 }
             }
 

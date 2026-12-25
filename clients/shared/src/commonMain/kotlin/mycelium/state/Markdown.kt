@@ -102,6 +102,23 @@ private fun startsTable(lines: List<String>, index: Int): Boolean =
 private const val ParsedMessageLimit = 512
 private val parsedMessages = LinkedHashMap<String, List<MarkdownBlock>>()
 
+fun firstMarkdownLine(blocks: List<MarkdownBlock>): String? = blocks.firstNotNullOfOrNull { block ->
+    when (block) {
+        is MarkdownBlock.Paragraph -> block.text.lineSequence().firstOrNull { it.isNotBlank() }
+        is MarkdownBlock.Heading -> block.text.ifBlank { null }
+        is MarkdownBlock.Bullets -> block.items.firstNotNullOfOrNull { it.firstLine() }
+        is MarkdownBlock.Numbered -> block.items.firstNotNullOfOrNull { it.firstLine() }
+        is MarkdownBlock.Quote -> firstMarkdownLine(block.blocks)
+        is MarkdownBlock.Callout -> firstMarkdownLine(block.blocks)
+        is MarkdownBlock.Table -> block.header.filter { it.isNotBlank() }.joinToString(", ").ifEmpty { null }
+        is MarkdownBlock.Images -> block.images.firstOrNull()?.alt
+        is MarkdownBlock.Files -> block.files.firstOrNull()?.name
+        is MarkdownBlock.Code, is MarkdownBlock.Footnotes, MarkdownBlock.Rule -> null
+    }
+}
+
+private fun MarkdownListItem.firstLine(): String? = text.lineSequence().firstOrNull { it.isNotBlank() } ?: firstMarkdownLine(children)
+
 fun parsedMarkdown(text: String): List<MarkdownBlock> {
     val blocks = parsedMessages.remove(text) ?: markdownBlocks(text)
     parsedMessages[text] = blocks

@@ -7,7 +7,9 @@ import mycelium.state.Footnote
 import mycelium.state.InlineImageRef
 import mycelium.state.MarkdownBlock
 import mycelium.state.MarkdownListItem
+import mycelium.state.firstMarkdownLine
 import mycelium.state.markdownBlocks
+import mycelium.state.parsedMarkdown
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -257,5 +259,13 @@ class MarkdownTest {
             ),
             markdownBlocks(text),
         )
+    }
+
+    @Test
+    fun theFirstLineOfAMessageLeavesOutHeadingListAndQuoteMarks() {
+        val firstLines = listOf("\n## Done\n\nAll of it", "- first\n- second", "1. [x] first", "> quoted\n> more", "```json\n{}\n```\n\nAfter the code", "one\ntwo").map { firstMarkdownLine(parsedMarkdown(it)) }
+
+        assertEquals(listOf<String?>("Done", "first", "first", "quoted", "After the code", "one"), firstLines)
+        assertEquals(null, firstMarkdownLine(parsedMarkdown("```\ncode\n```")))
     }
 }

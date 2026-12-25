@@ -91,11 +91,15 @@ private val PostsJson = listOf(
 
 private val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","duty":{"state":"sleeping","paused":false,"sleep_until":"${java.time.LocalDate.now(java.time.ZoneOffset.UTC)}T10:58:00Z"},"created_at":"2026-10-22T10:00:00Z"}"""
 
-private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the swarm?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started Flake hunter for ledger. 12 agents running, 4 sleeping."}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
+private const val PlainReply = "Started Flake hunter for ledger. 12 agents running, 4 sleeping."
+
+private const val MarkdownReply = """## **Done**: 12 agents running\n\nStarted **Flake hunter** for `ledger`.\n\n- *Harbour owner* is sleeping\n- Manager is working\n\n| Agent | State |\n| --- | --- |\n| Gardener | Sleeping |"""
+
+private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the **swarm**?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$reply"}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply): Store {
     var settings = """{"daily_token_cap":5000000,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
@@ -114,7 +118,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
-            path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to OverseerEvents
+            path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to overseerEvents(reply)
             path.endsWith("/conversations/c-ov") -> HttpStatusCode.OK to OverseerChat
             path.endsWith("/assistants/ov/prompt") -> HttpStatusCode.OK to OverseerChat
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/projects") -> HttpStatusCode.OK to "[]"
@@ -163,8 +167,8 @@ class SwarmTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun swarm(width: Int = 1280, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop })
+    private fun swarm(width: Int = 1280, reply: String = PlainReply, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply)
         val platform = SwarmPlatform()
 
         setContent {
@@ -316,6 +320,23 @@ class SwarmTest {
     }
 
     @Test
+    fun theDockShowsMessagesAsFormattedTextWithoutTheMarks() = swarm(reply = MarkdownReply) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Done: 12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodesWithText("**", substring = true).fetchSemanticsNodes().isEmpty(), "the collapsed line shows raw marks")
+
+        onNodeWithText("UTC: Done: 12 agents running", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Started Flake hunter for ledger.").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithText("Done: 12 agents running").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading))
+        onNodeWithText("Harbour owner is sleeping").assertExists()
+        onNodeWithText("Manager is working").assertExists()
+
+        for (mark in listOf("**", "##", "- Manager", "| ---", "`ledger`")) {
+            assertTrue(onAllNodesWithText(mark, substring = true).fetchSemanticsNodes().isEmpty(), "the dock shows \"$mark\"")
+        }
+    }
+
+    @Test
     fun aPostShowsOnTheBoardAtOnceAndARefusedPostComesBackWithTryAgain() = swarm {
         refusePost = true
         onNodeWithText("Post").performClick()
@@ -366,8 +387,8 @@ class SwarmRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
-        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
+    private fun render(width: Int, name: String, reply: String = PlainReply, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
+        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), reply = reply)
         val platform = SwarmPlatform()
 
         setContent {
@@ -436,6 +457,17 @@ class SwarmRenderTest {
         onNodeWithText("Board").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Upload retry fix is live.").fetchSemanticsNodes().isNotEmpty() }
     }
+
+    private fun dock(width: Int) = render(width, "dock", MarkdownReply) {
+        onNodeWithText("UTC: Done: 12 agents running", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Started Flake hunter for ledger.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theOpenDockShowsFormattedMessagesAtDesktopWidth() = dock(1280)
+
+    @Test
+    fun theOpenDockShowsFormattedMessagesAtPhoneWidth() = dock(360)
 
     @Test
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
