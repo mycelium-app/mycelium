@@ -291,6 +291,8 @@ pub async fn list_owned(state: &AppState, owner: Uuid) -> ApiResult<Vec<ServerRo
         for (_, scope, group) in blocks.iter().filter(|(server, _, _)| *server == row.id) {
             match (scope.as_str(), group) {
                 ("cloud", _) => row.blocked.cloud = true,
+                ("zdr", _) => row.blocked.zdr = true,
+                ("eu", _) => row.blocked.eu = true,
                 ("local", _) => row.blocked.local = true,
                 (_, Some(group)) => row.blocked.groups.push(*group),
                 _ => {}

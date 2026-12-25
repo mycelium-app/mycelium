@@ -33,6 +33,7 @@ import mycelium.api.UpdateModelProviderRequest
 import mycelium.state.AdminKeyPrefix
 import mycelium.state.AdminKeyProblem
 import mycelium.state.Choice
+import mycelium.state.RowVerb
 import mycelium.state.Store
 
 private val ProviderKinds = mapOf("OpenAI-compatible" to "openai_compatible", "Anthropic" to "anthropic", "OpenRouter" to "openrouter", "LiteLLM" to "litellm")
@@ -95,6 +96,22 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
         if (revealSpeech && loaded) {
             withFrameNanos {}
             speech.bringIntoView()
+        }
+    }
+
+    fun setHostedInEu(provider: ModelProvider, hosted: Boolean) {
+        providers = providers.map { if (it.id == provider.id) it.copy(hostedInEu = hosted) else it }
+        store.rowActions.run(RowVerb.Update, mapOf("hosted-in-eu:${provider.id}" to provider.name), noun = "provider") {
+            providers = providers.map { if (it.id == provider.id) it.copy(hostedInEu = hosted) else it }
+
+            try {
+                val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(hostedInEu = hosted))
+                providers = providers.map { if (it.id == updated.id) updated else it }
+            } catch (failure: Exception) {
+                providers = providers.map { if (it.id == provider.id) it.copy(hostedInEu = !hosted) else it }
+
+                throw failure
+            }
         }
     }
 
@@ -249,6 +266,14 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
                                         })
                                     }
                                 }
+                            }
+                        },
+                        detail = { row ->
+                            val provider = shown[row]
+
+                            Row(Modifier.padding(start = Tokens.Space.S2, bottom = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(provider.hostedInEu, "${provider.name} hosted in the EU", { setHostedInEu(provider, !provider.hostedInEu) }, checkedState = "On", uncheckedState = "Off")
+                                Label("Hosted in the EU", maxLines = 1)
                             }
                         },
                     )
