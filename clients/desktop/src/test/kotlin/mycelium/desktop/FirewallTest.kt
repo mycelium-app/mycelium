@@ -680,6 +680,7 @@ class FirewallTest {
         awaitDescription(firstEvent)
         nothingScrollsSideways()
         textIsWhole(listOf("Blocked", "Redacted", "Logged", "Outgoing", "Incoming", "Mycelium owner"))
+        filtersAreAsTallAs(if (width < 600) 44f else 24f)
 
         if (width < 600) {
             saveShot("210-firewall-activity-list-$width")
@@ -708,33 +709,68 @@ class FirewallTest {
         awaitDescription(atlasRule)
     }
 
-    private fun renderPage(route: Route, name: String, row: String, texts: List<String>, width: Int) = show(route, width) {
+    private fun renderPage(route: Route, name: String, row: String, texts: List<String>, width: Int, laidOut: ComposeUiTest.() -> Unit = {}) = show(route, width) {
         awaitDescription(row)
         nothingScrollsSideways()
+        laidOut()
         textIsWhole(texts)
         saveShot("210-firewall-$name-$width")
+    }
+
+    private fun ComposeUiTest.boundsOf(description: String) = onNodeWithContentDescription(description).fetchSemanticsNode().boundsInWindow
+
+    private fun ComposeUiTest.rulesAreLaidOut(width: Int) {
+        val button = boundsOf("New rule")
+
+        if (width < 600) {
+            val menu = boundsOf("Firewall sections")
+
+            assertFalse(shown("New rule"))
+            assertEquals(menu.size, button.size)
+            assertEquals(menu.center.y, button.center.y)
+
+            return
+        }
+
+        assertTrue(button.height <= 24f, "New rule is ${button.height} px tall")
+
+        val starts = listOf("Rule", "Matches", "Agents", "Action", "Today").map { onNodeWithText(it).fetchSemanticsNode().boundsInWindow.left }
+        val (rule, matches, agents, action) = starts.zipWithNext { start, next -> next - start }
+
+        assertTrue(rule in 170f..200f, "Rule is $rule px wide")
+        assertTrue(agents in 120f..145f, "Agents is $agents px wide")
+        assertTrue(matches > maxOf(rule, agents, action), "Matches is $matches px wide, Action $action")
+    }
+
+    private fun ComposeUiTest.filtersAreAsTallAs(expected: Float) {
+        for (group in listOf("Way", "Action")) {
+            val options = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasAnyAncestor(hasContentDescription(group))).fetchSemanticsNodes()
+
+            assertTrue(options.isNotEmpty())
+            assertEquals(setOf(expected), options.map { it.boundsInWindow.height }.toSet())
+        }
     }
 
     private fun renderOutgoing(width: Int, texts: List<String>) {
         allowances += consAllowance
         allowances += allowance("al4", "r-env", "as-fuzz", "FuzzFinder owner", "registry.npmjs.org", "12:25", variable = "HUB_SECRET", automatic = true)
         allowances += allowance("al8", "r-secrets", null, null, "git.example.org", "12:10", variable = "GITLAB_TOKEN", automatic = true)
-        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "TELEGRAM_TOKEN", "HUB_SECRET", "All agents", "GITLAB_TOKEN", "registry.npmjs.org · automatic", "Remove") + texts, width)
+        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "TELEGRAM_TOKEN", "HUB_SECRET", "All agents", "GITLAB_TOKEN", "registry.npmjs.org · automatic", "Remove") + texts, width) { rulesAreLaidOut(width) }
     }
 
     @Test
-    fun outgoingRulesAtDesktopWidth() = renderOutgoing(1280, listOf("Every key Mycelium issued", "Values in the agent's project .env", "atlas.example.org", "Each its own", "Today"))
+    fun outgoingRulesAtDesktopWidth() = renderOutgoing(1280, listOf("New rule", "Every key Mycelium issued", "Values in the agent's project .env", "atlas.example.org", "Each its own", "Today"))
 
     @Test
     fun outgoingRulesAtPhoneWidth() = renderOutgoing(360, listOf("Blocked"))
 
     private fun renderIncoming(width: Int, texts: List<String>) {
         allowances += allowance("al3", "r-private", "as-myc", "Mycelium owner", "GitLab · get_file", "11:41")
-        renderPage(incoming, "incoming-rules", "Private keys, Blocked, agents: All, on", listOf("Incoming rules", "New rule", "Internal pages", "GitLab · get_file", "Remove") + texts, width)
+        renderPage(incoming, "incoming-rules", "Private keys, Blocked, agents: All, on", listOf("Incoming rules", "Internal pages", "GitLab · get_file", "Remove") + texts, width) { rulesAreLaidOut(width) }
     }
 
     @Test
-    fun incomingRulesAtDesktopWidth() = renderIncoming(1280, listOf("3 custom strings", "internal-only"))
+    fun incomingRulesAtDesktopWidth() = renderIncoming(1280, listOf("New rule", "3 custom strings", "internal-only"))
 
     @Test
     fun incomingRulesAtPhoneWidth() = renderIncoming(360, listOf("Redacted"))
