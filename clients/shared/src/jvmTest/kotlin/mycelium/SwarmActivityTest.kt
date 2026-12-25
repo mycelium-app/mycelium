@@ -70,13 +70,13 @@ class SwarmActivityTest {
     }
 
     @Test
-    fun anEdgeFadesFromFullToRestingOverFiveMinutes() {
+    fun anEdgeFadesFromFullToAQuarterOverFiveMinutes() {
         val edge = edge(message("m1", "atlas", now))
 
-        assertEquals(1f, swarmEdgeOpacity(edge, 0.4f, now))
-        assertEquals(0.7f, swarmEdgeOpacity(edge, 0.4f, now + 2.5.minutes), 0.001f)
-        assertEquals(0.4f, swarmEdgeOpacity(edge, 0.4f, now + 5.minutes), 0.001f)
-        assertEquals(0.4f, swarmEdgeOpacity(edge(), 0.4f, now))
+        assertEquals(1f, swarmEdgeOpacity(edge, now))
+        assertEquals(0.625f, swarmEdgeOpacity(edge, now + 2.5.minutes), 0.001f)
+        assertEquals(0.25f, swarmEdgeOpacity(edge, now + 5.minutes), 0.001f)
+        assertEquals(0.25f, swarmEdgeOpacity(edge(), now))
     }
 
     @Test

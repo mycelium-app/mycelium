@@ -26,6 +26,7 @@ const val EdgeLitMillis = 1_000L
 const val TokensAMinuteCeiling = 2_000f
 private const val DotMillis = 800f
 private const val DotsPerEdge = 3
+private const val RestingEdgeOpacity = 0.25f
 private val EdgeFade = 5.minutes
 
 fun receiveSwarmMessages(traffic: SwarmTraffic, edges: List<SwarmEdge>): SwarmTraffic {
@@ -61,11 +62,11 @@ fun advanceSwarmTraffic(traffic: SwarmTraffic, millis: Float): SwarmTraffic {
     )
 }
 
-fun swarmEdgeOpacity(edge: SwarmEdge, resting: Float, now: Instant): Float {
-    val last = edge.latest.maxOfOrNull { Instant.parse(it.at) } ?: return resting
+fun swarmEdgeOpacity(edge: SwarmEdge, now: Instant): Float {
+    val last = edge.latest.maxOfOrNull { Instant.parse(it.at) } ?: return RestingEdgeOpacity
     val left = 1f - ((now - last) / EdgeFade).toFloat().coerceIn(0f, 1f)
 
-    return resting + (1f - resting) * left
+    return RestingEdgeOpacity + (1f - RestingEdgeOpacity) * left
 }
 
 fun swarmTokensAMinute(usage: SwarmUsage?): Map<String, Long> = usage?.rows.orEmpty().filter { it.tokensPerMinute > 0 }.associate { it.agentId to it.tokensPerMinute }
