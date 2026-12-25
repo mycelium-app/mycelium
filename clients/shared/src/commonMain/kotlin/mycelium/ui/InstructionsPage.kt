@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
@@ -42,6 +41,7 @@ import mycelium.api.KnowledgePage
 import mycelium.api.KnowledgePageRef
 import mycelium.api.KnowledgeProposal
 import mycelium.state.AppState
+import mycelium.state.ListLine
 import mycelium.state.PagePiece
 import mycelium.state.Store
 import mycelium.state.instructionsPageSummary
@@ -235,35 +235,29 @@ private fun TrackedLine(removed: String?, added: String?) {
     val newText = inlineText(new.orEmpty(), colors.text)
     val described = listOfNotNull(old?.let { "Removed: $it" }, new?.let { "Added: $it" }).joinToString(" ")
 
-    Row(Modifier.clearAndSetSemantics { contentDescription = described }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        ListMarker.find(shown)?.value?.trim()?.let { marker ->
-            Box(Modifier.widthIn(min = Tokens.Space.S4).height(style.lineHeight.value.dp), contentAlignment = Alignment.Center) {
-                if (marker.first().isDigit()) {
-                    Label(marker, style = style, color = colors.textMuted)
-                } else {
-                    Dot(colors.textMuted)
-                }
+    BasicText(
+        buildAnnotatedString {
+            ListLine.matchEntire(shown)?.let { item ->
+                val (indent, marker) = item.destructured
+
+                withStyle(SpanStyle(color = colors.textMuted)) { append(shownListMarker(indent, marker)) }
             }
-        }
 
-        BasicText(
-            buildAnnotatedString {
-                if (old != null) {
-                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(oldText) }
-                }
+            if (old != null) {
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(oldText) }
+            }
 
-                if (old != null && new != null) {
-                    append(" ")
-                }
+            if (old != null && new != null) {
+                append(" ")
+            }
 
-                if (new != null) {
-                    withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(newText) }
-                }
-            },
-            Modifier.weight(1f),
-            style.themed(),
-        )
-    }
+            if (new != null) {
+                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(newText) }
+            }
+        },
+        Modifier.clearAndSetSemantics { contentDescription = described },
+        style.themed(),
+    )
 }
 
 @Composable

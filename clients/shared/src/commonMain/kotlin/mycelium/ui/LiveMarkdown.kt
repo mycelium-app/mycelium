@@ -25,6 +25,9 @@ class LiveMarkdown(val shown: AnnotatedString, val links: List<LiveLink>, privat
 
 private const val BulletIndent = "  "
 
+internal fun shownListMarker(indent: String, marker: String): String =
+    BulletIndent.repeat(indent.length) + BulletIndent + (if (marker.first().isDigit()) marker else "•") + BulletIndent
+
 private const val Fence = "```"
 
 private val HeadingSizes = listOf(22.sp, 18.sp, 16.sp)
@@ -109,9 +112,7 @@ private class LiveMarkdownWriter(private val source: String, private val ink: Ma
                 if (editing) {
                     mark(at, textAt, true)
                 } else {
-                    val shownMarker = if (marker.first().isDigit()) marker else "•"
-
-                    styled(SpanStyle(color = ink.muted)) { replace(at, textAt, BulletIndent.repeat(indent.length) + "$BulletIndent$shownMarker$BulletIndent") }
+                    styled(SpanStyle(color = ink.muted)) { replace(at, textAt, shownListMarker(indent, marker)) }
                 }
 
                 inline(text, textAt, editing)
