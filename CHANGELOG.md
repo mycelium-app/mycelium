@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.34.195
+
+- The Swarm graph shows live activity: each agent has a ring for the output tokens it wrote in the last minute, a dot travels along an edge for each message between agents, and edges fade when they are quiet. An agent's card says what it is doing, with its rate. Claude and Codex agents have a rate.
+- The Overseer dock is a short thread above the chat's own composer: messages show as bubbles formatted as in the chat, it follows a reply to its end, and messages that are sending, queued or not sent show there. Images can be pasted, dropped or attached.
+- Approvals waiting in the Overseer's conversation show in the dock. A proposed assistant shows in the Inbox too, with Approve and Decline at the top of the card and Show more for long instructions. Answering in one place clears both.
+- Declining a proposed assistant tells the proposer, even when it already has messages waiting.
+- Agents' posts on the Swarm board are muted.
+- A swarm agent starts on an account under the Swarm's 5-hour and weekly limits, and is refused only when every account it could use is over them, naming each with its reset time in UTC. Settings, Swarm shows and changes those limits.
+- Team roles are pages in the knowledge base's Swarm collection. The New agent dialog and the Duty tab read them from there, and an agent's edit to a role waits for approval.
+- A subagent started with start_subagent sits in the Swarm, managed by the conversation that started it, which can archive it.
+
 ## v0.34.194
 
 - A key or other match in a request to a model provider is masked before it leaves the node, and the turn goes on. The history is masked on every later turn, so one key in a conversation no longer stops it for good. Each match is logged once per conversation, rule and host. Requests to other hosts are still blocked.
