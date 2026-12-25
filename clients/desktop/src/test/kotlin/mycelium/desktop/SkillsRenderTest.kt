@@ -27,14 +27,16 @@ class SkillsRenderTest {
 
                 runBlocking { store.wellness.load(); store.learning.loadSkills() }
 
-                val scene = ImageComposeScene(width, 900, Density(1f)) { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), tab) } }
+                val bytes = onUiThread {
+                    val scene = ImageComposeScene(width, 900, Density(1f)) { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), tab) } }
 
-                repeat(8) { scene.render(it * 16_000_000L) }
+                    repeat(8) { scene.render(it * 16_000_000L) }
+                    scene.render(200_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes.also { scene.close() }
+                }
 
                 val out = File("build/screens/wellness-${tab.label.lowercase()}-$width.png")
                 out.parentFile.mkdirs()
-                out.writeBytes(scene.render(200_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes)
-                scene.close()
+                out.writeBytes(bytes)
                 assertTrue(out.length() > 2_000)
             }
         }

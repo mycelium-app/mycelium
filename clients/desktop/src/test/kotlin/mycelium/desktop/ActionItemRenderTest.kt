@@ -39,22 +39,25 @@ class ActionItemRenderTest {
 
     private fun render(name: String, request: InboxRequest.ActionItem, state: AppState = AppState()) {
         val directory = System.getenv("ACTION_ITEM_SHOTS") ?: return
-        val scene = ImageComposeScene(640, 420, Density(1f)) {
-            MyceliumTheme(true) {
-                Box(Modifier.width(640.dp).padding(16.dp)) { ActionItemCard(store, state, "c1", request) {} }
+
+        onUiThread {
+            val scene = ImageComposeScene(640, 420, Density(1f)) {
+                MyceliumTheme(true) {
+                    Box(Modifier.width(640.dp).padding(16.dp)) { ActionItemCard(store, state, "c1", request) {} }
+                }
             }
+
+            var image = scene.render(0)
+
+            for (frame in 1..6) {
+                image = scene.render(frame * 16_000_000L)
+            }
+
+            val out = File(directory, "$name.png")
+            out.parentFile.mkdirs()
+            out.writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.close()
         }
-
-        var image = scene.render(0)
-
-        for (frame in 1..6) {
-            image = scene.render(frame * 16_000_000L)
-        }
-
-        val out = File(directory, "$name.png")
-        out.parentFile.mkdirs()
-        out.writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
-        scene.close()
     }
 
     private val pushed = "To git.example.com:acme/acme-backups.git"

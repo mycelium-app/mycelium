@@ -122,28 +122,30 @@ internal fun fakeApi(nodes: String = Nodes, extra: Map<String, String> = emptyMa
 
 @OptIn(InternalComposeUiApi::class)
 internal fun renderAt(name: String, dark: Boolean, phone: Boolean, tabs: Int = 0, height: Int = if (phone) 844 else 900, width: Int = if (phone) 390 else 1440, interact: (ImageComposeScene) -> Unit = {}, content: @androidx.compose.runtime.Composable () -> Unit): File {
-    val scene = ImageComposeScene(width, height, Density(1f)) {
-        MyceliumTheme(dark) { CompositionLocalProvider(LocalTouch provides phone, content = content) }
+    return onUiThread {
+        val scene = ImageComposeScene(width, height, Density(1f)) {
+            MyceliumTheme(dark) { CompositionLocalProvider(LocalTouch provides phone, content = content) }
+        }
+        var image = scene.render(0)
+        interact(scene)
+
+        repeat(tabs) {
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyUp))
+        }
+
+        for (frame in 1..6) {
+            image = scene.render(frame * 16_000_000L)
+        }
+
+        val bytes = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
+        val out = File("build/screens/${if (phone) "phone-" else ""}$name-${if (dark) "dark" else "light"}.png")
+        out.parentFile.mkdirs()
+        out.writeBytes(bytes)
+        scene.close()
+
+        out
     }
-    var image = scene.render(0)
-    interact(scene)
-
-    repeat(tabs) {
-        scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
-        scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyUp))
-    }
-
-    for (frame in 1..6) {
-        image = scene.render(frame * 16_000_000L)
-    }
-
-    val bytes = image.encodeToData(EncodedImageFormat.PNG)!!.bytes
-    val out = File("build/screens/${if (phone) "phone-" else ""}$name-${if (dark) "dark" else "light"}.png")
-    out.parentFile.mkdirs()
-    out.writeBytes(bytes)
-    scene.close()
-
-    return out
 }
 
 internal fun ComposeContentTestRule.captureScreen(name: String) {

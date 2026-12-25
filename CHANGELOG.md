@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.34.190
+
+- The Artefacts tab is a knowledge base: collections of nested pages you edit in place as live Markdown, beside your artefacts. Edits save as you type, and a page changed elsewhere asks before it overwrites.
+- One search covers pages, artefacts and memories, with the matching words highlighted and filters by kind and collection. It stays quick across thousands of pages.
+- A collection is open to everyone or restricted to one or more groups. Deleting a group never opens a restricted collection to everyone.
+- Agent instructions are pages in an Instructions collection: the global layer, each group and each assistant. Proposed changes show inline on the page, where you accept or decline them.
+- An assistant's settings choose which instructions page it uses.
+- Agents can search, read and write knowledge pages, and Swarm rounds start with the pages that match the work.
+- Every rail tab has a sidebar: Inbox, Issues, History, Apps, Usage, Activity and Wellness.
+- Team agents are part of the Swarm. They appear on the graph, New agent in the Swarm creates one in a group the Swarm is on for, and Settings, Team is now part of Settings, Swarm.
+- The Swarm graph moves continuously: agents settle around the centre, keep their labels apart, follow a drag and stay within the graph's area. With reduced motion it settles at once.
+- The overseer sees each agent's latest result and whether it has a wake-up set, and resumes agents that have stopped with work left.
+- A built-in Swarm group holds the overseer. It reaches every group the Swarm is on for, one way only, and cannot be renamed or deleted.
+
 ## v0.34.189
 
 - Schedules, duty rounds, digests, forge sync, mentions, snoozes and goals no longer time out waiting for a database connection when the server is busy. Nothing holds a connection while it waits on another, and background jobs have their own share of the pool.

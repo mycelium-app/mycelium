@@ -53,6 +53,7 @@ import mycelium.state.utcStamp
 private const val FirewallRulesList = "firewall-rules"
 private const val ScopeLabel = "Applies to"
 private val RulesWidth = 1080.dp
+private val AllColumnsFrom = 640.dp
 private val BuiltInMatches = mapOf(
     MyceliumKeysRule to "Every key Mycelium issued",
     AgentSecretsRule to "Secrets set for that agent",
@@ -118,6 +119,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
     val firewall by store.firewall.state.collectAsState()
     val loadFailures by store.loadFailures.collectAsState()
     val colours = collectionGroupColours(store, state)
+    val touch = LocalTouch.current
     var dialog by remember(way) { mutableStateOf<RuleDialogOf?>(null) }
     val title = if (way == WayOutgoing) "Outgoing rules" else "Incoming rules"
     val rows = firewall.rulesOf(way).flatMap { rule -> listOf<Pair<FirewallRule, FirewallAllowance?>>(rule to null) + firewall.allowances.filter { it.ruleId == rule.id && !it.once }.map { rule to it } }
@@ -130,7 +132,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
             OpenListButton(FirewallSections)
             BarTitle(title)
             Spacer(Modifier.weight(1f))
-            MyButton({ dialog = RuleDialogOf.New }, text = "New rule", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+            MyButton({ dialog = RuleDialogOf.New }, text = "New rule".takeUnless { touch }, icon = MyIcon.Plus.takeIf { touch }, description = "New rule", variant = if (touch) ButtonVariant.Ghost else ButtonVariant.Outline, size = if (touch) ButtonSize.Md else ButtonSize.Sm)
         }
 
         if (firewall.rules == null && FirewallRulesList in loadFailures) {
@@ -141,9 +143,9 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2)) {
                 Table(
                     listOf(
-                        Col("Rule", 120.dp, weight = 1f),
-                        Col("Matches", 96.dp, max = 260.dp, priority = 1),
-                        Col("Agents", 72.dp, max = 260.dp, priority = 1),
+                        Col("Rule", if (touch) 120.dp else 168.dp, max = 260.dp),
+                        Col("Matches", 96.dp, max = 260.dp, weight = 1f, priority = 1),
+                        Col("Agents", 118.dp, max = 260.dp, priority = 1),
                         Col("Action", 88.dp, max = 320.dp, overflow = Overflow.Wrap),
                         Col("Today", 40.dp, numeric = true, priority = 1),
                     ),
@@ -183,6 +185,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
                     rowKey = { index -> rows[index].let { (rule, allowance) -> allowance?.id ?: rule.id } },
                     onRow = { index -> rows[index].first.takeIf { it.saved }?.let { dialog = RuleDialogOf.Existing(it) } },
                     rowDescription = { index -> rows[index].first.let { rule -> "${rule.name}, ${actionText(rule)}, agents: ${scopeText(rule, state)}, ${if (rule.enabled) "on" else "off"}" } },
+                    narrowBreakpoint = AllColumnsFrom,
                     rowSpan = { index ->
                         val (rule, allowance) = rows[index]
 

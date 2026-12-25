@@ -44,7 +44,9 @@ import mycelium.ui.integrationsOf
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Rule
 import java.io.File
+import javax.swing.SwingUtilities
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val SettledNanos = 2_000_000_000L
@@ -345,7 +347,7 @@ class AllScreensRenderTest {
         return store
     }
 
-    private fun snap(name: String, phone: Boolean = false, width: Int = if (phone) 412 else 1440, interact: (ImageComposeScene) -> Unit = {}, content: @Composable () -> Unit) {
+    private fun snap(name: String, phone: Boolean = false, width: Int = if (phone) 412 else 1440, interact: (ImageComposeScene) -> Unit = {}, content: @Composable () -> Unit) = onUiThread {
         val scene = ImageComposeScene(width, if (phone) 915 else 900, Density(1f)) {
             MyceliumTheme(true) {
                 CompositionLocalProvider(LocalTouch provides phone, LocalAppearance provides appearance, LocalPlatform provides FixedClockPlatform, content = content)
@@ -384,6 +386,18 @@ class AllScreensRenderTest {
 
         assertTrue(view.appOpen)
         assertTrue(view.closedGroupIds.isEmpty())
+    }
+
+    @Test
+    fun aScreenIsComposedOnTheUiThread() {
+        val composedOnUiThread = mutableSetOf<Boolean>()
+
+        snap("ui-thread") {
+            composedOnUiThread += SwingUtilities.isEventDispatchThread()
+            DeleteConversationDialog("Bump @immich/ui in midden", {}, {})
+        }
+
+        assertEquals(setOf(true), composedOnUiThread)
     }
 
     @Test
