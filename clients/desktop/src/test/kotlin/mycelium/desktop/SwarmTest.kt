@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -138,7 +140,7 @@ private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: rea
 
 internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }): Store {
     var proposed = changes
     var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
@@ -156,7 +158,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/assistant-changes") -> HttpStatusCode.OK to proposed
             path.endsWith("/attachments") && method == "POST" -> HttpStatusCode.Created to """{"sha256":"$PastedSha","name":"pasted-image.png","media_type":"image/png","size":64}"""
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
-            path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
+            path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else posts()
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
@@ -192,6 +194,10 @@ private val SwarmClock = object : Clock {
 private const val QuietEdge = """{"a":"scout","b":"harbour","messages":14}"""
 
 private const val MessagedEdge = """{"a":"scout","b":"harbour","messages":15,"today":9,"latest":[{"id":"m1","from":"harbour","at":"2026-12-24T20:30:40Z"}]}"""
+
+private const val MessengerName = "Slop to Infrastructure messenger"
+
+private const val MessengerUsage = """{"rows":[{"agent_id":"courier","conversation_id":"c-courier","name":"Courier","kind":"messenger","runner":{"agent":"claude","label":"Claude"},"tokens_per_minute":2000}]}"""
 
 private const val QuietMessengerEdge = """{"a":"courier","b":"harbour","messages":4}"""
 
@@ -231,12 +237,13 @@ class SwarmTest {
     private var refuseDecision = false
     private var swarmJson = SwarmJson
     private var usageJson = "{}"
+    private var postsJson = PostsJson
 
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
     private fun swarm(width: Int = 1280, reply: String = PlainReply, changes: String = "[]", clipboard: List<PickedFile> = emptyList(), dark: Boolean = true, reducedMotion: Boolean = false, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt }, changes = changes, refuseDecision = { refuseDecision }, usage = { usageJson }, swarm = { swarmJson })
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt }, changes = changes, refuseDecision = { refuseDecision }, usage = { usageJson }, swarm = { swarmJson }, posts = { postsJson })
         val platform = SwarmPlatform(clipboard)
 
         setContent {
@@ -361,6 +368,84 @@ class SwarmTest {
         assertTrue(edge.values.any { it.red > 0.85f }, "the edge is not white")
         assertTrue(strokes(edge.keys) <= 5, "the edge is dashed: ${strokes(edge.keys)} strokes")
     }
+
+    private fun ComposeUiTest.hasAMarkBeside(name: SemanticsMatcher, expected: Color): Boolean {
+        val text = onNode(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val pixels = onAllNodes(isRoot()).onFirst().captureToImage().toPixelMap()
+
+        return (text.left.toInt() - 24 until text.left.toInt()).any { x -> (text.top.toInt()..text.bottom.toInt() + 12).any { y -> pixels[x, y] == expected } }
+    }
+
+    private fun ComposeUiTest.assertTheMessengersMarksAre(expected: Color) {
+        waitForIdle()
+        onNodeWithContentDescription(MessengerName).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+
+        val graph = onNodeWithContentDescription("Swarm graph")
+        val node = label(MessengerName).translate(-graph.fetchSemanticsNode().boundsInRoot.topLeft)
+        assertEquals(expected, graph.captureToImage().toPixelMap()[node.center.x.toInt(), node.top.toInt() + 6], "the diamond on the graph")
+        assertTrue(hasAMarkBeside(hasText(MessengerName) and hasAnyAncestor(hasContentDescription("Selected agent")), expected), "the mark on the card is not $expected")
+        assertTrue(hasAMarkBeside(hasText("Messenger") and hasAnyAncestor(hasContentDescription("Legend")), expected), "the diamond in the legend is not $expected")
+    }
+
+    @Test
+    fun aMessengersMarksUseTheTextColourInLight() = swarm(dark = false) { assertTheMessengersMarksAre(Tokens.Light.text) }
+
+    @Test
+    fun aMessengersMarksAreWhiteInDark() = swarm { assertTheMessengersMarksAre(Color(0xFFF2F2F2)) }
+
+    private fun messengersPostHasAMark(dark: Boolean, expected: Color) {
+        postsJson = "[${post("p4", "Courier", null, null, "Passed the release note on.", "2026-12-24T20:58:00Z", assistant = "courier")}]"
+
+        swarm(dark = dark) {
+            assertShown("Passed the release note on.")
+            assertTrue(hasAMarkBeside(hasText("Courier"), expected), "the dot by the post is not $expected")
+        }
+    }
+
+    @Test
+    fun aMessengersPostHasATextColouredDotInLight() = messengersPostHasAMark(dark = false, Tokens.Light.text)
+
+    @Test
+    fun aMessengersPostHasAWhiteDotInDark() = messengersPostHasAMark(dark = true, Color(0xFFF2F2F2))
+
+    private fun messengersUsageHasAMark(dark: Boolean, expected: Color) {
+        usageJson = MessengerUsage
+
+        swarm(dark = dark) {
+            onNodeWithText("Usage").performClick()
+            assertShown("Courier")
+            assertTrue(hasAMarkBeside(hasText("Courier"), expected), "the dot in the usage table is not $expected")
+        }
+    }
+
+    @Test
+    fun aMessengersUsageHasATextColouredDotInLight() = messengersUsageHasAMark(dark = false, Tokens.Light.text)
+
+    @Test
+    fun aMessengersUsageHasAWhiteDotInDark() = messengersUsageHasAMark(dark = true, Color(0xFFF2F2F2))
+
+    private fun messengersTokenRingIs(dark: Boolean, expected: (Color) -> Boolean) {
+        usageJson = MessengerUsage
+
+        swarm(dark = dark) { store ->
+            waitUntil(timeoutMillis = 5_000) { store.state.value.swarmUsage != null }
+            waitForIdle()
+
+            val graph = onNodeWithContentDescription("Swarm graph")
+            val node = label(MessengerName).translate(-graph.fetchSemanticsNode().boundsInRoot.topLeft)
+            val pixels = graph.captureToImage().toPixelMap()
+            val above = (node.top.toInt() - 12..node.top.toInt() - 3).map { pixels[node.center.x.toInt(), it] }
+            assertTrue(above.any(expected), "the ring above the diamond is $above")
+        }
+    }
+
+    @Test
+    fun aMessengersTokenRingIsDarkInLight() = messengersTokenRingIs(dark = false) { it.red < 0.5f }
+
+    @Test
+    fun aMessengersTokenRingIsWhiteInDark() = messengersTokenRingIs(dark = true) { it.red > 0.85f }
 
     @Test
     fun theOverseerIsANodeThatShowsWhenItWakesAndOpensItsPage() = swarm {
