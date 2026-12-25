@@ -50,7 +50,7 @@ fun QueuedMessages(
     queue: List<QueuedPrompt>,
     failures: Map<String, QueueFailure>,
     onSendNow: (String) -> Unit,
-    onEdit: (QueuedPrompt) -> Unit,
+    onEdit: ((QueuedPrompt) -> Unit)?,
     onMove: (String, Int) -> Unit,
     onRemove: (String) -> Unit,
     parked: List<Outgoing> = emptyList(),
@@ -88,7 +88,7 @@ private fun QueuedMessage(
     editable: Boolean,
     failure: QueueFailure?,
     onSendNow: (String) -> Unit,
-    onEdit: (QueuedPrompt) -> Unit,
+    onEdit: ((QueuedPrompt) -> Unit)?,
     onMove: (String, Int) -> Unit,
     onRemove: (String) -> Unit,
 ) {
@@ -120,7 +120,7 @@ private fun QueuedMessage(
 
                 if (menuOpen && !editing) {
                     MenuPopup(onDismiss = { menuOpen = false }) {
-                        if (editable) {
+                        if (editable && onEdit != null) {
                             MenuItem("Edit", { menuOpen = false; onEdit(item) }, leading = MyIcon.Pencil)
                         }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.widthIn
@@ -64,6 +65,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Stable
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -72,6 +74,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import kotlin.time.Clock
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
@@ -158,8 +161,22 @@ internal fun rememberFollowNewest(state: LazyListState, newest: Any?): FollowNew
         }
     }
 
+    LaunchedEffect(state) {
+        var before: LazyListItemInfo? = null
+
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex } }.collect { item ->
+            val grown = if (item != null && item.key == before?.key) item.size - (before?.size ?: item.size) else 0
+
+            before = item
+
+            if (grown != 0 && !follow.following) {
+                state.dispatchRawDelta(grown.toFloat())
+            }
+        }
+    }
+
     LaunchedEffect(newest) {
-        if (follow.following) {
+        if (follow.following && !state.isScrollInProgress) {
             state.requestScrollToItem(0)
         }
     }
@@ -454,57 +471,63 @@ private fun SwitchLine(text: String, why: String, icon: MyIcon = MyIcon.Refresh)
 }
 
 @Composable
-internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false) {
+internal fun MessageBubble(color: Color = MyTheme.colors.bgPanel, spacing: Dp = 0.dp, fill: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    Annotatable {
+        Column(
+            (if (fill) Modifier.fillMaxWidth() else Modifier)
+                .testTag("message-bubble")
+                .background(color, BlockShape)
+                .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun UserMessage(text: String, files: List<Attachment>, images: List<ThreadImage>, goalSentAt: String?, goalNudge: Int?, goalWhy: String?, spoken: Boolean, spokenAt: String?, agent: String, delivery: Delivery? = null, outbox: OutboxControls? = null, waiting: Boolean = false, fill: Boolean = true) {
     val colors = MyTheme.colors
     val platform = LocalPlatform.current
 
-    Annotatable {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, BlockShape)
-                .padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2),
-            verticalArrangement = Arrangement.spacedBy(if (delivery != null) Tokens.Space.S1_5 else 0.dp),
-        ) {
-            Column(Modifier.alpha(if (delivery != null || waiting) OutgoingAlpha else 1f)) {
-                if (goalSentAt != null) {
-                    val sentAt = clockTime(goalSentAt) { millis -> platform?.localDateTime(millis) }
-                    val sender = if (goalNudge == null) "Goal" else "Nudge $goalNudge"
+    MessageBubble(if (delivery?.failure != null) colors.bgFailed else colors.bgPanel, if (delivery != null) Tokens.Space.S1_5 else 0.dp, fill) {
+        Column(Modifier.alpha(if (delivery != null || waiting) OutgoingAlpha else 1f)) {
+            if (goalSentAt != null) {
+                val sentAt = clockTime(goalSentAt) { millis -> platform?.localDateTime(millis) }
+                val sender = if (goalNudge == null) "Goal" else "Nudge $goalNudge"
 
-                    Label("$sender from Mycelium to ${agentName(agent)} at $sentAt", style = Tokens.Type.Meta, color = colors.textMuted)
-                }
+                Label("$sender from Mycelium to ${agentName(agent)} at $sentAt", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
 
-                if (spoken) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(MyIcon.Microphone, colors.textMuted, Tokens.Size.IconSm)
-                        Label(if (spokenAt != null) "Spoken at ${clockTime(spokenAt) { millis -> platform?.localDateTime(millis) }}" else "Spoken", style = Tokens.Type.Meta, color = colors.textMuted)
-                    }
-                }
-
-                for (segment in remember(text) { parsePasted(text) }) {
-                    when (segment) {
-                        is PastedSegment.Plain -> if (segment.text.isNotBlank()) {
-                            MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')))
-                        }
-                        is PastedSegment.Pasted -> PastedMessageBlock(segment)
-                    }
-                }
-
-                val inline = remember(text) { inlineAttachmentShas(text) }
-                val trailingFiles = files.filterNot { it.sha256 in inline }
-                val trailingImages = images.filterNot { it.sha256 in inline }
-
-                if (trailingFiles.isNotEmpty() || trailingImages.isNotEmpty()) {
-                    MessageAttachments(trailingFiles, trailingImages)
-                }
-
-                if (goalSentAt != null && !goalWhy.isNullOrBlank()) {
-                    Label("Why now: $goalWhy", style = Tokens.Type.Meta, color = colors.textMuted)
+            if (spoken) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(MyIcon.Microphone, colors.textMuted, Tokens.Size.IconSm)
+                    Label(if (spokenAt != null) "Spoken at ${clockTime(spokenAt) { millis -> platform?.localDateTime(millis) }}" else "Spoken", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
             }
 
-            delivery?.let { DeliveryLine(it, outbox) }
+            for (segment in remember(text) { parsePasted(text) }) {
+                when (segment) {
+                    is PastedSegment.Plain -> if (segment.text.isNotBlank()) {
+                        MarkdownBlocks(parsedMarkdown(segment.text.trim('\n')), fill = fill)
+                    }
+                    is PastedSegment.Pasted -> PastedMessageBlock(segment)
+                }
+            }
+
+            val inline = remember(text) { inlineAttachmentShas(text) }
+            val trailingFiles = files.filterNot { it.sha256 in inline }
+            val trailingImages = images.filterNot { it.sha256 in inline }
+
+            if (trailingFiles.isNotEmpty() || trailingImages.isNotEmpty()) {
+                MessageAttachments(trailingFiles, trailingImages)
+            }
+
+            if (goalSentAt != null && !goalWhy.isNullOrBlank()) {
+                Label("Why now: $goalWhy", style = Tokens.Type.Meta, color = colors.textMuted)
+            }
         }
+
+        delivery?.let { DeliveryLine(it, outbox) }
     }
 }
 
@@ -693,11 +716,11 @@ internal fun Modifier.leadingBar(color: Color, width: Dp = Tokens.Size.FocusRing
 }
 
 @Composable
-internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3) {
+internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3, fill: Boolean = true) {
     val colors = MyTheme.colors
     val clipboard = LocalClipboardManager.current
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
+    Column(if (fill) Modifier.fillMaxWidth() else Modifier, verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Paragraph -> Prose(block.text, textStyle)

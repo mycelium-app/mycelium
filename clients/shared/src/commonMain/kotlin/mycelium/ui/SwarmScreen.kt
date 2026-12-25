@@ -15,18 +15,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
@@ -43,11 +48,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,23 +70,30 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Instant
+import kotlinx.coroutines.delay
 import mycelium.Platform
+import mycelium.api.Assistant
+import mycelium.api.Conversation
 import mycelium.api.EventKinds
 import mycelium.api.Swarm
 import mycelium.api.SwarmAgent
 import mycelium.state.AppState
+import mycelium.state.EdgeLitMillis
 import mycelium.state.MessengerKind
 import mycelium.state.OverseerKind
 import mycelium.state.Store
@@ -89,21 +104,40 @@ import mycelium.state.SwarmFit
 import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
+import mycelium.state.SwarmTraffic
 import mycelium.state.ThreadItem
+import mycelium.state.TokensAMinuteCeiling
+import mycelium.state.advanceSwarmTraffic
+import mycelium.state.agentIsWorking
+import mycelium.state.awaitingPickUp
 import mycelium.state.buildThread
 import mycelium.state.dutyLine
+import mycelium.state.firstMarkdownLine
 import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
+import mycelium.state.parsedMarkdown
+import mycelium.state.receiveSwarmMessages
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
+import mycelium.state.runsOnModel
+import mycelium.state.sessionOptions
 import mycelium.state.settleSwarm
+import mycelium.state.slashCommands
 import mycelium.state.stepSwarm
 import mycelium.state.stoppable
 import mycelium.state.swarmAgentPlace
+import mycelium.state.swarmBusiestLine
+import mycelium.state.swarmEdgeOpacity
+import mycelium.state.swarmEdgesFade
 import mycelium.state.swarmIn
+import mycelium.state.swarmLastMessageLine
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
+import mycelium.state.swarmTokensAMinute
+import mycelium.state.swarmWritingLine
 import mycelium.state.utcClock
+import mycelium.state.waitingMessages
+import mycelium.state.withoutReturned
 
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
@@ -174,7 +208,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
         }
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val third = maxHeight / 3
+            val threadHeight = minOf(DockThreadHeight, maxHeight / 2)
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
@@ -188,7 +222,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
                 }
 
-                OverseerDock(store, state, swarm, expanded, { expanded = it }, if (expanded) Modifier.height(third) else Modifier)
+                OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
             }
         }
     }
@@ -239,7 +273,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     var pan by remember { mutableStateOf(Offset.Zero) }
     var fit by remember { mutableStateOf<SwarmFit?>(null) }
     var area by remember { mutableStateOf(IntSize.Zero) }
-    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.edges, shown.subagents.map { it.parentId }, area, density, measurer, labelStyle) {
+    val shape = remember(shown.agents.map { Triple(it.id, it.name, it.groupId) }, shown.subagents.map { it.parentId }, area, density, measurer, labelStyle) {
         area.takeIf { it.width > 0 && it.height > 0 }?.let { swarmShape(shown, measurer, labelStyle, density, it) }
     }
     val drawnIds by remember { derivedStateOf { scene.bodies.keys } }
@@ -310,6 +344,61 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         from.x in -box.halfWidth * unit..box.halfWidth * unit && from.y in -box.above * unit..box.below * unit
     }?.id
 
+    val clock = LocalClock.current
+    var now by remember { mutableStateOf(clock.now()) }
+    var traffic by remember { mutableStateOf(SwarmTraffic()) }
+    var rings by remember { mutableStateOf(emptyMap<String, Float>()) }
+    val edges = state.swarm?.edges.orEmpty()
+    val rates = swarmTokensAMinute(state.swarmUsage)
+    val filled = rates.mapValues { (_, tokens) -> min(tokens / TokensAMinuteCeiling, 1f) }
+    val travelling by remember { derivedStateOf { traffic.moving } }
+
+    LaunchedEffect(Unit) { store.followSwarmUsage() }
+
+    LaunchedEffect(edges) { traffic = receiveSwarmMessages(traffic, edges) }
+
+    LaunchedEffect(edges, chosen?.id) {
+        now = clock.now()
+
+        while (chosen != null || swarmEdgesFade(edges, now)) {
+            delay(ActivityTickMillis)
+            now = clock.now()
+        }
+    }
+
+    LaunchedEffect(travelling, reducedMotion) {
+        if (!travelling) {
+            return@LaunchedEffect
+        }
+
+        if (reducedMotion) {
+            delay(EdgeLitMillis)
+            traffic = SwarmTraffic(traffic.newest)
+
+            return@LaunchedEffect
+        }
+
+        var last = withFrameNanos { it }
+
+        while (traffic.moving) {
+            val frame = withFrameNanos { it }
+
+            traffic = advanceSwarmTraffic(traffic, (frame - last) / 1_000_000f)
+            last = frame
+        }
+    }
+
+    LaunchedEffect(filled, reducedMotion) {
+        val from = rings
+
+        if (!reducedMotion && from != filled) {
+            animate(0f, 1f) { progress, _ -> rings = (from.keys + filled.keys).associateWith { lerp(from[it] ?: 0f, filled[it] ?: 0f, progress) } }
+        }
+
+        rings = filled
+    }
+
+    val dotColour = if (LocalAppearance.current.dark) Color.White else colors.text
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
@@ -364,6 +453,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val unit = markScale() * density.density
+            val dots = if (reducedMotion) emptyMap() else traffic.dots.associateBy { it.link }
 
             for (edge in shown.edges) {
                 val a = scene.bodies[edge.a] ?: continue
@@ -375,17 +465,27 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val bend = if ((edge.a + edge.b).hashCode() % 2 == 0) 0.18f else -0.18f
                 val control = middle + Offset(-along.y, along.x) * bend
                 val width = 1f + 2.5f * ln(1f + edge.messages) / ln(1f + maxMessages)
-                val tint = when {
-                    kinds[edge.a] == OverseerKind || kinds[edge.b] == OverseerKind -> Gold.copy(alpha = 0.75f)
-                    kinds[edge.a] == MessengerKind || kinds[edge.b] == MessengerKind -> MessengerWhite.copy(alpha = 0.8f)
-                    else -> colors.textFaint.copy(alpha = 0.45f)
+                val (hue, resting) = when {
+                    kinds[edge.a] == OverseerKind || kinds[edge.b] == OverseerKind -> Gold to 0.75f
+                    kinds[edge.a] == MessengerKind || kinds[edge.b] == MessengerKind -> MessengerWhite to 0.8f
+                    else -> colors.textFaint to 0.45f
                 }
+                val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
+                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, resting, now))
                 val path = Path().apply {
                     moveTo(start.x, start.y)
                     quadraticTo(control.x, control.y, end.x, end.y)
                 }
 
                 drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit))
+
+                dots[edge.a to edge.b]?.let { dot ->
+                    val t = dot.along
+                    val at = start * ((1 - t) * (1 - t)) + control * (2 * t * (1 - t)) + end * (t * t)
+
+                    drawCircle(dotColour, 7f * unit, at, alpha = 0.18f)
+                    drawCircle(dotColour, 3.5f * unit, at)
+                }
             }
 
             val byParent = shown.subagents.groupBy { it.parentId }
@@ -405,6 +505,18 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val agent = known[id] ?: continue
                 val at = screen(body)
                 val radius = nodeRadius(agent) * unit * body.presence
+
+                rings[id]?.takeIf { it > 0f }?.let { fraction ->
+                    val reach = radius + RingGap * unit
+                    val colour = when (agent.kind) {
+                        MessengerKind -> MessengerWhite
+                        OverseerKind -> Gold
+                        else -> colours[agent.groupId] ?: colors.textMuted
+                    }
+
+                    drawCircle(colors.border, reach, at, alpha = body.presence, style = Stroke(RingWidth * unit))
+                    drawArc(lerp(colour, Color.White, RingTint), -90f, 360f * fraction, false, at - Offset(reach, reach), Size(reach * 2, reach * 2), alpha = body.presence, style = Stroke(RingWidth * unit, cap = StrokeCap.Round))
+                }
 
                 when (agent.kind) {
                     MessengerKind -> drawPath(diamond(at, radius), MessengerWhite)
@@ -460,14 +572,21 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         }
 
         if (chosen != null) {
-            SelectedAgent(store, state, chosen, colours, onRoute, Modifier.align(Alignment.TopStart).padding(Tokens.Space.S3))
+            SelectedAgent(store, state, chosen, colours, rates[chosen.id], now, onRoute, Modifier.align(Alignment.TopStart).padding(Tokens.Space.S3))
         }
     }
 }
 
+private val DockThreadHeight = 260.dp
+private const val PersonBubbleShare = 0.8f
+private const val OverseerBubbleShare = 0.85f
 private val NodeTarget = 140.dp
 private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
-private const val LabelGap = 4f
+private const val LabelGap = 9f
+private const val RingGap = 7f
+private const val RingWidth = 3f
+private const val RingTint = 0.2f
+private const val ActivityTickMillis = 10_000L
 private const val StepNanos = 1_000_000_000L / 60
 private const val StepsPerFrame = 4
 
@@ -501,7 +620,7 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
 }
 
 @Composable
-private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, onRoute: (Route) -> Unit, modifier: Modifier) {
+private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, now: Instant, onRoute: (Route) -> Unit, modifier: Modifier) {
     val colors = MyTheme.colors
     val names = state.groups.mapValues { it.value.name }
     val duty = state.assistants[agent.assistantId]?.duty?.takeIf { it.state != "working" }
@@ -520,7 +639,15 @@ private fun SelectedAgent(store: Store, state: AppState, agent: SwarmAgent, colo
         }
 
         Label(swarmAgentPlace(agent, names), style = Tokens.Type.Meta, color = colors.textMuted)
-        Label(duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status), style = Tokens.Type.Ui)
+        val doing = duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status).takeUnless { agent.status in setOf("working", "idle") }
+        val edges = state.swarm?.edges.orEmpty()
+        val agentNames = state.swarm?.agents.orEmpty().associate { it.id to it.name }
+
+        doing?.let { Label(it, style = Tokens.Type.Ui) }
+
+        for (line in listOfNotNull(swarmWritingLine(agent.status, tokensAMinute), swarmLastMessageLine(agent.id, edges, agentNames, now), swarmBusiestLine(agent.id, edges, agentNames))) {
+            Label(line, style = Tokens.Type.Meta, color = colors.textMuted)
+        }
 
         state.swarmStopFailures[agent.id]?.let { RefusalLine(it) }
 
@@ -548,22 +675,37 @@ private fun agentStatusText(status: String): String = when (status) {
 }
 
 @Composable
-private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, modifier: Modifier) {
+private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: Boolean, onExpanded: (Boolean) -> Unit, threadHeight: Dp, onRoute: (Route) -> Unit) {
     val colors = MyTheme.colors
     val overseer = swarm.agents.firstOrNull { it.kind == OverseerKind }
     val assistant = overseer?.assistantId?.let { state.assistants[it] }
     val conversationId = assistant?.conversationId
 
     LaunchedEffect(conversationId) {
-        conversationId?.let { store.load { store.open(it) } }
+        conversationId?.let {
+            store.load {
+                store.loadConversationWithAncestors(it)
+                store.open(it)
+            }
+        }
+    }
+
+    LaunchedEffect(assistant?.id) {
+        assistant?.let { store.load { store.refreshActionProposals(it.id) } }
+        store.load { store.refreshSchedules() }
     }
 
     val events = conversationId?.let { state.events[it] }.orEmpty()
-    val turns = remember(events) { buildThread(events).filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage } }
+    val target = conversationId ?: assistant?.id.orEmpty()
+    val thread = remember(events) { buildThread(events) }
+    val waiting = state.waitingMessages(target, thread)
+    val turns = awaitingPickUp(withoutReturned(thread, waiting.undelivered), state.agentIsWorking(target)).filter { it is ThreadItem.UserMessage || it is ThreadItem.AgentMessage } + waiting.asThreadItems
+    val outbox = OutboxControls(retry = { store.retry(target, it) }, discard = { store.discard(target, it) })
     val latest = remember(events) { events.lastOrNull { it.kind == EventKinds.TurnEnd || it.kind == EventKinds.AcpUpdate }?.createdAt }
-    val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }
+    val reply = (turns.lastOrNull { it is ThreadItem.AgentMessage } as? ThreadItem.AgentMessage)?.text?.ifBlank { null }
+    val firstLine = remember(reply) { reply?.let { firstMarkdownLine(parsedMarkdown(it)) } }
 
-    Column(modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
+    Column(Modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
         Hairline()
 
         if (assistant == null) {
@@ -574,56 +716,171 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             return@Column
         }
 
-        Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            if (expanded) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Overseer", Modifier.weight(1f).semantics { heading() }, Tokens.Type.MetaStrong, colors.textMuted)
-                    MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", size = ButtonSize.Sm, muted = true)
-                }
+        val requests = conversationRequests(state, target, thread)
+        val proposals = proposalsOf(state, target)
+        val asks = requests.isNotEmpty() || !proposals.isEmpty
 
-                val list = rememberLazyListState()
+        if (expanded || reply != null || asks) {
+            Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                if (expanded) {
+                    val list = rememberLazyListState()
 
-                LaunchedEffect(turns.size) {
-                    if (turns.isNotEmpty()) {
-                        list.scrollToItem(turns.size - 1)
+                    rememberFollowNewest(list, listOf(turns.size, turns.lastOrNull(), waiting.queue, waiting.parked))
+
+                    LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = threadHeight).semantics { contentDescription = "Overseer messages" },
+                        list,
+                        contentPadding = PaddingValues(bottom = Tokens.Space.S3),
+                        reverseLayout = true,
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
+                    ) {
+                        if (waiting.queue.isNotEmpty() || waiting.parked.isNotEmpty()) {
+                            item(key = "queued") {
+                                QueuedMessages(
+                                    queue = waiting.queue,
+                                    failures = state.queueFailures,
+                                    onSendNow = { store.sendQueuedNow(target, it) },
+                                    onEdit = null,
+                                    onMove = { queueId, index -> store.moveQueued(target, queueId, waiting.undelivered.indexOfFirst { it.id == waiting.queue[index].id }) },
+                                    onRemove = { store.removeQueued(target, it) },
+                                    parked = waiting.parked,
+                                    outbox = outbox,
+                                )
+                            }
+                        }
+
+                        items(turns.asReversed(), key = { it.key }) { turn ->
+                            when (turn) {
+                                is ThreadItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                    Box(Modifier.fillMaxWidth(PersonBubbleShare), contentAlignment = Alignment.CenterEnd) {
+                                        UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, outbox, turn.waiting, fill = false)
+                                    }
+                                }
+
+                                is ThreadItem.AgentMessage -> Box(Modifier.fillMaxWidth(OverseerBubbleShare)) {
+                                    MessageBubble(if (LocalAppearance.current.dark) colors.bgRaised else colors.bgChrome, Tokens.Space.S1, fill = false) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                            Dot(Gold)
+                                            Label("Overseer${turn.startedAt?.let { " · ${utcClock(it)} UTC" }.orEmpty()}", style = Tokens.Type.Meta, color = colors.textMuted)
+                                        }
+
+                                        MarkdownBlocks(parsedMarkdown(turn.text), blockSpacing = Tokens.Space.S1_5, fill = false)
+                                    }
+                                }
+
+                                else -> Unit
+                            }
+                        }
+                    }
+                } else if (reply != null) {
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Expand") { onExpanded(true) }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                        Dot(Gold)
+                        MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
                     }
                 }
 
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                    items(turns, key = { it.key }) { turn ->
-                        when (turn) {
-                            is ThreadItem.UserMessage -> Label(turn.text, Modifier.fillMaxWidth().background(colors.bgRaised, BlockShape).padding(Tokens.Space.S2), Tokens.Type.Ui)
-                            is ThreadItem.AgentMessage -> Label(turn.text, Modifier.fillMaxWidth(), Tokens.Type.Ui)
-                            else -> Unit
+                if (asks) {
+                    Column(Modifier.heightIn(max = threadHeight).verticalScroll(rememberScrollState()).semantics { contentDescription = "Waiting for your approval" }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                        WaitingProposals(store, state, proposals, onManageActions = { onRoute(Route.AssistantSettings(assistant.id)) })
+
+                        for (request in requests) {
+                            RequestCard(store, state, target, request, onOpenConversation = { onRoute(Route.Chat(it)) })
                         }
                     }
                 }
-            } else if (reply != null) {
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Expand") { onExpanded(true) }, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                    Dot(Gold)
-                    Label("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}: $reply", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
-                }
             }
+        }
 
-            var draft by remember { mutableStateOf(TextFieldValue("")) }
-            val source = remember { MutableInteractionSource() }
+        val conversation = conversationId?.let { state.conversations[it] }
 
-            fun send() {
-                if (draft.text.isBlank()) {
-                    return
-                }
-
-                store.promptAssistant(assistant, draft.text)
-                draft = TextFieldValue("")
-                onExpanded(true)
-            }
-
-            Row(verticalAlignment = Alignment.Bottom) {
-                MessageField(draft, { draft = it }, source, ::send, onPaste = { false }, onKey = { false }, Modifier.weight(1f), placeholder = "Ask the overseer to change the swarm")
-                MyButton(::send, icon = MyIcon.Send, description = "Send", muted = true)
+        CompositionLocalProvider(LocalComposerPlaceholder provides OverseerPlaceholder) {
+            when {
+                conversation != null -> OverseerComposer(store, state, conversation, expanded, onExpanded, onRoute)
+                conversationId == null -> FirstOverseerMessage(store, assistant, onSent = { onExpanded(true) })
             }
         }
     }
+}
+
+private const val OverseerPlaceholder = "Ask the overseer to change the swarm"
+private val DockControls = setOf(BarControl.Attach, BarControl.Stop, BarControl.Send)
+
+@Composable
+private fun ColumnScope.OverseerComposer(store: Store, state: AppState, conversation: Conversation, expanded: Boolean, onExpanded: (Boolean) -> Unit, onRoute: (Route) -> Unit) {
+    val id = conversation.id
+    val draft = store.composerDrafts[id]
+    val attached = rememberKeptAttachments(store, id)
+    var stopping by remember(id) { mutableStateOf(false) }
+    val working = state.agentIsWorking(id)
+
+    LaunchedEffect(working) {
+        stopping = false
+    }
+
+    Composer(
+        conversation = conversation,
+        modifier = Modifier.align(Alignment.CenterHorizontally),
+        working = working,
+        stopping = stopping,
+        queue = emptyList(),
+        onSend = { text ->
+            store.send(id, text, attached.drafts.map { it.file })
+            attached.clear()
+            onExpanded(true)
+        },
+        onStop = {
+            stopping = true
+            store.act {
+                try {
+                    store.api.cancel(id)
+                } catch (failure: Exception) {
+                    stopping = false
+                    throw failure
+                }
+            }
+        },
+        onEditQueued = {},
+        attachments = attached.controls(),
+        initialText = TextFieldValue(draft.text, TextRange(draft.cursor)),
+        onTextChange = { typed -> store.composerDrafts.update(id) { copy(text = typed.text, cursor = typed.selection.end) } },
+        initialImages = draft.images,
+        onImagesChange = { held -> store.composerDrafts.update(id) { copy(images = held) } },
+        options = remember(conversation, state.events[id], state.sessionUpdates[id]) { sessionOptions(conversation, state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty()) },
+        commands = remember(state.events[id], state.sessionUpdates[id]) { slashCommands(state.events[id].orEmpty(), state.sessionUpdates[id].orEmpty()) },
+        onSetMode = {},
+        onSetModel = {},
+        onSetSetting = { _, _ -> },
+        onSearchFiles = { query -> store.api.files(id, query) },
+        onSideChat = { kind, text -> store.act { onRoute(Route.Chat(store.api.startSideChat(id, if (conversation.runsOnModel) "side" else kind, text.ifEmpty { null }).id)) } },
+        shownControls = DockControls,
+        beforeSend = {
+            if (expanded) {
+                MyButton({ onExpanded(false) }, icon = MyIcon.ChevronDown, description = "Collapse", muted = true)
+            }
+        },
+    )
+}
+
+@Composable
+private fun ColumnScope.FirstOverseerMessage(store: Store, assistant: Assistant, onSent: () -> Unit) {
+    var message by remember(assistant.id) { mutableStateOf(TextFieldValue("")) }
+    var problem by remember(assistant.id) { mutableStateOf<String?>(null) }
+
+    ComposerCard(
+        value = message,
+        onValueChange = { message = it },
+        placeholder = OverseerPlaceholder,
+        onSubmit = {
+            if (message.text.isNotBlank()) {
+                store.promptAssistant(assistant, message.text)
+                message = TextFieldValue("")
+                onSent()
+            }
+        },
+        attachments = AttachmentControls(emptyList(), problem, { problem = FirstMessageHasNoFiles }, {}),
+        subject = BarSubject.NewAssistantSession,
+        modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = Tokens.Size.Measure).padding(Tokens.Space.S3),
+    )
 }
 
 @Composable
@@ -698,7 +955,7 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
                         Label(it, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
                     }
 
-                    Label(post.text, Modifier.padding(top = Tokens.Space.S0_5), Tokens.Type.Ui)
+                    Label(post.text, Modifier.padding(top = Tokens.Space.S0_5), Tokens.Type.Ui, if (post.authorKind == "person") colors.text else colors.textMuted)
                 }
             }
         }

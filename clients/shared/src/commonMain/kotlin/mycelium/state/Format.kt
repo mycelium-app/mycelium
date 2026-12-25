@@ -41,6 +41,13 @@ fun relativeTime(iso: String, now: Instant = Clock.System.now()): String {
     }
 }
 
+fun agoToTheSecond(iso: String, now: Instant = Clock.System.now()): String {
+    val then = instantOrNull(iso) ?: return ""
+    val seconds = (now - then).inWholeSeconds.coerceAtLeast(0)
+
+    return if (seconds < 60) "$seconds s ago" else ago(iso, now)
+}
+
 fun ago(iso: String, now: Instant = Clock.System.now()): String = relativeTime(iso, now).let { if (it == "now") it else "$it ago" }
 
 fun absoluteTime(iso: String, localDateTime: (Long) -> String?): String {

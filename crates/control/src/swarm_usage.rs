@@ -1,8 +1,8 @@
 use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
-use crate::duties::grouped;
+use crate::duties::{grouped, windows_over};
 use crate::error::{ApiError, ApiResult};
-use crate::routing::{Candidate, candidates, most_left, usage_of};
+use crate::routing::{Candidate, StartOption, candidates, most_left, usage_of};
 use crate::state::AppState;
 use crate::store::{CONVERSATION_GROUP_SQL, parse_enum, turn_has_ended_of};
 use axum::Json;
@@ -124,6 +124,7 @@ struct Row {
     tokens_5m: i64,
     tokens_1h: i64,
     tokens_24h: i64,
+    tokens_per_minute: i64,
     cost_24h: f64,
     turn_seconds: Option<i64>,
     commits_1h: Option<i64>,
@@ -363,6 +364,18 @@ async fn tokens_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, Tok
     Ok(sums.into_iter().map(|sum| (sum.agent_id, sum.tokens)).collect())
 }
 
+async fn tokens_a_minute_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, i64>> {
+    let written = sqlx::query_as::<_, (Uuid, i64)>(
+        "select coalesce(c.assistant_id, c.id), sum(s.output_tokens)::bigint from conversation_usage_samples s join conversations c on c.id = s.conversation_id
+         where c.owner = $1 and s.recorded_at > now() - interval '1 minute' group by 1",
+    )
+    .bind(owner)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(written.into_iter().collect())
+}
+
 async fn flags_of(state: &AppState, agents: &[SwarmAgent], tokens: &HashMap<Uuid, Tokens>) -> ApiResult<HashMap<Uuid, Vec<Flag>>> {
     let in_a_turn: Vec<Uuid> = agents.iter().filter(|agent| agent.turn_seconds.is_some()).map(|agent| agent.conversation_id).collect();
     let turns: HashMap<Uuid, (bool, i64)> = sqlx::query_as::<_, (Uuid, bool, i64)>(sqlx::AssertSqlSafe(format!(
@@ -453,6 +466,44 @@ async fn accounts_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<Account>> {
     Ok(accounts)
 }
 
+pub async fn leave_out_accounts_over(state: &AppState, owner: Uuid, (five_hour_limit, weekly_limit): (f64, f64), options: &mut [StartOption]) -> ApiResult<Vec<String>> {
+    let accounts = accounts_of(state, owner).await?;
+    let now = Utc::now();
+    let resets = |at: Option<DateTime<Utc>>| at.map(|at| format!(", resets {}", at.format("%-d %b %H:%M UTC"))).unwrap_or_default();
+    let mut left_out = Vec::new();
+
+    for option in options {
+        let agent = option.agent;
+
+        option.found.retain(|candidate| {
+            let windows: Vec<UsageWindow> = accounts
+                .iter()
+                .find(|account| account.agent == agent && account.account == candidate.account)
+                .map(|account| account.windows.iter().filter(|window| window.resets_at.is_none_or(|reset| reset > now)).cloned().collect())
+                .unwrap_or_default();
+            let mut over: Vec<String> = windows_over(&windows, five_hour_limit, weekly_limit, "the swarm's").into_iter().map(|(window, over)| format!("{over}{}", resets(window.resets_at))).collect();
+
+            if over.is_empty() && candidate.usage.limited {
+                over.push(format!("at its usage limit{}", resets(candidate.usage.frees_at)));
+            }
+
+            if over.is_empty() {
+                return true;
+            }
+
+            let line = format!("{}: {}", account_label(&accounts, agent.as_str(), Some(&candidate.account)), over.join("; "));
+
+            if !left_out.contains(&line) {
+                left_out.push(line);
+            }
+
+            false
+        });
+    }
+
+    Ok(left_out)
+}
+
 fn short_name(agent: AgentId) -> &'static str {
     match agent {
         AgentId::Claude => "Claude",
@@ -496,6 +547,7 @@ pub async fn usage_for(state: &AppState, owner: Uuid, group: Option<Uuid>) -> Ap
     let now = Utc::now();
     let accounts = accounts_of(state, owner).await?;
     let tokens = tokens_of(state, owner).await?;
+    let writing = tokens_a_minute_of(state, owner).await?;
     let agents = agents_of(state, owner).await?;
     let mut flags = flags_of(state, &agents, &tokens).await?;
     let rows: Vec<Row> = agents
@@ -515,6 +567,7 @@ pub async fn usage_for(state: &AppState, owner: Uuid, group: Option<Uuid>) -> Ap
                 tokens_5m: used.five_minutes,
                 tokens_1h: used.hour,
                 tokens_24h: used.day,
+                tokens_per_minute: writing.get(&agent.id()).copied().unwrap_or_default(),
                 cost_24h: used.cost,
                 turn_seconds: agent.turn_seconds,
                 commits_1h: agent.commits_1h,

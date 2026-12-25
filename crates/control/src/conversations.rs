@@ -318,7 +318,7 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
         return Err(node_offline());
     }
 
-    if let Some(routing) = request.routing {
+    if let Some(routing) = request.routing.filter(|_| request.account.is_none()) {
         let picked = crate::routing::start_pick(state, owner, request.node_id, routing, request.model.as_deref()).await?;
 
         request.agent = picked.agent;

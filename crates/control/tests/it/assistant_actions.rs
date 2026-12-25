@@ -391,6 +391,27 @@ async fn a_declined_creation_makes_no_assistant_and_a_taken_name_is_refused_up_f
 }
 
 #[tokio::test]
+async fn declining_a_creation_tells_a_proposer_that_already_has_a_message_waiting() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("Plan the library")).await;
+    link.expect_start_session().await;
+    link.start_session(conversation.id, "acp-1").await;
+    link.expect_prompt().await;
+    tool(&server, &link, conversation.id, "assistant_create", json!({"name": "Jellyfin", "instructions": "Manage the library."})).await;
+    let (status, sent) = server.user.json(server.user.post(&format!("/api/v1/conversations/{}/prompt", conversation.id)).json(&json!({"text": "Then sort the films"}))).await;
+    assert!((200..300).contains(&status), "{sent}");
+    let (_, changes) = server.user.json(server.user.get("/api/v1/assistant-changes")).await;
+    let change = changes[0]["id"].as_str().unwrap();
+
+    server.user.json(server.user.post(&format!("/api/v1/assistant-changes/{change}/decline"))).await;
+
+    let (_, queue) = server.user.json(server.user.get(&format!("/api/v1/conversations/{}/queue", conversation.id))).await;
+    let texts: Vec<&str> = queue.as_array().unwrap().iter().map(|queued| queued["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["Then sort the films", "I declined the assistant you proposed, Jellyfin. Do not propose it again unless I ask."]);
+}
+
+#[tokio::test]
 async fn updating_settings_applies_at_once_and_can_be_undone_while_instructions_wait_for_approval() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

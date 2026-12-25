@@ -3,12 +3,24 @@ package mycelium.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,30 +28,49 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.height
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
+import mycelium.api.Event
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
+import mycelium.api.MyceliumJson
+import mycelium.api.QueuedPrompt
+import mycelium.api.StreamMessage
+import mycelium.state.PickedFile
 import mycelium.state.Store
+import mycelium.ui.Accent
+import mycelium.ui.Appearance
+import mycelium.ui.LocalAppearance
+import mycelium.ui.LocalClock
+import mycelium.ui.LocalReducedMotion
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import mycelium.ui.Tokens
 import org.junit.After
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 private const val SlopGroup = """{"id":"g-slop","name":"Slop","created_at":"2026-10-01T10:00:00Z"}"""
 private const val InfraGroup = """{"id":"g-infra","name":"Infrastructure","created_at":"2026-10-02T10:00:00Z"}"""
@@ -91,31 +122,51 @@ private val PostsJson = listOf(
 
 private val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","duty":{"state":"sleeping","paused":false,"sleep_until":"${java.time.LocalDate.now(java.time.ZoneOffset.UTC)}T10:58:00Z"},"created_at":"2026-10-22T10:00:00Z"}"""
 
-private const val OverseerEvents = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the swarm?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Started Flake hunter for ledger. 12 agents running, 4 sleeping."}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
+private const val PlainReply = "Started Flake hunter for ledger. 12 agents running, 4 sleeping."
+
+private const val MarkdownReply = """## **Done**: 12 agents running\n\nStarted **Flake hunter** for `ledger`.\n\n- *Harbour owner* is sleeping\n- Manager is working\n\n| Agent | State |\n| --- | --- |\n| Gardener | Sleeping |"""
+
+private val LongReply = "## Done" + (1..40).joinToString("") { "\\n\\nLine $it is **ready**" }
+
+private fun overseerEvents(reply: String) = """[{"conversation_id":"c-ov","seq":1,"kind":"user_message","payload":{"text":"How busy is the **swarm**?"},"created_at":"2026-12-24T20:29:00Z"},{"conversation_id":"c-ov","seq":2,"kind":"acp_update","payload":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$reply"}}},"created_at":"2026-12-24T20:30:00Z"},{"conversation_id":"c-ov","seq":3,"kind":"turn_end","payload":{"stop_reason":"end_turn"},"created_at":"2026-12-24T20:30:00Z"}]"""
 
 private const val OverseerChat = """{"id":"c-ov","owner":"u","node_id":"n1","agent":"claude","cwd":"","title":"Overseer","status":"review","assistant_id":"ov","created_at":"2026-12-24T10:00:00Z","updated_at":"2026-12-24T20:30:00Z"}"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }): Store {
-    var settings = """{"daily_token_cap":5000000,"enabled_groups":["g-slop"],"group_budgets":[]}"""
+private val PastedSha = "a".repeat(64)
+
+private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: read the next change." }
+
+internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
+
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }): Store {
+    var proposed = changes
+    var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
         when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
+            path.contains("/assistant-changes/") -> if (refuseDecision()) {
+                HttpStatusCode.InternalServerError to """{"error":"internal","message":"The control plane had a problem."}"""
+            } else {
+                proposed = proposed.replace("\"proposed\"", if (path.endsWith("/approve")) "\"approved\"" else "\"declined\"")
+                HttpStatusCode.OK to proposed.removeSurrounding("[", "]")
+            }
+            path.endsWith("/assistant-changes") -> HttpStatusCode.OK to proposed
+            path.endsWith("/attachments") && method == "POST" -> HttpStatusCode.Created to """{"sha256":"$PastedSha","name":"pasted-image.png","media_type":"image/png","size":64}"""
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else PostsJson
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings
-            path.endsWith("/team-roles/location") -> HttpStatusCode.OK to "null"
-            path.endsWith("/team-roles/outlines") -> HttpStatusCode.OK to """[{"id":"o-docs","name":"Personal docs"}]"""
-            path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
+            path.endsWith("/swarm") -> HttpStatusCode.OK to swarm()
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"
-            path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to OverseerEvents
+            path.endsWith("/conversations/c-ov/events") -> HttpStatusCode.OK to overseerEvents(reply)
             path.endsWith("/conversations/c-ov") -> HttpStatusCode.OK to OverseerChat
+            path.endsWith("/conversations/c-ov/prompt") -> if (refusePrompt()) HttpStatusCode.Conflict to """{"error":"conversation_moving","message":"The conversation is moving."}""" else HttpStatusCode.OK to "{}"
             path.endsWith("/assistants/ov/prompt") -> HttpStatusCode.OK to OverseerChat
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/projects") -> HttpStatusCode.OK to "[]"
             path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
@@ -132,7 +183,17 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
     return store
 }
 
-internal class SwarmPlatform : Platform {
+private val SwarmClock = object : Clock {
+    override fun now() = Instant.parse("2026-12-24T20:31:00Z")
+}
+
+private const val QuietEdge = """{"a":"scout","b":"harbour","messages":14}"""
+
+private const val MessagedEdge = """{"a":"scout","b":"harbour","messages":15,"today":9,"latest":[{"id":"m1","from":"harbour","at":"2026-12-24T20:30:40Z"}]}"""
+
+private const val ScoutUsage = """{"rows":[{"agent_id":"scout","conversation_id":"c-scout","name":"Patch scout","kind":"agent","runner":{"agent":"claude","label":"Claude"},"tokens_per_minute":1240}]}"""
+
+internal class SwarmPlatform(private val clipboard: List<PickedFile> = emptyList()) : Platform {
     private val preferences = java.util.concurrent.ConcurrentHashMap<String, String>()
     override val originUrl: String? = null
     override val signsInThroughTheBrowser = false
@@ -144,6 +205,7 @@ internal class SwarmPlatform : Platform {
     override fun navigate(url: String) = Unit
     override fun openUrl(url: String) = Unit
     override fun copyToClipboard(text: String) = Unit
+    override fun clipboardFiles(): List<PickedFile> = clipboard
     override fun loadPreference(key: String): String? = preferences[key]
     override fun savePreference(key: String, value: String) {
         preferences[key] = value
@@ -159,17 +221,21 @@ class SwarmTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
     private var refusePost = false
     private var refuseStop = false
+    private var refusePrompt = false
+    private var refuseDecision = false
+    private var swarmJson = SwarmJson
+    private var usageJson = "{}"
 
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun swarm(width: Int = 1280, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
-        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop })
-        val platform = SwarmPlatform()
+    private fun swarm(width: Int = 1280, reply: String = PlainReply, changes: String = "[]", clipboard: List<PickedFile> = emptyList(), dark: Boolean = true, reducedMotion: Boolean = false, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = 900) {
+        val store = swarmStore(scopes, planes, requests, { refusePost }, { refuseStop }, reply = reply, refusePrompt = { refusePrompt }, changes = changes, refuseDecision = { refuseDecision }, usage = { usageJson }, swarm = { swarmJson })
+        val platform = SwarmPlatform(clipboard)
 
         setContent {
-            CompositionLocalProvider(LocalTouch provides (width < 600)) {
-                MyceliumTheme(true) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
+            CompositionLocalProvider(LocalTouch provides (width < 600), LocalClock provides SwarmClock, LocalReducedMotion provides reducedMotion, LocalAppearance provides Appearance(dark, Accent.Neutral, emptyList(), {})) {
+                MyceliumTheme(dark) { Shell(store, platform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
             }
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
@@ -186,6 +252,59 @@ class SwarmTest {
         onNodeWithContentDescription("Swarm graph").performTouchInput { click(Offset(width - 8f, height - 8f)) }
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun ComposeUiTest.assertShown(text: String) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun theSelectedCardShowsTheTokenRateTheLastMessageAndTheBusiestLink() {
+        swarmJson = SwarmJson.replace(QuietEdge, MessagedEdge)
+        usageJson = ScoutUsage
+
+        swarm {
+            onNodeWithContentDescription("Patch scout").performClick()
+
+            assertShown("Writing, 1,240 tokens a minute")
+            assertShown("Last message 20 s ago, from Harbour owner")
+            assertShown("Busiest link: Harbour owner, 9 today")
+        }
+    }
+
+    private fun ComposeUiTest.messageArrives(store: Store) {
+        swarmJson = SwarmJson.replace(QuietEdge, MessagedEdge)
+        store.receive(StreamMessage.SwarmChanged)
+        waitUntil(timeoutMillis = 5_000) { store.state.value.swarm!!.edges.any { it.latest.isNotEmpty() } }
+    }
+
+    @Test
+    fun aMessageMovesNoAgentAndTheGraphComesToRestAfterItsDot() = swarm { store ->
+        waitForIdle()
+        val before = SwarmAgentNames.map { label(it) }
+
+        messageArrives(store)
+        waitForIdle()
+        val rested = mainClock.currentTime
+        waitForIdle()
+
+        assertEquals(before, SwarmAgentNames.map { label(it) })
+        assertTrue(mainClock.currentTime - rested <= 16, "an idle graph kept drawing for ${mainClock.currentTime - rested} ms")
+    }
+
+    private fun ComposeUiTest.graphPixels() = onNodeWithContentDescription("Swarm graph").captureToImage().toPixelMap().buffer.copyOf()
+
+    @Test
+    fun withReducedMotionAMessageLightsItsEdgeAndNothingTravels() = swarm(reducedMotion = true) { store ->
+        waitForIdle()
+        val quiet = graphPixels()
+
+        mainClock.autoAdvance = false
+        messageArrives(store)
+        mainClock.advanceTimeByFrame()
+        val lit = graphPixels()
+        mainClock.advanceTimeBy(400)
+
+        assertTrue(!quiet.contentEquals(lit), "the message did not light its edge")
+        assertTrue(lit.contentEquals(graphPixels()), "something moved while the edge was lit")
     }
 
     @Test
@@ -309,10 +428,251 @@ class SwarmTest {
         assertTrue(dockAfter.height > dockBefore, "the dock grew from $dockBefore to ${dockAfter.height}")
         assertTrue(graphAfter.height < graphBefore, "the graph shrank from $graphBefore to ${graphAfter.height}")
         assertTrue(graphAfter.bottom <= dockAfter.top, "the dock covers the graph: ${graphAfter.bottom} > ${dockAfter.top}")
-        assertTrue(requests.any { it.first == "POST /api/v1/assistants/ov/prompt" && it.second.contains("Stop the idle agents") }, "the overseer was sent the message")
+        assertTrue(requests.any { it.first == "POST /api/v1/conversations/c-ov/prompt" && it.second.contains("Stop the idle agents") }, "the overseer was sent the message")
 
         onNodeWithContentDescription("Collapse").performClick()
         waitUntil(timeoutMillis = 5_000) { onNodeWithContentDescription("Swarm graph").getBoundsInRoot().height == graphBefore }
+    }
+
+    @Test
+    fun theDockShowsMessagesAsFormattedTextWithoutTheMarks() = swarm(reply = MarkdownReply) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Done: 12 agents running", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodesWithText("**", substring = true).fetchSemanticsNodes().isEmpty(), "the collapsed line shows raw marks")
+
+        onNodeWithText("UTC: Done: 12 agents running", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Started Flake hunter for ledger.").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithText("Done: 12 agents running").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading))
+        onNodeWithText("Harbour owner is sleeping").assertExists()
+        onNodeWithText("Manager is working").assertExists()
+
+        for (mark in listOf("**", "##", "- Manager", "| ---", "`ledger`")) {
+            assertTrue(onAllNodesWithText(mark, substring = true).fetchSemanticsNodes().isEmpty(), "the dock shows \"$mark\"")
+        }
+    }
+
+    @Test
+    fun aLongReplyShowsInFullInsideItsOwnBubble() = swarm(reply = LongReply) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Done", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("UTC: Done", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 40 is ready").fetchSemanticsNodes().isNotEmpty() }
+
+        val reply = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText("Line 40 is ready")), useUnmergedTree = true)
+
+        reply.assert(hasAnyDescendant(hasText("Done")) and hasAnyDescendant(hasText("Line 1 is ready")) and !hasAnyDescendant(hasText("How busy is the swarm?")))
+        onNodeWithText("Line 40 is ready").performScrollTo().assertIsDisplayed()
+        reply.assert(hasAnyDescendant(hasText("Overseer · 20:30 UTC")))
+    }
+
+    private fun Store.append(seq: Long, kind: String, payload: String) = receive(StreamMessage.EventAppended(Event("c-ov", seq, kind, MyceliumJson.parseToJsonElement(payload))))
+
+    private fun ComposeUiTest.sendToTheOverseer(text: String) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Message").performTextInput(text)
+        onNode(hasContentDescription("Send") or hasContentDescription("Queue message")).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aMessageSentWhileTheOverseerWorksShowsOnceWhileSendingQueuedAndDelivered() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { store.state.value.events["c-ov"].orEmpty().size == 3 }
+        store.append(4, "user_message", """{"text":"Check the queue"}""")
+
+        sendToTheOverseer("Stop the idle agents")
+        onNodeWithText("Stop the idle agents").assertExists()
+        onNodeWithText("Sending").assertExists()
+
+        store.receive(StreamMessage.QueueChanged("c-ov", listOf(QueuedPrompt("q1", "c-ov", 0, "Stop the idle agents", "2026-12-24T20:32:00Z"))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Send queued message 1 now").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+        assertTrue(onAllNodesWithText("Sending").fetchSemanticsNodes().isEmpty(), "a queued message still says it is sending")
+
+        store.append(5, "turn_end", """{"stop_reason":"end_turn"}""")
+        store.append(6, "user_message", """{"text":"Stop the idle agents","prompt_id":"q1"}""")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Send queued message 1 now").fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+
+        store.receive(StreamMessage.QueueChanged("c-ov", emptyList()))
+        waitForIdle()
+        onNodeWithText("Stop the idle agents").assertExists()
+    }
+
+    @Test
+    fun aQueuedMessageCanBeRemovedFromTheDock() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+        store.receive(StreamMessage.QueueChanged("c-ov", listOf(QueuedPrompt("q1", "c-ov", 0, "Stop the idle agents", "2026-12-24T20:32:00Z"))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Stop the idle agents").fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithContentDescription("Actions for queued message 1").performClick()
+        onNodeWithText("Remove").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Stop the idle agents").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun aRefusedMessageStaysInTheDockAndCanBeSentAgain() = swarm {
+        refusePrompt = true
+        sendToTheOverseer("Stop the idle agents")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not sent.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Stop the idle agents").assertExists()
+
+        refusePrompt = false
+        onNodeWithText("Retry").performClick()
+        waitUntil(timeoutMillis = 5_000) { requests.count { it.first == "POST /api/v1/conversations/c-ov/prompt" } == 2 }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not sent.", substring = true).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun theOpenDockGrowsWithItsMessagesUpToItsLimitWithThePersonOnTheRight() = swarm { store ->
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+
+        fun bubble(text: String) = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText(text)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+        val thread = onNodeWithContentDescription("Overseer messages").fetchSemanticsNode().boundsInRoot
+        val asked = bubble("How busy is the swarm?")
+        val replied = bubble(PlainReply)
+
+        assertEquals(thread.right, asked.right, 1f)
+        assertEquals(thread.left, replied.left, 1f)
+        assertTrue(asked.width < thread.width / 2, "a short message fills the row: $asked in $thread")
+        assertTrue(thread.height < 260f, "a short thread takes ${thread.height}")
+
+        store.receive(StreamMessage.EventAppended(Event("c-ov", 4, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$LongReply"}}}"""))))
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 40 is ready").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+
+        assertEquals(260f, onNodeWithContentDescription("Overseer messages").fetchSemanticsNode().boundsInRoot.height, 1f)
+        onNodeWithText("Line 40 is ready").assertIsDisplayed()
+    }
+
+    @Test
+    fun theOpenDockFollowsAGrowingReplyUntilThePersonScrollsUp() = swarm { store ->
+        fun stream(seq: Long, lines: IntRange) = store.receive(StreamMessage.EventAppended(Event("c-ov", seq, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"${lines.joinToString("") { "Line $it\\n\\n" }}"}}}"""), "2026-12-24T20:31:00Z")))
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        store.receive(StreamMessage.EventAppended(Event("c-ov", 4, "user_message", MyceliumJson.parseToJsonElement("""{"text":"List them all"}"""))))
+        stream(5, 1..30)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Line 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("UTC: Line 1", substring = true).performClick()
+        waitForIdle()
+        onNodeWithText("Line 30").assertIsDisplayed()
+
+        stream(6, 31..60)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 60").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onNodeWithText("Line 60").assertIsDisplayed()
+
+        onNodeWithContentDescription("Overseer messages").performTouchInput { swipeDown() }
+        waitForIdle()
+        onNodeWithText("Line 60").assertIsNotDisplayed()
+        val before = onNodeWithText("Line 50").getUnclippedBoundsInRoot().top
+
+        stream(7, 61..90)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 90").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onNodeWithText("Line 90").assertIsNotDisplayed()
+        assertEquals(before.value, onNodeWithText("Line 50").getUnclippedBoundsInRoot().top.value, 1f)
+    }
+
+    private fun ComposeUiTest.pasteAnImage() = onNodeWithContentDescription("Message").performKeyInput {
+        keyDown(Key.CtrlLeft)
+        pressKey(Key.V)
+        keyUp(Key.CtrlLeft)
+    }
+
+    private fun ComposeUiTest.pastedImages() = onAllNodesWithText("Image · pasted-image.png", substring = true).fetchSemanticsNodes().size
+
+    @Test
+    fun anImagePastedIntoTheDockCanBePreviewedRemovedAndSentToTheOverseer() = swarm(clipboard = listOf(PickedFile("pasted-image.png", "image/png", testPng()))) { store ->
+        waitUntil(timeoutMillis = 5_000) { "c-ov" in store.state.value.conversations }
+        onNodeWithContentDescription("Message").performClick()
+
+        pasteAnImage()
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 1 }
+        onNodeWithContentDescription("Message").performMouseInput { moveTo(Offset(20f, centerY)) }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Image preview").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Message").performMouseInput { exit() }
+
+        onNodeWithContentDescription("Message").performKeyInput { pressKey(Key.Backspace) }
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 0 }
+
+        pasteAnImage()
+        waitUntil(timeoutMillis = 5_000) { pastedImages() == 1 }
+        onNodeWithContentDescription("Send").performClick()
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first == "POST /api/v1/conversations/c-ov/prompt" } }
+
+        assertTrue(requests.single { it.first == "POST /api/v1/conversations/c-ov/prompt" }.second.contains(PastedSha), "the message carries no image")
+        assertEquals(1, requests.count { it.first.startsWith("POST ") && it.first.endsWith("/attachments") }, "the removed image was uploaded too")
+    }
+
+    private fun ComposeUiTest.assertReplyStandsOn(expected: Color) {
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText(PlainReply, substring = true).performClick()
+        waitForIdle()
+
+        val pixels = onNode(hasTestTag("message-bubble") and hasAnyDescendant(hasText(PlainReply)), useUnmergedTree = true).captureToImage().toPixelMap()
+
+        assertEquals(expected, pixels[pixels.width / 2, 3])
+    }
+
+    @Test
+    fun theOverseersReplyStandsOutFromTheDockInLight() = swarm(dark = false) { assertReplyStandsOn(Tokens.Light.bgChrome) }
+
+    @Test
+    fun theOverseersReplyStandsOutFromTheDockInDark() = swarm { assertReplyStandsOn(Tokens.Dark.bgRaised) }
+
+    private fun ComposeUiTest.waitForTheProposal(shown: Boolean) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isNotEmpty() == shown }
+
+    @Test
+    fun aProposedAssistantDeclinedInTheDockLeavesTheInboxToo() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        onNodeWithText("Approve").assertIsDisplayed()
+        onNodeWithText("Decline").assertIsDisplayed()
+
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForTheProposal(true)
+        onNodeWithContentDescription("Swarm").performClick()
+        waitForTheProposal(true)
+
+        onNodeWithText("Decline").performClick()
+        waitForTheProposal(false)
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForIdle()
+
+        assertTrue(onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty(), "the declined assistant still waits in the Inbox")
+        assertEquals(1, requests.count { it.first == "POST /api/v1/assistant-changes/ch1/decline" })
+    }
+
+    @Test
+    fun aProposedAssistantDeclinedInTheInboxLeavesTheDockToo() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        onNodeWithContentDescription("Inbox").performClick()
+        waitForTheProposal(true)
+
+        onNodeWithText("Decline").performClick()
+        waitForTheProposal(false)
+        onNodeWithContentDescription("Swarm").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
+
+        assertTrue(onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty(), "the declined assistant still waits in the dock")
+    }
+
+    @Test
+    fun aRefusedDeclineBringsTheProposalBackWithTryAgain() = swarm(changes = proposedAssistant("c-ov")) {
+        waitForTheProposal(true)
+        refuseDecision = true
+        onNodeWithText("Decline").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Not declined.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Proposed an assistant").assertExists()
+
+        refuseDecision = false
+        onNodeWithText("Try again").performClick()
+        waitForTheProposal(false)
+        assertEquals(2, requests.count { it.first == "POST /api/v1/assistant-changes/ch1/decline" })
     }
 
     @Test
@@ -329,6 +689,25 @@ class SwarmTest {
         onNodeWithText("Try again").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, requests.count { it.first == "POST /api/v1/swarm/posts" })
+    }
+
+    private fun ComposeUiTest.textColour(text: String): Color {
+        val layouts = mutableListOf<TextLayoutResult>()
+
+        onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+
+        return layouts.single().layoutInput.style.color
+    }
+
+    @Test
+    fun anAgentsPostIsMutedOnTheBoardAndAPersonsPostIsNot() = swarm {
+        onNodeWithText("Post").performClick()
+        onNodeWithContentDescription("Post to the swarm board").performTextInput("Pause the gardener over the holidays")
+        onNodeWithContentDescription("Post to the swarm board").performImeAction()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(Tokens.Dark.textMuted, textColour("Started Flake hunter for ledger: CI failed 6 times this week."))
+        assertEquals(Tokens.Dark.text, textColour("Pause the gardener over the holidays"))
     }
 
     @Test
@@ -366,8 +745,8 @@ class SwarmRenderTest {
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
 
-    private fun render(width: Int, name: String, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
-        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList())
+    private fun render(width: Int, name: String, reply: String = PlainReply, then: ComposeUiTest.() -> Unit = {}) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
+        val store = swarmStore(scopes, planes, java.util.concurrent.CopyOnWriteArrayList(), reply = reply)
         val platform = SwarmPlatform()
 
         setContent {
@@ -437,6 +816,17 @@ class SwarmRenderTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Upload retry fix is live.").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun dock(width: Int) = render(width, "dock", MarkdownReply) {
+        onNodeWithText("UTC: Done: 12 agents running", substring = true).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Started Flake hunter for ledger.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theOpenDockShowsFormattedMessagesAtDesktopWidth() = dock(1280)
+
+    @Test
+    fun theOpenDockShowsFormattedMessagesAtPhoneWidth() = dock(360)
+
     @Test
     fun aSelectedAgentIsWholeAtDesktopWidth() = render(1280, "selected") {
         onNodeWithContentDescription("Patch scout").performClick()
@@ -505,6 +895,15 @@ class SwarmSettingsTest {
         onNodeWithContentDescription("Infrastructure").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
         waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") && it.second.contains("g-infra") } }
         onNodeWithContentDescription("Slop").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "On"))
+    }
+
+    @Test
+    fun changingTheFiveHourLimitSavesItAndKeepsTheWeeklyOne() = settings {
+        onNodeWithContentDescription("Five-hour limit", substring = true).performScrollTo().performClick()
+        onNodeWithText("90%").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first.startsWith("PUT") && it.first.endsWith("/settings/swarm") && it.second.contains("\"five_hour_limit\":90") && it.second.contains("\"weekly_limit\":70") } }
+        onNodeWithContentDescription("Five-hour limit: 90%").assertExists()
     }
 
     @Test

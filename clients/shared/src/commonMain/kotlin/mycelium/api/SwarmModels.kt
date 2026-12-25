@@ -45,7 +45,10 @@ data class SwarmSubagent(
 )
 
 @Serializable
-data class SwarmEdge(val a: String, val b: String, val messages: Long)
+data class SwarmEdge(val a: String, val b: String, val messages: Long, val today: Long = 0, val latest: List<SwarmEdgeMessage> = emptyList())
+
+@Serializable
+data class SwarmEdgeMessage(val id: String, val from: String, val at: String)
 
 @Serializable
 data class SwarmGroup(val id: String, val name: String, val colour: String? = null)
@@ -80,6 +83,8 @@ data class NewSwarmPost(
 @Serializable
 data class SwarmSettings(
     @SerialName("daily_token_cap") val dailyTokenCap: Long,
+    @SerialName("five_hour_limit") val fiveHourLimit: Double? = null,
+    @SerialName("weekly_limit") val weeklyLimit: Double? = null,
     @SerialName("enabled_groups") val enabledGroups: List<String> = emptyList(),
     @SerialName("group_budgets") val groupBudgets: List<SwarmGroupBudget> = emptyList(),
 )
@@ -126,6 +131,7 @@ data class SwarmUsageRow(
     @SerialName("tokens_5m") val tokensFiveMinutes: Long = 0,
     @SerialName("tokens_1h") val tokensHour: Long = 0,
     @SerialName("tokens_24h") val tokensDay: Long = 0,
+    @SerialName("tokens_per_minute") val tokensPerMinute: Long = 0,
     @SerialName("cost_24h") val costDay: Double? = null,
     @SerialName("turn_seconds") val turnSeconds: Long? = null,
     @SerialName("commits_1h") val commitsHour: Int? = null,

@@ -73,6 +73,7 @@ data class AppState(
     val dutyResults: Map<String, List<mycelium.api.DutyResult>> = emptyMap(),
     val actionProposals: Map<String, mycelium.api.ActionProposal> = emptyMap(),
     val assistantChanges: Map<String, mycelium.api.AssistantChange> = emptyMap(),
+    val assistantChangeFailures: Map<String, QueueFailure> = emptyMap(),
     val feedPosts: List<mycelium.api.InboxPost> = emptyList(),
     val groupIssues: Map<String, mycelium.api.GroupIssue> = emptyMap(),
     val issueEntries: Map<String, List<mycelium.api.IssueEntry>> = emptyMap(),
@@ -338,6 +339,30 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
 val AppState.joinableGroups: List<Group> get() = groups.values.filter { it.builtinKey == null }.sortedBy { it.name.lowercase() }
 
 fun AppState.conversationTitle(id: String?): String? = id?.let { conversations[it]?.title }
+
+fun AppState.agentIsWorking(id: String): Boolean {
+    val conversation = conversations[id]
+
+    return turnIsOpen(events[id].orEmpty()) || (conversation?.agentActive == true && conversation.status == ConversationStatus.Working)
+}
+
+data class WaitingMessages(val undelivered: List<QueuedPrompt>, val first: QueuedPrompt?, val parked: List<Outgoing>, val outgoing: List<Outgoing>) {
+    val queue: List<QueuedPrompt> get() = undelivered.filter { it.id != first?.id }
+
+    val asThreadItems: List<ThreadItem>
+        get() = listOfNotNull(first?.let { ThreadItem.UserMessage("queued:${it.id}", it.text, files = it.attachments) }) + outgoing.map { ThreadItem.UserMessage("outgoing:${it.clientId}", it.text, delivery = Delivery(it.clientId, it.failure)) }
+}
+
+fun AppState.waitingMessages(id: String, thread: List<ThreadItem>): WaitingMessages {
+    val delivered = events[id].orEmpty().filter { it.kind == EventKinds.UserMessage }.mapNotNull { (it.payload as? JsonObject)?.string("prompt_id") }.toSet()
+    val undelivered = queues[id].orEmpty().filterNot { it.id in delivered }
+    val starting = thread.none { it is ThreadItem.UserMessage } && !hasOlderEvents(id)
+    val first = if (starting) undelivered.minByOrNull { it.position } else null
+    val parks = agentIsWorking(id) || undelivered.any { it.id != first?.id }
+    val pending = outbox[id].orEmpty()
+
+    return WaitingMessages(undelivered, first, if (parks) pending else emptyList(), if (parks) emptyList() else pending)
+}
 
 fun AppState.hasOlderEvents(id: String): Boolean {
     val oldest = events[id]?.firstOrNull()?.seq ?: return false

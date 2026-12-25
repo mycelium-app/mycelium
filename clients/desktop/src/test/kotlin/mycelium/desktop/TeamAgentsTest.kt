@@ -1,6 +1,7 @@
 package mycelium.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -156,8 +157,8 @@ class TeamAgentsTest {
     private var roles = Roles
     private var enabledGroups = BothGroupsOn
 
-    private fun shell(assistants: MutableList<String>, route: Route) {
-        val store = teamStore(scopes, planes, requests, assistants, { roles }, { enabledGroups })
+    private fun shell(assistants: MutableList<String>, route: Route, answer: (String) -> String? = { null }) {
+        val store = teamStore(scopes, planes, requests, assistants, { roles }, { enabledGroups }, answer)
 
         rule.setContent { MyceliumTheme(true) { Shell(store, TeamPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = route) } }
     }
@@ -179,6 +180,34 @@ class TeamAgentsTest {
 
         assertEquals(0, rule.onAllNodesWithText("Team").fetchSemanticsNodes().size)
         assertEquals(0, rule.onAllNodesWithText("Patch scout").fetchSemanticsNodes().size)
+    }
+
+    private var declined = false
+
+    private fun proposalAnswer(path: String) = when {
+        path.endsWith("/assistant-changes/ch1/decline") -> {
+            declined = true
+            proposedAssistant("c-scout").replace("\"proposed\"", "\"declined\"").removeSurrounding("[", "]")
+        }
+        path.endsWith("/assistant-changes") -> if (declined) "[]" else proposedAssistant("c-scout")
+        else -> null
+    }
+
+    @Test
+    fun aTeamAgentsProposalKeepsItsActionsInViewAboveLongInstructionsAndDeclineRemovesIt() {
+        shell(mutableListOf(SleepingScout), Route.Chat("c-scout"), ::proposalAnswer)
+
+        waitForText("Proposed an assistant")
+        rule.onNodeWithText("Approve").assertIsDisplayed()
+        rule.onNodeWithText("Decline").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Message").assertIsDisplayed()
+
+        rule.onNodeWithText("Show more").performScrollTo().performClick()
+        rule.onNodeWithText("Show less").assertExists()
+        rule.onNodeWithText("Decline").performScrollTo().performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(5_000) { requests.any { it.first == "POST /api/v1/assistant-changes/ch1/decline" } }
     }
 
     @Test

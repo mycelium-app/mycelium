@@ -20,7 +20,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::{CreateConversationRequest, PromptRequest, StartWorkspaceRequest, ToolKind};
-use mycelium_proto::conversation::{AgentId, Conversation};
+use mycelium_proto::conversation::{AgentId, Conversation, UsageWindow};
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -471,7 +471,7 @@ pub async fn plan_changed(state: &AppState, conversation_id: Uuid) -> ApiResult<
     changed(state, &assistant_ids).await
 }
 
-async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
+pub async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
     let owners = sqlx::query_as::<_, (Uuid, Uuid)>("select id, owner from assistants where id = any($1)").bind(assistant_ids).fetch_all(&state.pool).await?;
 
     for (assistant_id, owner) in owners {
@@ -995,17 +995,21 @@ async fn quota_shut(state: &AppState, assistant_id: Uuid, duty: &Duty) -> ApiRes
 
 pub async fn window_shut(state: &AppState, node_id: Uuid, agent: AgentId, account: Option<&str>, five_hour_limit: f64, weekly_limit: f64, whose: &str) -> ApiResult<Option<String>> {
     let windows = account_usage::windows_of(state, node_id, agent, account).await?;
+
+    Ok(windows_over(&windows, five_hour_limit, weekly_limit, whose).first().map(|(_, over)| format!("{over}.")))
+}
+
+pub fn windows_over<'a>(windows: &'a [UsageWindow], five_hour_limit: f64, weekly_limit: f64, whose: &str) -> Vec<(&'a UsageWindow, String)> {
     let limits = [("5-hour", FIVE_HOUR_WINDOW, five_hour_limit), ("Weekly", WEEKLY_WINDOW, weekly_limit)];
 
-    for (label, name, limit) in limits {
-        if let Some(window) = windows.iter().find(|window| window.name == name)
-            && window.used_percent >= limit
-        {
-            return Ok(Some(format!("{label} window at {}%, over {whose} limit of {}%.", window.used_percent.round(), limit.round())));
-        }
-    }
+    limits
+        .into_iter()
+        .filter_map(|(label, name, limit)| {
+            let window = windows.iter().find(|window| window.name == name && window.used_percent >= limit)?;
 
-    Ok(None)
+            Some((window, format!("{label} window at {}%, over {whose} limit of {}%", window.used_percent.round(), limit.round())))
+        })
+        .collect()
 }
 
 pub fn grouped(number: i64) -> String {

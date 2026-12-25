@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import io.ktor.http.encodeURLParameter
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import mycelium.state.Store
 import mycelium.api.Attachment
 import mycelium.api.RemoteImageResult
 import mycelium.state.RemoteImages
@@ -126,6 +128,19 @@ class AttachmentDrafts(initial: List<DraftAttachment> = emptyList()) {
 
 @Composable
 fun rememberAttachmentDrafts(key: Any? = null, initial: List<DraftAttachment> = emptyList()): AttachmentDrafts = remember(key) { AttachmentDrafts(initial) }
+
+@Composable
+fun rememberKeptAttachments(store: Store, conversationId: String): AttachmentDrafts {
+    val attached = rememberAttachmentDrafts(conversationId, store.composerDrafts[conversationId].attachments)
+
+    LaunchedEffect(conversationId) {
+        snapshotFlow { attached.drafts }.collect { files ->
+            store.composerDrafts.update(conversationId) { copy(attachments = files) }
+        }
+    }
+
+    return attached
+}
 
 val LocalAttachmentBytes = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 

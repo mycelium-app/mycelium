@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -122,7 +123,9 @@ private const val ActionItemTerminalRows = 24
 private const val LongestRetryMillis = 15_000L
 private const val StableConnectionMillis = 10_000L
 private const val ProposalDecided = "proposal_not_proposed"
+private const val ChangeDecided = "change_not_proposed"
 private const val RecentConnectAttemptMillis = 5_000L
+private const val TokenRateRefreshMillis = 10_000L
 private const val RecentlyHeardMillis = 5_000L
 private const val ConcurrentOpens = 3
 private const val MaxCachedAttachments = 20
@@ -865,8 +868,18 @@ class Store(
         mutableState.update { it.copy(swarmUsage = usage) }
     }
 
-    suspend fun followSwarmUsage() {
+    suspend fun followSwarmUsage(): Unit = coroutineScope {
         load { refreshSwarmUsage() }
+
+        launch {
+            state.map { swarmTokensAMinute(it.swarmUsage).isNotEmpty() }.distinctUntilChanged().collectLatest { writing ->
+                while (writing) {
+                    delay(TokenRateRefreshMillis)
+                    orNull { refreshSwarmUsage() }
+                }
+            }
+        }
+
         swarmUsageChanges.collect { orNull { refreshSwarmUsage() } }
     }
 
@@ -1290,6 +1303,45 @@ class Store(
         val changes = orNull { api.assistantChanges() } ?: return
 
         mutableState.update { it.copy(assistantChanges = it.assistantChanges + changes.associateBy { change -> change.id }) }
+    }
+
+    fun approveAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "approved", "Not created.") {
+        api.approveAssistantChange(change.id)
+    }
+
+    fun declineAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "declined", "Not declined.") {
+        api.declineAssistantChange(change.id)
+    }
+
+    private fun decideAssistantChange(change: mycelium.api.AssistantChange, decided: String, refusal: String, decide: suspend () -> mycelium.api.AssistantChange) {
+        setAssistantChange(change.copy(state = decided), failure = null)
+        scope.launch {
+            val failure = try {
+                setAssistantChange(decide(), failure = null)
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ApiException) {
+                refused.message.takeIf { refused.code != ChangeDecided }
+            } catch (_: Exception) {
+                ControlPlaneUnreachable
+            }
+
+            if (failure != null) {
+                setAssistantChange(change, QueueFailure("$refusal $failure") { decideAssistantChange(change, decided, refusal, decide) })
+            } else {
+                refreshAssistantChanges()
+                orNull { refreshAssistants() }
+            }
+        }
+    }
+
+    private fun setAssistantChange(change: mycelium.api.AssistantChange, failure: QueueFailure?) {
+        mutableState.update {
+            val failures = if (failure == null) it.assistantChangeFailures - change.id else it.assistantChangeFailures + (change.id to failure)
+
+            it.copy(assistantChanges = it.assistantChanges + (change.id to change), assistantChangeFailures = failures)
+        }
     }
 
     suspend fun createAssistant(request: mycelium.api.CreateAssistantRequest): mycelium.api.Assistant {

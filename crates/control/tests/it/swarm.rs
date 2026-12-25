@@ -1,7 +1,10 @@
 use crate::common::{NodeLink, Server, call_tool, eventually, next_matching};
+use crate::continue_elsewhere::report_accounts;
 use crate::group_connections::{connect, group, queue, text, working_conversation};
+use crate::swarm_usage::account;
 use crate::team;
 use chrono::{DateTime, Utc};
+use mycelium_proto::conversation::{AgentId, LoginInfo};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
@@ -252,6 +255,26 @@ async fn the_swarm_graph_lists_agents_by_kind_edges_over_the_last_day_and_workfl
     assert_eq!(graph["subagents"], json!([{"id": subagent, "parent_id": swarm.slop_chat, "title": "New conversation", "status": "working"}]));
     assert_eq!(graph["groups"].as_array().unwrap().len(), 2);
     assert_eq!(graph["cap"]["daily_tokens"], 5_000_000);
+}
+
+#[tokio::test]
+async fn an_edge_names_the_sender_and_time_of_its_three_latest_messages_in_either_direction() {
+    let swarm = swarm().await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 1).await;
+    swarm.sent(swarm.infrastructure_chat, swarm.slop_chat, 2).await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 3).await;
+    swarm.sent(swarm.infrastructure_chat, swarm.slop_chat, 4).await;
+    swarm.sent(swarm.slop_chat, swarm.infrastructure_chat, 0).await;
+
+    let edge = swarm.graph().await["edges"][0].clone();
+
+    let latest = edge["latest"].as_array().unwrap();
+    let senders: Vec<Value> = latest.iter().map(|message| message["from"].clone()).collect();
+    assert_eq!(senders, [json!(swarm.slop_chat), json!(swarm.slop_chat), json!(swarm.infrastructure_chat)], "{edge}");
+    let times: Vec<chrono::DateTime<chrono::Utc>> = latest.iter().map(|message| message["at"].as_str().unwrap().parse().unwrap()).collect();
+    assert!(times.is_sorted_by(|newer, older| newer > older), "{edge}");
+    assert_eq!(edge["messages"], 5);
+    assert!(edge["today"].as_u64().is_some_and(|today| (1..=5).contains(&today)), "{edge}");
 }
 
 #[tokio::test]
@@ -516,6 +539,93 @@ async fn a_swarm_agent_start_waits_while_the_usage_window_is_over_the_limit() {
     assert!(text(&refused).contains("5-hour window at 80%"), "{refused}");
     let started: i64 = sqlx::query_scalar("select count(*) from swarm_agents").fetch_one(&swarm.server.pool).await.unwrap();
     assert_eq!(started, 0);
+}
+
+const TRIAGE_START: &str = r#"{"title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"}"#;
+
+async fn two_claude_accounts(swarm: &mut Swarm, work: f64, backup: f64) -> String {
+    let accounts = vec![account(AgentId::Claude, "work@example.com", work, 10.0), account(AgentId::Claude, "backup@example.com", backup, 10.0)];
+    let resets = accounts[0].windows[0].resets_at.unwrap().format("%-d %b %H:%M UTC").to_string();
+    report_accounts(&swarm.server, &mut swarm.link, vec![account(AgentId::Claude, "work@example.com", 1.0, 1.0)]).await;
+    swarm.link.send(NodeToControl::Logins { logins: accounts }).await;
+    eventually("both accounts", || async { (sqlx::query_scalar::<_, i64>("select count(*) from logins where agent = 'claude' and account in ('work@example.com', 'backup@example.com')").fetch_one(&swarm.server.pool).await.unwrap() == 2).then_some(()) }).await;
+
+    resets
+}
+
+#[tokio::test]
+async fn a_swarm_agent_starts_on_the_account_under_the_limit_while_another_is_over_it() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    two_claude_accounts(&mut swarm, 61.0, 24.0).await;
+
+    let started = swarm.starts(scout, "Triage atlas").await;
+
+    let started = swarm.server.conversation(started).await;
+    assert_eq!((started["account"].clone(), started["routing"].clone()), (json!("backup@example.com"), json!("any_model")), "{started}");
+}
+
+#[tokio::test]
+async fn a_swarm_agent_start_with_every_account_over_the_limit_names_each_and_when_it_resets() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    let resets = two_claude_accounts(&mut swarm, 61.0, 75.0).await;
+
+    let refused = swarm.call(scout, "swarm_start_agent", serde_json::from_str(TRIAGE_START).unwrap()).await;
+
+    assert_eq!(refused["isError"], true, "{refused}");
+    let refusal = text(&refused);
+    assert!(refusal.contains(&format!("Claude 1: 5-hour window at 61%, over the swarm's limit of 50%, resets {resets}")), "{refusal}");
+    assert!(refusal.contains(&format!("Claude 2: 5-hour window at 75%, over the swarm's limit of 50%, resets {resets}")), "{refusal}");
+    let started: i64 = sqlx::query_scalar("select count(*) from swarm_agents").fetch_one(&swarm.server.pool).await.unwrap();
+    assert_eq!(started, 0);
+}
+
+#[tokio::test]
+async fn the_swarm_settings_change_the_overseers_window_limits_and_every_start_follows_them() {
+    let mut swarm = swarm().await;
+    let scout = swarm.swarm_agent("Atlas scout").await;
+    assert_eq!(swarm.enable(&[swarm.slop]).await["five_hour_limit"], Value::Null);
+    let (overseer, _) = swarm.overseer("Overseer").await;
+    let settings = swarm.enable(&[swarm.slop]).await;
+    assert_eq!((settings["five_hour_limit"].clone(), settings["weekly_limit"].clone()), (json!(50.0), json!(70.0)));
+    two_claude_accounts(&mut swarm, 61.0, 75.0).await;
+
+    let (status, saved) = swarm.server.user.json(swarm.server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 5_000_000, "five_hour_limit": 70, "weekly_limit": 90}))).await;
+
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!((saved["five_hour_limit"].clone(), saved["weekly_limit"].clone()), (json!(70.0), json!(90.0)));
+    let (_, duty) = swarm.server.user.json(swarm.server.user.get(&format!("/api/v1/assistants/{overseer}/duty"))).await;
+    assert_eq!((duty["five_hour_limit"].clone(), duty["weekly_limit"].clone()), (json!(70.0), json!(90.0)));
+    let started = swarm.starts(scout, "Triage atlas").await;
+    assert_eq!(swarm.server.conversation(started).await["account"], "work@example.com");
+}
+
+#[tokio::test]
+async fn a_window_limit_outside_1_to_100_percent_is_refused_and_changes_nothing() {
+    let mut swarm = swarm().await;
+    swarm.overseer("Overseer").await;
+
+    let (status, refused) = swarm.server.user.json(swarm.server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 1_000, "weekly_limit": 101}))).await;
+
+    assert_eq!((status, refused["error"].clone()), (400, json!("weekly_limit_invalid")), "{refused}");
+    let (_, settings) = swarm.server.user.json(swarm.server.user.get("/api/v1/settings/swarm")).await;
+    assert_eq!((settings["daily_token_cap"].clone(), settings["weekly_limit"].clone()), (json!(5_000_000), json!(70.0)));
+}
+
+#[tokio::test]
+async fn a_conversation_that_names_no_account_reads_the_windows_of_the_nodes_own_login() {
+    let mut swarm = swarm().await;
+    let added = LoginInfo { managed: true, ..account(AgentId::Claude, "backup@example.com", 75.0, 10.0) };
+    let own = account(AgentId::Claude, "work@example.com", 24.0, 10.0);
+    report_accounts(&swarm.server, &mut swarm.link, vec![added, own]).await;
+    let goal = format!("/api/v1/conversations/{}/goal", swarm.slop_chat);
+    let (status, set) = swarm.server.user.json(swarm.server.user.put(&goal).json(&json!({"text": "Plan the release"}))).await;
+    assert_eq!(status, 200, "{set}");
+
+    let (_, shown) = swarm.server.user.json(swarm.server.user.get(&goal)).await;
+
+    assert_eq!(shown["five_hour_used"].as_f64(), Some(24.0), "{shown}");
 }
 
 #[tokio::test]
