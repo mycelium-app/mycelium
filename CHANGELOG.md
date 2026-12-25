@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.198
+
+- Deleting a conversation keeps every stored file that is still used elsewhere: in another message or queued prompt, any version or thumbnail of an artefact, a design's artboards and their pictures, project and assistant avatars, images in issues and drafts, and cached web images. Before, a file attached in that conversation was removed even if an artefact or issue also showed it.
+
 ## v0.34.197
 
 - A design stores each artboard on its own, so a design can grow past 20 MB: the limit applies to one artboard, and an artboard over it is refused by name. An artboard that has not changed is stored once, however many versions hold it. Designs saved before this read as they did, and are split on their next save.
