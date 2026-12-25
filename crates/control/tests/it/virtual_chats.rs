@@ -36,6 +36,7 @@ impl Rig {
     async fn restore_virtual_chats(&self) {
         sqlx::raw_sql(include_str!("../../migrations/0207_virtual_chats.sql")).execute(&self.server.pool).await.unwrap();
         sqlx::raw_sql(include_str!("../../migrations/0209_virtual_chat_working.sql")).execute(&self.server.pool).await.unwrap();
+        sqlx::query("delete from groups where builtin_key is not null").execute(&self.server.pool).await.unwrap();
     }
 
     async fn chat(&self, title: &str, description: Option<&str>, created_at: &str, closed_at: Option<&str>) -> Uuid {

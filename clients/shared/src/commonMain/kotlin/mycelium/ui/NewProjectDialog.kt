@@ -103,7 +103,7 @@ fun NewProjectDialog(store: Store, state: AppState, onDismiss: () -> Unit, onCre
     }
 
     LaunchedEffect(Unit) {
-        store.act { groups = store.api.groups() }
+        store.act { groups = store.api.groups().filter { it.builtinKey == null } }
     }
 
     LaunchedEffect(Unit) {

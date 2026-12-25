@@ -274,7 +274,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
 
 async fn create_project(state: AppState, user: AuthUser, request: CreateProjectRequest) -> ApiResult<(StatusCode, Json<CreatedProject>)> {
     if let Some(group_id) = request.group_id {
-        groups::find_owned(&state, group_id, user.id).await?;
+        groups::find_joinable(&state, group_id, user.id).await?;
     }
 
     let exists = sqlx::query_scalar::<_, bool>("select exists (select 1 from nodes where id = $1 and revoked_at is null)").bind(request.node_id).fetch_one(&state.pool).await?;
@@ -447,7 +447,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     let changes_icon = request.icon.is_some() || request.clear_icon;
 
     if let Some(group_id) = request.group_id {
-        groups::find_owned(&state, group_id, user.id).await?;
+        groups::find_joinable(&state, group_id, user.id).await?;
     }
 
     let icon = request.icon.as_deref().map(str::trim).filter(|icon| !request.clear_icon && !icon.is_empty());

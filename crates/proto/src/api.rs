@@ -1460,6 +1460,8 @@ pub struct Group {
     pub opened_until: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub icon: Option<String>,
+    #[serde(default)]
+    pub builtin_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1627,6 +1629,8 @@ pub struct GroupConnection {
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub messenger_id: Option<Uuid>,
+    #[serde(default)]
+    pub from_swarm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -97,12 +97,14 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                     val projectCount = state.projects.values.count { it.groupId == open.id }
 
                     Label(open.name, Modifier.semantics { heading() }, Tokens.Type.Title)
-                    Label(listOf(if (projectCount == 1) "1 project" else "$projectCount projects", groupStatusText(view, open, platform)).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
+                    Label(if (open.builtinKey != null) "Built in" else listOf(if (projectCount == 1) "1 project" else "$projectCount projects", groupStatusText(view, open, platform)).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
                 }
 
-                RowMenu("${open.name} group") { close ->
-                    MenuItem("Rename group", onClick = { close(); renaming = open.id; renamed = open.name; renamedIcon = open.icon ?: "group"; deleting = null })
-                    MenuItem("Delete group", onClick = { close(); deleting = open.id; renaming = null })
+                if (open.builtinKey == null) {
+                    RowMenu("${open.name} group") { close ->
+                        MenuItem("Rename group", onClick = { close(); renaming = open.id; renamed = open.name; renamedIcon = open.icon ?: "group"; deleting = null })
+                        MenuItem("Delete group", onClick = { close(); deleting = open.id; renaming = null })
+                    }
                 }
             }
         }
@@ -158,6 +160,10 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                                 Row(Modifier.pressable({ onOpenGroup(group.id) }, role = Role.Button, description = "Open the ${group.name} group", shape = BlockShape).padding(vertical = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(groupIcon(group.icon), colors.textMuted, Tokens.Size.IconSm)
                                     Label(group.name, maxLines = 1)
+
+                                    if (group.builtinKey != null) {
+                                        Tag("Built in")
+                                    }
                                 }
                             }
 
@@ -170,9 +176,11 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                             2 -> TableCell.Text(state.projects.values.count { it.groupId == group.id }.toString(), color = colors.textMuted)
                             3 -> TableCell.Text(hoursSummary(group.hours), color = colors.textMuted)
                             else -> TableCell.Slot {
-                                RowMenu("${group.name} group") { close ->
-                                    MenuItem("Rename", onClick = { close(); renaming = group.id; renamed = group.name; renamedIcon = group.icon ?: "group"; deleting = null })
-                                    MenuItem("Delete", onClick = { close(); deleting = group.id; renaming = null })
+                                if (group.builtinKey == null) {
+                                    RowMenu("${group.name} group") { close ->
+                                        MenuItem("Rename", onClick = { close(); renaming = group.id; renamed = group.name; renamedIcon = group.icon ?: "group"; deleting = null })
+                                        MenuItem("Delete", onClick = { close(); deleting = group.id; renaming = null })
+                                    }
                                 }
                             }
                         }
@@ -204,9 +212,10 @@ fun GroupsSettings(store: Store, openGroup: String?, onOpenGroup: (String?) -> U
                 }
             }
         } else {
-            var tab by remember(open.id) { mutableStateOf(startTab?.takeIf { it in GroupTabs } ?: GroupTabs.first()) }
+            val tabs = if (open.builtinKey != null) GroupTabs.take(1) else GroupTabs
+            var tab by remember(open.id) { mutableStateOf(startTab?.takeIf { it in tabs } ?: tabs.first()) }
 
-            TabRow(GroupTabs, tab, { tab = it }, groupLabel = "Group sections")
+            TabRow(tabs, tab, { tab = it }, groupLabel = "Group sections")
 
             if (tab == GroupTabs[0]) {
                 InstructionProposals(store, layer = open.id)

@@ -251,7 +251,7 @@ pub async fn create_for(state: &AppState, owner: Uuid, request: CreateAssistantR
     check_file_size(INSTRUCTIONS_PATH, instructions.as_bytes())?;
 
     if let Some(group_id) = request.group_id {
-        groups::find_owned(state, group_id, owner).await?;
+        groups::find_joinable(state, group_id, owner).await?;
     }
 
     let description = request.description.as_deref().map(str::trim).filter(|text| !text.is_empty());
@@ -320,6 +320,22 @@ pub async fn sessions(State(state): State<AppState>, user: AuthUser, Path(id): P
     Ok(Json(rows.into_iter().map(|(session, title, started_at, turns)| AssistantSession { id: session, title, started_at, turns, current: assistant.conversation_id == Some(session) }).collect()))
 }
 
+pub async fn check_move(state: &AppState, owner: Uuid, assistant: &Assistant, wanted: Option<Uuid>) -> ApiResult<()> {
+    if assistant.group_id == wanted {
+        return Ok(());
+    }
+
+    if assistant.group_id == Some(crate::swarm::built_in_group(state, owner).await?) {
+        return Err(ApiError::conflict("overseer_group", format!("{} is the swarm's overseer, so it stays in the Swarm group. Make another agent the overseer first.", assistant.name)));
+    }
+
+    if let Some(group_id) = wanted {
+        groups::find_joinable(state, group_id, owner).await?;
+    }
+
+    Ok(())
+}
+
 pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PatchAssistantRequest>) -> ApiResult<Json<Assistant>> {
     let current = find_owned(&state, id, user.id).await?;
 
@@ -335,8 +351,8 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
 
     let name = request.name.as_deref().map(valid_name).transpose()?;
 
-    if let Some(group_id) = request.group_id {
-        groups::find_owned(&state, group_id, user.id).await?;
+    if request.group_id.is_some() || request.clear_group {
+        check_move(&state, user.id, &current, request.group_id.filter(|_| !request.clear_group)).await?;
     }
 
     let icon = request.icon.as_deref().map(str::trim).filter(|icon| !icon.is_empty());

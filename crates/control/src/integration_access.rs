@@ -304,7 +304,7 @@ pub struct AccessGroup {
 }
 
 pub async fn groups(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Vec<AccessGroup>>> {
-    let groups = sqlx::query_as::<_, AccessGroup>("select id, name from groups where owner = $1 order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
+    let groups = sqlx::query_as::<_, AccessGroup>("select id, name from groups where owner = $1 and builtin_key is null order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
 
     Ok(Json(groups))
 }

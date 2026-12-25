@@ -51,6 +51,8 @@ import kotlin.test.assertTrue
 
 private const val SelectorGroups = """[{"id":"g1","name":"Work","folders":[],"created_at":"2026-10-22T10:00:00Z"},{"id":"g2","name":"Infrastructure","folders":[],"created_at":"2026-10-22T10:00:00Z"},{"id":"g3","name":"Personal","folders":[],"created_at":"2026-10-22T10:00:00Z"}]"""
 
+private const val SwarmBuiltIn = """{"id":"g9","name":"Swarm","folders":[],"created_at":"2026-10-22T10:00:00Z","builtin_key":"swarm"}"""
+
 private fun row(id: String, title: String, group: String?, status: String = "review", chat: Boolean = false) = """{"id":"$id","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/$id","title":"$title","status":"$status","scratch":$chat,
 "acp_session_id":null,"mode":null,"model":null,"group_id":${group?.let { "\"$it\"" }},"created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z","archived_at":null,"pinned_at":null}"""
 
@@ -81,12 +83,12 @@ class GroupSelectorTest {
 
     private val saved = mutableMapOf<String, String>()
 
-    private fun show(touch: Boolean = false, width: Dp = 1000.dp) {
+    private fun show(touch: Boolean = false, width: Dp = 1000.dp, groups: String = SelectorGroups) {
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
             val body = when {
                 path.endsWith("/conversations") -> "[${SelectorRows.joinToString(",")}]"
-                path.endsWith("/groups") -> SelectorGroups
+                path.endsWith("/groups") -> groups
                 path.endsWith("/nodes") || path.endsWith("/events") -> "[]"
                 else -> "{}"
             }
@@ -117,6 +119,15 @@ class GroupSelectorTest {
     private fun open(label: String) = rule.onNodeWithContentDescription("Group: $label").performClick()
 
     private fun listed() = listOf("Office build", "Server upgrade", "Holiday plans", "Loose ends", "Office question", "Server question", "Holiday question").filter { rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test
+    fun theBuiltInSwarmGroupIsNotOffered() {
+        show(groups = SelectorGroups.dropLast(1) + ",$SwarmBuiltIn]")
+        open("All groups")
+
+        option("Work").assertExists()
+        option("Swarm").assertDoesNotExist()
+    }
 
     @Test
     fun theSelectorSharesACentreLineWithTheSidebarToggleAndHasEqualSpaceAboveAndBelow() {

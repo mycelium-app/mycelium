@@ -71,6 +71,7 @@ data class Group(
     @SerialName("opens_at") val opensAt: String? = null,
     @SerialName("opened_until") val openedUntil: String? = null,
     val icon: String? = null,
+    @SerialName("builtin_key") val builtinKey: String? = null,
 )
 
 @Serializable

@@ -124,6 +124,7 @@ import mycelium.state.NoGroup
 import mycelium.state.PinnedName
 import mycelium.state.SidebarSection
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.agentName
 import mycelium.state.chatSections
 import mycelium.state.clockTime
@@ -871,12 +872,12 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
     var collapsed by remember { mutableStateOf(emptySet<String>()) }
 
     Column(modifier.background(colors.bgPanel)) {
-        if (mode != ChatsMode && state.groups.isNotEmpty()) {
-            val openGroups = state.groups.values.filter { it.id !in hours.closedGroupIds && (mode != SwarmMode || state.swarm?.enabledGroups?.contains(it.id) != false) }
+        if (mode != ChatsMode && state.joinableGroups.isNotEmpty()) {
+            val openGroups = state.joinableGroups.filter { it.id !in hours.closedGroupIds && (mode != SwarmMode || state.swarm?.enabledGroups?.contains(it.id) != false) }
             val chosen = chosenGroups(groupsShown)
             val chosenNames = groupNames(groupsShown, state.groups)
             val choices = listOf(Choice(AllGroups, "All groups")) +
-                openGroups.sortedBy { it.name.lowercase() }.map { group ->
+                openGroups.map { group ->
                     val waiting = needsInputIn(state.conversations.values, group.id)
 
                     Choice(group.id, group.name, if (waiting > 0) "$waiting needs input" else null)

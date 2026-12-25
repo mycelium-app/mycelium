@@ -109,6 +109,7 @@ import mycelium.state.ReportTarget
 import mycelium.state.ScreenReport
 import mycelium.state.Spot
 import mycelium.state.Store
+import mycelium.state.joinableGroups
 import mycelium.state.chosenGroups
 import mycelium.state.markFor
 import mycelium.state.relativeTime
@@ -581,7 +582,7 @@ private fun ReportForm(store: Store, state: AppState, onCancel: () -> Unit, onSe
     var typeError by remember { mutableStateOf<String?>(null) }
     var groupError by remember { mutableStateOf<String?>(null) }
     var targetError by remember { mutableStateOf<String?>(null) }
-    val groups = state.groups.values.sortedBy { it.name.lowercase() }
+    val groups = state.joinableGroups
     val groupId = listOfNotNull(pickedGroup, filtered).firstOrNull { it in state.groups } ?: groups.firstOrNull()?.id
     val projects = state.projects.values.sortedWith(compareBy({ it.groupId?.let(state.groups::get)?.name?.lowercase() }, { it.name.lowercase() }))
     val projectId = pickedProject?.takeIf { picked -> state.projects[picked]?.let { it.groupId == null || it.groupId == groupId } == true }

@@ -48,6 +48,8 @@ private const val WorkGroup = """{"id":"g2","name":"work","folders":[],"created_
 
 private const val HomelabGroup = """{"id":"g3","name":"homelab","folders":[],"created_at":"2026-10-22T10:00:00Z"}"""
 
+private const val BuiltInSwarmGroup = """{"id":"g9","name":"Swarm","folders":[],"created_at":"2026-10-22T10:00:00Z","builtin_key":"swarm"}"""
+
 private const val GroupProjects = """[{"id":"p1","node_id":"n1","name":"mycelium","path":"/p/mycelium","group_id":"g1","created_at":"2026-10-22T10:00:00Z"},{"id":"p2","node_id":"n1","name":"ledger","path":"/p/ledger","created_at":"2026-10-22T10:00:00Z"}]"""
 
 private const val GroupLayer = """{"layer":"g1","name":"slop","path":null,"text":"Use British English.","version":null}"""
@@ -193,6 +195,22 @@ class GroupsSettingsTest {
         rule.onNodeWithText("Delete work").performClick()
 
         requestTo(HttpMethod.Delete, "/groups/g2")
+    }
+
+    @Test
+    fun theSwarmGroupIsLabelledBuiltInAndOffersOnlyItsInstructions() {
+        show("$SlopGroup,$BuiltInSwarmGroup")
+
+        rule.onNodeWithText("Built in").assertExists()
+        rule.onNodeWithContentDescription("More for slop group").assertExists()
+        rule.onNodeWithContentDescription("More for Swarm group").assertDoesNotExist()
+
+        open("Swarm")
+
+        rule.onNodeWithText("Built in").assertExists()
+        rule.onNodeWithContentDescription("More for Swarm group").assertDoesNotExist()
+        rule.onNodeWithText("Folders").assertDoesNotExist()
+        rule.onNodeWithText("Hours").assertDoesNotExist()
     }
 
     @Test
