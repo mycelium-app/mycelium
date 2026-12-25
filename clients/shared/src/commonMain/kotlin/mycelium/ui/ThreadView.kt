@@ -65,6 +65,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Stable
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -160,8 +161,22 @@ internal fun rememberFollowNewest(state: LazyListState, newest: Any?): FollowNew
         }
     }
 
+    LaunchedEffect(state) {
+        var before: LazyListItemInfo? = null
+
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex } }.collect { item ->
+            val grown = if (item != null && item.key == before?.key) item.size - (before?.size ?: item.size) else 0
+
+            before = item
+
+            if (grown != 0 && !follow.following) {
+                state.dispatchRawDelta(grown.toFloat())
+            }
+        }
+    }
+
     LaunchedEffect(newest) {
-        if (follow.following) {
+        if (follow.following && !state.isScrollInProgress) {
             state.requestScrollToItem(0)
         }
     }

@@ -586,14 +586,10 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
 
                 val list = rememberLazyListState()
 
-                LaunchedEffect(turns.size) {
-                    if (turns.isNotEmpty()) {
-                        list.scrollToItem(turns.size - 1)
-                    }
-                }
+                rememberFollowNewest(list, turns.size to turns.lastOrNull())
 
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                    items(turns, key = { it.key }) { turn ->
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = "Overseer messages" }, list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    items(turns.asReversed(), key = { it.key }) { turn ->
                         when (turn) {
                             is ThreadItem.UserMessage -> Box(Modifier.padding(start = Tokens.Space.S8)) {
                                 UserMessage(turn.text, turn.files, turn.images, turn.goalSentAt, turn.goalNudge, turn.goalWhy, turn.spoken, turn.spokenAt, state.conversations[conversationId]?.agent.orEmpty(), turn.delivery, waiting = turn.waiting)

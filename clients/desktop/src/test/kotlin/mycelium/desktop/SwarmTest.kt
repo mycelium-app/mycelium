@@ -8,8 +8,10 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -27,14 +29,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.height
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
+import mycelium.api.Event
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
+import mycelium.api.MyceliumJson
+import mycelium.api.StreamMessage
 import mycelium.state.Store
 import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
@@ -354,6 +360,35 @@ class SwarmTest {
         reply.assert(hasAnyDescendant(hasText("Done")) and hasAnyDescendant(hasText("Line 1 is ready")) and !hasAnyDescendant(hasText("How busy is the swarm?")))
         onNodeWithText("Line 40 is ready").performScrollTo().assertIsDisplayed()
         onNodeWithContentDescription("From the Overseer").assertExists()
+    }
+
+    @Test
+    fun theOpenDockFollowsAGrowingReplyUntilThePersonScrollsUp() = swarm { store ->
+        fun stream(seq: Long, lines: IntRange) = store.receive(StreamMessage.EventAppended(Event("c-ov", seq, "acp_update", MyceliumJson.parseToJsonElement("""{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"${lines.joinToString("") { "Line $it\\n\\n" }}"}}}"""))))
+
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(PlainReply, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        store.receive(StreamMessage.EventAppended(Event("c-ov", 4, "user_message", MyceliumJson.parseToJsonElement("""{"text":"List them all"}"""))))
+        stream(5, 1..30)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("UTC: Line 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("UTC: Line 1", substring = true).performClick()
+        waitForIdle()
+        onNodeWithText("Line 30").assertIsDisplayed()
+
+        stream(6, 31..60)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 60").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onNodeWithText("Line 60").assertIsDisplayed()
+
+        onNodeWithContentDescription("Overseer messages").performTouchInput { swipeDown() }
+        waitForIdle()
+        onNodeWithText("Line 60").assertIsNotDisplayed()
+        val before = onNodeWithText("Line 50").getUnclippedBoundsInRoot().top
+
+        stream(7, 61..90)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Line 90").fetchSemanticsNodes().isNotEmpty() }
+        waitForIdle()
+        onNodeWithText("Line 90").assertIsNotDisplayed()
+        assertEquals(before.value, onNodeWithText("Line 50").getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     @Test

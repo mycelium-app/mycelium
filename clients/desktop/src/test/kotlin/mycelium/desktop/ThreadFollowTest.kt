@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -19,6 +21,7 @@ import mycelium.ui.MyceliumTheme
 import mycelium.ui.ThreadView
 import org.junit.Rule
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class ThreadFollowTest {
     @get:Rule
@@ -46,6 +49,25 @@ class ThreadFollowTest {
 
         rule.onNodeWithContentDescription("Scroll to the newest message").performClick()
         rule.onNodeWithText("Message 31").assertIsDisplayed()
+    }
+
+    @Test
+    fun aGrowingReplyStaysAtItsEndUntilTheReaderScrollsUpAndThenTheTextStaysPut() {
+        fun reply(lines: Int) = listOf(ThreadItem.AgentMessage("a", (1..lines).joinToString("\n\n") { "Line $it" }))
+        val items = mutableStateOf<List<ThreadItem>>(reply(5))
+        rule.setContent { MyceliumTheme(true) { ThreadView(items.value, onAnswer = { _, _ -> }, onStopWorkflow = {}, modifier = Modifier.height(300.dp), runsOnModel = false) } }
+
+        rule.runOnIdle { items.value = reply(40) }
+        rule.onNodeWithText("Line 40").assertIsDisplayed()
+
+        rule.onNodeWithContentDescription("Conversation").performTouchInput { swipeDown() }
+        rule.waitForIdle()
+        val before = rule.onNodeWithText("Line 30").getUnclippedBoundsInRoot().top
+
+        rule.runOnIdle { items.value = reply(60) }
+
+        rule.onNodeWithText("Line 60").assertIsNotDisplayed()
+        assertEquals(before.value, rule.onNodeWithText("Line 30").getUnclippedBoundsInRoot().top.value, 1f)
     }
 
     @Test
