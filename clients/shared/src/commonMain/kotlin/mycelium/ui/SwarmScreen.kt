@@ -165,7 +165,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 }
 
 @Composable
-private fun groupColours(swarm: Swarm?): Map<String?, Color> {
+internal fun groupColours(swarm: Swarm?): Map<String?, Color> {
     val dark = LocalAppearance.current.dark
     val order = swarm?.groups.orEmpty()
 
