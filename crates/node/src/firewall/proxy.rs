@@ -1027,9 +1027,10 @@ mod tests {
     }
 
     impl Setup {
-        fn give(&self, variable: &str, value: &str) {
+        fn give(&mut self, variable: &str, value: &str) {
             self.proxy.firewall.set_agent(CONVERSATION, OWNER, None, None, vec![variable.into()]);
             self.proxy.firewall.add_environment(CONVERSATION, &[(variable.into(), value.into())]);
+            assert!(matches!(self.events.try_recv(), Ok(NodeToControl::FirewallKnownSecrets { .. })));
         }
 
         fn event(&mut self) -> FirewallEvent {
@@ -1214,7 +1215,7 @@ mod tests {
     #[tokio::test]
     async fn another_secret_does_not_travel_with_the_one_a_service_knows() {
         let held = block_secrets();
-        let setup = setup("http", vec![held.clone()], vec![automatic(&held, "GITHUB_TOKEN", "api.github.com")], plain()).await;
+        let mut setup = setup("http", vec![held.clone()], vec![automatic(&held, "GITHUB_TOKEN", "api.github.com")], plain()).await;
         setup.give("GITHUB_TOKEN", "ghp_fedcba9876543210");
         let answer = setup.client.post("http://api.github.com/user").header("authorization", "Bearer ghp_fedcba9876543210").body(SECRET).send().await.unwrap();
 
@@ -1225,7 +1226,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_token_in_the_address_reaches_its_own_service_and_no_other_host() {
         let held = block_secrets();
-        let setup = setup("http", vec![held.clone()], vec![automatic(&held, "TELEGRAM_BOT_TOKEN", "api.telegram.org")], plain()).await;
+        let mut setup = setup("http", vec![held.clone()], vec![automatic(&held, "TELEGRAM_BOT_TOKEN", "api.telegram.org")], plain()).await;
         setup.give("TELEGRAM_BOT_TOKEN", "123456:placeholder-bot-token");
         let send = |host: &str| setup.client.get(format!("http://{host}/bot123456:placeholder-bot-token/getMe")).send();
 
