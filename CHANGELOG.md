@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.193
+
+- OpenSSL clients such as `curl` and Python trust the HTTPS certificates the node firewall presents. Each certificate named the firewall's authority instead of the host, so OpenSSL reported "self-signed certificate".
+
 ## v0.34.192
 
 - A prompt sent while the previous turn is still closing is sent again after the node's link drops, instead of being lost.
