@@ -50,7 +50,7 @@ export async function getArtifact(id: string): Promise<Artifact>
 
 export async function getDesign(id: string, version: number): Promise<DesignDoc>
 {
-  const response = await request(`/api/v1/artifacts/${encodeURIComponent(id)}/versions/${version}/content`);
+  const response = await request(`/api/v1/artifacts/${encodeURIComponent(id)}/versions/${version}/content?references=true`);
 
   return parseDesign(await response.text());
 }

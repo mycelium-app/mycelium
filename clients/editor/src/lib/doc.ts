@@ -2,7 +2,7 @@ export const designMediaType = 'application/vnd.mycelium.design+json';
 
 export const blankArtboardHtml = '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;font-family:system-ui,sans-serif"></body></html>';
 
-export type Artboard = { id: string; type: 'artboard'; name: string; x: number; y: number; w: number; h: number; html: string };
+export type Artboard = { id: string; type: 'artboard'; name: string; x: number; y: number; w: number; h: number; html: string; html_sha256?: string };
 export type Shape = { id: string; type: 'rect' | 'ellipse'; x: number; y: number; w: number; h: number; fill: string; stroke: string | null; radius: number };
 export type TextItem = { id: string; type: 'text'; x: number; y: number; w: number; text: string; size: number; color: string };
 export type Note = { id: string; type: 'note'; x: number; y: number; w: number; h: number; text: string };
@@ -44,7 +44,9 @@ export function parseDesign(text: string): DesignDoc
 
 export function serialiseDesign(doc: DesignDoc): string
 {
-  return JSON.stringify(doc);
+  const items = (page: Page) => page.items.map((item) => (item.type === 'artboard' && item.html_sha256 ? { ...item, html: undefined } : item));
+
+  return JSON.stringify({ pages: doc.pages.map((page) => ({ ...page, items: items(page) })) });
 }
 
 export function designsEqual(a: DesignDoc, b: DesignDoc): boolean

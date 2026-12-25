@@ -80,3 +80,36 @@ it('saves edits queued during a slow request as soon as that request finishes', 
   expect(editor.saveState).toBe('saved');
   editor.dispose();
 });
+
+it('sends a stored artboard as its reference and a new artboard with its html', async () =>
+{
+  vi.useFakeTimers();
+  vi.stubGlobal('location', { pathname: '/design/6f1c2a34-9b7d-4e55-8a10-3c2d1e0f4b66', search: '' });
+  const stored = { id: 'a1', type: 'artboard', name: 'Home', x: 0, y: 0, w: 800, h: 600, html: '<h1>Home</h1>', html_sha256: 'c'.repeat(64) };
+  const added = { id: 'a2', type: 'artboard', name: 'Pricing', x: 900, y: 0, w: 800, h: 600, html: '<h1>Pricing</h1>' };
+  const urls: string[] = [];
+  const bodies: string[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) =>
+  {
+    urls.push(url);
+
+    if (init.method !== 'POST')
+    {
+      return Promise.resolve(Response.json({ pages: [{ id: 'p1', name: 'Page 1', items: [stored, added] }] }));
+    }
+
+    bodies.push(String(init.body));
+
+    return Promise.resolve(Response.json({ ...artifact, latest_version: 2 }));
+  }));
+  const editor = createEditor();
+  editor.artifact = artifact;
+
+  await editor.restore(1);
+
+  const { html, ...reference } = stored;
+  expect(urls[0]).toBe(`/api/v1/artifacts/${artifact.id}/versions/1/content?references=true`);
+  expect(JSON.parse(JSON.parse(bodies[0]).content).pages[0].items).toEqual([reference, added]);
+  expect(editor.doc.pages[0].items[0]).toMatchObject({ html });
+  editor.dispose();
+});
