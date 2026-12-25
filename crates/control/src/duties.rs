@@ -120,10 +120,23 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     Ok(Json(shown(&state, id).await?))
 }
 
+async fn release_overseer(tx: &mut sqlx::PgConnection, owner: Uuid, successor: Uuid) -> ApiResult<Vec<Uuid>> {
+    let released = sqlx::query_scalar::<_, Uuid>("update duties set swarm_overseer = false, updated_at = now() where owner = $1 and assistant_id <> $2 and swarm_overseer returning assistant_id").bind(owner).bind(successor).fetch_all(tx).await?;
+
+    Ok(released)
+}
+
 pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swarm_overseer: bool) -> ApiResult<()> {
-    sqlx::query("insert into duties (assistant_id, owner, text, sleep_until, wake_reason, branch_prefix, swarm_overseer) values ($1, $2, $3, now(), 'started', 'team/', $4)").bind(id).bind(owner).bind(text).bind(swarm_overseer).execute(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    let mut affected = match swarm_overseer {
+        true => release_overseer(&mut tx, owner, id).await?,
+        false => Vec::new(),
+    };
+    sqlx::query("insert into duties (assistant_id, owner, text, sleep_until, wake_reason, branch_prefix, swarm_overseer) values ($1, $2, $3, now(), 'started', 'team/', $4)").bind(id).bind(owner).bind(text).bind(swarm_overseer).execute(&mut *tx).await?;
+    tx.commit().await?;
+    affected.push(id);
     assistants::push_secrets(state, id).await?;
-    changed(state, &[id]).await
+    changed(state, &affected).await
 }
 
 pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PutDutyRequest>) -> ApiResult<Json<Value>> {
@@ -161,9 +174,11 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     };
     let default_prefix = format!("{}/", named.split_whitespace().last().map(slug).filter(|word| !word.is_empty()).unwrap_or_else(|| "team".to_string()));
 
-    if request.swarm_overseer == Some(true) {
-        sqlx::query("update duties set swarm_overseer = false where owner = $1 and assistant_id <> $2 and swarm_overseer").bind(user.id).bind(id).execute(&state.pool).await?;
-    }
+    let mut tx = state.pool.begin().await?;
+    let mut affected = match request.swarm_overseer {
+        Some(true) => release_overseer(&mut tx, user.id, id).await?,
+        _ => Vec::new(),
+    };
 
     sqlx::query(
         "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer)
@@ -189,10 +204,12 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(request.post_digest)
     .bind(user.id)
     .bind(request.swarm_overseer)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
+    affected.push(id);
     assistants::push_secrets(&state, id).await?;
-    changed(&state, &[id]).await?;
+    changed(&state, &affected).await?;
 
     Ok(Json(shown(&state, id).await?))
 }

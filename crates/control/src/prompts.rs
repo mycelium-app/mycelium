@@ -141,6 +141,10 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         (None, Some(todos)) => format!("{todos}\n\n{text}"),
         (None, None) => text.clone(),
     };
+    let sent_text = match Box::pin(crate::swarm::managed_round_board(state, owner, conversation_id)).await? {
+        Some(board) => format!("{sent_text}{board}"),
+        None => sent_text,
+    };
     let loaded = attachments::for_node(state, &attachments).await?;
     let loads_tools_at_start = LOADS_TOOLS_AT_START.iter().any(|loads| loads.as_str() == agent);
     let has_session = state.hub.has_session(node_id, conversation_id);
