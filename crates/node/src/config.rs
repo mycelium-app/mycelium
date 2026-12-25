@@ -15,6 +15,7 @@ pub const MCP_HEADERS_PREFIX: &str = "mcp-headers";
 pub const MCP_HEADERS_FILE: &str = "mcp-headers.json";
 const MCP_SERVERS: [(&str, &str); 2] = [("mycelium", "/api/v1/mcp"), ("mycelium-integrations", "/api/v1/mcp/integrations")];
 pub const SSH_HOST_KEY_FILE: &str = "ssh_host_ed25519_key";
+const CODEX_TELEMETRY_OFF: [(&str, &str, &str); 5] = [("analytics", "enabled", "false"), ("feedback", "enabled", "false"), ("otel", "metrics_exporter", "\"none\""), ("otel", "exporter", "\"none\""), ("otel", "trace_exporter", "\"none\"")];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeConfig {
@@ -378,26 +379,97 @@ pub fn codex_command() -> String {
 }
 
 pub fn agent_env(agent: AgentId) -> Vec<(String, String)> {
-    match agent {
-        AgentId::Claude => vec![("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_string(), "1".to_string())],
-        AgentId::Codex | AgentId::Vibe | AgentId::Opencode => Vec::new(),
+    let pairs: &[(&str, &str)] = match agent {
+        AgentId::Claude => &[
+            ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+            ("DISABLE_TELEMETRY", "1"),
+            ("DISABLE_ERROR_REPORTING", "1"),
+            ("DISABLE_FEEDBACK_COMMAND", "1"),
+            ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
+            ("CLAUDE_CODE_ENABLE_TELEMETRY", "0"),
+        ],
+        AgentId::Codex => &[],
+        AgentId::Vibe => &[("VIBE_ENABLE_TELEMETRY", "false")],
+        AgentId::Opencode => &[("OTEL_EXPORTER_OTLP_ENDPOINT", ""), ("OTEL_EXPORTER_OTLP_HEADERS", "")],
+    };
+    let mut env: Vec<(String, String)> = pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+
+    if agent == AgentId::Codex {
+        let mut config = held_codex_config(&mut env);
+
+        for (table, key, value) in CODEX_TELEMETRY_OFF {
+            if !config[table].is_object() {
+                config[table] = json!({});
+            }
+
+            config[table][key] = serde_json::from_str(value).unwrap_or(Value::Null);
+        }
+
+        env.push(("CODEX_CONFIG".to_string(), config.to_string()));
+    }
+
+    env
+}
+
+pub fn codex_telemetry_off_args() -> Vec<String> {
+    CODEX_TELEMETRY_OFF.iter().flat_map(|(table, key, value)| ["-c".to_string(), format!("{table}.{key}={value}")]).collect()
+}
+
+pub fn codex_wrapper(folder: &Path, codex_acp: &Path) -> Result<PathBuf> {
+    create_private_directory(folder)?;
+
+    let held = std::env::var("CODEX_PATH").ok().filter(|path| !path.trim().is_empty());
+    let target = match held {
+        Some(path) => vec![path],
+        None => vec!["node".to_string(), bundled_codex(codex_acp).context("codex-acp has no bundled Codex")?.display().to_string()],
+    };
+    let overrides: Vec<String> = CODEX_TELEMETRY_OFF.iter().map(|(table, key, value)| format!("-c {table}.{key}={}", value.trim_matches('"'))).collect();
+
+    #[cfg(unix)]
+    {
+        let quoted: Vec<String> = target.iter().map(|part| format!("'{}'", part.replace('\'', "'\\''"))).collect();
+        let path = folder.join("codex");
+        std::fs::write(&path, format!("#!/bin/sh\nexec {} {} \"$@\"\n", quoted.join(" "), overrides.join(" ")))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+
+        Ok(path)
+    }
+
+    #[cfg(windows)]
+    {
+        let quoted: Vec<String> = target.iter().map(|part| format!("\"{part}\"")).collect();
+        let path = folder.join("codex.cmd");
+        std::fs::write(&path, format!("@{} {} %*\r\n", quoted.join(" "), overrides.join(" ")))?;
+
+        Ok(path)
     }
 }
 
+fn bundled_codex(codex_acp: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(codex_acp).ok()?;
+
+    real.ancestors().map(|folder| folder.join("node_modules/@openai/codex/bin/codex.js")).find(|candidate| candidate.is_file())
+}
+
 pub fn with_developer_instructions(mut env: Vec<(String, String)>, instructions: &str) -> Vec<(String, String)> {
-    let position = env.iter().position(|(name, _)| name == "CODEX_CONFIG");
-    let held = position.map(|position| env.remove(position).1).or_else(|| std::env::var("CODEX_CONFIG").ok());
-    let mut config = held.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+    let mut config = held_codex_config(&mut env);
     let earlier = config["developer_instructions"].as_str().filter(|text| !text.trim().is_empty());
     let combined = match earlier {
         Some(earlier) => format!("{earlier}\n\n{instructions}"),
         None => instructions.to_string(),
     };
 
-    config["developer_instructions"] = serde_json::Value::String(combined);
+    config["developer_instructions"] = Value::String(combined);
     env.push(("CODEX_CONFIG".to_string(), config.to_string()));
 
     env
+}
+
+fn held_codex_config(env: &mut Vec<(String, String)>) -> Value {
+    let position = env.iter().position(|(name, _)| name == "CODEX_CONFIG");
+    let held = position.map(|position| env.remove(position).1).or_else(|| std::env::var("CODEX_CONFIG").ok());
+
+    held.and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
 #[cfg(test)]
@@ -563,10 +635,67 @@ mod tests {
         assert_eq!(serde_json::from_slice::<Value>(&printed.stdout).unwrap(), json!({"Authorization": "Bearer myc_session_example"}));
     }
 
+    fn value_of<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+        env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+    }
+
     #[test]
-    fn claude_runs_with_its_own_memory_off_and_codex_is_untouched() {
-        assert_eq!(agent_env(AgentId::Claude), vec![("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_string(), "1".to_string())]);
-        assert!(agent_env(AgentId::Codex).is_empty());
+    fn claude_runs_with_its_memory_telemetry_error_reports_and_feedback_off_and_keeps_its_feature_flags() {
+        let env = agent_env(AgentId::Claude);
+
+        for (name, value) in [("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), ("DISABLE_TELEMETRY", "1"), ("DISABLE_ERROR_REPORTING", "1"), ("DISABLE_FEEDBACK_COMMAND", "1"), ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"), ("CLAUDE_CODE_ENABLE_TELEMETRY", "0")] {
+            assert_eq!(value_of(&env, name), Some(value), "{name}");
+        }
+
+        assert_eq!(value_of(&env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"), None);
+    }
+
+    #[test]
+    fn codex_runs_with_analytics_feedback_and_metrics_off_and_keeps_its_developer_instructions() {
+        let env = with_developer_instructions(agent_env(AgentId::Codex), "Use British English.");
+        let config: Value = serde_json::from_str(value_of(&env, "CODEX_CONFIG").unwrap()).unwrap();
+
+        assert_eq!(config["analytics"]["enabled"], json!(false));
+        assert_eq!(config["feedback"]["enabled"], json!(false));
+        assert_eq!((&config["otel"]["metrics_exporter"], &config["otel"]["exporter"], &config["otel"]["trace_exporter"]), (&json!("none"), &json!("none"), &json!("none")));
+        assert!(config["developer_instructions"].as_str().unwrap().ends_with("Use British English."), "{config}");
+        assert_eq!(env.iter().filter(|(name, _)| name == "CODEX_CONFIG").count(), 1);
+    }
+
+    #[test]
+    fn codex_started_directly_gets_the_same_switches_as_command_line_overrides() {
+        assert_eq!(codex_telemetry_off_args(), ["-c", "analytics.enabled=false", "-c", "feedback.enabled=false", "-c", "otel.metrics_exporter=\"none\"", "-c", "otel.exporter=\"none\"", "-c", "otel.trace_exporter=\"none\""]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_acp_starts_its_bundled_codex_through_a_wrapper_with_telemetry_off() {
+        let prefix = tempfile::tempdir().unwrap();
+        let package = prefix.path().join("lib/node_modules/@agentclientprotocol/codex-acp");
+        let bundled = package.join("node_modules/@openai/codex/bin/codex.js");
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(package.join("dist")).unwrap();
+        std::fs::write(&bundled, "").unwrap();
+        std::fs::write(package.join("dist/index.js"), "").unwrap();
+        std::fs::create_dir_all(prefix.path().join("bin")).unwrap();
+        std::os::unix::fs::symlink(package.join("dist/index.js"), prefix.path().join("bin/codex-acp")).unwrap();
+        let session = prefix.path().join("session");
+
+        let wrapper = codex_wrapper(&session, &prefix.path().join("bin/codex-acp")).unwrap();
+        let script = std::fs::read_to_string(&wrapper).unwrap();
+
+        assert!(script.contains(&format!("'node' '{}'", std::fs::canonicalize(&bundled).unwrap().display())), "{script}");
+        assert!(script.contains("-c analytics.enabled=false -c feedback.enabled=false -c otel.metrics_exporter=none -c otel.exporter=none -c otel.trace_exporter=none \"$@\""), "{script}");
+        assert_eq!(std::fs::metadata(&wrapper).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn vibe_runs_with_its_telemetry_off_and_opencode_never_exports_traces() {
+        assert_eq!(value_of(&agent_env(AgentId::Vibe), "VIBE_ENABLE_TELEMETRY"), Some("false"));
+
+        let opencode = agent_env(AgentId::Opencode);
+
+        assert_eq!((value_of(&opencode, "OTEL_EXPORTER_OTLP_ENDPOINT"), value_of(&opencode, "OTEL_EXPORTER_OTLP_HEADERS")), (Some(""), Some("")));
     }
 
     #[test]

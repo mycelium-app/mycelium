@@ -1434,6 +1434,13 @@ impl Daemon {
                 env = with_developer_instructions(env, text);
             }
 
+            if agent == AgentId::Codex {
+                match crate::config::codex_wrapper(&self.session_dir(conversation_id), &program) {
+                    Ok(path) => env.push(("CODEX_PATH".to_string(), path.to_string_lossy().into_owned())),
+                    Err(error) => tracing::warn!(conversation = %conversation_id, "Codex starts without its process-wide telemetry switched off: {error:#}"),
+                }
+            }
+
             if let (AgentId::Opencode, Some(provider)) = (agent, &provider) {
                 let file = match &instructions {
                     Some(text) => crate::opencode::write_instructions(&self.session_dir(conversation_id), text).map(Some),
