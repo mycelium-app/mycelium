@@ -104,7 +104,7 @@ class ActivityTest {
         rule.onNodeWithText("4 turns, 3h 12m working").assertExists()
         rule.onNodeWithContentDescription("Tokens per hour, last 7 days. Peak 181M in the hour from 2 Oct 10:00, 182M in total.").assertExists()
         assertEquals(true, shown("~$1,940"))
-        assertEquals(true, shown("3h 12m"))
+        assertEquals(true, shown("3h 3m"))
         assertEquals(true, shown("182M"))
         assertEquals(true, shown("Claude Code"))
         assertEquals(true, shown("claude-opus-5-5"))
