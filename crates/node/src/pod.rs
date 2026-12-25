@@ -24,6 +24,9 @@ pub const AGENT_CONTAINER: &str = "agent";
 pub const WORKSPACE_PATH: &str = "/workspace";
 pub const CREDENTIALS_PATH: &str = "/var/run/mycelium/credentials";
 pub const AGENT_HOME: &str = "/home/agent";
+pub const FIREWALL_CERTIFICATE_ENV: &str = "MYCELIUM_FIREWALL_CERTIFICATE";
+pub const CERTIFICATES_PATH: &str = "/home/agent/.mycelium-certificates.pem";
+const SYSTEM_CERTIFICATES: &str = "/etc/ssl/certs/ca-certificates.crt";
 const BEFORE_OUTPOSTS_POD_PREFIX: &str = "mycelium-session-";
 
 const AGENT_USER: i64 = 1000;
@@ -78,6 +81,7 @@ fn start_script() -> String {
         script.push_str(&format!("if [ -f \"{CREDENTIALS_PATH}/{key}\" ]; then install -m 600 \"{CREDENTIALS_PATH}/{key}\" \"{AGENT_HOME}/{target}\"; fi\n"));
     }
 
+    script.push_str(&format!("if [ -n \"${FIREWALL_CERTIFICATE_ENV}\" ]; then {{ if [ -f {SYSTEM_CERTIFICATES} ]; then cat {SYSTEM_CERTIFICATES}; fi; printf '%s\\n' \"${FIREWALL_CERTIFICATE_ENV}\"; }} > {CERTIFICATES_PATH}; fi\n"));
     script.push_str("cd \"$MYCELIUM_CWD\"\nexec \"$@\"");
 
     script
@@ -520,6 +524,15 @@ mod kube_tests {
         assert!(env.contains(&("CLAUDE_CODE_DISABLE_AUTO_MEMORY".to_string(), "1".to_string())));
         assert!(env.contains(&("MYCELIUM_CWD".to_string(), "/workspace/site".to_string())));
         assert!(env.contains(&("HOME".to_string(), AGENT_HOME.to_string())));
+    }
+
+    #[test]
+    fn the_pod_trusts_the_firewalls_certificate_when_it_is_given_one() {
+        let pod = pod_spec(&config(), node(), conversation(), &launch());
+        let script = &container(&pod).command.as_ref().unwrap()[2];
+
+        assert!(script.contains("if [ -n \"$MYCELIUM_FIREWALL_CERTIFICATE\" ]; then"), "{script}");
+        assert!(script.contains("> /home/agent/.mycelium-certificates.pem; fi\n"), "{script}");
     }
 
     #[test]

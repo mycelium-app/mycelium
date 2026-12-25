@@ -64,6 +64,7 @@ pub struct StartPlan {
     pub first_note: Option<String>,
     pub mcp_servers: Vec<Value>,
     pub mcp_in_claude_options: bool,
+    pub claude_settings: Option<String>,
     pub instructions: Option<String>,
 }
 
@@ -545,6 +546,10 @@ impl SessionState {
             params["_meta"]["claudeCode"] = json!({"options": {"mcpServers": servers}});
         }
 
+        if let Some(settings) = &plan.claude_settings {
+            params["_meta"]["claudeCode"]["options"]["settings"] = json!(settings);
+        }
+
         let Some(resume) = &plan.resume else {
             return self.outgoing_request("session/new", params);
         };
@@ -852,7 +857,7 @@ mod tests {
     }
 
     fn plan(resume: Option<&str>) -> Option<StartPlan> {
-        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, instructions: None })
+        Some(StartPlan { cwd: "/work".into(), resume: resume.map(str::to_string), fork: false, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, claude_settings: None, instructions: None })
     }
 
     fn sent_frames(actions: &[Action]) -> Vec<Value> {
@@ -986,6 +991,18 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_session_is_given_its_settings_by_the_name_of_the_file_that_holds_them() {
+        let mut with_settings = plan(None).unwrap();
+        with_settings.claude_settings = Some("/state/claude-settings.json".into());
+        let mut state = SessionState::new(conversation(), Some(with_settings), 0);
+        state.on_live();
+
+        let actions = state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {"agentCapabilities": {}}}));
+
+        assert_eq!(sent_frames(&actions)[0]["params"]["_meta"], json!({"claudeCode": {"options": {"settings": "/state/claude-settings.json"}}}));
+    }
+
+    #[test]
     fn the_mycelium_mcp_server_is_passed_when_resuming_too() {
         let mut state = SessionState::new(conversation(), plan(Some("abc")), 0);
         state.on_live();
@@ -1021,7 +1038,7 @@ mod tests {
 
     #[test]
     fn a_fork_asks_the_agent_to_fork_the_session_and_adopts_the_session_it_returns() {
-        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, instructions: None });
+        let forking = Some(StartPlan { cwd: "/work".into(), resume: Some("abc".into()), fork: true, model: None, first_note: None, mcp_servers: vec![json!({"type": "http", "name": "mycelium"})], mcp_in_claude_options: false, claude_settings: None, instructions: None });
         let mut state = SessionState::new(conversation(), forking, 0);
         state.on_live();
 

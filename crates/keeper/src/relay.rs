@@ -74,7 +74,8 @@ pub async fn serve(relay: Relay) -> Result<Serving> {
     let token = uuid::Uuid::new_v4().simple().to_string();
     let path = format!("/{token}");
     let url = format!("http://{}{path}", listener.local_addr()?);
-    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().context("prepare the provider relay")?;
+    let trusted = std::env::var_os("NODE_EXTRA_CA_CERTS").and_then(|file| std::fs::read(file).ok()).and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).ok()).unwrap_or_default();
+    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).tls_certs_merge(trusted).build().context("prepare the provider relay")?;
     let running = Arc::new(Running { relay, path, http, stopped: AtomicBool::new(false) });
     let router = Router::new().fallback(forward).with_state(running.clone());
 

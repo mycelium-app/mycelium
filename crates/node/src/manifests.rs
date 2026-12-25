@@ -1,4 +1,5 @@
 use crate::config::DEFAULT_AGENT_IMAGE;
+use crate::firewall::proxy::POD_PROXY_PORT;
 use anyhow::{Result, bail};
 
 pub(crate) const OUTPOST_LABEL: &str = "mycelium.app/outpost";
@@ -155,6 +156,22 @@ spec:
     requests:
       storage: 1Gi
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {name}-proxy
+  namespace: {namespace}
+  labels:
+    {OUTPOST_LABEL}: {name}
+spec:
+  selector:
+    app.kubernetes.io/name: mycelium-node
+    {OUTPOST_LABEL}: {name}
+  ports:
+    - name: proxy
+      port: {POD_PROXY_PORT}
+      targetPort: {POD_PROXY_PORT}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -198,6 +215,8 @@ spec:
               value: {DEFAULT_AGENT_IMAGE}
             - name: MYCELIUM_KUBERNETES_CREDENTIALS_SECRET
               value: {name}-agent-credentials
+            - name: MYCELIUM_KUBERNETES_PROXY_HOST
+              value: {name}-proxy
 {storage_class}          volumeMounts:
 {credential_mount}            - name: state
               mountPath: /var/lib/mycelium
@@ -275,6 +294,15 @@ mod tests {
         assert!(manifests.contains("name: MYCELIUM_KUBERNETES_STORAGE_CLASS\n              value: fast"));
         assert!(manifests.contains("name: MYCELIUM_KUBERNETES_CREDENTIALS_SECRET\n              value: lab-agent-credentials"));
         assert!(manifests.contains("secretName: lab-node-credential"));
+    }
+
+    #[test]
+    fn session_pods_reach_the_firewall_through_a_service_of_their_own_outpost() {
+        let manifests = outpost("lab", "team-a", None);
+        let service = documents(&manifests).into_iter().find(|document| kind_of(document) == "Service").unwrap();
+
+        assert!(service.contains("  name: lab-proxy\n") && service.contains(&format!("    {OUTPOST_LABEL}: lab\n  ports:")), "{service}");
+        assert!(manifests.manifests().unwrap().contains("name: MYCELIUM_KUBERNETES_PROXY_HOST\n              value: lab-proxy"));
     }
 
     fn joining(name: &str) -> Outpost {

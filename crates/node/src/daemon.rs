@@ -5,6 +5,9 @@ use crate::agents::{CLAUDE_CODE_LATEST, cli_update_command, npm_install_into, si
 use crate::usage::{CODEX_USAGE_ENDPOINT, USAGE_ENDPOINT, USAGE_MIN_AGE, UsageCache, VIBE_BILLING_ENDPOINT};
 use crate::instructions::deliver;
 use crate::config::{NodeConfig, agent_command, codex_command, agent_env, config_path, with_developer_instructions};
+use crate::firewall::Firewall;
+use crate::firewall::authority::{Authority, extra_certificates};
+use crate::firewall::proxy::Proxy;
 use crate::join::hostname;
 use crate::link::{Backoff, Liveness, run_link};
 use crate::login::LoginManager;
@@ -25,6 +28,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mycelium_proto::api::KubernetesNode;
 use mycelium_proto::conversation::{AgentId, AgentInfo, LoginInfo, LoginState, SessionPosition};
+use mycelium_proto::firewall::RuleSet;
 use mycelium_proto::link::{AgentProvider, ControlToNode, NodeToControl, ToolFingerprints};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -117,6 +121,9 @@ pub struct Daemon {
     sessions: Mutex<HashMap<Uuid, SessionHandle>>,
     sync_settings: Mutex<HashMap<Uuid, mycelium_proto::link::SyncSettings>>,
     launched_secrets: Mutex<HashMap<Uuid, Vec<(String, String)>>>,
+    firewall: Firewall,
+    relay_port: u16,
+    proxy: Arc<Proxy>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
     waiting_for_install: Mutex<HashMap<Uuid, Vec<ControlToNode>>>,
     logins: LoginManager,
@@ -293,6 +300,13 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     });
     let transcripts = TranscriptFollower::new(options.home.clone(), options.transcript_roots.clone(), config.state_dir.join("transcripts.json"), out.clone());
 
+    let firewall = Firewall::open(&config.state_dir, out.clone());
+    let relay_port = crate::firewall::relay::serve(firewall.clone()).await?;
+    let extra = extra_certificates();
+    let trusted = extra.as_ref().and_then(|text| reqwest::Certificate::from_pem_bundle(text.as_bytes()).ok()).unwrap_or_default();
+    let authority = Authority::open(&config.state_dir, extra.as_deref())?;
+    let reachable_from_pods = config.kubernetes.enabled && config.kubernetes.proxy_host.is_some();
+    let proxy = Proxy::start(firewall.clone(), authority, reqwest::Client::builder().tls_certs_merge(trusted), &config.control_plane, reachable_from_pods).await?;
     let tmux_dir = cfg!(unix).then(|| config.state_dir.join("tmux"));
     let daemon = Arc::new(Daemon {
         logins: LoginManager::new(out.clone(), login_report),
@@ -312,6 +326,9 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         sync_settings: Mutex::new(HashMap::new()),
         working_copy_marks: Mutex::default(),
         launched_secrets: Mutex::new(HashMap::new()),
+        relay_port,
+        proxy,
+        firewall,
         refused_starts: Mutex::new(std::collections::HashSet::new()),
         waiting_for_install: Mutex::default(),
         connected: AtomicBool::new(false),
@@ -677,7 +694,12 @@ impl Daemon {
                     settings.insert(conversation_id, sync);
                 }
             }
-            ControlToNode::SecretsChanged { conversation_id, env } => self.rewrite_secrets(conversation_id, &env),
+            ControlToNode::SecretsChanged { conversation_id, env } => {
+                self.firewall.add_environment(conversation_id, &env);
+                self.rewrite_secrets(conversation_id, &env);
+            }
+            ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, allowances } => self.firewall.update(owner, RuleSet { rules, mycelium_key_prefixes, allowances }),
+            ControlToNode::FirewallAgent { conversation_id, owner, assistant_id, group_id, secret_names } => self.firewall.set_agent(conversation_id, owner, assistant_id, group_id, secret_names),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
             ControlToNode::Prompt { conversation_id, prompt_id, text, attachments } => self.to_running_session(conversation_id, Command::Prompt { prompt_id, text, attachments }),
@@ -1038,6 +1060,7 @@ impl Daemon {
     }
 
     fn close_session(&self, conversation_id: Uuid) {
+        self.firewall.end_session(conversation_id);
         let handle = self.sessions.lock().ok().and_then(|sessions| sessions.get(&conversation_id).cloned()).filter(|handle| !handle.ended());
 
         match handle {
@@ -1129,6 +1152,12 @@ impl Daemon {
 
             let spec = SessionSpec { conversation_id, dir: entry.path(), launch: None, #[cfg(unix)] pods: self.pods.clone() };
             let handle = spawn_session(spec, self.out.clone());
+
+            match handle.ended() {
+                true => self.firewall.end_session(conversation_id),
+                false => self.firewall.restore_session(conversation_id),
+            }
+
             if let Ok(mut sessions) = self.sessions.lock() {
                 sessions.insert(conversation_id, handle);
             }
@@ -1380,6 +1409,7 @@ impl Daemon {
 
             tracing::info!(conversation = %closed, started = %conversation_id, "closing the least recently used session, because the node is at its limit of {} sessions", self.config.max_sessions);
             let _ = self.out.send(NodeToControl::SessionEvicted { conversation_id: *closed });
+            self.firewall.end_session(*closed);
             idle.close();
         }
 
@@ -1398,11 +1428,26 @@ impl Daemon {
         let pod_folder: Option<PathBuf> = None;
         let uses_pods = pod_folder.is_some();
         let mut first_note = None;
+        let mut relayed_servers = Vec::new();
+        let mut claude_settings = None;
         let (env, folder, requested_account, sandbox) = if let Some(folder) = pod_folder {
             let mut env = agent_env(agent);
 
             if let (AgentId::Codex, Some(text)) = (agent, &instructions) {
                 env = with_developer_instructions(env, text);
+            }
+
+            #[cfg(unix)]
+            {
+                let token = self.firewall.start_session(conversation_id, secrets, None);
+
+                match &self.config.kubernetes.proxy_host {
+                    Some(host) => {
+                        env.extend(self.proxy.pod_environment(host, crate::pod::CERTIFICATES_PATH, &token));
+                        env.push((crate::pod::FIREWALL_CERTIFICATE_ENV.to_string(), self.proxy.certificate().to_string()));
+                    }
+                    None => tracing::warn!(conversation = %conversation_id, "this outpost has no proxy_host, so the firewall does not see what its pods send. Apply its manifests again."),
+                }
             }
 
             (env, folder, account, None)
@@ -1428,6 +1473,7 @@ impl Daemon {
                 launched.insert(conversation_id, secrets.clone());
             }
 
+            let environment = secrets.clone();
             env.extend(secrets);
 
             if let (AgentId::Codex, Some(text)) = (agent, &instructions) {
@@ -1517,7 +1563,6 @@ impl Daemon {
                 }
             }
 
-            agent_command = [crate::direnv::exec_prefix(&folder), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
             if sandboxed && crate::git::credentials_in_urls(&folder) {
                 self.refuse(conversation_id, "A team agent does not start in a folder whose git remote URL holds a token or password. Remove it from the URL, then try again.".into());
 
@@ -1527,6 +1572,43 @@ impl Daemon {
             let session_dir = self.session_dir(conversation_id);
             let places = crate::sandbox::Places { home: &self.options.home, state_dir: &self.config.state_dir, config_file: &config_path(), workspace: &folder, session_dir: &session_dir, account_dir: &account_dir };
             let sandbox = sandboxed.then(|| crate::sandbox::rules(&places));
+
+            let token = self.firewall.start_session(conversation_id, environment, Some(&folder));
+            let url = format!("http://127.0.0.1:{}/{token}", self.relay_port);
+            let places = crate::firewall::servers::Places { agent, home: &self.options.home, account_dir: &account_dir, folder: &folder, binary: &self.options.keeper_binary, url: &url };
+            let relayed = crate::firewall::servers::relayed(&places, &env);
+            self.firewall.set_servers(conversation_id, relayed.addresses);
+            relayed_servers = relayed.in_plan;
+            env = crate::firewall::servers::into_environment(agent, env, relayed.in_config);
+
+            let through_proxy = self.proxy.environment(&token);
+            let provider_key = provider.as_ref().and_then(|provider| provider.key.as_deref().map(|key| (provider.address.as_str(), key)));
+            self.firewall.trust_provider(conversation_id, provider_key);
+
+            let proxy_file = match crate::secrets_file::write_named(&session_dir, "firewall.env", &through_proxy) {
+                Ok(file) => file,
+                Err(error) => {
+                    self.refuse(conversation_id, format!("The node could not save the conversation's firewall settings: {error}"));
+
+                    return;
+                }
+            };
+
+            if agent == AgentId::Claude {
+                let variables: serde_json::Map<String, serde_json::Value> = through_proxy.iter().map(|(name, value)| (name.clone(), value.clone().into())).collect();
+                let file = session_dir.join("claude-settings.json");
+
+                if let Err(error) = crate::config::write_private_file(&file, serde_json::json!({"env": variables}).to_string().as_bytes()) {
+                    self.refuse(conversation_id, format!("The node could not save the conversation's firewall settings: {error:#}"));
+
+                    return;
+                }
+
+                claude_settings = Some(file);
+            }
+
+            env.extend(through_proxy);
+            agent_command = [crate::direnv::exec_prefix(&folder, Some(&proxy_file)), pinned(&agent_tools(&self.config.state_dir), agent_command)].concat();
 
             (env, folder, requested_account, sandbox)
         };
@@ -1551,6 +1633,8 @@ impl Daemon {
             self.config.mcp_servers(&mcp_token, tool_fingerprints.as_ref())
         };
 
+        relayed_servers.extend(mcp_servers);
+
         let launch = Launch {
             agent,
             account: requested_account,
@@ -1558,8 +1642,9 @@ impl Daemon {
             agent_command,
             agent_env: env,
             relay: provider.map(crate::opencode::relay),
-            mcp_servers,
+            mcp_servers: relayed_servers,
             mcp_in_claude_options,
+            claude_settings,
             mcp_headers_file,
             instructions: instructions.filter(|_| agent == AgentId::Claude),
             cwd: folder,

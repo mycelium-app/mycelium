@@ -15,6 +15,7 @@ pub mod daemon;
 #[cfg(unix)]
 pub mod environment;
 pub mod files;
+pub mod firewall;
 pub mod git;
 pub mod instructions;
 pub mod join;

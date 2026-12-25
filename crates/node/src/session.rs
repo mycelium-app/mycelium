@@ -40,6 +40,7 @@ pub struct Launch {
     pub relay: Option<Relay>,
     pub mcp_servers: Vec<Value>,
     pub mcp_in_claude_options: bool,
+    pub claude_settings: Option<PathBuf>,
     pub mcp_headers_file: Option<PathBuf>,
     pub instructions: Option<String>,
     pub cwd: PathBuf,
@@ -315,7 +316,7 @@ pub fn spawn_session(spec: SessionSpec, out: mpsc::UnboundedSender<NodeToControl
     let mut state = match saved {
         Some(saved) => SessionState::restore(spec.conversation_id, saved.state, acked_now),
         None => {
-            let plan = spec.launch.as_ref().map(|launch| StartPlan { cwd: launch.cwd.display().to_string(), resume: launch.resume.clone(), fork: launch.fork, model: launch.model.clone(), first_note: launch.first_note.clone(), mcp_servers: launch.mcp_servers.clone(), mcp_in_claude_options: launch.mcp_in_claude_options, instructions: launch.instructions.clone() });
+            let plan = spec.launch.as_ref().map(|launch| StartPlan { cwd: launch.cwd.display().to_string(), resume: launch.resume.clone(), fork: launch.fork, model: launch.model.clone(), first_note: launch.first_note.clone(), mcp_servers: launch.mcp_servers.clone(), mcp_in_claude_options: launch.mcp_in_claude_options, claude_settings: launch.claude_settings.as_ref().map(|file| file.display().to_string()), instructions: launch.instructions.clone() });
 
             SessionState::new(spec.conversation_id, plan, acked_now)
         }
@@ -888,7 +889,7 @@ mod tests {
         std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None }
+        Launch { agent: AgentId::Claude, account: None, keeper_binary: binary, agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, claude_settings: None, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None }
     }
 
     #[cfg(unix)]
@@ -932,7 +933,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_directory_too_deep_for_a_unix_socket_is_refused_with_the_fix() {
         let dir = PathBuf::from("/tmp").join("d".repeat(120));
-        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None };
+        let launch = Launch { agent: AgentId::Claude, account: None, keeper_binary: PathBuf::from("/bin/true"), agent_command: vec![], agent_env: vec![], relay: None, mcp_servers: vec![], mcp_in_claude_options: false, claude_settings: None, mcp_headers_file: None, instructions: None, cwd: PathBuf::from("/"), resume: None, fork: false, model: None, first_note: None, sandbox: None };
 
         let error = launch_keeper(&dir, &launch).await.unwrap_err().to_string();
 
