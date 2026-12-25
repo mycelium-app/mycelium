@@ -33,12 +33,16 @@ async fn swarm() -> Swarm {
     swarm
 }
 
+async fn enable_groups(server: &Server, groups: &[Uuid]) -> Value {
+    let (status, settings) = server.user.json(server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 5_000_000, "enabled_groups": groups}))).await;
+    assert_eq!(status, 200, "{settings}");
+
+    settings
+}
+
 impl Swarm {
     async fn enable(&self, groups: &[Uuid]) -> Value {
-        let (status, settings) = self.server.user.json(self.server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 5_000_000, "enabled_groups": groups}))).await;
-        assert_eq!(status, 200, "{settings}");
-
-        settings
+        enable_groups(&self.server, groups).await
     }
 
     async fn call(&self, conversation: Uuid, tool: &str, arguments: Value) -> Value {
@@ -597,8 +601,13 @@ async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_
     .await;
     let mut link = server.online_node_as("willow", "0.34.170").await;
     let overseer = team::team_agent(&server, &mut link).await;
-    let idle = working_conversation(&server, &mut link, "Triage atlas", "/work/slop/app").await;
-    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
+    let slop = group(&server, "Slop", "/work/slop").await;
+    enable_groups(&server, &[slop]).await;
+    let idle = server.create_conversation(link.id, Some("Triage the atlas issues")).await.id;
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { conversation_id, .. } if *conversation_id == idle).then_some(())).await;
+    link.start_session(idle, "acp-2").await;
+    team::next_prompt(&mut link, idle).await;
+    sqlx::query("update conversations set title = 'Triage atlas', cwd = '/work/slop/app', managed_by = $2 where id = $1").bind(idle).bind(overseer.conversation).execute(&server.pool).await.unwrap();
     link.send(NodeToControl::WorkingCopy { conversation_id: idle, copy: json!({"branch": "triage-atlas", "head": "0123456789abcdef0123456789abcdef01234567", "changed_files": 3, "unmerged_commits": 2, "patch": "", "bundle": null, "ignored_files": []}) }).await;
     team::end_turn(&server, &mut link, idle, "end_turn").await;
     events_were(&server, idle, 600).await;
@@ -631,6 +640,8 @@ async fn an_idle_agent_with_uncommitted_changes_shows_how_long_it_has_idled_and_
 async fn a_running_turn_shows_how_long_it_has_been_silent_and_the_command_it_is_running() {
     let server = Server::start_with(|config| config.clock = noon).await;
     let mut link = server.online_node("willow").await;
+    let slop = group(&server, "Slop", "/work/slop").await;
+    enable_groups(&server, &[slop]).await;
     let running = working_conversation(&server, &mut link, "Fix billing export", "/work/slop/app").await;
     let updates = [
         json!({"sessionUpdate": "tool_call", "toolCallId": "first", "title": "git fetch", "kind": "execute", "status": "pending", "rawInput": {"command": "git fetch"}}),
