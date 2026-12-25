@@ -3,6 +3,8 @@ package mycelium.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.height
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
@@ -46,6 +49,7 @@ import mycelium.ui.LocalTouch
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
+import mycelium.ui.Tokens
 import org.junit.After
 import org.junit.Rule
 import kotlin.test.Test
@@ -405,6 +409,25 @@ class SwarmTest {
         onNodeWithText("Try again").performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, requests.count { it.first == "POST /api/v1/swarm/posts" })
+    }
+
+    private fun ComposeUiTest.textColour(text: String): Color {
+        val layouts = mutableListOf<TextLayoutResult>()
+
+        onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+
+        return layouts.single().layoutInput.style.color
+    }
+
+    @Test
+    fun anAgentsPostIsMutedOnTheBoardAndAPersonsPostIsNot() = swarm {
+        onNodeWithText("Post").performClick()
+        onNodeWithContentDescription("Post to the swarm board").performTextInput("Pause the gardener over the holidays")
+        onNodeWithContentDescription("Post to the swarm board").performImeAction()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Pause the gardener over the holidays").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(Tokens.Dark.textMuted, textColour("Started Flake hunter for ledger: CI failed 6 times this week."))
+        assertEquals(Tokens.Dark.text, textColour("Pause the gardener over the holidays"))
     }
 
     @Test
