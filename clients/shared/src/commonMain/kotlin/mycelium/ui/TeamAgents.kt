@@ -24,10 +24,6 @@ import mycelium.api.Duty
 import mycelium.api.DutyResult
 import mycelium.api.PickUpRequest
 import mycelium.api.PutDutyRequest
-import mycelium.api.OutlineAccount
-import mycelium.api.OutlineCollection
-import mycelium.api.PutRolesLocation
-import mycelium.api.RolesLocation
 import mycelium.api.Swarm
 import mycelium.api.TeamRole
 import mycelium.state.AppState
@@ -85,9 +81,6 @@ fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () ->
     var role by remember { mutableStateOf<TeamRole?>(null) }
     var name by remember { mutableStateOf("") }
     var projects by remember(groupId) { mutableStateOf(state.projects.values.filter { groupId != null && it.groupId == groupId }.map { it.id }.toSet()) }
-    var location by remember { mutableStateOf<RolesLocation?>(null) }
-    var locationRead by remember { mutableStateOf(false) }
-    var changingLocation by remember { mutableStateOf(false) }
     var duty by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var dutyError by remember { mutableStateOf<String?>(null) }
@@ -96,21 +89,6 @@ fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () ->
     val projectChoices = state.projects.values.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) }
 
     LaunchedEffect(Unit) {
-        loading {
-            location = store.api.teamRolesLocation()
-            locationRead = true
-
-            if (location != null) {
-                roles = store.api.teamRoles()
-            }
-        }
-    }
-
-    fun locate(chosen: RolesLocation) {
-        location = chosen
-        changingLocation = false
-        roles = null
-        role = null
         loading { roles = store.api.teamRoles() }
     }
 
@@ -136,6 +114,7 @@ fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () ->
             val request = PutDutyRequest(
                 text = duty.trim(),
                 role = chosen?.name,
+                rolePageId = chosen?.pageId,
                 wakeEverySeconds = chosen?.wakeEverySeconds,
                 fiveHourLimit = chosen?.fiveHourLimit,
                 weeklyLimit = chosen?.weeklyLimit,
@@ -167,39 +146,24 @@ fun NewAgentDialog(store: Store, state: AppState, swarm: Swarm, onDismiss: () ->
         }
 
         Column(dialogBody(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S4)) {
-            val shownLocation = location.takeUnless { changingLocation }
-
-            Label(shownLocation?.let { "Roles are documents under Team in ${it.collectionName} on ${it.integrationName}. Add a document there to add a role." } ?: "Roles are documents under Team in an Outline collection. Choose where they live.", style = Tokens.Type.Meta, color = colors.textMuted)
+            Label("Roles are pages under Team in Swarm, in the knowledge base. Add a page there to add a role.", style = Tokens.Type.Meta, color = colors.textMuted)
 
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                 FieldHeading("Role")
 
                 loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
 
-                if (locationRead && shownLocation == null) {
-                    RolesLocationPicker(store, location, ::locate)
-                }
-
-                if (shownLocation != null && roles == null && loading.running) {
-                    Label("Reading the roles from Outline", style = Tokens.Type.Meta, color = colors.textMuted)
-                }
-
-                if (shownLocation != null && roles?.isEmpty() == true) {
-                    Label("${shownLocation.collectionName} has no roles yet.", style = Tokens.Type.Meta, color = colors.textMuted)
-                    MyButton({ loading { roles = store.api.addBaseTeamRoles() } }, text = "Add the four base roles here", variant = ButtonVariant.Outline)
+                if (roles == null && loading.running) {
+                    Label("Reading the roles", style = Tokens.Type.Meta, color = colors.textMuted)
                 }
 
                 for (option in roles.orEmpty()) {
-                    RadioRow(role?.name == option.name, { pick(option) }, bordered = true) {
+                    RadioRow(role?.pageId == option.pageId, { pick(option) }, bordered = true) {
                         Column(Modifier.weight(1f)) {
                             Label(option.name)
                             option.description?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
                         }
                     }
-                }
-
-                if (shownLocation != null) {
-                    MyButton({ changingLocation = true }, text = "Change where roles live", muted = true, size = ButtonSize.Sm, flush = true)
                 }
             }
 
@@ -277,7 +241,7 @@ fun DutySettings(store: Store, state: AppState, assistant: Assistant) {
         }
 
         runner {
-            val request = PutDutyRequest(text.trim(), saved.role, every, fiveHour, weekly, cap, WakeKinds.map { it.first }.filter { it in wakeOn }, saved.projectIds, saved.branchPrefix, comment, digest)
+            val request = PutDutyRequest(text.trim(), saved.role, saved.rolePageId, every, fiveHour, weekly, cap, WakeKinds.map { it.first }.filter { it in wakeOn }, saved.projectIds, saved.branchPrefix, comment, digest)
 
             store.setDuty(assistant.id) { store.api.putDuty(assistant.id, request) }
         }
@@ -288,7 +252,7 @@ fun DutySettings(store: Store, state: AppState, assistant: Assistant) {
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                 FieldHeading("Role")
                 Label(role)
-                Label("From Outline, Agents/Team/$role. Changes there apply at the next round.", style = Tokens.Type.Meta, color = colors.textMuted)
+                Label("From its page in the knowledge base. Changes there apply at the next round.", style = Tokens.Type.Meta, color = colors.textMuted)
             }
         }
 
@@ -437,84 +401,3 @@ private fun ResultRow(store: Store, state: AppState, assistant: Assistant, resul
 }
 
 internal fun teamSubtitle(state: AppState, duty: Duty?): String? = duty?.let { listOf("Team", projectNames(state, it.projectIds)).filter(String::isNotEmpty).joinToString(" · ") }
-
-
-@Composable
-internal fun RolesLocationPicker(store: Store, current: RolesLocation?, onSet: (RolesLocation) -> Unit) {
-    val colors = MyTheme.colors
-    var outlines by remember { mutableStateOf<List<OutlineAccount>?>(null) }
-    var account by remember(current) { mutableStateOf(current?.integrationId) }
-    var collections by remember { mutableStateOf<List<OutlineCollection>?>(null) }
-    val loading = rememberAction()
-    val saving = rememberAction()
-
-    LaunchedEffect(Unit) {
-        loading { outlines = store.api.teamRoleOutlines() }
-    }
-
-    LaunchedEffect(account) {
-        collections = null
-        account?.let { chosen -> loading { collections = store.api.teamRoleCollections(chosen) } }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
-        saving.failure?.let { ErrorBanner(it, onDismiss = { saving.failure = null }) }
-
-        if (outlines?.isEmpty() == true) {
-            Label("Add an Outline integration in Settings, Integrations, then choose it here.", style = Tokens.Type.Meta, color = colors.textMuted)
-
-            return@Column
-        }
-
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                Label("Outline account", style = Tokens.Type.Meta, color = colors.textMuted)
-                OptionMenu(
-                    "Outline account",
-                    outlines.orEmpty().map { Choice(it.id, it.name) },
-                    account,
-                    { account = it },
-                    buttonText = outlines?.firstOrNull { it.id == account }?.name ?: "Choose an account",
-                    variant = ButtonVariant.Outline,
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                Label("Collection", style = Tokens.Type.Meta, color = colors.textMuted)
-                OptionMenu(
-                    "Collection",
-                    collections.orEmpty().map { Choice(it.id, it.name) },
-                    current?.collectionId?.takeIf { current.integrationId == account },
-                    { id -> account?.let { chosen -> saving { onSet(store.api.putTeamRolesLocation(PutRolesLocation(chosen, id))) } } },
-                    buttonText = collections?.firstOrNull { it.id == current?.collectionId && current.integrationId == account }?.name ?: if (account == null) "Choose an account first" else "Choose a collection",
-                    variant = ButtonVariant.Outline,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun TeamSettings(store: Store) {
-    val colors = MyTheme.colors
-    var location by remember { mutableStateOf<RolesLocation?>(null) }
-    var read by remember { mutableStateOf(false) }
-    val loading = rememberAction()
-
-    LaunchedEffect(Unit) {
-        loading {
-            location = store.api.teamRolesLocation()
-            read = true
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        SectionTitle("Where roles live")
-        loading.failure?.let { ErrorBanner(it, onDismiss = { loading.failure = null }) }
-
-        if (read) {
-            RolesLocationPicker(store, location) { location = it }
-        }
-    }
-}

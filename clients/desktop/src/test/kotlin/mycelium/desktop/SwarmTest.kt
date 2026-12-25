@@ -109,8 +109,6 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings
-            path.endsWith("/team-roles/location") -> HttpStatusCode.OK to "null"
-            path.endsWith("/team-roles/outlines") -> HttpStatusCode.OK to """[{"id":"o-docs","name":"Personal docs"}]"""
             path.endsWith("/swarm") -> HttpStatusCode.OK to SwarmJson
             path.endsWith("/assistants") -> HttpStatusCode.OK to "[$OverseerAssistant]"
             path.endsWith("/groups") -> HttpStatusCode.OK to "[$SlopGroup,$InfraGroup,$PersonalGroup]"

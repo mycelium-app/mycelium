@@ -205,6 +205,7 @@ data class AssistantDuty(
 data class Duty(
     val text: String,
     val role: String? = null,
+    @SerialName("role_page_id") val rolePageId: String? = null,
     val state: String,
     val paused: Boolean = false,
     @SerialName("sleep_until") val sleepUntil: String? = null,
@@ -225,6 +226,7 @@ data class Duty(
 data class PutDutyRequest(
     val text: String,
     val role: String? = null,
+    @SerialName("role_page_id") val rolePageId: String? = null,
     @SerialName("wake_every_seconds") val wakeEverySeconds: Int? = null,
     @SerialName("five_hour_limit") val fiveHourLimit: Double? = null,
     @SerialName("weekly_limit") val weeklyLimit: Double? = null,
@@ -255,6 +257,7 @@ data class PickUpRequest(val agent: String)
 
 @Serializable
 data class TeamRole(
+    @SerialName("page_id") val pageId: String,
     val name: String,
     val path: String,
     val description: String? = null,
@@ -268,17 +271,3 @@ data class TeamRole(
     @SerialName("comment_write_up") val commentWriteUp: Boolean? = null,
     @SerialName("post_digest") val postDigest: Boolean? = null,
 )
-
-@Serializable
-data class OutlineAccount(val id: String, val name: String)
-
-@Serializable
-data class RolesLocation(
-    @SerialName("integration_id") val integrationId: String,
-    @SerialName("collection_id") val collectionId: String,
-    @SerialName("integration_name") val integrationName: String = "",
-    @SerialName("collection_name") val collectionName: String = "",
-)
-
-@Serializable
-data class PutRolesLocation(@SerialName("integration_id") val integrationId: String, @SerialName("collection_id") val collectionId: String)
