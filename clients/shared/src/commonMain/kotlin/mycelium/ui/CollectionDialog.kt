@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import mycelium.api.Group
 import mycelium.api.KnowledgeCollection
 import mycelium.state.AppState
 import mycelium.state.Store
@@ -76,7 +75,7 @@ internal fun CollectionDialog(store: Store, state: AppState, collection: Knowled
                     verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
                 ) {
                     for (group in state.groups.values.sortedBy { it.name.lowercase() }) {
-                        GroupTick(group, colours[group.id] ?: colors.textMuted, group.id in chosen) { chosen = if (group.id in chosen) chosen - group.id else chosen + group.id }
+                        NameTick(group.name, colours[group.id] ?: colors.textMuted, group.id in chosen) { chosen = if (group.id in chosen) chosen - group.id else chosen + group.id }
                     }
                 }
             }
@@ -92,7 +91,7 @@ internal fun CollectionDialog(store: Store, state: AppState, collection: Knowled
 }
 
 @Composable
-private fun GroupTick(group: Group, colour: Color, ticked: Boolean, onToggle: () -> Unit) {
+internal fun NameTick(name: String, colour: Color, ticked: Boolean, onToggle: () -> Unit) {
     val colors = MyTheme.colors
 
     Row(
@@ -105,7 +104,7 @@ private fun GroupTick(group: Group, colour: Color, ticked: Boolean, onToggle: ()
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Dot(colour, size = Tokens.Space.S2)
-        Label(group.name, color = if (ticked) colors.text else colors.textMuted, maxLines = 1)
+        Label(name, color = if (ticked) colors.text else colors.textMuted, maxLines = 1)
 
         if (ticked) {
             Icon(MyIcon.Check, colors.text, Tokens.Size.IconSm)

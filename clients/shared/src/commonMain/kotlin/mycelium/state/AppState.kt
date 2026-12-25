@@ -248,6 +248,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.ArtifactCommentAdded -> state
 
     is StreamMessage.KnowledgeChanged -> state
+    is StreamMessage.FirewallEventAdded -> state
+    is StreamMessage.FirewallRulesChanged -> state
 
     is StreamMessage.InstructionProposalChanged -> state.copy(instructionProposals = state.instructionProposals + (message.proposal.id to message.proposal))
 

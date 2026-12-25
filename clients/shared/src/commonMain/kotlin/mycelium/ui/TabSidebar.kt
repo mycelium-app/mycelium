@@ -33,7 +33,7 @@ internal fun SidebarHeading(text: String, action: (@Composable () -> Unit)? = nu
 }
 
 @Composable
-internal fun SidebarItem(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, count: Int = 0, busy: Boolean = false, detail: String? = null, description: String = listOfNotNull(text, count.takeIf { it > 0 }, detail).joinToString(", "), leading: @Composable () -> Unit) {
+internal fun SidebarItem(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, count: Int = 0, busy: Boolean = false, detail: String? = null, description: String = listOfNotNull(text, count.takeIf { it > 0 }, detail).joinToString(", "), leading: (@Composable () -> Unit)? = null) {
     val colors = MyTheme.colors
     val state = if (busy) "Saving" else if (selected) "Selected" else "Not selected"
 
@@ -46,7 +46,10 @@ internal fun SidebarItem(text: String, selected: Boolean, onClick: () -> Unit, m
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(Tokens.Size.IconMd), contentAlignment = Alignment.Center) { leading() }
+        if (leading != null) {
+            Box(Modifier.size(Tokens.Size.IconMd), contentAlignment = Alignment.Center) { leading() }
+        }
+
         Label(text, Modifier.weight(1f), color = if (busy) colors.textMuted else colors.text, maxLines = 1)
 
         if (count > 0) {

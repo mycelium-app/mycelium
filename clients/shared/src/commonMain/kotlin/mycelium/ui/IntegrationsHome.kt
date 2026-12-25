@@ -190,7 +190,7 @@ private fun CardGrid(items: List<Integration>, actions: IntegrationActions) {
 }
 
 @Composable
-fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions, onAdd: () -> Unit, onActivity: () -> Unit, access: @Composable () -> Unit) {
+fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions, onAdd: () -> Unit, access: @Composable () -> Unit) {
     val colors = MyTheme.colors
     var showingAccess by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -206,7 +206,6 @@ fun IntegrationsHome(servers: List<ChatToolServer>, actions: IntegrationActions,
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Integrations", Modifier.weight(1f), maxLines = 1)
-            MyButton(onActivity, text = "Activity", icon = MyIcon.Activity, variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             MyButton(onAdd, text = "Add integration", icon = MyIcon.Plus, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
         }
 

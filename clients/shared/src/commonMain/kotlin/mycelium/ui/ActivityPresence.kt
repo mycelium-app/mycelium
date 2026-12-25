@@ -17,6 +17,7 @@ private fun elsewhereLabel(route: Route): String = when (route) {
     Route.Archive -> "History"
     Route.Inbox -> "Inbox"
     is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> "Artefacts"
+    is Route.Firewall -> "Firewall"
     is Route.Activity -> "Activity"
     is Route.UsageHistory -> "Usage"
     Route.Assistants, Route.NewAssistant, is Route.AssistantSettings -> "Assistants"
