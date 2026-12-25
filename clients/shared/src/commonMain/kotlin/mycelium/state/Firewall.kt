@@ -33,6 +33,7 @@ data class FirewallState(
     val complete: Set<FirewallFilter> = emptySet(),
     val today: Int = 0,
     val allowances: List<FirewallAllowance> = emptyList(),
+    val todayByRule: Map<String, Int> = emptyMap(),
 )
 
 val FirewallRule.builtIn: Boolean get() = kind != CustomRule
@@ -53,8 +54,8 @@ fun FirewallState.eventsFor(filter: FirewallFilter): List<FirewallEvent> {
 }
 
 fun FirewallState.allowanceFor(event: FirewallEvent): FirewallAllowance? = allowances
-    .filter { it.ruleId == event.ruleId && if (event.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
-    .let { ofAgent -> ofAgent.firstOrNull { !it.once } ?: ofAgent.firstOrNull { it.destination == event.destination } }
+    .filter { it.ruleId == event.ruleId && it.destination == event.destination && if (event.assistantId != null) it.assistantId == event.assistantId else it.conversationId == event.conversationId }
+    .minByOrNull { it.once }
 
 val FirewallAllowance.saved: Boolean get() = !id.startsWith(PendingPrefix)
 
@@ -73,7 +74,7 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
     suspend fun refreshRules() {
         val listed = api.firewallRules()
 
-        mutableState.update { current -> current.copy(rules = listed.rules + current.rules.orEmpty().filterNot { it.saved }, allowances = listed.allowances + current.allowances.filterNot { it.saved }) }
+        mutableState.update { current -> current.copy(rules = listed.rules + current.rules.orEmpty().filterNot { it.saved }, allowances = listed.allowances + current.allowances.filterNot { it.saved }, todayByRule = listed.today) }
     }
 
     fun rulesChanged() {
@@ -137,12 +138,20 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
 
     fun eventAdded(event: FirewallEvent) {
         mutableState.update { current ->
-            current.copy(events = current.events + (event.id to event), today = if (event.id in current.events) current.today else current.today + 1)
+            if (event.id in current.events) {
+                current.copy(events = current.events + (event.id to event))
+            } else {
+                current.copy(
+                    events = current.events + (event.id to event),
+                    today = current.today + 1,
+                    todayByRule = current.todayByRule + (event.ruleId to (current.todayByRule[event.ruleId] ?: 0) + 1),
+                )
+            }
         }
     }
 
     fun allow(event: FirewallEvent, once: Boolean) {
-        val shown = FirewallAllowance(PendingPrefix + newClientId(), event.ruleId, event.assistantId, event.conversationId.takeIf { event.assistantId == null }, event.destination.takeIf { once }, once)
+        val shown = FirewallAllowance(PendingPrefix + newClientId(), event.ruleId, event.assistantId, event.conversationId.takeIf { event.assistantId == null }, event.destination, once)
 
         rowActions.run(RowVerb.Allow, mapOf(event.id to event.label), noun = "event") {
             mutableState.update { it.copy(allowances = it.allowances + shown) }
@@ -159,14 +168,16 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         }
     }
 
-    fun stopAllowing(event: FirewallEvent, allowance: FirewallAllowance) {
-        rowActions.run(RowVerb.StopAllowing, mapOf(allowance.id to event.label), noun = "event") {
+    fun stopAllowing(title: String, allowance: FirewallAllowance) {
+        val position = mutableState.value.allowances.indexOfFirst { it.id == allowance.id }
+
+        rowActions.run(RowVerb.StopAllowing, mapOf(allowance.id to title), noun = "allowance") {
             mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == allowance.id }) }
 
             try {
                 api.deleteFirewallAllowance(allowance.id)
             } catch (failure: Exception) {
-                mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == allowance.id } + allowance) }
+                mutableState.update { state -> state.copy(allowances = state.allowances.filterNot { it.id == allowance.id }.toMutableList().apply { add(position.coerceIn(0, size), allowance) }) }
 
                 throw failure
             }

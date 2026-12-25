@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +31,13 @@ import androidx.compose.ui.unit.dp
 import mycelium.api.ActionBlock
 import mycelium.api.ActionLog
 import mycelium.api.ActionRedact
+import mycelium.api.AgentSecretsRule
+import mycelium.api.EmailsRule
+import mycelium.api.EnvValuesRule
 import mycelium.api.EveryAgent
+import mycelium.api.FirewallAllowance
 import mycelium.api.FirewallRule
+import mycelium.api.MyceliumKeysRule
 import mycelium.api.RuleScope
 import mycelium.api.ScopeOnly
 import mycelium.api.WayOutgoing
@@ -40,9 +46,18 @@ import mycelium.state.Store
 import mycelium.state.builtIn
 import mycelium.state.rulesOf
 import mycelium.state.saved
+import mycelium.state.utcStamp
 
 private const val FirewallRulesList = "firewall-rules"
 private const val ScopeLabel = "Applies to"
+private val RulesWidth = 1080.dp
+private val BuiltInMatches = mapOf(
+    MyceliumKeysRule to "Every key Mycelium issued",
+    AgentSecretsRule to "Secrets set for that agent",
+    EnvValuesRule to "Values in the agent's project .env",
+    EmailsRule to "Any email address",
+)
+private val OwnValueRules = setOf(AgentSecretsRule, EnvValuesRule)
 private val RuleActions = listOf("Block" to ActionBlock, "Redact" to ActionRedact, "Log" to ActionLog)
 
 private sealed interface RuleDialogOf {
@@ -51,19 +66,40 @@ private sealed interface RuleDialogOf {
     data class Existing(val rule: FirewallRule) : RuleDialogOf
 }
 
-private fun actionName(action: String): String = RuleActions.first { it.second == action }.first
-
 private fun actionText(rule: FirewallRule): String =
-    if (rule.networkAction == rule.mcpAction) actionName(rule.networkAction) else "${actionDone(rule.networkAction)} on network · ${actionDone(rule.mcpAction)} on MCP"
+    if (rule.networkAction == rule.mcpAction) actionDone(rule.networkAction) else "${actionDone(rule.networkAction)} on network · ${actionDone(rule.mcpAction)} on MCP"
 
-private fun scopeText(scope: RuleScope, state: AppState): String {
-    if (scope.type != ScopeOnly) {
-        return "All agents"
+private fun scopeText(rule: FirewallRule, state: AppState): String {
+    if (rule.scope.type != ScopeOnly) {
+        return if (rule.kind in OwnValueRules) "Each its own" else "All"
     }
 
-    val names = scope.groups.mapNotNull { state.groups[it]?.name } + scope.assistants.mapNotNull { state.assistants[it]?.name }
+    val names = rule.scope.groups.mapNotNull { state.groups[it]?.name } + rule.scope.assistants.mapNotNull { state.assistants[it]?.name }
 
-    return names.joinToString(", ").ifEmpty { "No agents" }
+    return names.joinToString(", ").ifEmpty { "None" }
+}
+
+@Composable
+private fun AllowanceRow(store: Store, state: AppState, rule: FirewallRule, allowance: FirewallAllowance, colours: Map<String?, Color>) {
+    val colors = MyTheme.colors
+    val agent = agentOf(allowance.assistantId, allowance.conversationId, state, allowance.agentName)
+    val since = allowance.createdAt?.let { "since ${utcStamp(it, LocalClock.current.now())}" }
+
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = rowHeight()).padding(start = Tokens.Space.S8, end = Tokens.Space.S2, top = Tokens.Space.S1, bottom = Tokens.Space.S1),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2_5),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2_5), itemVerticalAlignment = Alignment.CenterVertically) {
+            Label("Allowed", style = Tokens.Type.Meta, color = colors.textMuted)
+            AgentName(agent, colours)
+            Label(listOfNotNull(allowance.destination, since).joinToString(" · "), style = Tokens.Type.Meta, color = colors.textMuted)
+        }
+
+        if (allowance.saved) {
+            MyButton({ store.firewall.stopAllowing(agent.name, allowance) }, text = "Remove", description = "Remove ${agent.name} from ${rule.name}", size = ButtonSize.Sm, muted = true)
+        }
+    }
 }
 
 @Composable
@@ -74,7 +110,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
     val colours = collectionGroupColours(store, state)
     var dialog by remember(way) { mutableStateOf<RuleDialogOf?>(null) }
     val title = if (way == WayOutgoing) "Outgoing rules" else "Incoming rules"
-    val rules = firewall.rulesOf(way)
+    val rows = firewall.rulesOf(way).flatMap { rule -> listOf<Pair<FirewallRule, FirewallAllowance?>>(rule to null) + firewall.allowances.filter { it.ruleId == rule.id && !it.once }.map { rule to it } }
     val load = { store.load(FirewallRulesList) { store.firewall.refreshRules() } }
 
     LaunchedEffect(state.streamOpenings) { load() }
@@ -84,45 +120,68 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
             OpenListButton(FirewallSections)
             BarTitle(title)
             Spacer(Modifier.weight(1f))
-            MyButton({ dialog = RuleDialogOf.New }, text = "New rule", icon = MyIcon.Plus, variant = ButtonVariant.Primary, size = ButtonSize.Sm)
+            MyButton({ dialog = RuleDialogOf.New }, text = "New rule", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
 
         if (firewall.rules == null && FirewallRulesList in loadFailures) {
             LoadFailedState("the rules", load, Modifier.weight(1f).fillMaxWidth())
-        } else if (rules.isEmpty()) {
+        } else if (rows.isEmpty()) {
             Label(if (firewall.rules == null) "Loading rules." else "No rules yet.", Modifier.padding(Tokens.Space.S4), color = colors.textMuted)
         } else {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2)) {
                 Table(
                     listOf(
                         Col("Rule", 120.dp, weight = 1f),
-                        Col("Text to match", 96.dp, max = 260.dp, priority = 1),
-                        Col("Action", 56.dp, max = 260.dp, overflow = Overflow.Wrap),
-                        Col(ScopeLabel, 72.dp, max = 260.dp, priority = 1),
-                        Col("State", 32.dp, rigid = true),
+                        Col("Matches", 96.dp, max = 260.dp, priority = 1),
+                        Col("Agents", 72.dp, max = 260.dp, priority = 1),
+                        Col("Action", 88.dp, max = 320.dp, overflow = Overflow.Wrap),
+                        Col("Today", 40.dp, numeric = true, priority = 1),
                     ),
-                    rules.size,
+                    rows.size,
                     { row, column ->
-                        val rule = rules[row]
+                        val (rule, _) = rows[row]
 
                         when (column) {
                             0 -> TableCell.Text(rule.name)
-                            1 -> TableCell.Text(rule.pattern.orEmpty(), Tokens.Type.Code)
-                            2 -> if (rule.networkAction == rule.mcpAction) {
-                                TableCell.Slot(actionText(rule), Tokens.Space.S3) { Tag(actionText(rule), colour = actionColour(rule.networkAction)) }
+                            1 -> rule.pattern?.let { TableCell.Text(it, Tokens.Type.Code, colors.textMuted) } ?: TableCell.Text(BuiltInMatches[rule.kind].orEmpty(), Tokens.Type.Meta, colors.textMuted)
+                            2 -> TableCell.Text(scopeText(rule, state))
+                            3 -> if (!rule.enabled) {
+                                TableCell.Text("Off", Tokens.Type.Meta, colors.textMuted)
+                            } else if (rule.networkAction == rule.mcpAction) {
+                                TableCell.Slot(actionText(rule), Tokens.Space.S3) { ActionBadge(rule.networkAction) }
                             } else {
-                                TableCell.Text(actionText(rule), Tokens.Type.Meta)
+                                TableCell.Slot(actionText(rule), Tokens.Space.S8) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+                                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1),
+                                        itemVerticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ActionBadge(rule.networkAction)
+                                        Label("on network ·", style = Tokens.Type.Meta)
+                                        ActionBadge(rule.mcpAction)
+                                        Label("on MCP", style = Tokens.Type.Meta)
+                                    }
+                                }
                             }
-                            3 -> TableCell.Text(scopeText(rule.scope, state), color = colors.textMuted)
-                            else -> TableCell.Text(if (rule.enabled) "On" else "Off", color = colors.textMuted)
+                            else -> TableCell.Text((firewall.todayByRule[rule.id] ?: 0).toString(), Tokens.Type.Meta)
                         }
                     },
+                    Modifier.widthIn(max = RulesWidth),
                     lazy = false,
                     card = false,
                     centred = true,
-                    rowKey = { rules[it].id },
-                    onRow = { index -> rules[index].takeIf { it.saved }?.let { dialog = RuleDialogOf.Existing(it) } },
-                    rowDescription = { "${rules[it].name}, ${actionText(rules[it])}, ${scopeText(rules[it].scope, state)}, ${if (rules[it].enabled) "on" else "off"}" },
+                    rowKey = { index -> rows[index].let { (rule, allowance) -> allowance?.id ?: rule.id } },
+                    onRow = { index -> rows[index].first.takeIf { it.saved }?.let { dialog = RuleDialogOf.Existing(it) } },
+                    rowDescription = { index -> rows[index].first.let { rule -> "${rule.name}, ${actionText(rule)}, agents: ${scopeText(rule, state)}, ${if (rule.enabled) "on" else "off"}" } },
+                    rowSpan = { index ->
+                        val (rule, allowance) = rows[index]
+
+                        if (allowance == null) {
+                            null
+                        } else {
+                            { AllowanceRow(store, state, rule, allowance, colours) }
+                        }
+                    },
                 )
             }
         }
@@ -139,7 +198,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
 private fun ActionChoice(name: String, action: String, onChoose: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
         Label(name, style = Tokens.Type.MetaStrong, color = MyTheme.colors.textMuted)
-        Segmented(RuleActions.map { it.first }, actionName(action), { label -> onChoose(RuleActions.first { it.first == label }.second) }, groupLabel = name)
+        Segmented(RuleActions.map { it.first }, RuleActions.first { it.second == action }.first, { label -> onChoose(RuleActions.first { it.first == label }.second) }, groupLabel = name)
     }
 }
 

@@ -62,13 +62,13 @@ private val DetailBesideFrom = 840.dp
 private val RoomyFrom = 1000.dp
 private val FiltersInBarFrom = 640.dp
 
-private data class EventAgent(val name: String, val groupId: String?)
+internal data class FirewallAgent(val name: String, val groupId: String?)
 
-private fun agentOf(event: FirewallEvent, state: AppState): EventAgent {
-    val assistant = event.assistantId?.let { state.assistants[it] }
-    val conversation = state.conversations[event.conversationId]
+internal fun agentOf(assistantId: String?, conversationId: String?, state: AppState, otherwise: String = ""): FirewallAgent {
+    val assistant = assistantId?.let { state.assistants[it] }
+    val conversation = conversationId?.let { state.conversations[it] }
 
-    return EventAgent(assistant?.name ?: conversation?.title ?: "An agent", assistant?.groupId ?: conversation?.groupId)
+    return FirewallAgent(assistant?.name ?: conversation?.title ?: otherwise.ifEmpty { "An agent" }, assistant?.groupId ?: conversation?.groupId)
 }
 
 internal fun actionDone(action: String): String = when (action) {
@@ -88,14 +88,14 @@ private fun eventTitle(event: FirewallEvent): String {
 }
 
 @Composable
-internal fun actionColour(action: String): Color? = when (action) {
+private fun actionColour(action: String): Color? = when (action) {
     ActionBlock -> MyTheme.colors.statusFailed
     ActionRedact -> MyTheme.colors.statusAttention
     else -> null
 }
 
 @Composable
-private fun ActionBadge(action: String) = Tag(actionDone(action), colour = actionColour(action))
+internal fun ActionBadge(action: String) = Tag(actionDone(action), colour = actionColour(action))
 
 @Composable
 private fun matchText(label: String): AnnotatedString {
@@ -112,7 +112,7 @@ private fun matchText(label: String): AnnotatedString {
 }
 
 @Composable
-private fun AgentName(agent: EventAgent, colours: Map<String?, Color>, modifier: Modifier = Modifier) {
+internal fun AgentName(agent: FirewallAgent, colours: Map<String?, Color>, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
         Dot(colours[agent.groupId] ?: MyTheme.colors.textMuted, size = Tokens.Space.S2)
         Label(agent.name, maxLines = 1)
@@ -128,7 +128,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
     var filter by remember { mutableStateOf(FirewallFilter()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var sheetOpen by remember { mutableStateOf(false) }
-    val events = firewall.eventsFor(filter).filter { inGroup(agentOf(it, state).groupId, groupFilter) }
+    val events = firewall.eventsFor(filter).filter { inGroup(agentOf(it.assistantId, it.conversationId, state).groupId, groupFilter) }
     val current = events.firstOrNull { it.id == selected } ?: events.firstOrNull()
     val load = { store.load(FirewallEventsList) { store.firewall.refreshEvents(filter) } }
 
@@ -194,7 +194,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
 
                 if (beside && current != null) {
                     Column(Modifier.width(detailWidth).fillMaxHeight().background(MyTheme.colors.bgPanel).verticalScrollWithBar().padding(Tokens.Space.S4)) {
-                        EventDetail(store, current, agentOf(current, state), colours, firewall.allowanceFor(current))
+                        EventDetail(store, current, agentOf(current.assistantId, current.conversationId, state), colours, firewall.allowanceFor(current))
                     }
                 }
             }
@@ -203,7 +203,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
         if (sheetOpen && !beside && current != null) {
             BottomSheet({ sheetOpen = false }) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S2)) {
-                    EventDetail(store, current, agentOf(current, state), colours, firewall.allowanceFor(current))
+                    EventDetail(store, current, agentOf(current.assistantId, current.conversationId, state), colours, firewall.allowanceFor(current))
                 }
             }
         }
@@ -214,7 +214,7 @@ internal fun FirewallActivityScreen(store: Store, state: AppState, groupFilter: 
 private fun EventsTable(events: List<FirewallEvent>, state: AppState, colours: Map<String?, Color>, selectedId: String?, onSelect: (FirewallEvent) -> Unit) {
     val colors = MyTheme.colors
     val now = LocalClock.current.now()
-    val agents = events.map { agentOf(it, state) }
+    val agents = events.map { agentOf(it.assistantId, it.conversationId, state) }
     val matches = events.map { matchText(it.label) }
     val times = events.map { utcStamp(it.at, now).removeSuffix(" UTC") }
 
@@ -258,7 +258,7 @@ private fun Field(name: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun EventDetail(store: Store, event: FirewallEvent, agent: EventAgent, colours: Map<String?, Color>, allowance: FirewallAllowance?) {
+private fun EventDetail(store: Store, event: FirewallEvent, agent: FirewallAgent, colours: Map<String?, Color>, allowance: FirewallAllowance?) {
     val colors = MyTheme.colors
     val now = LocalClock.current.now()
     val code: TextStyle = Tokens.Type.Code.themed().copy(color = colors.text)
@@ -289,7 +289,7 @@ private fun EventDetail(store: Store, event: FirewallEvent, agent: EventAgent, c
                 StatusMark(if (allowance.once) "Allowed once" else "Allowed for this agent", Tone.Done, MyIcon.Check, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
                 if (allowance.saved) {
-                    MyButton({ store.firewall.stopAllowing(event, allowance) }, text = "Stop allowing", size = ButtonSize.Sm, muted = true)
+                    MyButton({ store.firewall.stopAllowing(event.label, allowance) }, text = "Stop allowing", size = ButtonSize.Sm, muted = true)
                 }
             }
         } else if (event.action != ActionLog) {

@@ -67,7 +67,7 @@ private fun event(id: String, time: String, way: String, agent: String, destinat
 
 private val Events = listOf(
     event("e1", "12:41", "outgoing", "as-cons", "api.telegram.org", "Agent secrets", "Secret TELEGRAM_TOKEN", "block", "POST https://api.telegram.org/bot$FirewallMask/sendMessage", "{\\\"url\\\": \\\"…/bot$FirewallMask/sendMessage\\\"}"),
-    event("e2", "12:38", "outgoing", "as-myc", "github.com", "Email addresses", "Email $FirewallMask", "redact", "POST https://github.com/api", "author: $FirewallMask"),
+    event("e2", "12:38", "outgoing", "as-myc", "github.com", "Emails", "Email $FirewallMask", "redact", "POST https://github.com/api", "author: $FirewallMask"),
     event("e3", "12:30", "incoming", "as-infra", "Outline · search", "Internal pages", "Keyword internal-only", "redact", "search", "This page is $FirewallMask"),
     event("e4", "12:22", "outgoing", "as-fuzz", "registry.npmjs.org", ".env values", ".env value HUB_SECRET", "block", "PUT https://registry.npmjs.org/fuzz", "token=$FirewallMask"),
     event("e5", "12:09", "outgoing", "as-myc", "sentry.io", "Atlas sites", "Keyword atlas.example.org", "log", "POST https://sentry.io/envelope", "host: $FirewallMask"),
@@ -82,11 +82,14 @@ private val Rules = listOf(
     rule("r-keys", "mycelium_keys", "Mycelium API keys", "block"),
     rule("r-secrets", "agent_secrets", "Agent secrets", "block"),
     rule("r-env", "env_values", ".env values", "block"),
-    rule("r-emails", "emails", "Email addresses", "redact", mcpAction = "log"),
+    rule("r-emails", "emails", "Emails", "redact", mcpAction = "log"),
     rule("r-atlas", "custom", "Atlas sites", "log", pattern = "atlas.example.org"),
     rule("r-internal", "custom", "Internal pages", "redact", "incoming", "internal-only", """{"type":"only","assistants":[],"groups":["g-infra"]}"""),
     rule("r-private", "custom", "Private keys", "block", "incoming", "PRIVATE KEY"),
-).joinToString(prefix = """{"rules":[""", postfix = "]}")
+).joinToString(prefix = "[", postfix = "]")
+
+private fun allowance(id: String, rule: String, agent: String, name: String, destination: String, time: String, once: Boolean = false) =
+    """{"id":"$id","rule_id":"$rule","assistant_id":"$agent","destination":"$destination","once":$once,"agent_name":"$name","created_at":"2026-12-25T$time:00Z"}"""
 
 private const val AuditConversation = """{"id":"k1","owner":"u","node_id":"n1","agent":"claude","cwd":"/work/harbour","title":"Triage support inbox","status":"review","created_at":"2026-10-22T10:00:00Z","updated_at":"2026-10-22T10:00:00Z"}"""
 
@@ -103,6 +106,8 @@ class FirewallTest {
     private val requests = CopyOnWriteArrayList<Pair<String, String>>()
     private val uris = CopyOnWriteArrayList<String>()
 
+    private val allowances = CopyOnWriteArrayList<String>()
+
     @Volatile
     private var refused = false
 
@@ -118,12 +123,12 @@ class FirewallTest {
 
             when {
                 method != "GET" && path.contains("/firewall/") && refused -> HttpStatusCode.InternalServerError to """{"error":"internal","message":"The server had a problem."}"""
-                path.endsWith("/allow") -> HttpStatusCode.Created to """{"id":"al1","rule_id":"r-secrets","assistant_id":"as-cons",${if (body.contains("true")) "\"destination\":\"api.telegram.org\"," else ""}"once":${body.contains("true")}}"""
+                path.endsWith("/allow") -> HttpStatusCode.Created to allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", body.contains("true")).also(allowances::add)
                 path.endsWith("/firewall/events") -> HttpStatusCode.OK to Events
                 path.endsWith("/firewall/rules") && method == "POST" -> HttpStatusCode.Created to rule("r-new", "custom", "Orion host", "redact", pattern = "orion.example.org")
-                path.endsWith("/firewall/rules") -> HttpStatusCode.OK to Rules
+                path.endsWith("/firewall/rules") -> HttpStatusCode.OK to """{"rules":$Rules,"allowances":$allowances,"today":{"r-secrets":3}}"""
                 path.contains("/firewall/rules/") -> HttpStatusCode.OK to rule("r-atlas", "custom", "Atlas sites", "log", pattern = "atlas.example.org")
-                path.contains("/firewall/allowances/") -> HttpStatusCode.NoContent to ""
+                path.contains("/firewall/allowances/") -> HttpStatusCode.NoContent to "".also { allowances.removeIf { it.contains("\"id\":\"${path.substringAfterLast("/")}\"") } }
                 path.endsWith("/integration-calls") -> HttpStatusCode.OK to "[${auditCall()}]"
                 path.endsWith("/chat-tool-servers") -> HttpStatusCode.OK to "[$DocsServer]"
                 path.endsWith("/assistants") -> HttpStatusCode.OK to FirewallAgents
@@ -165,8 +170,13 @@ class FirewallTest {
     private val incoming = Route.Firewall(FirewallSection.IncomingRules)
     private val firstEvent = "Secret TELEGRAM_TOKEN, Cons & meets owner, 12:41 UTC"
     private val emailsSplit = "Redacted on network · Logged on MCP"
-    private val emailsRule = "Email addresses, $emailsSplit, All agents, on"
-    private val atlasRule = "Atlas sites, Log, All agents, on"
+    private val emailsRule = "Emails, $emailsSplit, agents: All, on"
+    private val secretsRule = "Agent secrets, Blocked, agents: Each its own, on"
+    private val envRule = ".env values, Blocked, agents: Each its own, on"
+    private val consAllowance = allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43")
+    private val consAllowed = "api.telegram.org · since 12:43 UTC"
+    private val removeCons = "Remove Cons & meets owner from Agent secrets"
+    private val atlasRule = "Atlas sites, Logged, agents: All, on"
 
     private fun ComposeUiTest.has(description: String) = onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
 
@@ -279,6 +289,75 @@ class FirewallTest {
     }
 
     @Test
+    fun anAllowanceShowsUnderItsRuleAndRemoveDeletesIt() = show {
+        awaitText("Secret TELEGRAM_TOKEN held back")
+        onNodeWithText("Allow for this agent").performClick()
+        awaitText("Stop allowing")
+        open("Outgoing rules, 5")
+
+        awaitDescription(removeCons)
+        onNodeWithText(consAllowed).assertExists()
+
+        val row = onNodeWithContentDescription(removeCons).fetchSemanticsNode().boundsInWindow
+
+        assertTrue(row.top >= onNodeWithContentDescription(secretsRule).fetchSemanticsNode().boundsInWindow.bottom)
+        assertTrue(row.bottom <= onNodeWithContentDescription(envRule).fetchSemanticsNode().boundsInWindow.top)
+
+        onNodeWithContentDescription(removeCons).performClick()
+        waitUntil(timeoutMillis = 5_000) { !has(removeCons) && !shown(consAllowed) }
+        waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances/al1").size == 1 }
+    }
+
+    @Test
+    fun aRefusedRemoveBringsTheAllowanceBackAndTriesAgain() {
+        allowances += consAllowance
+
+        show(outgoing) {
+            awaitDescription(removeCons)
+            refused = true
+            onNodeWithContentDescription(removeCons).performClick()
+
+            awaitText("Could not stop allowing Cons & meets owner.")
+            awaitDescription(removeCons)
+
+            refused = false
+            onNodeWithText("Try again").performClick()
+            waitUntil(timeoutMillis = 5_000) { !has(removeCons) }
+            waitUntil(timeoutMillis = 5_000) { sent("DELETE /firewall/allowances/al1").size == 2 }
+        }
+    }
+
+    @Test
+    fun anAllowOnceIsNotListedUnderItsRule() {
+        allowances += allowance("al2", "r-secrets", "as-fuzz", "FuzzFinder owner", "example.org", "12:44", once = true)
+        allowances += consAllowance
+
+        show(outgoing) {
+            awaitDescription(removeCons)
+            assertFalse(shown("FuzzFinder owner"))
+        }
+    }
+
+    @Test
+    fun anIncomingRuleListsItsAllowances() {
+        allowances += allowance("al3", "r-private", "as-myc", "Mycelium owner", "GitLab · get_file", "11:41")
+
+        show(incoming) {
+            awaitDescription("Remove Mycelium owner from Private keys")
+            onNodeWithText("GitLab · get_file · since 11:41 UTC").assertExists()
+        }
+    }
+
+    @Test
+    fun aNewEventCountsTowardsItsRuleToday() = show(outgoing) { store ->
+        val today = { count: String -> onAllNodes(hasText(count) and hasAnyAncestor(hasContentDescription(secretsRule)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+
+        waitUntil(timeoutMillis = 5_000) { today("3") }
+        store.receive(assertNotNull(parseStreamMessage(event("e9", "12:56", "outgoing", "as-fuzz", "example.org", "Agent secrets", "Secret ORION_KEY", "block", "GET https://example.org", FirewallMask).replaceFirst("{", "{\"type\":\"firewall_event\","))))
+        waitUntil(timeoutMillis = 5_000) { today("4") }
+    }
+
+    @Test
     fun aRefusedAllowGoesBackAndTriesAgain() = show {
         refused = true
         awaitText("Secret TELEGRAM_TOKEN held back")
@@ -358,7 +437,7 @@ class FirewallTest {
         chooseFor("On MCP calls", "Redact")
         onNodeWithText("Save").performClick()
 
-        awaitDescription("Orion host, Redact, All agents, on")
+        awaitDescription("Orion host, Redacted, agents: All, on")
         awaitDescription("Outgoing rules, 6")
         waitUntil(timeoutMillis = 5_000) { sent("POST /firewall/rules").isNotEmpty() }
         assertEquals("""{"name":"Orion host","way":"outgoing","network_action":"redact","mcp_action":"redact","pattern":"orion.example.org","scope":{"type":"all"}}""", sent("POST /firewall/rules").single().second)
@@ -376,7 +455,7 @@ class FirewallTest {
         onNodeWithContentDescription("Rule is on").performClick()
         onNodeWithText("Save").performClick()
 
-        awaitDescription("Atlas hosts, Block, Infrastructure, off")
+        awaitDescription("Atlas hosts, Blocked, agents: Infrastructure, off")
         waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-atlas").isNotEmpty() }
         assertEquals("""{"network_action":"block","mcp_action":"block","scope":{"type":"only","groups":["g-infra"]},"enabled":false,"name":"Atlas hosts"}""", sent("PATCH /firewall/rules/r-atlas").single().second)
     }
@@ -415,7 +494,7 @@ class FirewallTest {
 
         chooseFor("On network requests", "Log")
         onNodeWithText("Save").performClick()
-        awaitDescription("Email addresses, Log, All agents, on")
+        awaitDescription("Emails, Logged, agents: All, on")
         waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-emails").isNotEmpty() }
         assertEquals("""{"network_action":"log"}""", sent("PATCH /firewall/rules/r-emails").single().second)
     }
@@ -423,7 +502,10 @@ class FirewallTest {
     @Test
     fun theEmailsRowShowsBothActionsAndEachIsSetOnItsOwn() = show(outgoing) {
         awaitDescription(emailsRule)
-        onNodeWithText(emailsSplit, useUnmergedTree = true).assertExists()
+
+        for (part in listOf("Redacted", "on network ·", "Logged", "on MCP")) {
+            onNode(hasText(part) and hasAnyAncestor(hasContentDescription(emailsRule)), useUnmergedTree = true).assertExists()
+        }
 
         open(emailsRule)
         onNode(hasText("Redact") and hasAnyAncestor(hasContentDescription("On network requests"))).assertIsSelected()
@@ -431,14 +513,14 @@ class FirewallTest {
         chooseFor("On MCP calls", "Block")
         onNodeWithText("Save").performClick()
 
-        awaitDescription("Email addresses, Redacted on network · Blocked on MCP, All agents, on")
+        awaitDescription("Emails, Redacted on network · Blocked on MCP, agents: All, on")
         waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-emails").isNotEmpty() }
         assertEquals("""{"mcp_action":"block"}""", sent("PATCH /firewall/rules/r-emails").single().second)
     }
 
     @Test
     fun theRuleDialogStartsFromTheRuleItIsOpenedOn() = show(incoming) {
-        open("Private keys, Block, All agents, on")
+        open("Private keys, Blocked, agents: All, on")
         onNodeWithContentDescription("Name").performTextInput("Changed ")
         onNodeWithContentDescription("Text to match").performTextInput("changed ")
         chooseFor("On network requests", "Log")
@@ -446,7 +528,7 @@ class FirewallTest {
         onNodeWithContentDescription("Rule is on").performClick()
         onNodeWithText("Cancel").performClick()
 
-        open("Internal pages, Redact, Infrastructure, on")
+        open("Internal pages, Redacted, agents: Infrastructure, on")
         assertEquals("Internal pages", typed("Name"))
         assertEquals("internal-only", typed("Text to match"))
         onNode(hasText("Redact") and hasAnyAncestor(hasContentDescription("On network requests"))).assertIsSelected()
@@ -471,7 +553,7 @@ class FirewallTest {
         awaitText("Secret TELEGRAM_TOKEN held back")
         noSecretShows()
 
-        for ((section, row) in listOf("Outgoing rules, 5" to atlasRule, "Incoming rules, 2" to "Private keys, Block, All agents, on", "Integrations audit" to "search on Docs")) {
+        for ((section, row) in listOf("Outgoing rules, 5" to atlasRule, "Incoming rules, 2" to "Private keys, Blocked, agents: All, on", "Integrations audit" to "search on Docs")) {
             open(section)
             awaitDescription(row)
             noSecretShows()
@@ -517,20 +599,31 @@ class FirewallTest {
         saveShot("210-firewall-$name-$width")
     }
 
-    @Test
-    fun outgoingRulesAtDesktopWidth() = renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", emailsSplit, "atlas.example.org", "All agents"), 1280)
+    private fun renderOutgoing(width: Int, texts: List<String>) {
+        allowances += consAllowance
+        allowances += allowance("al4", "r-env", "as-fuzz", "FuzzFinder owner", "registry.npmjs.org", "12:25")
+        renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", "Redacted", "on network ·", "Logged", "on MCP", "Allowed", "Cons & meets owner", consAllowed, "Remove") + texts, width)
+    }
 
     @Test
-    fun outgoingRulesAtPhoneWidth() = renderPage(outgoing, "outgoing-rules", atlasRule, listOf("Outgoing rules", "New rule", "Mycelium API keys", emailsSplit, "Block"), 360)
+    fun outgoingRulesAtDesktopWidth() = renderOutgoing(1280, listOf("Every key Mycelium issued", "Values in the agent's project .env", "atlas.example.org", "Each its own", "Today"))
 
     @Test
-    fun incomingRulesAtDesktopWidth() = renderPage(incoming, "incoming-rules", "Private keys, Block, All agents, on", listOf("Incoming rules", "New rule", "Internal pages", "PRIVATE KEY"), 1280)
+    fun outgoingRulesAtPhoneWidth() = renderOutgoing(360, listOf("Blocked"))
+
+    private fun renderIncoming(width: Int, texts: List<String>) {
+        allowances += allowance("al3", "r-private", "as-myc", "Mycelium owner", "GitLab · get_file", "11:41")
+        renderPage(incoming, "incoming-rules", "Private keys, Blocked, agents: All, on", listOf("Incoming rules", "New rule", "Internal pages", "GitLab · get_file", "Remove") + texts, width)
+    }
 
     @Test
-    fun incomingRulesAtPhoneWidth() = renderPage(incoming, "incoming-rules", "Private keys, Block, All agents, on", listOf("Incoming rules", "New rule", "Internal pages", "Redact"), 360)
+    fun incomingRulesAtDesktopWidth() = renderIncoming(1280, listOf("PRIVATE KEY"))
+
+    @Test
+    fun incomingRulesAtPhoneWidth() = renderIncoming(360, listOf("Redacted"))
 
     private fun renderRule(width: Int) = show(incoming, width) {
-        open("Internal pages, Redact, Infrastructure, on")
+        open("Internal pages, Redacted, agents: Infrastructure, on")
         textIsWhole(listOf("On network requests", "On MCP calls", "Only these groups and agents", "Rule is on", "Delete rule", "Cancel", "Save"))
         saveShot("210-firewall-rule-$width")
     }

@@ -15,6 +15,14 @@ const val ActionLog = "log"
 
 const val CustomRule = "custom"
 
+const val MyceliumKeysRule = "mycelium_keys"
+
+const val AgentSecretsRule = "agent_secrets"
+
+const val EnvValuesRule = "env_values"
+
+const val EmailsRule = "emails"
+
 const val ScopeAll = "all"
 
 const val ScopeOnly = "only"
@@ -49,10 +57,12 @@ data class FirewallAllowance(
     @SerialName("conversation_id") val conversationId: String? = null,
     val destination: String? = null,
     val once: Boolean,
+    @SerialName("agent_name") val agentName: String = "",
+    @SerialName("created_at") val createdAt: String? = null,
 )
 
 @Serializable
-data class FirewallRules(val rules: List<FirewallRule>, val allowances: List<FirewallAllowance> = emptyList())
+data class FirewallRules(val rules: List<FirewallRule>, val allowances: List<FirewallAllowance> = emptyList(), val today: Map<String, Int> = emptyMap())
 
 @Serializable
 data class CreateFirewallRuleRequest(
