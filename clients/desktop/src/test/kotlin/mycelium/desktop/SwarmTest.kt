@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -403,7 +404,19 @@ class SwarmTest {
     }
 
     @Test
-    fun aMessengersPostHasATextColouredDotInLight() = messengersPostHasAMark(dark = false, Tokens.Light.text)
+    fun aBoardPostShowsItsMarkdownFormattedRatherThanAsRawSymbols() {
+        postsJson = "[${post("p5", "Harbour owner", "g-slop", "Slop", "Tagged **v1.2**\\n\\n- First item\\n- Second item", "2026-12-24T20:59:00Z")}]"
+
+        swarm {
+            assertShown("Tagged v1.2")
+            assertShown("First item")
+            assertShown("Second item")
+            assertTrue(onAllNodesWithText("**", substring = true).fetchSemanticsNodes().isEmpty(), "the post shows raw Markdown")
+        }
+    }
+
+    @Test
+    fun aMessengersPostHasATextColouredDotInLight() =messengersPostHasAMark(dark = false, Tokens.Light.text)
 
     @Test
     fun aMessengersPostHasAWhiteDotInDark() = messengersPostHasAMark(dark = true, Color(0xFFF2F2F2))
@@ -834,7 +847,10 @@ class SwarmTest {
 
         onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
 
-        return layouts.single().layoutInput.style.color
+        val input = layouts.single().layoutInput
+        val spanned = input.text.spanStyles.lastOrNull { it.start == 0 && it.item.color.isSpecified }?.item?.color
+
+        return spanned ?: input.style.color
     }
 
     @Test

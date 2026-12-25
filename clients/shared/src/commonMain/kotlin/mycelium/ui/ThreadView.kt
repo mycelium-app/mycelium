@@ -716,14 +716,14 @@ internal fun Modifier.leadingBar(color: Color, width: Dp = Tokens.Size.FocusRing
 }
 
 @Composable
-internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3, fill: Boolean = true) {
+internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = Tokens.Type.Prose, blockSpacing: Dp = Tokens.Space.S3, fill: Boolean = true, color: Color = MyTheme.colors.text) {
     val colors = MyTheme.colors
     val clipboard = LocalClipboardManager.current
 
     Column(if (fill) Modifier.fillMaxWidth() else Modifier, verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
         for (block in blocks) {
             when (block) {
-                is MarkdownBlock.Paragraph -> Prose(block.text, textStyle)
+                is MarkdownBlock.Paragraph -> Prose(block.text, textStyle, color)
                 is MarkdownBlock.Heading -> MarkdownText(
                     block.text,
                     Modifier.semantics { heading() },
@@ -732,6 +732,7 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                         block.level <= 4 -> Tokens.Type.Title
                         else -> Tokens.Type.UiStrong
                     },
+                    color = color,
                 )
                 is MarkdownBlock.Code -> {
                     val generated = remember(block.text) { if (block.language == GeneratedUiLanguage) parseUiBlock(block.text) else null }
@@ -769,10 +770,10 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                         }
                     }
                 }
-                is MarkdownBlock.Bullets -> ListBlock(block.items, textStyle, blockSpacing, null)
-                is MarkdownBlock.Numbered -> ListBlock(block.items, textStyle, blockSpacing) { index -> "${block.start + index}." }
+                is MarkdownBlock.Bullets -> ListBlock(block.items, textStyle, blockSpacing, color, null)
+                is MarkdownBlock.Numbered -> ListBlock(block.items, textStyle, blockSpacing, color) { index -> "${block.start + index}." }
                 is MarkdownBlock.Quote -> Box(Modifier.fillMaxWidth().leadingBar(colors.border).padding(start = Tokens.Size.FocusRing + Tokens.Space.S3)) {
-                    MarkdownBlocks(block.blocks, textStyle, blockSpacing)
+                    MarkdownBlocks(block.blocks, textStyle, blockSpacing, color = color)
                 }
                 is MarkdownBlock.Callout -> {
                     val tone = calloutTone(block.kind)
@@ -784,7 +785,7 @@ internal fun MarkdownBlocks(blocks: List<MarkdownBlock>, textStyle: TextStyle = 
                                 Label(block.kind.label, style = Tokens.Type.UiStrong, color = tone.color)
                             }
 
-                            MarkdownBlocks(block.blocks, textStyle, blockSpacing)
+                            MarkdownBlocks(block.blocks, textStyle, blockSpacing, color = color)
                         }
                     }
                 }
@@ -897,8 +898,8 @@ internal fun MarkdownText(
 }
 
 @Composable
-private fun Prose(text: String, style: TextStyle) {
-    MarkdownText(text, style = style)
+private fun Prose(text: String, style: TextStyle, color: Color) {
+    MarkdownText(text, style = style, color = color)
 }
 
 @Composable
@@ -925,7 +926,7 @@ internal fun TableBlock(table: MarkdownBlock.Table, textStyle: TextStyle = Token
 }
 
 @Composable
-private fun ListBlock(items: List<MarkdownListItem>, textStyle: TextStyle, blockSpacing: Dp, numbering: ((Int) -> String)?) {
+private fun ListBlock(items: List<MarkdownListItem>, textStyle: TextStyle, blockSpacing: Dp, color: Color, numbering: ((Int) -> String)?) {
     val colors = MyTheme.colors
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
@@ -954,11 +955,11 @@ private fun ListBlock(items: List<MarkdownListItem>, textStyle: TextStyle, block
 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                     if (item.text.isNotEmpty()) {
-                        Prose(item.text, textStyle)
+                        Prose(item.text, textStyle, color)
                     }
 
                     if (item.children.isNotEmpty()) {
-                        MarkdownBlocks(item.children, textStyle, blockSpacing)
+                        MarkdownBlocks(item.children, textStyle, blockSpacing, color = color)
                     }
                 }
             }

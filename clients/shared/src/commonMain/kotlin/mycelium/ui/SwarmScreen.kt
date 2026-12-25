@@ -963,7 +963,9 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
                         Label(it, style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
                     }
 
-                    Label(post.text, Modifier.padding(top = Tokens.Space.S0_5), Tokens.Type.Ui, if (post.authorKind == "person") colors.text else colors.textMuted)
+                    Box(Modifier.padding(top = Tokens.Space.S0_5)) {
+                        MarkdownBlocks(parsedMarkdown(post.text), Tokens.Type.Ui, Tokens.Space.S1, color = if (post.authorKind == "person") colors.text else colors.textMuted)
+                    }
                 }
             }
         }
