@@ -48,6 +48,7 @@ async fn request(codex: &str, account_dir: &Path, method: &str, params: Value) -
 async fn exchange(codex: &str, account_dir: &Path, method: &str, params: Value) -> Result<Value> {
     let mut child = Command::new(codex)
         .arg("app-server")
+        .args(crate::config::codex_telemetry_off_args())
         .env("CODEX_HOME", account_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
