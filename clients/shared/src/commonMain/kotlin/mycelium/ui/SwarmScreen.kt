@@ -398,7 +398,9 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         rings = filled
     }
 
-    val dotColour = if (LocalAppearance.current.dark) Color.White else colors.text
+    val dark = LocalAppearance.current.dark
+    val dotColour = if (dark) Color.White else colors.text
+    val messengerEdge = if (dark) MessengerWhite else colors.text
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
 
@@ -465,19 +467,21 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val bend = if ((edge.a + edge.b).hashCode() % 2 == 0) 0.18f else -0.18f
                 val control = middle + Offset(-along.y, along.x) * bend
                 val width = 1f + 2.5f * ln(1f + edge.messages) / ln(1f + maxMessages)
-                val (hue, resting) = when {
-                    kinds[edge.a] == OverseerKind || kinds[edge.b] == OverseerKind -> Gold to 0.75f
-                    kinds[edge.a] == MessengerKind || kinds[edge.b] == MessengerKind -> MessengerWhite to 0.8f
-                    else -> colors.textFaint to 0.45f
+                val ends = setOf(kinds[edge.a], kinds[edge.b])
+                val hue = when {
+                    OverseerKind in ends -> Gold
+                    MessengerKind in ends -> messengerEdge
+                    else -> colors.textFaint
                 }
                 val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
-                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, resting, now))
+                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, now))
+                val dash = if (!dark && hue == messengerEdge) dashes(unit) else null
                 val path = Path().apply {
                     moveTo(start.x, start.y)
                     quadraticTo(control.x, control.y, end.x, end.y)
                 }
 
-                drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit))
+                drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit, pathEffect = dash))
 
                 dots[edge.a to edge.b]?.let { dot ->
                     val t = dot.along

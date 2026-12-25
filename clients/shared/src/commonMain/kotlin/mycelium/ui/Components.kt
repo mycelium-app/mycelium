@@ -134,8 +134,10 @@ val SegmentShape = RoundedCornerShape(Tokens.Radius.Control - Tokens.Space.S0_5)
 private val DashLength = 6.dp
 private val DashGap = 4.dp
 
+internal fun dashes(unit: Float) = PathEffect.dashPathEffect(floatArrayOf(DashLength.value * unit, DashGap.value * unit))
+
 fun Modifier.dashedBlockOutline(colour: Color): Modifier = drawBehind {
-    drawRoundRect(colour, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(DashLength.toPx(), DashGap.toPx()))))
+    drawRoundRect(colour, cornerRadius = CornerRadius(Tokens.Radius.Block.toPx()), style = Stroke(Tokens.Size.Hairline.toPx(), pathEffect = dashes(density)))
 }
 
 fun Modifier.controlEdge(width: Dp, colour: Color, shape: Shape = RectangleShape): Modifier = border(width, colour, shape)

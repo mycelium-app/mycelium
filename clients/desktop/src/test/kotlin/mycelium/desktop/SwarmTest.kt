@@ -193,6 +193,10 @@ private const val QuietEdge = """{"a":"scout","b":"harbour","messages":14}"""
 
 private const val MessagedEdge = """{"a":"scout","b":"harbour","messages":15,"today":9,"latest":[{"id":"m1","from":"harbour","at":"2026-12-24T20:30:40Z"}]}"""
 
+private const val QuietMessengerEdge = """{"a":"courier","b":"harbour","messages":4}"""
+
+private const val MessagedMessengerEdge = """{"a":"courier","b":"harbour","messages":4,"today":1,"latest":[{"id":"m2","from":"harbour","at":"2026-12-24T20:31:00Z"}]}"""
+
 private const val ScoutUsage = """{"rows":[{"agent_id":"scout","conversation_id":"c-scout","name":"Patch scout","kind":"agent","runner":{"agent":"claude","label":"Claude"},"tokens_per_minute":1240}]}"""
 
 internal class SwarmPlatform(private val clipboard: List<PickedFile> = emptyList()) : Platform {
@@ -272,8 +276,8 @@ class SwarmTest {
         }
     }
 
-    private fun ComposeUiTest.messageArrives(store: Store) {
-        swarmJson = SwarmJson.replace(QuietEdge, MessagedEdge)
+    private fun ComposeUiTest.messageArrives(store: Store, quiet: String = QuietEdge, messaged: String = MessagedEdge) {
+        swarmJson = SwarmJson.replace(quiet, messaged)
         store.receive(StreamMessage.SwarmChanged)
         waitUntil(timeoutMillis = 5_000) { store.state.value.swarm!!.edges.any { it.latest.isNotEmpty() } }
     }
@@ -307,6 +311,55 @@ class SwarmTest {
 
         assertTrue(!quiet.contentEquals(lit), "the message did not light its edge")
         assertTrue(lit.contentEquals(graphPixels()), "something moved while the edge was lit")
+    }
+
+    private fun ComposeUiTest.pixelsOfALitMessengerEdge(store: Store): Map<Pair<Int, Int>, Color> {
+        waitForIdle()
+        val quiet = onNodeWithContentDescription("Swarm graph").captureToImage().toPixelMap()
+
+        messageArrives(store, QuietMessengerEdge, MessagedMessengerEdge)
+        waitForIdle()
+        val lit = onNodeWithContentDescription("Swarm graph").captureToImage().toPixelMap()
+
+        return (0 until lit.width).flatMap { x -> (0 until lit.height).map { y -> x to y } }.filter { (x, y) -> quiet[x, y] != lit[x, y] }.associateWith { (x, y) -> lit[x, y] }
+    }
+
+    private fun strokes(pixels: Set<Pair<Int, Int>>): Int {
+        val left = pixels.toMutableSet()
+        var count = 0
+
+        while (left.isNotEmpty()) {
+            val reached = ArrayDeque(listOf(left.first().also { left.remove(it) }))
+            count++
+
+            while (reached.isNotEmpty()) {
+                val (x, y) = reached.removeFirst()
+
+                for (next in (-1..1).flatMap { dx -> (-1..1).map { dy -> x + dx to y + dy } }) {
+                    if (left.remove(next)) {
+                        reached.add(next)
+                    }
+                }
+            }
+        }
+
+        return count
+    }
+
+    @Test
+    fun aMessengersEdgeIsDashedInTheTextColourInLight() = swarm(dark = false, reducedMotion = true) { store ->
+        val edge = pixelsOfALitMessengerEdge(store)
+
+        assertTrue(edge.values.any { it.red < 0.35f }, "the edge does not stand out from the background")
+        assertTrue(strokes(edge.keys) > 5, "the edge is not dashed: ${strokes(edge.keys)} strokes")
+    }
+
+    @Test
+    fun aMessengersEdgeIsASolidWhiteLineInDark() = swarm(reducedMotion = true) { store ->
+        val edge = pixelsOfALitMessengerEdge(store)
+
+        assertTrue(edge.values.any { it.red > 0.85f }, "the edge is not white")
+        assertTrue(strokes(edge.keys) <= 5, "the edge is dashed: ${strokes(edge.keys)} strokes")
     }
 
     @Test
