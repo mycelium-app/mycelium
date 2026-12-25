@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -170,113 +171,125 @@ fun ModelProvidersSettings(store: Store, revealSpeech: Boolean = false, addSpeec
                 ListSearch(query, { query = it }, "providers")
 
                 ListFrame("providers", loaded, "providers" in loadFailures, shown.size, load, if (query.isBlank()) "No providers." else "No providers match.") {
-                    Table(
-                        listOf(
-                            Col("Provider", 110.dp, max = 280.dp, weight = 1f),
-                            Col("Key", 88.dp, priority = 1),
-                            Col("Models", 96.dp, rigid = true),
-                            Col("Data handling", 150.dp, rigid = true, priority = 1),
-                            ActionColumn,
-                        ),
-                        shown.size,
-                        { row, column ->
-                            val provider = shown[row]
-                            val kindName = ProviderKinds.entries.firstOrNull { it.value == provider.kind }?.key ?: provider.kind
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val stacked = maxWidth < 480.dp
+                        val hostedInEu: @Composable (ModelProvider) -> Unit = { provider ->
+                            Checkbox(provider.hostedInEu, "Hosted in the EU, ${provider.name}", { setHostedInEu(provider, !provider.hostedInEu) }, checkedState = "On", uncheckedState = "Off")
+                        }
 
-                            when (column) {
-                                0 -> TableCell.Slot(provider.baseUrl ?: kindName, Tokens.Size.IconSm + Tokens.Space.S2) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(providerIcon(provider.kind), colors.textMuted, Tokens.Size.IconSm)
+                        Table(
+                            listOf(
+                                Col("Provider", 110.dp, max = 280.dp, weight = 1f),
+                                Col("Key", 88.dp, priority = 1),
+                                Col("Models", 96.dp, rigid = true),
+                                Col("Data handling", 150.dp, rigid = true, priority = 1),
+                                Col("EU", 48.dp, preferred = 48.dp, rigid = true, priority = 1),
+                                ActionColumn,
+                            ),
+                            shown.size,
+                            { row, column ->
+                                val provider = shown[row]
+                                val kindName = ProviderKinds.entries.firstOrNull { it.value == provider.kind }?.key ?: provider.kind
 
-                                        Column {
-                                            Label(provider.name, maxLines = 1)
-                                            Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                when (column) {
+                                    0 -> TableCell.Slot(provider.baseUrl ?: kindName, Tokens.Size.IconSm + Tokens.Space.S2) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(providerIcon(provider.kind), colors.textMuted, Tokens.Size.IconSm)
+
+                                            Column {
+                                                Label(provider.name, maxLines = 1)
+                                                Label(provider.baseUrl ?: kindName, style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                            }
                                         }
                                     }
-                                }
 
-                                1 -> if (provider.hasAdminKey) {
-                                    TableCell.Slot("Ends in ${provider.keyHint}") {
-                                        Column {
-                                            Label(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted, maxLines = 1)
-                                            Label("Admin key ...${provider.adminKeyHint}", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                    1 -> if (provider.hasAdminKey) {
+                                        TableCell.Slot("Ends in ${provider.keyHint}") {
+                                            Column {
+                                                Label(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted, maxLines = 1)
+                                                Label("Admin key ...${provider.adminKeyHint}", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+                                            }
                                         }
+                                    } else {
+                                        TableCell.Text(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted)
                                     }
-                                } else {
-                                    TableCell.Text(provider.keyHint?.let { "Ends in $it" } ?: "No key", color = colors.textMuted)
-                                }
-                                2 -> TableCell.Slot(if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size), Tokens.Space.S8) {
-                                    MyButton(
-                                        { expanded = if (expanded == provider.id) null else provider.id; search = "" },
-                                        text = if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size),
-                                        description = "${if (expanded == provider.id) "Hide" else "Browse"} models from ${provider.name}",
-                                        trailingIcon = if (expanded == provider.id) MyIcon.ChevronDown else MyIcon.ChevronRight,
-                                        muted = true,
-                                        size = ButtonSize.Sm,
-                                    )
-                                }
+                                    2 -> TableCell.Slot(if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size), Tokens.Space.S8) {
+                                        MyButton(
+                                            { expanded = if (expanded == provider.id) null else provider.id; search = "" },
+                                            text = if (provider.models.isEmpty()) "No models found" else modelCount(provider.models.size),
+                                            description = "${if (expanded == provider.id) "Hide" else "Browse"} models from ${provider.name}",
+                                            trailingIcon = if (expanded == provider.id) MyIcon.ChevronDown else MyIcon.ChevronRight,
+                                            muted = true,
+                                            size = ButtonSize.Sm,
+                                        )
+                                    }
 
-                                3 -> TableCell.Slot(DataHandling.maxBy { it.name.length }.name, Tokens.Space.S8) {
-                                    OptionMenu("Data handling", DataHandling, provider.modelClass, { chosen ->
-                                        store.act {
-                                            val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(modelClass = chosen))
-                                            providers = providers.map { if (it.id == updated.id) updated else it }
-                                        }
-                                    }, size = ButtonSize.Sm)
-                                }
+                                    3 -> TableCell.Slot(DataHandling.maxBy { it.name.length }.name, Tokens.Space.S8) {
+                                        OptionMenu("Data handling", DataHandling, provider.modelClass, { chosen ->
+                                            store.act {
+                                                val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(modelClass = chosen))
+                                                providers = providers.map { if (it.id == updated.id) updated else it }
+                                            }
+                                        }, size = ButtonSize.Sm)
+                                    }
 
-                                else -> TableCell.Slot {
-                                    RowMenu(provider.name) { close ->
-                                        MenuItem("Refresh models", onClick = {
-                                            close()
-                                            store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } }
-                                        })
-                                        MenuItem("Rename", onClick = {
-                                            close()
-                                            renamed = provider.name
-                                            renaming = provider
-                                        })
-                                        MenuItem(if (provider.keyHint == null) "Add key" else "Replace key", onClick = {
-                                            close()
-                                            keys.open(provider)
-                                        })
-                                        if (provider.kind == "anthropic") {
-                                            MenuItem(if (provider.hasAdminKey) "Change admin key" else "Add admin key", onClick = {
+                                    4 -> TableCell.Slot { hostedInEu(provider) }
+
+                                    else -> TableCell.Slot {
+                                        RowMenu(provider.name) { close ->
+                                            MenuItem("Refresh models", onClick = {
                                                 close()
-                                                adminKeyFor = provider
+                                                store.act { providers = providers.map { if (it.id == provider.id) store.api.refreshModelProvider(provider.id) else it } }
                                             })
-                                        }
+                                            MenuItem("Rename", onClick = {
+                                                close()
+                                                renamed = provider.name
+                                                renaming = provider
+                                            })
+                                            MenuItem(if (provider.keyHint == null) "Add key" else "Replace key", onClick = {
+                                                close()
+                                                keys.open(provider)
+                                            })
+                                            if (provider.kind == "anthropic") {
+                                                MenuItem(if (provider.hasAdminKey) "Change admin key" else "Add admin key", onClick = {
+                                                    close()
+                                                    adminKeyFor = provider
+                                                })
+                                            }
 
-                                        if (provider.hasAdminKey) {
-                                            MenuItem("Remove admin key", onClick = {
+                                            if (provider.hasAdminKey) {
+                                                MenuItem("Remove admin key", onClick = {
+                                                    close()
+                                                    store.act {
+                                                        val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(adminKey = ""))
+                                                        providers = providers.map { if (it.id == updated.id) updated else it }
+                                                    }
+                                                })
+                                            }
+
+                                            MenuItem("Remove provider", onClick = {
                                                 close()
                                                 store.act {
-                                                    val updated = store.api.updateModelProvider(provider.id, UpdateModelProviderRequest(adminKey = ""))
-                                                    providers = providers.map { if (it.id == updated.id) updated else it }
+                                                    store.api.deleteModelProvider(provider.id)
+                                                    providers = providers.filter { it.id != provider.id }
                                                 }
                                             })
                                         }
-
-                                        MenuItem("Remove provider", onClick = {
-                                            close()
-                                            store.act {
-                                                store.api.deleteModelProvider(provider.id)
-                                                providers = providers.filter { it.id != provider.id }
-                                            }
-                                        })
                                     }
                                 }
-                            }
-                        },
-                        detail = { row ->
-                            val provider = shown[row]
-
-                            Row(Modifier.padding(start = Tokens.Space.S2, bottom = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(provider.hostedInEu, "${provider.name} hosted in the EU", { setHostedInEu(provider, !provider.hostedInEu) }, checkedState = "On", uncheckedState = "Off")
-                                Label("Hosted in the EU", maxLines = 1)
-                            }
-                        },
-                    )
+                            },
+                            detail = if (stacked) {
+                                { row ->
+                                    Row(Modifier.padding(start = Tokens.Space.S2, bottom = Tokens.Space.S1), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1), verticalAlignment = Alignment.CenterVertically) {
+                                        hostedInEu(shown[row])
+                                        Label("Hosted in the EU", maxLines = 1)
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -105,7 +105,7 @@ class ModelProvidersSettingsTest {
     fun markingAProviderAsHostedInTheEuShowsAtOnceAndIsSaved() {
         patchAnswer = HttpStatusCode.OK to OllamaJson.dropLast(1) + ""","hosted_in_eu":true}"""
         show()
-        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Ollama hosted in the EU"))
+        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Hosted in the EU, Ollama"))
         hosted.assert(hasStateDescription("Off"))
         hosted.performClick()
 
@@ -120,7 +120,7 @@ class ModelProvidersSettingsTest {
     fun aRefusedEuChangeRollsBackAndOffersTryAgain() {
         patchAnswer = HttpStatusCode.BadRequest to """{"error":"refused","message":"That could not be saved."}"""
         val store = show()
-        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Ollama hosted in the EU"))
+        val hosted = rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasContentDescription("Hosted in the EU, Ollama"))
         hosted.performClick()
 
         rule.waitUntil(5_000) { store.rowActions.failure.value != null }

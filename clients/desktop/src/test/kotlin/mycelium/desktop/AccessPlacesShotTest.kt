@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -85,9 +86,16 @@ class AccessPlacesShotTest {
 
     private fun providersAt(width: Int) = runDesktopComposeUiTest(width = width, height = 900) {
         show { ModelProvidersSettings(it, manageProviders = true) }
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Willow hosted in the EU").fetchSemanticsNodes().isNotEmpty() }
-        textIsWhole(listOf("Hosted in the EU"))
-        onNodeWithContentDescription("Orion hosted in the EU").assertExists()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Hosted in the EU, Willow").fetchSemanticsNodes().isNotEmpty() }
+        when (width) {
+            360 -> textIsWhole(listOf("Hosted in the EU"))
+            else -> {
+                onNodeWithText("EU").assertExists()
+                onAllNodesWithText("Hosted in the EU").assertCountEquals(0)
+            }
+        }
+
+        onNodeWithContentDescription("Hosted in the EU, Orion").assertExists()
         saveShot("208-providers-$width")
     }
 
