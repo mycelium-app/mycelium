@@ -2273,6 +2273,7 @@ async fn an_opencode_session_travels_with_the_working_copy_and_resumes_where_ope
     start_opencode(&connection, conversation, Some(provider.with_key("first-placeholder")), false);
     connection.next_matching(|message| matches!(message, NodeToControl::SessionStarted { .. })).await;
     prompt(&connection, conversation, "remember the atlas notes");
+    connection.next_matching(|message| matches!(message, NodeToControl::TurnEnd { .. })).await;
     let copy = connection.next_matching(|message| matches!(message, NodeToControl::WorkingCopy { copy, .. } if copy.get("transcript").is_some())).await;
     std::fs::remove_dir_all(&held_by_opencode).unwrap();
     start_opencode(&connection, conversation, Some(provider.with_key("first-placeholder")), true);
