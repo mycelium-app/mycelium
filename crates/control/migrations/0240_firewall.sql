@@ -6,13 +6,13 @@ create table firewall_rules (
     way text not null check (way in ('outgoing', 'incoming')),
     network_action text not null check (network_action in ('block', 'redact', 'log')),
     mcp_action text not null check (mcp_action in ('block', 'redact', 'log')),
-    pattern text,
+    patterns text[] not null default '{}',
     all_agents boolean not null default true,
     assistant_ids uuid[] not null default '{}',
     group_ids uuid[] not null default '{}',
     enabled boolean not null default true,
     created_at timestamptz not null default now(),
-    check ((kind = 'custom') = (pattern is not null))
+    check ((kind = 'custom') = (cardinality(patterns) > 0))
 );
 
 create unique index firewall_rules_one_of_each_kind on firewall_rules (owner, kind) where kind <> 'custom';

@@ -75,17 +75,17 @@ private val Events = listOf(
     event("e7", "11:40", "incoming", "as-myc", "GitLab · get_file", "Private keys", "Keyword PRIVATE KEY", "block", "get_file", "BEGIN $FirewallMask"),
 ).joinToString(prefix = """{"events":[""", postfix = """],"today":7}""")
 
-private fun rule(id: String, kind: String, name: String, action: String, way: String = "outgoing", pattern: String? = null, scope: String = """{"type":"all"}""", mcpAction: String = action) =
-    """{"id":"$id","kind":"$kind","name":"$name","way":"$way","network_action":"$action","mcp_action":"$mcpAction",${pattern?.let { "\"pattern\":\"$it\"," }.orEmpty()}"scope":$scope,"enabled":true}"""
+private fun rule(id: String, kind: String, name: String, action: String, way: String = "outgoing", patterns: List<String> = emptyList(), scope: String = """{"type":"all"}""", mcpAction: String = action) =
+    """{"id":"$id","kind":"$kind","name":"$name","way":"$way","network_action":"$action","mcp_action":"$mcpAction","patterns":[${patterns.joinToString { "\"$it\"" }}],"scope":$scope,"enabled":true}"""
 
 private val Rules = listOf(
     rule("r-keys", "mycelium_keys", "Mycelium API keys", "block"),
     rule("r-secrets", "agent_secrets", "Agent secrets", "block"),
     rule("r-env", "env_values", ".env values", "block"),
     rule("r-emails", "emails", "Emails", "redact", mcpAction = "log"),
-    rule("r-atlas", "custom", "Atlas sites", "log", pattern = "atlas.example.org"),
-    rule("r-internal", "custom", "Internal pages", "redact", "incoming", "internal-only", """{"type":"only","assistants":[],"groups":["g-infra"]}"""),
-    rule("r-private", "custom", "Private keys", "block", "incoming", "PRIVATE KEY"),
+    rule("r-atlas", "custom", "Atlas sites", "log", patterns = listOf("atlas.example.org")),
+    rule("r-internal", "custom", "Internal pages", "redact", "incoming", listOf("internal-only"), """{"type":"only","assistants":[],"groups":["g-infra"]}"""),
+    rule("r-private", "custom", "Private keys", "block", "incoming", listOf("PRIVATE KEY", "BEGIN CERTIFICATE", "internal.example.org")),
 ).joinToString(prefix = "[", postfix = "]")
 
 private fun allowance(id: String, rule: String, agent: String, name: String, destination: String, time: String, once: Boolean = false) =
@@ -125,9 +125,9 @@ class FirewallTest {
                 method != "GET" && path.contains("/firewall/") && refused -> HttpStatusCode.InternalServerError to """{"error":"internal","message":"The server had a problem."}"""
                 path.endsWith("/allow") -> HttpStatusCode.Created to allowance("al1", "r-secrets", "as-cons", "Cons & meets owner", "api.telegram.org", "12:43", body.contains("true")).also(allowances::add)
                 path.endsWith("/firewall/events") -> HttpStatusCode.OK to Events
-                path.endsWith("/firewall/rules") && method == "POST" -> HttpStatusCode.Created to rule("r-new", "custom", "Orion host", "redact", pattern = "orion.example.org")
+                path.endsWith("/firewall/rules") && method == "POST" -> HttpStatusCode.Created to rule("r-new", "custom", "Orion host", "redact", patterns = listOf("orion.example.org"))
                 path.endsWith("/firewall/rules") -> HttpStatusCode.OK to """{"rules":$Rules,"allowances":$allowances,"today":{"r-secrets":3}}"""
-                path.contains("/firewall/rules/") -> HttpStatusCode.OK to rule("r-atlas", "custom", "Atlas sites", "log", pattern = "atlas.example.org")
+                path.contains("/firewall/rules/") -> HttpStatusCode.OK to rule("r-atlas", "custom", "Atlas sites", "log", patterns = listOf("atlas.example.org"))
                 path.contains("/firewall/allowances/") -> HttpStatusCode.NoContent to "".also { allowances.removeIf { it.contains("\"id\":\"${path.substringAfterLast("/")}\"") } }
                 path.endsWith("/integration-calls") -> HttpStatusCode.OK to "[${auditCall()}]"
                 path.endsWith("/chat-tool-servers") -> HttpStatusCode.OK to "[$DocsServer]"
@@ -455,7 +455,7 @@ class FirewallTest {
         awaitDescription("Orion host, Redacted, agents: All, on")
         awaitDescription("Outgoing rules, 6")
         waitUntil(timeoutMillis = 5_000) { sent("POST /firewall/rules").isNotEmpty() }
-        assertEquals("""{"name":"Orion host","way":"outgoing","network_action":"redact","mcp_action":"redact","pattern":"orion.example.org","scope":{"type":"all"}}""", sent("POST /firewall/rules").single().second)
+        assertEquals("""{"name":"Orion host","way":"outgoing","network_action":"redact","mcp_action":"redact","patterns":["orion.example.org"],"scope":{"type":"all"}}""", sent("POST /firewall/rules").single().second)
     }
 
     @Test
@@ -473,6 +473,39 @@ class FirewallTest {
         awaitDescription("Atlas hosts, Blocked, agents: Infrastructure, off")
         waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-atlas").isNotEmpty() }
         assertEquals("""{"network_action":"block","mcp_action":"block","scope":{"type":"only","groups":["g-infra"]},"enabled":false,"name":"Atlas hosts"}""", sent("PATCH /firewall/rules/r-atlas").single().second)
+    }
+
+    @Test
+    fun aRuleShowsItsOnlyStringOrHowManyItHas() = show(incoming) {
+        awaitDescription("Private keys, Blocked, agents: All, on")
+
+        onNodeWithText("internal-only", useUnmergedTree = true).assertExists()
+        onNodeWithText("3 custom strings", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun stringsAreAddedToAndRemovedFromARule() = show(outgoing) {
+        open(atlasRule)
+        onNodeWithContentDescription("Text to match").performTextInput("atlas.example.com")
+        onNodeWithContentDescription("Add text to match").performClick()
+        awaitDescription("Remove atlas.example.com")
+        onNodeWithContentDescription("Text to match").performTextInput("willow.example.org")
+        onNodeWithContentDescription("Remove atlas.example.org").performClick()
+        onNodeWithText("Save").performClick()
+
+        awaitText("2 custom strings")
+        waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-atlas").isNotEmpty() }
+        assertEquals("""{"patterns":["atlas.example.com","willow.example.org"]}""", sent("PATCH /firewall/rules/r-atlas").single().second)
+    }
+
+    @Test
+    fun aRuleKeepsAtLeastOneString() = show(outgoing) {
+        open(atlasRule)
+        onNodeWithContentDescription("Remove atlas.example.org").performClick()
+        onNodeWithText("Save").performClick()
+
+        onNodeWithText("Enter the text to match").assertExists()
+        assertTrue(sent("PATCH").isEmpty())
     }
 
     @Test
@@ -496,7 +529,7 @@ class FirewallTest {
 
         awaitText("Undo")
         onNodeWithText("Undo").performClick()
-        waitUntil(timeoutMillis = 5_000) { sent("POST /firewall/rules").any { it.second.contains("\"pattern\":\"atlas.example.org\"") } }
+        waitUntil(timeoutMillis = 5_000) { sent("POST /firewall/rules").any { it.second.contains("\"patterns\":[\"atlas.example.org\"]") } }
     }
 
     @Test
@@ -545,7 +578,9 @@ class FirewallTest {
 
         open("Internal pages, Redacted, agents: Infrastructure, on")
         assertEquals("Internal pages", typed("Name"))
-        assertEquals("internal-only", typed("Text to match"))
+        assertEquals("", typed("Text to match"))
+        assertTrue(has("Remove internal-only"))
+        assertFalse(has("Remove PRIVATE KEY"))
         onNode(hasText("Redact") and hasAnyAncestor(hasContentDescription("On network requests"))).assertIsSelected()
         onNode(hasText("Redact") and hasAnyAncestor(hasContentDescription("On MCP calls"))).assertIsSelected()
         onNode(hasText("Infrastructure") and isToggleable()).assertIsOn()
@@ -632,7 +667,7 @@ class FirewallTest {
     }
 
     @Test
-    fun incomingRulesAtDesktopWidth() = renderIncoming(1280, listOf("PRIVATE KEY"))
+    fun incomingRulesAtDesktopWidth() = renderIncoming(1280, listOf("3 custom strings", "internal-only"))
 
     @Test
     fun incomingRulesAtPhoneWidth() = renderIncoming(360, listOf("Redacted"))

@@ -1,5 +1,6 @@
 package mycelium.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -143,7 +144,7 @@ internal fun FirewallRulesScreen(store: Store, state: AppState, way: String) {
 
                         when (column) {
                             0 -> TableCell.Text(rule.name)
-                            1 -> rule.pattern?.let { TableCell.Text(it, Tokens.Type.Code, colors.textMuted) } ?: TableCell.Text(BuiltInMatches[rule.kind].orEmpty(), Tokens.Type.Meta, colors.textMuted)
+                            1 -> rule.patterns.singleOrNull()?.let { TableCell.Text(it, Tokens.Type.Code, colors.textMuted) } ?: TableCell.Text(BuiltInMatches[rule.kind] ?: "${rule.patterns.size} custom strings", Tokens.Type.Meta, colors.textMuted)
                             2 -> TableCell.Text(scopeText(rule, state))
                             3 -> if (!rule.enabled) {
                                 TableCell.Text("Off", Tokens.Type.Meta, colors.textMuted)
@@ -207,7 +208,8 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
     val colors = MyTheme.colors
     val custom = rule?.builtIn != true
     var name by remember { mutableStateOf(rule?.name.orEmpty()) }
-    var pattern by remember { mutableStateOf(rule?.pattern.orEmpty()) }
+    var patterns by remember { mutableStateOf(rule?.patterns.orEmpty()) }
+    var adding by remember { mutableStateOf("") }
     var networkAction by remember { mutableStateOf(rule?.networkAction ?: ActionBlock) }
     var mcpAction by remember { mutableStateOf(rule?.mcpAction ?: ActionBlock) }
     var limited by remember { mutableStateOf(rule?.scope?.type == ScopeOnly) }
@@ -216,8 +218,17 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
     var enabled by remember { mutableStateOf(rule?.enabled != false) }
     var checked by remember { mutableStateOf(false) }
     val nameMissing = custom && name.isBlank()
-    val patternMissing = custom && pattern.isEmpty()
+    val patternMissing = custom && patterns.isEmpty() && adding.isBlank()
     val scopeMissing = limited && groups.isEmpty() && assistants.isEmpty()
+
+    fun addPattern() {
+        if (adding.isBlank()) {
+            return
+        }
+
+        patterns = (patterns + adding).distinct()
+        adding = ""
+    }
 
     fun save() {
         checked = true
@@ -226,16 +237,18 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
             return
         }
 
+        addPattern()
+
         val scope = if (limited) RuleScope(ScopeOnly, assistants.toList(), groups.toList()) else EveryAgent
 
         if (rule == null) {
-            store.firewall.createRule(name.trim(), way, networkAction, mcpAction, pattern, scope, enabled)
+            store.firewall.createRule(name.trim(), way, networkAction, mcpAction, patterns, scope, enabled)
         } else {
             val unchanged = scope.type == rule.scope.type && scope.groups.toSet() == rule.scope.groups.toSet() && scope.assistants.toSet() == rule.scope.assistants.toSet()
 
             store.firewall.updateRule(
                 rule,
-                rule.copy(name = if (custom) name.trim() else rule.name, pattern = if (custom) pattern else rule.pattern, networkAction = networkAction, mcpAction = mcpAction, scope = if (unchanged) rule.scope else scope, enabled = enabled),
+                rule.copy(name = if (custom) name.trim() else rule.name, patterns = if (custom) patterns else rule.patterns, networkAction = networkAction, mcpAction = mcpAction, scope = if (unchanged) rule.scope else scope, enabled = enabled),
             )
         }
 
@@ -247,7 +260,21 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
 
         if (custom) {
             TextInput(name, { name = it }, label = "Name", error = if (checked && nameMissing) "Enter a name for the rule" else null, onSubmit = ::save)
-            TextInput(pattern, { pattern = it }, label = "Text to match", mono = true, error = if (checked && patternMissing) "Enter the text to match" else null, onSubmit = ::save)
+
+            TextInput(adding, { adding = it }, label = "Text to match", mono = true, error = if (checked && patternMissing) "Enter the text to match" else null, onSubmit = ::addPattern, trailing = {
+                MyButton(::addPattern, text = "Add", description = "Add text to match", size = ButtonSize.Sm, muted = true)
+            })
+
+            if (patterns.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                    for (pattern in patterns) {
+                        Row(Modifier.background(colors.bgSelected, ControlShape).padding(start = Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+                            Label(pattern, Modifier.weight(1f, fill = false), Tokens.Type.Code)
+                            MyButton({ patterns = patterns - pattern }, icon = MyIcon.Close, description = "Remove $pattern", size = ButtonSize.Sm, muted = true)
+                        }
+                    }
+                }
+            }
         }
 
         ActionChoice("On network requests", networkAction) { networkAction = it }

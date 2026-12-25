@@ -115,8 +115,8 @@ pub struct FirewallRule {
     pub way: Way,
     pub network_action: FirewallAction,
     pub mcp_action: FirewallAction,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<String>,
     pub scope: RuleScope,
     pub enabled: bool,
 }
@@ -194,7 +194,7 @@ pub struct CreateFirewallRuleRequest {
     pub way: Way,
     pub network_action: FirewallAction,
     pub mcp_action: FirewallAction,
-    pub pattern: String,
+    pub patterns: Vec<String>,
     pub scope: RuleScope,
 }
 
@@ -211,7 +211,7 @@ pub struct UpdateFirewallRuleRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
+    pub patterns: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,6 +322,12 @@ impl RuleSet {
     }
 
     pub fn event(&self, context: &SessionContext, exchange: &Exchange<'_>, found: &Match, text: &str) -> FirewallEvent {
+        let hidden = |text: &str| {
+            let patterns = self.rules.iter().filter(|rule| rule.enabled).flat_map(|rule| &rule.patterns);
+
+            self.sensitive(context, text).into_iter().chain(patterns.flat_map(|pattern| occurrences(text, pattern))).collect::<Vec<_>>()
+        };
+
         FirewallEvent {
             id: Uuid::new_v4(),
             at: exchange.at,
@@ -334,8 +340,8 @@ impl RuleSet {
             rule_name: found.rule_name.clone(),
             label: found.label.clone(),
             action: found.action,
-            request: self.masked(context, exchange.request),
-            excerpt: excerpt(text, self.sensitive(context, text), &found.range),
+            request: mask(exchange.request, &hidden(exchange.request)),
+            excerpt: excerpt(text, hidden(text), &found.range),
         }
     }
 
@@ -386,11 +392,7 @@ impl RuleSet {
             RuleKind::AgentSecrets => named_ranges(text, &context.secrets, SHORTEST_SECRET, "Secret"),
             RuleKind::EnvValues => named_ranges(text, &context.env_values, SHORTEST_ENV_VALUE, ".env value"),
             RuleKind::Emails => email_ranges(text).into_iter().map(|range| (format!("Email {MASK}"), range)).collect(),
-            RuleKind::Custom => {
-                let pattern = rule.pattern.as_deref().unwrap_or_default();
-
-                occurrences(text, pattern).into_iter().map(|range| (format!("Keyword {pattern}"), range)).collect()
-            }
+            RuleKind::Custom => rule.patterns.iter().flat_map(|pattern| occurrences(text, pattern)).map(|range| ("Custom string".to_string(), range)).collect(),
         }
     }
 
@@ -582,8 +584,8 @@ mod tests {
 
     const SECRET: &str = "ghp_0123456789abcdef";
 
-    fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, pattern: pattern.map(String::from), scope: RuleScope::All, enabled: true }
+    fn rule(kind: RuleKind, way: Way, action: FirewallAction, patterns: &[&str]) -> FirewallRule {
+        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: patterns.iter().map(|pattern| pattern.to_string()).collect(), scope: RuleScope::All, enabled: true }
     }
 
     fn rules(rules: Vec<FirewallRule>) -> RuleSet {
@@ -610,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_secret_blocks_the_call_and_never_reaches_the_event() {
-        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None)]);
+        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[])]);
         let filtered = rules.filter(&session(), &Exchange { request: "GET https://example.com/?key=ghp_0123", ..exchange(Way::Outgoing) }, &json!({"body": [format!("token={SECRET}"), "9abc"]}));
 
         assert!(filtered.outcome.is_err());
@@ -622,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_secret_is_found_when_json_or_a_url_has_escaped_it() {
-        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None)]);
+        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[])]);
         let context = SessionContext { secrets: vec![("PHRASE".into(), "wil\"low/42".into())], ..session() };
 
         assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Mcp, "example.com", r#"{"a":"wil\"low/42"}"#).action, Some(FirewallAction::Block));
@@ -631,7 +633,7 @@ mod tests {
 
     #[test]
     fn redacting_replaces_only_the_match() {
-        let rules = rules(vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None)]);
+        let rules = rules(vec![rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, &[])]);
         let filtered = rules.filter(&session(), &exchange(Way::Outgoing), &json!({"text": "Ask sam@example.com. Clone git@example.com:atlas", "count": 3}));
 
         assert_eq!(filtered.outcome, Ok(json!({"text": format!("Ask {MASK}. Clone git@example.com:atlas"), "count": 3})));
@@ -639,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_rule_acts_on_network_traffic_and_tool_calls_as_each_is_set() {
-        let mut emails = rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None);
+        let mut emails = rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, &[]);
         emails.mcp_action = FirewallAction::Log;
         let rules = rules(vec![emails]);
         let sent = json!({"to": ["grace@example.com"]});
@@ -653,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_mycelium_key_matches_by_its_prefix_and_body() {
-        let rules = rules(vec![rule(RuleKind::MyceliumKeys, Way::Outgoing, FirewallAction::Block, None)]);
+        let rules = rules(vec![rule(RuleKind::MyceliumKeys, Way::Outgoing, FirewallAction::Block, &[])]);
 
         assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", "Bearer myc_client_0123456789abcdef").action, Some(FirewallAction::Block));
         assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", "tokens start with myc_client_").action, None);
@@ -662,7 +664,7 @@ mod tests {
     #[test]
     fn a_scoped_rule_leaves_other_agents_alone() {
         let context = session();
-        let mut keyword = rule(RuleKind::Custom, Way::Incoming, FirewallAction::Block, Some("internal-only"));
+        let mut keyword = rule(RuleKind::Custom, Way::Incoming, FirewallAction::Block, &["internal-only"]);
         keyword.scope = RuleScope::Only { assistants: vec![context.assistant_id.unwrap()], groups: Vec::new() };
         let rules = rules(vec![keyword]);
 
@@ -672,10 +674,25 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_rule_catches_each_of_its_strings_and_the_event_shows_none_of_them() {
+        let rules = rules(vec![rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Block, &["harbour", "lantern"])]);
+        let both = rules.filter(&session(), &Exchange { request: "GET https://example.com/lantern", ..exchange(Way::Outgoing) }, &json!("harbour and lantern"));
+
+        for text in ["the harbour", "the lantern"] {
+            assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", text).action, Some(FirewallAction::Block));
+        }
+
+        assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Mcp, "example.com", "the willow").action, None);
+        assert_eq!(both.events.len(), 1);
+        assert_eq!((both.events[0].rule_name.as_str(), both.events[0].label.as_str()), ("A rule", "Custom string"));
+        assert_eq!((both.events[0].request.clone(), both.events[0].excerpt.clone()), (format!("GET https://example.com/{MASK}"), format!("{MASK} and {MASK}")));
+    }
+
+    #[test]
     fn an_allowance_is_used_only_when_the_call_goes_through() {
         let context = session();
-        let secret = rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None);
-        let keyword = rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Block, Some("internal-only"));
+        let secret = rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[]);
+        let keyword = rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Block, &["internal-only"]);
         let allowance = Allowance { id: Uuid::new_v4(), rule_id: secret.id, assistant_id: context.assistant_id, conversation_id: None, destination: Some("example.com".into()), once: true };
         let mut rules = rules(vec![secret, keyword]);
         rules.allowances = vec![allowance.clone()];
@@ -690,7 +707,7 @@ mod tests {
 
     #[test]
     fn a_long_text_is_cut_around_the_match_after_masking() {
-        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, None)]);
+        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[])]);
         let filtered = rules.filter(&session(), &exchange(Way::Outgoing), &json!(format!("{}{SECRET}{}", "é".repeat(900), "z".repeat(900))));
 
         assert_eq!(filtered.events[0].excerpt.chars().count(), LONGEST_EXCERPT);

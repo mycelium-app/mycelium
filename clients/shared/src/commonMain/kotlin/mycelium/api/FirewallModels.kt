@@ -44,7 +44,7 @@ data class FirewallRule(
     val way: String,
     @SerialName("network_action") val networkAction: String,
     @SerialName("mcp_action") val mcpAction: String,
-    val pattern: String? = null,
+    val patterns: List<String> = emptyList(),
     val scope: RuleScope = EveryAgent,
     val enabled: Boolean = true,
 )
@@ -70,7 +70,7 @@ data class CreateFirewallRuleRequest(
     val way: String,
     @SerialName("network_action") val networkAction: String,
     @SerialName("mcp_action") val mcpAction: String,
-    val pattern: String,
+    val patterns: List<String>,
     val scope: RuleScope,
 )
 
@@ -81,7 +81,7 @@ data class PatchFirewallRuleRequest(
     val scope: RuleScope? = null,
     val enabled: Boolean? = null,
     val name: String? = null,
-    val pattern: String? = null,
+    val patterns: List<String>? = null,
 )
 
 @Serializable
