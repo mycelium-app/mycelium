@@ -52,6 +52,7 @@ mod hours;
 mod inbox_feed;
 mod instructions;
 mod join_tokens;
+mod knowledge;
 mod integration_proxy;
 mod integration_sign_in;
 mod issues;

@@ -1,5 +1,8 @@
+use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::instructions;
+use crate::knowledge;
 use crate::state::AppState;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -111,7 +114,11 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
     let inserted = sqlx::query_as::<_, GroupRow>("insert into groups (owner, name, icon) values ($1, $2, $3) returning id, name, created_at, always_open, icon, builtin_key").bind(user.id).bind(&name).bind(&icon).fetch_one(&state.pool).await;
 
     match inserted {
-        Ok(row) => Ok((StatusCode::CREATED, Json(row.to_proto(&state, user.id, &[]).await?))),
+        Ok(row) => {
+            knowledge::announce_instructions(&state, user.id, &row.id.to_string());
+
+            Ok((StatusCode::CREATED, Json(row.to_proto(&state, user.id, &[]).await?)))
+        }
         Err(sqlx::Error::Database(cause)) if cause.is_unique_violation() => Err(exists()),
         Err(cause) => Err(cause.into()),
     }
@@ -125,7 +132,11 @@ pub async fn rename(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     let updated = sqlx::query_as::<_, GroupRow>("update groups set name = $3, icon = $4 where id = $1 and owner = $2 returning id, name, created_at, always_open, icon, builtin_key").bind(id).bind(user.id).bind(&name).bind(&icon).fetch_optional(&state.pool).await;
 
     match updated {
-        Ok(Some(row)) => Ok(Json(row.to_proto(&state, user.id, &folders_of(&state, user.id).await?).await?)),
+        Ok(Some(row)) => {
+            knowledge::announce_instructions(&state, user.id, &row.id.to_string());
+
+            Ok(Json(row.to_proto(&state, user.id, &folders_of(&state, user.id).await?).await?))
+        }
         Ok(None) => Err(ApiError::not_found("That group")),
         Err(sqlx::Error::Database(cause)) if cause.is_unique_violation() => Err(exists()),
         Err(cause) => Err(cause.into()),
@@ -188,10 +199,26 @@ pub async fn close_now(State(state): State<AppState>, user: AuthUser, Path(id): 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     find_joinable(&state, id, user.id).await?;
 
-    let deleted = sqlx::query("delete from groups where id = $1 and owner = $2").bind(id).bind(user.id).execute(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    let collections = sqlx::query_scalar::<_, Uuid>("select l.collection_id from knowledge_collection_groups l join groups g on g.id = l.group_id where g.id = $1 and g.owner = $2").bind(id).bind(user.id).fetch_all(&mut *tx).await?;
+    let deleted = sqlx::query("delete from groups where id = $1 and owner = $2").bind(id).bind(user.id).execute(&mut *tx).await?;
 
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found("That group"));
+    }
+
+    let pointed = sqlx::query_scalar::<_, Uuid>("update assistants set instructions_layer = null where owner = $1 and instructions_layer = $2 returning id").bind(user.id).bind(id.to_string()).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+
+    for collection_id in collections {
+        knowledge::announce(&state, user.id, collection_id, None);
+    }
+
+    knowledge::announce_instructions(&state, user.id, &id.to_string());
+
+    for assistant_id in pointed {
+        instructions::reload_assistant(&state, assistant_id).await?;
+        assistants::publish(&state, user.id, assistant_id).await?;
     }
 
     Ok(StatusCode::NO_CONTENT)

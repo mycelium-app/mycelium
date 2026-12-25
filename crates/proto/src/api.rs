@@ -2907,6 +2907,8 @@ pub struct Assistant {
     pub enforce_todos: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duty: Option<AssistantDuty>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_layer: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -2957,6 +2959,8 @@ pub struct PatchAssistantRequest {
     pub clear_colour: bool,
     #[serde(default)]
     pub enforce_todos: Option<bool>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub instructions_layer: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -3964,3 +3968,152 @@ pub struct ChooseLocalSpeechRequest {
     pub model_id: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeCollectionKind {
+    Pages,
+    Instructions,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgePageSummary {
+    pub id: String,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub position: i32,
+    pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeCollection {
+    pub id: String,
+    pub name: String,
+    pub kind: KnowledgeCollectionKind,
+    pub restricted: bool,
+    pub group_ids: Vec<Uuid>,
+    pub position: i32,
+    pub pages: Vec<KnowledgePageSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateKnowledgeCollectionRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PatchKnowledgeCollectionRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub restricted: Option<bool>,
+    #[serde(default)]
+    pub group_ids: Option<Vec<Uuid>>,
+    #[serde(default)]
+    pub position: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeProposal {
+    pub id: Uuid,
+    pub author_name: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub reason: String,
+    pub quote: Option<String>,
+    pub old_text: String,
+    pub new_text: String,
+    pub out_of_date: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgePage {
+    pub id: String,
+    pub collection_id: String,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub body: String,
+    pub edited_by: Option<String>,
+    pub edited_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub proposals: Vec<KnowledgeProposal>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateKnowledgePageRequest {
+    pub collection_id: Uuid,
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PatchKnowledgePageRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default, deserialize_with = "present_id", skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Option<Uuid>>,
+    #[serde(default)]
+    pub position: Option<i32>,
+    #[serde(default)]
+    pub base_edited_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeSearchKind {
+    #[default]
+    Everything,
+    Pages,
+    Artefacts,
+    Memories,
+}
+
+fn knowledge_search_limit() -> i64 {
+    20
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeSearchQuery {
+    pub q: String,
+    #[serde(default)]
+    pub kind: KnowledgeSearchKind,
+    #[serde(default)]
+    pub collection: Option<Uuid>,
+    #[serde(default = "knowledge_search_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeResultKind {
+    Page,
+    Artefact,
+    Memory,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeSearchResult {
+    pub kind: KnowledgeResultKind,
+    pub id: Uuid,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_name: Option<String>,
+    pub path: Vec<String>,
+    pub snippet_html: String,
+    pub edited_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeSearchResults {
+    pub results: Vec<KnowledgeSearchResult>,
+    pub total: i64,
+}

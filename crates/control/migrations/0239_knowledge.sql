@@ -25,11 +25,18 @@ create table knowledge_pages (
     edited_by text not null,
     edited_at timestamptz not null default now(),
     created_at timestamptz not null default now(),
-    search tsvector generated always as (setweight(to_tsvector('english', title), 'A') || setweight(to_tsvector('english', body), 'B')) stored
+    search tsvector generated always as (setweight(to_tsvector('english', title), 'A') || setweight(to_tsvector('english', left(body, 250000)), 'B')) stored
 );
 
 create index knowledge_pages_tree on knowledge_pages (collection_id, parent_id, position);
 create index knowledge_pages_search on knowledge_pages using gin (search);
+
+create table artifact_texts (
+    artifact_id uuid primary key references artifacts(id) on delete cascade,
+    version integer not null,
+    body text not null,
+    search tsvector generated always as (setweight(to_tsvector('english', left(body, 250000)), 'B')) stored
+);
 
 alter table assistants add column instructions_layer text;
 

@@ -38,6 +38,7 @@ const MOST_READ_CHARACTERS: usize = 100_000;
 const ARTBOARD_GAP: i64 = 80;
 const ARTBOARD_WIDTH: i64 = 1440;
 const ARTBOARD_HEIGHT: i64 = 900;
+const MOST_INDEXED_CHARACTERS: usize = 250_000;
 const COLUMNS: &str = "id, owner, conversation_id, array(select project_id from artifact_links where artifact_id = artifacts.id and project_id is not null) as project_ids, array(select conversation_id from artifact_links where artifact_id = artifacts.id and conversation_id is not null) as conversation_ids, kind, design_system_id, title, slug, public, latest_version, created_at, updated_at, (select max(version) from artifact_versions where artifact_id = artifacts.id and thumbnail_sha256 is not null) as thumbnail_version, (select media_type from artifact_versions where artifact_id = artifacts.id and version = artifacts.latest_version) as media_type, (select title from conversations where id = artifacts.conversation_id) as origin_title, (select project_id from conversations where id = artifacts.conversation_id) as origin_project_id, (select name from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_name, (select icon from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_icon";
 const COMMENT_COLUMNS: &str = "id, artifact_id, author_name, body, anchor, resolved, created_at";
 
@@ -282,6 +283,64 @@ pub(crate) async fn text_of_version(state: &AppState, id: Uuid, version: i32) ->
     let bytes = tokio::fs::read(attachments::path_of(state, &sha256)).await.map_err(|_| ApiError::not_found("That content"))?;
 
     Ok(Some((String::from_utf8_lossy(&bytes).into_owned(), created_at)))
+}
+
+fn page_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut text = String::new();
+    let mut at = 0;
+
+    while let Some(open) = html[at..].find('<').map(|found| at + found) {
+        text.push_str(&html[at..open]);
+        text.push(' ');
+
+        let hidden = ["script", "style"].into_iter().find(|name| lower[open + 1..].starts_with(name));
+        let closing = match hidden {
+            Some(name) => lower[open..].find(&format!("</{name}")).map(|found| open + found),
+            None => Some(open),
+        };
+
+        at = closing.and_then(|from| html[from..].find('>').map(|found| from + found + 1)).unwrap_or(html.len());
+    }
+
+    text.push_str(&html[at..]);
+
+    text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+pub(crate) async fn index_texts(state: &AppState, owner: Uuid) -> ApiResult<()> {
+    let outdated = sqlx::query_as::<_, (Uuid, i32, String, String)>(
+        "select a.id, v.version, a.kind, v.sha256 from artifacts a
+         join artifact_versions v on v.artifact_id = a.id and v.version = a.latest_version
+         left join artifact_texts t on t.artifact_id = a.id
+         where a.owner = $1 and a.kind in ('page', 'markdown') and t.version is distinct from a.latest_version",
+    )
+    .bind(owner)
+    .fetch_all(&state.pool)
+    .await?;
+
+    for (id, version, kind, sha256) in outdated {
+        let bytes = tokio::fs::read(attachments::path_of(state, &sha256)).await.unwrap_or_else(|cause| {
+            tracing::warn!("could not read version {version} of artefact {id} to search it: {cause}");
+
+            Vec::new()
+        });
+        let content = store::text_without_nul(&String::from_utf8_lossy(&bytes));
+        let text = if kind == "page" { page_text(&content) } else { content };
+        let indexed: String = text.chars().take(MOST_INDEXED_CHARACTERS).collect();
+
+        sqlx::query(
+            "insert into artifact_texts (artifact_id, version, body) select id, $2, $3 from artifacts where id = $1
+             on conflict (artifact_id) do update set version = excluded.version, body = excluded.body where artifact_texts.version < excluded.version",
+        )
+        .bind(id)
+        .bind(version)
+        .bind(indexed)
+        .execute(&state.pool)
+        .await?;
+    }
+
+    Ok(())
 }
 
 pub(crate) async fn dashboard_of(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<Value> {
