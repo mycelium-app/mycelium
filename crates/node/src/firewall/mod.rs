@@ -4,7 +4,7 @@ pub mod relay;
 pub mod servers;
 
 use crate::config::{create_private_directory, write_private_file_at};
-use mycelium_proto::firewall::{Allowance, EventKind, Exchange, Filtered, FirewallEvent, Match, RuleKind, RuleScope, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way};
+use mycelium_proto::firewall::{Allowance, EventKind, Exchange, Filtered, FirewallEvent, KnownSecret, Match, RuleKind, RuleScope, RuleSet, SHORTEST_ENV_VALUE, SessionContext, Verdict, Way, known_hosts};
 use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -91,6 +91,28 @@ struct Session {
     servers: HashMap<String, String>,
 }
 
+impl Session {
+    fn secrets(&self) -> Vec<(String, String)> {
+        self.environment.iter().filter(|(name, _)| self.secret_names.contains(name)).cloned().collect()
+    }
+
+    fn known_secrets(&self) -> Vec<KnownSecret> {
+        let mut known: Vec<KnownSecret> = Vec::new();
+
+        for (rule_kind, variables) in [(RuleKind::AgentSecrets, self.secrets()), (RuleKind::EnvValues, self.env_values.clone())] {
+            for (variable, _) in variables {
+                let hosts: Vec<String> = known_hosts(&variable).iter().map(ToString::to_string).collect();
+
+                if !hosts.is_empty() && !known.iter().any(|secret| secret.rule_kind == rule_kind && secret.variable == variable) {
+                    known.push(KnownSecret { rule_kind, variable, hosts });
+                }
+            }
+        }
+
+        known
+    }
+}
+
 #[derive(Clone)]
 pub struct Firewall {
     pub engine: Arc<RwLock<Engine>>,
@@ -113,8 +135,8 @@ impl Firewall {
         let files = std::fs::read_dir(&firewall.dir).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(RULES_PREFIX));
 
         for kept in files.filter_map(|entry| std::fs::read(entry.path()).ok()).filter_map(|text| serde_json::from_slice(&text).ok()) {
-            if let ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, allowances } = kept {
-                writing(&firewall.engine).update(owner, RuleSet { rules, mycelium_key_prefixes, allowances });
+            if let ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, control_host, allowances } = kept {
+                writing(&firewall.engine).update(owner, RuleSet { rules, mycelium_key_prefixes, control_host, allowances });
             }
         }
 
@@ -129,7 +151,7 @@ impl Firewall {
 
     pub fn update(&self, owner: Uuid, rules: RuleSet) {
         let without_once = rules.allowances.iter().filter(|allowance| !allowance.once).cloned().collect();
-        let kept = ControlToNode::FirewallRules { owner, rules: rules.rules.clone(), mycelium_key_prefixes: rules.mycelium_key_prefixes.clone(), allowances: without_once };
+        let kept = ControlToNode::FirewallRules { owner, rules: rules.rules.clone(), mycelium_key_prefixes: rules.mycelium_key_prefixes.clone(), control_host: rules.control_host.clone(), allowances: without_once };
 
         writing(&self.engine).update(owner, rules);
         self.keep(&format!("{RULES_PREFIX}{owner}.json"), &kept);
@@ -191,7 +213,7 @@ impl Firewall {
             conversation_id,
             assistant_id: session.assistant_id,
             group_id: session.group_id,
-            secrets: session.environment.iter().filter(|(name, _)| session.secret_names.contains(name)).cloned().collect(),
+            secrets: session.secrets(),
             env_values: session.env_values.clone(),
         })
     }
@@ -224,8 +246,14 @@ impl Firewall {
     fn change(&self, conversation_id: Uuid, change: impl FnOnce(&mut Session)) {
         let mut sessions = writing(&self.sessions);
         let session = sessions.entry(conversation_id).or_default();
+        let (token, reported) = (session.token.clone(), session.known_secrets());
         change(session);
         self.keep(&session_file(conversation_id), session);
+        let variables = session.known_secrets();
+
+        if !variables.is_empty() && (session.token != token || variables != reported) {
+            let _ = self.out.send(NodeToControl::FirewallKnownSecrets { conversation_id, variables });
+        }
     }
 
     fn keep(&self, name: &str, value: &impl Serialize) {
@@ -346,8 +374,8 @@ mod tests {
         let (out, mut sent) = mpsc::unbounded_channel();
         let firewall = Firewall::open(folder.path(), out);
         let conversation_id = Uuid::from_u128(7);
-        let once = Allowance { id: Uuid::from_u128(2), rule_id: secrets_rule().id, assistant_id: None, conversation_id: Some(conversation_id), destination: Some("Atlas · search".into()), once: true };
-        let rules = RuleSet { rules: vec![secrets_rule()], mycelium_key_prefixes: Vec::new(), allowances: vec![once.clone()] };
+        let once = Allowance { id: Uuid::from_u128(2), rule_id: secrets_rule().id, assistant_id: None, conversation_id: Some(conversation_id), destination: Some("Atlas · search".into()), variable: None, once: true, automatic: false };
+        let rules = RuleSet { rules: vec![secrets_rule()], allowances: vec![once.clone()], ..RuleSet::default() };
         start(&firewall, conversation_id);
         firewall.update(OWNER, rules.clone());
 
@@ -395,6 +423,61 @@ mod tests {
         assert!(send(&firewall, theirs).is_err());
         assert!(send(&firewall, mine).is_ok());
         assert_eq!(firewall.context(theirs).unwrap().secrets, [("HUB_SECRET".to_string(), SECRET.to_string())]);
+    }
+
+    #[test]
+    fn a_session_reports_the_secrets_whose_own_service_is_known_by_name_only() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join(".env"), "TELEGRAM_BOT_TOKEN=0123456789:willow-atlas\nHUB_TOKEN=orion-0123456789\n").unwrap();
+        let (out, mut sent) = mpsc::unbounded_channel();
+        let firewall = Firewall::open(folder.path(), out);
+        let conversation_id = Uuid::from_u128(7);
+        let known = |rule_kind, variable: &str, host: &[&str]| KnownSecret { rule_kind, variable: variable.into(), hosts: host.iter().map(ToString::to_string).collect() };
+        let github = known(RuleKind::AgentSecrets, "GITHUB_TOKEN", &["github.com", "api.github.com"]);
+        let telegram = known(RuleKind::EnvValues, "TELEGRAM_BOT_TOKEN", &["api.telegram.org"]);
+        let names = || vec!["GITHUB_TOKEN".to_string(), "HUB_SECRET".to_string()];
+        let environment = vec![("GITHUB_TOKEN".to_string(), SECRET.to_string()), ("HUB_SECRET".to_string(), "willow-secret".to_string()), ("GH_TOKEN".to_string(), "a-plain-setting".to_string())];
+
+        firewall.set_agent(conversation_id, OWNER, None, None, names());
+        firewall.start_session(conversation_id, environment, Some(folder.path()));
+        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github.clone(), telegram.clone()] });
+
+        firewall.set_agent(conversation_id, OWNER, None, None, names());
+        assert!(sent.try_recv().is_err());
+
+        firewall.set_agent(conversation_id, OWNER, None, None, vec!["NOTION_TOKEN".into()]);
+        firewall.add_environment(conversation_id, &[("NOTION_TOKEN".into(), "placeholder-notion".into())]);
+        let notion = known(RuleKind::AgentSecrets, "NOTION_TOKEN", &["api.notion.com"]);
+        assert_eq!(sent.try_recv().unwrap(), NodeToControl::FirewallKnownSecrets { conversation_id, variables: vec![github, notion, telegram] });
+    }
+
+    #[test]
+    fn a_session_without_a_known_secret_reports_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (out, mut sent) = mpsc::unbounded_channel();
+        let firewall = Firewall::open(folder.path(), out);
+        start(&firewall, Uuid::from_u128(7));
+
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_mycelium_key_passes_to_the_control_plane_only_also_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let conversation_id = Uuid::from_u128(7);
+        let (out, _sent) = mpsc::unbounded_channel();
+        let before = Firewall::open(folder.path(), out.clone());
+        let keys = FirewallRule { kind: RuleKind::MyceliumKeys, name: "Mycelium API keys".into(), ..secrets_rule() };
+        before.update(OWNER, RuleSet { rules: vec![keys], mycelium_key_prefixes: vec!["myc_session_".into()], control_host: Some("mycelium.example.com".into()), allowances: Vec::new() });
+        start(&before, conversation_id);
+
+        let after = Firewall::open(folder.path(), out);
+        after.restore_session(conversation_id);
+        let context = after.context(conversation_id).unwrap();
+        let action = |host: &str| reading(&after.engine).check(&context, Way::Outgoing, EventKind::Network, host, &format!("myc_session_{}", "0123456789abcdef".repeat(4))).action;
+
+        assert_eq!(action("mycelium.example.com"), None);
+        assert_eq!(action("example.org"), Some(FirewallAction::Block));
     }
 
     #[cfg(unix)]

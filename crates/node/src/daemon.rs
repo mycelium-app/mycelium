@@ -698,7 +698,7 @@ impl Daemon {
                 self.firewall.add_environment(conversation_id, &env);
                 self.rewrite_secrets(conversation_id, &env);
             }
-            ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, allowances } => self.firewall.update(owner, RuleSet { rules, mycelium_key_prefixes, allowances }),
+            ControlToNode::FirewallRules { owner, rules, mycelium_key_prefixes, control_host, allowances } => self.firewall.update(owner, RuleSet { rules, mycelium_key_prefixes, control_host, allowances }),
             ControlToNode::FirewallAgent { conversation_id, owner, assistant_id, group_id, secret_names } => self.firewall.set_agent(conversation_id, owner, assistant_id, group_id, secret_names),
             ControlToNode::Instructions { revision, global, take_over } => self.hold_instructions(revision, global, take_over),
             ControlToNode::ErrorReporting { dsn, environment } => mycelium_reporting::bind(dsn.map(|dsn| mycelium_reporting::Reporting { dsn, release: VERSION.into(), environment }).as_ref()),
