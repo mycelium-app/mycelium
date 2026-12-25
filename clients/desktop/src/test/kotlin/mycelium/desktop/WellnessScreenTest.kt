@@ -1,5 +1,8 @@
 package mycelium.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +21,7 @@ import mycelium.Platform
 import mycelium.state.Store
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.junit.Rule
 
 internal class OpeningPlatform : Platform {
@@ -47,12 +51,13 @@ class WellnessScreenTest {
 
     private val requests = WellnessRequests()
     private val platform = OpeningPlatform()
+    private var section by mutableStateOf(WellnessSection.Overview)
 
     private fun show() {
         val store = Store(requests.api(), scopes.create())
 
         runBlocking { store.wellness.load() }
-        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, platform) } }
+        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, platform, section) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("With agents today").fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -82,7 +87,7 @@ class WellnessScreenTest {
     fun aPuzzleNotPlayedHereOpensInTheBrowserAndItsResultIsRecordedByHand() {
         show()
 
-        rule.onNodeWithText("Puzzles").performClick()
+        section = WellnessSection.Puzzles
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Open Daily Orbs").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNodeWithContentDescription("Open Daily Orbs").performClick()

@@ -183,7 +183,7 @@ sealed interface Route {
 
     data class NewIn(val projectId: String) : Route
 
-    data object Wellness : Route
+    data class Wellness(val section: WellnessSection = WellnessSection.Overview) : Route
 
     data class Project(val id: String) : Route
 
@@ -203,9 +203,9 @@ sealed interface Route {
 
     data object KnowledgeSearch : Route
 
-    data object Activity : Route
+    data class Activity(val section: ActivitySection = ActivitySection.Overview) : Route
 
-    data object UsageHistory : Route
+    data class UsageHistory(val account: String? = null) : Route
 
     data object Assistants : Route
 
@@ -731,7 +731,7 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     }
                     Route.NewChat -> NewChatScreen(store, onCreated = { onRoute(Route.Chat(it.id)) }, onOpenSettings = { onRoute(Route.Settings) }, onOpenNodes = { openNodes(null) })
                     is Route.NewIn -> NewConversationScreen(store, state, onCreated = { onRoute(Route.Chat(it.id)) }, projectId = route.projectId, onOpenNodes = { openNodes(null) })
-                    Route.Wellness -> WellnessScreen(store, platform, onOpenAssistant = { onRoute(Route.Assistant(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    is Route.Wellness -> WellnessScreen(store, platform, route.section, onSection = { onRoute(Route.Wellness(it)) }, onOpenAssistant = { onRoute(Route.Assistant(it)) }, onOpenConversation = { onRoute(Route.Chat(it)) })
                     is Route.Project -> ProjectPage(store, state, route.id, onBack = { onRoute(Route.Archive) }, onNewConversation = { onRoute(Route.NewIn(it)) })
                     Route.Archive -> ArchiveScreen(store, state, onOpen = { onRoute(Route.Chat(it)) })
                     Route.Apps -> AppsScreen(store, state, platform, onOpenApp = { onRoute(Route.App(it)) }, onViewApp = { onRoute(Route.App(it, viewing = true)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onNewConversation = { onRoute(Route.New) })
@@ -745,8 +745,8 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Swarm, Route.NewAgent -> SwarmScreen(store, state, platform, groupFilter, onRoute, phone, creating = route == Route.NewAgent, onOpenSettings = { settingsStart = SettingsSection.Swarm; onRoute(Route.Settings) })
                     is Route.Assistant -> AssistantScreen(store, state, route.id, onOpenSettings = { onRoute(Route.AssistantSettings(route.id)) }, onManageActions = { onRoute(Route.AssistantSettings(route.id, AssistantSection.SchedulesAndActions)) }, onBack = { onRoute(assistantList(route.id, state)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenIssue = { onRoute(Route.Issue(it)) })
                     is Route.AssistantSettings -> AssistantSettingsScreen(store, state, route.id, route.section, onDone = { onRoute(assistantList(route.id, state)) }, onBack = { onRoute(Route.Assistant(route.id)) })
-                    Route.Activity -> ActivityScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) })
-                    Route.UsageHistory -> UsageHistoryScreen(store)
+                    is Route.Activity -> ActivityScreen(store, state, route.section, onOpenConversation = { onRoute(Route.Chat(it)) })
+                    is Route.UsageHistory -> UsageHistoryScreen(store, route.account)
                     Route.Settings -> CompositionLocalProvider(LocalOpenConversation provides { onRoute(Route.Chat(it)) }) { key(settingsRequest) { SettingsScreen(store, me, store.api.baseUrl, startOn = settingsStart, startGroup = settingsGroup, startGroupTab = settingsGroupTab, startIntegration = settingsIntegration, startNode = settingsNode, onSignOut = onSignOut) } }
                 }
             }
@@ -786,23 +786,21 @@ internal fun screenTarget(path: String): Pair<Route, SettingsSection?>? {
         "new" -> Route.New to null
         "nodes" -> Route.Settings to SettingsSection.AccountsAndNodes
         "schedules" -> Route.Settings to SettingsSection.Schedules
-        "wellness" -> Route.Wellness to null
+        "wellness" -> Route.Wellness() to null
         "projects" -> Route.Archive to null
         "archive" -> Route.Archive to null
         "artifacts" -> Route.Artifacts() to null
         "page" -> argument?.let { Route.KnowledgePage(it) to null }
         "instructions" -> argument?.let { Route.InstructionsPage(it) to null }
-        "activity" -> Route.Activity to null
-        "usage" -> Route.UsageHistory to null
+        "activity" -> Route.Activity() to null
+        "usage" -> Route.UsageHistory() to null
         else -> null
     }
 }
 
 internal fun settingsKey(section: SettingsSection): String = section.label.lowercase().replace(' ', '-')
 
-private fun Route.opensBehindHours(): Boolean = this !in HoursExemptRoutes && this !is Route.InstructionsPage
-
-private val HoursExemptRoutes = setOf(Route.Settings, Route.Wellness, Route.Activity, Route.UsageHistory)
+private fun Route.opensBehindHours(): Boolean = this != Route.Settings && this !is Route.Wellness && this !is Route.Activity && this !is Route.UsageHistory && this !is Route.InstructionsPage
 
 private fun routeGroup(route: Route, state: AppState, selected: String): String = when (route) {
     is Route.Chat -> state.conversations[route.id]?.groupId ?: NoGroup
@@ -820,6 +818,10 @@ private const val InboxTab = "Inbox"
 private const val IssuesTab = "Issues"
 private const val HistoryTab = "History"
 internal const val ArtefactsTab = "Artefacts"
+private const val AppsTab = "Apps"
+private const val UsageTab = "Usage"
+private const val ActivityPageTab = "Activity"
+private const val WellnessTab = "Wellness"
 
 private class SidebarTabChoice(val value: String, val highlighted: String?, val choose: (String) -> Unit)
 
@@ -859,6 +861,10 @@ internal fun pageTabOf(route: Route): String? = when (route) {
     Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
     Route.Archive -> HistoryTab
     is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsTab
+    Route.Apps, is Route.App -> AppsTab
+    is Route.UsageHistory -> UsageTab
+    is Route.Activity -> ActivityPageTab
+    is Route.Wellness -> WellnessTab
     else -> null
 }
 
@@ -947,6 +953,10 @@ private fun Sidebar(store: Store, platform: Platform, shellState: AppState, rout
                 IssuesTab -> IssuesSidebar(store, state, scope, onRoute, fill)
                 HistoryTab -> HistorySidebar(store, state, onRoute, fill)
                 ArtefactsTab -> ArtefactsSidebar(store, state, scope, route, onRoute, fill)
+                AppsTab -> AppsSidebar(store, state, route, onRoute, fill)
+                UsageTab -> UsageSidebar(store, state, route, onRoute, fill)
+                ActivityPageTab -> ActivitySidebar(route, onRoute, fill)
+                WellnessTab -> WellnessSidebar(route, onRoute, fill)
             }
 
             BreakReminder(store)

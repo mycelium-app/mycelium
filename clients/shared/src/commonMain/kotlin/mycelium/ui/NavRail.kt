@@ -150,10 +150,10 @@ internal fun NavRail(
                         RailButton(platform::reportScreen, MyIcon.Camera, "Report from anywhere")
                     }
 
-                    RailButton({ onRoute(Route.Wellness) }, MyIcon.Leaf, "Wellness & Learning", selected = route == Route.Wellness, tint = colors.leaf)
+                    RailButton({ onRoute(Route.Wellness()) }, MyIcon.Leaf, "Wellness & Learning", selected = route is Route.Wellness, tint = colors.leaf)
                     UsageBars(store, state, route, onRoute)
                     RailButton(appearance.onToggleDark, if (appearance.dark) MyIcon.Sun else MyIcon.Moon, if (appearance.dark) "Switch to light mode" else "Switch to dark mode")
-                    RailButton({ onRoute(Route.Activity) }, MyIcon.Activity, "Activity", selected = route == Route.Activity)
+                    RailButton({ onRoute(Route.Activity()) }, MyIcon.Activity, "Activity", selected = route is Route.Activity)
                     RailButton({ onRoute(Route.Settings) }, MyIcon.Settings, "Settings", selected = route == Route.Settings)
                 }
             }
@@ -218,10 +218,10 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
         Modifier
             .size(buttonSize)
             .pressable(
-                { if (touch) sheetOpen = true else onRoute(Route.UsageHistory) },
+                { if (touch) sheetOpen = true else onRoute(Route.UsageHistory()) },
                 description = "Usage",
                 shape = ControlShape,
-                selected = route == Route.UsageHistory,
+                selected = route is Route.UsageHistory,
                 stateDescription = bars.joinToString(", ") { "${it.account} ${it.percent}% of 5 hours" }.ifEmpty { null },
                 source = source,
             ),
@@ -252,7 +252,7 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
 
             Popup(popupPositionProvider = remember(gap) { BesideAnchor(gap) }, properties = PopupProperties(focusable = false)) {
                 Box(Modifier.width(Tokens.Size.Menu).hoverable(cardSource)) {
-                    card(false) { onRoute(Route.UsageHistory) }
+                    card(false) { onRoute(Route.UsageHistory()) }
                 }
             }
         }
@@ -262,7 +262,7 @@ private fun UsageBars(store: Store, state: AppState, route: Route, onRoute: (Rou
                 Box(Modifier.padding(horizontal = Tokens.Space.S2)) {
                     card(true) {
                         sheetOpen = false
-                        onRoute(Route.UsageHistory)
+                        onRoute(Route.UsageHistory())
                     }
                 }
             }

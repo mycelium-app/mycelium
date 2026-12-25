@@ -26,6 +26,7 @@ import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,8 +77,7 @@ class ReflectionsTabTest {
             store.refresh()
             store.learning.load()
         }
-        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), onOpenAssistant = { opened += it }) } }
-        rule.onNodeWithText("Reflections").performClick()
+        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), WellnessSection.Reflections, onOpenAssistant = { opened += it }) } }
     }
 
     @Test

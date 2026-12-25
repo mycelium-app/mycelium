@@ -241,8 +241,8 @@ class MyceliumApi(
         call("/sessions/$id") { client.delete(it) { authorise(); if (confirmCurrent) parameter("confirm_current", "true") } }
     }
 
-    suspend fun activity(range: String, nodeId: String? = null): Activity =
-        call("/activity") { client.get(it) { authorise(); parameter("range", range); if (nodeId != null) parameter("node_id", nodeId) } }.body()
+    suspend fun activity(range: String): Activity =
+        call("/activity") { client.get(it) { authorise(); parameter("range", range) } }.body()
 
     suspend fun usageHistory(range: String, account: String? = null): UsageHistory =
         call("/usage/history") { client.get(it) { authorise(); parameter("range", range); if (account != null) parameter("account", account) } }.body()

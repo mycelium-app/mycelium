@@ -402,9 +402,9 @@ class AllScreensRenderTest {
         shell("assistant-thread", Route.Assistant("as1"), open = null)
         shell("assistant-settings", Route.AssistantSettings("as1"), open = null)
         shell("assistant-new", Route.NewAssistant, open = null)
-        shell("wellness", Route.Wellness, open = null)
+        shell("wellness", Route.Wellness(), open = null)
         shell("new-in-project", Route.NewIn("p1"), open = null)
-        shell("activity", Route.Activity, open = null)
+        shell("activity", Route.Activity(), open = null)
         shell("settings", Route.Settings, open = null)
     }
 
@@ -460,14 +460,14 @@ class AllScreensRenderTest {
         shell("artefacts", Route.Artifacts(), phone = true, open = null)
         shell("schedules", Route.Settings, phone = true, open = null)
         shell("assistants", Route.Assistants, phone = true, open = null)
-        shell("activity", Route.Activity, phone = true, open = null)
-        shell("wellness", Route.Wellness, phone = true, open = null)
+        shell("activity", Route.Activity(), phone = true, open = null)
+        shell("wellness", Route.Wellness(), phone = true, open = null)
         shell("sidebar-drawer", Route.Empty, phone = true, open = null, interact = { click(it, 28f, 28f) })
     }
 
     @Test
     fun mainScreensAtTheNarrowestPhoneAndALaptop() {
-        val screens = listOf(Triple("inbox", Route.Inbox, null), Triple("conversation", Route.Chat(Main), Main), Triple("chat", Route.Chat(ChatA), ChatA), Triple("history", Route.Archive, null), Triple("activity", Route.Activity, null), Triple("settings", Route.Settings, null))
+        val screens = listOf(Triple("inbox", Route.Inbox, null), Triple("conversation", Route.Chat(Main), Main), Triple("chat", Route.Chat(ChatA), ChatA), Triple("history", Route.Archive, null), Triple("activity", Route.Activity(), null), Triple("settings", Route.Settings, null))
 
         for ((width, phone) in listOf(360 to true, 1280 to false)) {
             for ((name, route, open) in screens) {

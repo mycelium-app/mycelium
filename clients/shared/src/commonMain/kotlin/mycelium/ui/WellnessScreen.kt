@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import mycelium.Platform
 import mycelium.api.WellnessDay
@@ -42,11 +41,6 @@ import mycelium.state.instantOrNull
 import mycelium.state.localTimeOf
 import mycelium.state.WeekdayNames
 
-private const val WellnessTabName = "Overview"
-private const val ActivityTabName = "Activity"
-private const val SkillsTabName = "Skills"
-private const val ReflectionsTabName = "Reflections"
-private const val PuzzlesTabName = "Puzzles"
 private val ChartHeight = 120.dp
 
 fun durationText(minutes: Long): String = when {
@@ -106,10 +100,9 @@ fun WellnessPresence(store: Store, platform: Platform, phone: Boolean, raised: B
 }
 
 @Composable
-fun WellnessScreen(store: Store, platform: Platform, startOn: String = "overview", onOpenAssistant: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}) {
+fun WellnessScreen(store: Store, platform: Platform, section: WellnessSection = WellnessSection.Overview, onSection: (WellnessSection) -> Unit = {}, onOpenAssistant: (String) -> Unit = {}, onOpenConversation: (String) -> Unit = {}) {
     val wellness by store.wellness.state.collectAsState()
-    var tab by remember { mutableStateOf(when (startOn) { "activity" -> ActivityTabName; "skills" -> SkillsTabName; "puzzles" -> PuzzlesTabName; else -> WellnessTabName }) }
-    var playing by remember { mutableStateOf<Puzzle?>(null) }
+    var playing by remember(section) { mutableStateOf<Puzzle?>(null) }
 
     LaunchedEffect(Unit) {
         store.wellness.load()
@@ -125,7 +118,7 @@ fun WellnessScreen(store: Store, platform: Platform, startOn: String = "overview
         }
 
         Bar {
-            OpenListButton()
+            OpenListButton("Wellness sections")
             Icon(MyIcon.Leaf, MyTheme.colors.leaf, Tokens.Size.IconMd)
             BarTitle("Wellness & Learning")
             Box(Modifier.weight(1f))
@@ -135,11 +128,8 @@ fun WellnessScreen(store: Store, platform: Platform, startOn: String = "overview
             }
         }
 
-        TabRow(listOf(WellnessTabName, ActivityTabName, SkillsTabName, ReflectionsTabName, PuzzlesTabName), tab, { tab = it }, "Wellness and Learning sections", Modifier.padding(horizontal = Tokens.Space.S3))
-        Hairline()
-
         Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(Tokens.Space.S4), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
-            if (tab == WellnessTabName) {
+            if (section == WellnessSection.Overview) {
                 WellnessOverview(wellness)
                 OpenedOutOfHours(wellness)
                 LaunchedEffect(Unit) {
@@ -147,13 +137,13 @@ fun WellnessScreen(store: Store, platform: Platform, startOn: String = "overview
                     store.wellness.loadPuzzles()
                 }
                 SuggestedExerciseCard(store, Modifier.widthIn(max = Tokens.Size.Page))
-                RecentlyLearned(store, { tab = ReflectionsTabName }, Modifier.widthIn(max = Tokens.Size.Page))
-                SkillsOverTime(store, { tab = SkillsTabName }, Modifier.widthIn(max = Tokens.Size.Page))
-            } else if (tab == ActivityTabName) {
+                RecentlyLearned(store, { onSection(WellnessSection.Reflections) }, Modifier.widthIn(max = Tokens.Size.Page))
+                SkillsOverTime(store, { onSection(WellnessSection.Skills) }, Modifier.widthIn(max = Tokens.Size.Page))
+            } else if (section == WellnessSection.Activity) {
                 ActivityTab(store, platform, onOpenConversation, onOpenAssistant)
-            } else if (tab == SkillsTabName) {
+            } else if (section == WellnessSection.Skills) {
                 SkillsTab(store)
-            } else if (tab == PuzzlesTabName) {
+            } else if (section == WellnessSection.Puzzles) {
                 PuzzlesTab(store, platform) { playing = it }
             } else {
                 ReflectionsTab(store, platform, onOpenAssistant)

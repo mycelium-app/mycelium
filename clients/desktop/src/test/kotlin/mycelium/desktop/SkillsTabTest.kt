@@ -1,5 +1,8 @@
 package mycelium.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.input.key.Key
@@ -22,6 +25,7 @@ import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.WellnessScreen
+import mycelium.ui.WellnessSection
 import org.junit.Rule
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -89,18 +93,19 @@ class SkillsTabTest {
     val scopes = TestScopes()
 
     private val requests = LearningRequests()
+    private var section by mutableStateOf(WellnessSection.Overview)
 
     private fun show() {
         val store = Store(requests.api(), scopes.create())
 
         runBlocking { store.wellness.load() }
-        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform()) } }
+        rule.setContent { MyceliumTheme(true) { WellnessScreen(store, OpeningPlatform(), section, onSection = { section = it }) } }
         rule.waitForIdle()
         assertTrue(rule.onAllNodesWithText("Suggested exercise").fetchSemanticsNodes().isNotEmpty())
     }
 
     private fun openSkills() {
-        rule.onNodeWithText("Skills").performClick()
+        section = WellnessSection.Skills
         rule.waitForIdle()
         assertTrue(rule.onAllNodesWithText("Rust").fetchSemanticsNodes().isNotEmpty())
     }

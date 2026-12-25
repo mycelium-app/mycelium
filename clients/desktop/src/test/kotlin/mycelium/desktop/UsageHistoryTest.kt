@@ -1,6 +1,9 @@
 package mycelium.desktop
 
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -61,8 +64,8 @@ class UsageHistoryTest {
         }
         val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
         runBlocking { store.refresh() }
-        rule.setContent { MyceliumTheme(true) { Shell(store, QuietPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.UsageHistory) } }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Max 20x").fetchSemanticsNodes().isNotEmpty() }
+        rule.setContent { MyceliumTheme(true) { Shell(store, QuietPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.UsageHistory()) } }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Plan price unknown").fetchSemanticsNodes().isNotEmpty() && rule.onAllNodesWithContentDescription("example.org").fetchSemanticsNodes().isNotEmpty() }
 
         return store
     }
@@ -71,8 +74,8 @@ class UsageHistoryTest {
     fun eachAccountShowsItsPlanTokensPerPercentageApiEquivalentAndSubscription() {
         open()
 
-        rule.onNodeWithText("example.com").assertExists()
-        rule.onNodeWithText("Max 20x").assertExists()
+        rule.onNode(hasText("example.com") and isHeading()).assertExists()
+        rule.onAllNodesWithText("Max 20x")[0].assertExists()
         rule.onAllNodesWithText("~1.9M")[0].assertExists()
         rule.onNodeWithText("median of 41 windows").assertExists()
         rule.onNodeWithText("median of 7 weeks").assertExists()
@@ -117,8 +120,7 @@ class UsageHistoryTest {
         rule.onNodeWithText("30 days").performClick()
         rule.waitUntil(5_000) { asked.last() == "range=30d" }
 
-        rule.onNodeWithContentDescription("Choose accounts").performClick()
-        rule.onAllNodesWithText("example.org")[1].performClick()
+        rule.onNodeWithContentDescription("example.org").performClick()
         rule.waitUntil(5_000) { asked.last() == "range=30d&account=codex%3Asam%40example.org" }
     }
 

@@ -1717,6 +1717,12 @@ class Store(
         mutableState.update { it.copy(apps = apps) }
     }
 
+    suspend fun refreshUsageAccounts() {
+        val accounts = api.usageHistory("today").accounts
+
+        mutableState.update { it.copy(usageAccounts = accounts) }
+    }
+
     suspend fun refreshErrorReporting() {
         val platform = platform ?: return
         val reporting = api.clientErrorReporting(clientKind(platform.device().os))
