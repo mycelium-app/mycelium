@@ -24,8 +24,10 @@ const LONGEST_PATTERN: usize = 500;
 const MOST_PATTERNS: usize = 100;
 const LONGEST_FIELD: usize = 500;
 const MOST_KNOWN_SECRETS: usize = 200;
-const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids, enabled";
-const EVENT_COLUMNS: &str = "id, at, way, conversation_id, assistant_id, destination, kind, rule_id, rule_name, label, action, request, excerpt, variable";
+const MOST_EXCEPTIONS: usize = 100;
+const EMAILS_NEVER_MASKED: [&str; 2] = ["noreply@anthropic.com", "noreply@openai.com"];
+const RULE_COLUMNS: &str = "id, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids, enabled, never_masked, not_applied_to";
+const EVENT_COLUMNS: &str = "id, at, way, conversation_id, assistant_id, destination, kind, rule_id, rule_name, label, action, request, excerpt, variable, exception";
 const ALLOWANCE_COLUMNS: &str = "id, rule_id, assistant_id, conversation_id, destination, variable, once, automatic, created_at, coalesce((select a.name from assistants a where a.id = firewall_allowances.assistant_id), (select c.title from conversations c where c.id = firewall_allowances.conversation_id)) as agent_name";
 const BUILT_IN_RULES: [(RuleKind, &str, FirewallAction, FirewallAction); 4] = [
     (RuleKind::MyceliumKeys, "Mycelium API keys", FirewallAction::Block, FirewallAction::Block),
@@ -47,6 +49,8 @@ struct RuleRow {
     assistant_ids: Vec<Uuid>,
     group_ids: Vec<Uuid>,
     enabled: bool,
+    never_masked: Vec<String>,
+    not_applied_to: Vec<String>,
 }
 
 impl RuleRow {
@@ -56,7 +60,7 @@ impl RuleRow {
             false => RuleScope::Only { assistants: self.assistant_ids, groups: self.group_ids },
         };
 
-        Ok(FirewallRule { id: self.id, kind: parse_enum(&self.kind)?, name: self.name, way: parse_enum(&self.way)?, network_action: parse_enum(&self.network_action)?, mcp_action: parse_enum(&self.mcp_action)?, patterns: self.patterns, scope, enabled: self.enabled })
+        Ok(FirewallRule { id: self.id, kind: parse_enum(&self.kind)?, name: self.name, way: parse_enum(&self.way)?, network_action: parse_enum(&self.network_action)?, mcp_action: parse_enum(&self.mcp_action)?, patterns: self.patterns, scope, enabled: self.enabled, never_masked: self.never_masked, not_applied_to: self.not_applied_to })
     }
 }
 
@@ -76,6 +80,7 @@ struct EventRow {
     request: String,
     excerpt: String,
     variable: Option<String>,
+    exception: Option<String>,
 }
 
 impl EventRow {
@@ -95,6 +100,7 @@ impl EventRow {
             action: parse_enum(&self.action)?,
             request: self.request,
             excerpt: self.excerpt,
+            exception: self.exception,
         })
     }
 }
@@ -177,6 +183,51 @@ fn clean_patterns(patterns: Vec<String>) -> ApiResult<Vec<String>> {
     Ok(cleaned)
 }
 
+fn clean_never_masked(values: Vec<String>) -> ApiResult<Vec<String>> {
+    let mut cleaned: Vec<String> = Vec::new();
+
+    for value in values.into_iter().map(|value| value.trim().to_string()) {
+        if !value.is_empty() && !cleaned.contains(&value) {
+            cleaned.push(value);
+        }
+    }
+
+    if cleaned.len() > MOST_EXCEPTIONS {
+        return Err(ApiError::bad_request("rule_never_masked_too_many", format!("A rule can keep {MOST_EXCEPTIONS} values or fewer unmasked.")));
+    }
+
+    if cleaned.iter().any(|value| value.chars().count() > LONGEST_PATTERN) {
+        return Err(ApiError::bad_request("rule_never_masked_too_long", format!("A value the rule never masks must be {LONGEST_PATTERN} characters or fewer.")));
+    }
+
+    Ok(cleaned)
+}
+
+fn clean_hosts(hosts: Vec<String>) -> ApiResult<Vec<String>> {
+    let mut cleaned: Vec<String> = Vec::new();
+
+    for host in hosts.into_iter().map(|host| host.trim().to_ascii_lowercase()) {
+        let name = host.strip_prefix("*.").unwrap_or(&host);
+        let valid = name.contains('.') && name.len() <= 253 && name.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
+
+        if host.is_empty() || cleaned.contains(&host) {
+            continue;
+        }
+
+        if !valid {
+            return Err(ApiError::bad_request("rule_host_invalid", format!("Enter a host name like example.com or *.example.com, not {host}.")));
+        }
+
+        cleaned.push(host);
+    }
+
+    if cleaned.len() > MOST_EXCEPTIONS {
+        return Err(ApiError::bad_request("rule_hosts_too_many", format!("A rule can leave out {MOST_EXCEPTIONS} hosts or fewer.")));
+    }
+
+    Ok(cleaned)
+}
+
 fn scope_columns(scope: RuleScope) -> ApiResult<(bool, Vec<Uuid>, Vec<Uuid>)> {
     match scope {
         RuleScope::All => Ok((true, Vec::new(), Vec::new())),
@@ -199,12 +250,13 @@ async fn rules_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<FirewallRule>>
     }
 
     for (kind, name, network_action, mcp_action) in BUILT_IN_RULES {
-        sqlx::query("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action) values ($1, $2, $3, 'outgoing', $4, $5) on conflict (owner, kind) where kind <> 'custom' do nothing")
+        sqlx::query("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action, never_masked) values ($1, $2, $3, 'outgoing', $4, $5, $6) on conflict (owner, kind) where kind <> 'custom' do nothing")
             .bind(owner)
             .bind(kind.as_str())
             .bind(name)
             .bind(network_action.as_str())
             .bind(mcp_action.as_str())
+            .bind(if kind == RuleKind::Emails { EMAILS_NEVER_MASKED.to_vec() } else { Vec::new() })
             .execute(&state.pool)
             .await?;
     }
@@ -473,9 +525,10 @@ async fn store(state: &AppState, owner: Uuid, event: FirewallEvent) -> ApiResult
         variable: event.variable.as_deref().map(|variable| clean(variable, LONGEST_FIELD)),
         request: clean(&event.request, LONGEST_FIELD),
         excerpt: clean(&event.excerpt, LONGEST_EXCERPT),
+        exception: event.exception.as_deref().map(|exception| clean(exception, LONGEST_FIELD)),
         ..event
     };
-    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!("insert into firewall_events (owner, {EVENT_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) on conflict (id) do nothing")))
+    let inserted = sqlx::query(sqlx::AssertSqlSafe(format!("insert into firewall_events (owner, {EVENT_COLUMNS}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) on conflict (id) do nothing")))
         .bind(owner)
         .bind(event.id)
         .bind(event.at)
@@ -491,6 +544,7 @@ async fn store(state: &AppState, owner: Uuid, event: FirewallEvent) -> ApiResult
         .bind(&event.request)
         .bind(&event.excerpt)
         .bind(&event.variable)
+        .bind(&event.exception)
         .execute(&state.pool)
         .await?;
 
@@ -571,8 +625,10 @@ pub async fn create_rule(State(state): State<AppState>, user: AuthUser, Json(req
 
     let name = clean_name(&request.name)?;
     let patterns = clean_patterns(request.patterns)?;
+    let never_masked = clean_never_masked(request.never_masked)?;
+    let not_applied_to = clean_hosts(request.not_applied_to)?;
     let (all_agents, assistants, groups) = scope_columns(request.scope)?;
-    let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids) values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9) returning {RULE_COLUMNS}")))
+    let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!("insert into firewall_rules (owner, kind, name, way, network_action, mcp_action, patterns, all_agents, assistant_ids, group_ids, never_masked, not_applied_to) values ($1, 'custom', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning {RULE_COLUMNS}")))
         .bind(user.id)
         .bind(&name)
         .bind(request.way.as_str())
@@ -582,6 +638,8 @@ pub async fn create_rule(State(state): State<AppState>, user: AuthUser, Json(req
         .bind(all_agents)
         .bind(&assistants)
         .bind(&groups)
+        .bind(&never_masked)
+        .bind(&not_applied_to)
         .fetch_one(&state.pool)
         .await?;
 
@@ -601,12 +659,14 @@ pub async fn update_rule(State(state): State<AppState>, user: AuthUser, Path(id)
 
     let name = request.name.as_deref().map(clean_name).transpose()?;
     let patterns = request.patterns.map(clean_patterns).transpose()?;
+    let never_masked = request.never_masked.map(clean_never_masked).transpose()?;
+    let not_applied_to = request.not_applied_to.map(clean_hosts).transpose()?;
     let (all_agents, assistants, groups) = match request.scope {
         Some(scope) => scope_columns(scope).map(|(all, assistants, groups)| (Some(all), Some(assistants), Some(groups)))?,
         None => (None, None, None),
     };
     let row = sqlx::query_as::<_, RuleRow>(sqlx::AssertSqlSafe(format!(
-        "update firewall_rules set name = coalesce($3, name), patterns = coalesce($4, patterns), network_action = coalesce($5, network_action), mcp_action = coalesce($6, mcp_action), enabled = coalesce($7, enabled), all_agents = coalesce($8, all_agents), assistant_ids = coalesce($9, assistant_ids), group_ids = coalesce($10, group_ids)
+        "update firewall_rules set name = coalesce($3, name), patterns = coalesce($4, patterns), network_action = coalesce($5, network_action), mcp_action = coalesce($6, mcp_action), enabled = coalesce($7, enabled), all_agents = coalesce($8, all_agents), assistant_ids = coalesce($9, assistant_ids), group_ids = coalesce($10, group_ids), never_masked = coalesce($11, never_masked), not_applied_to = coalesce($12, not_applied_to)
          where id = $1 and owner = $2 returning {RULE_COLUMNS}"
     )))
     .bind(id)
@@ -619,6 +679,8 @@ pub async fn update_rule(State(state): State<AppState>, user: AuthUser, Path(id)
     .bind(all_agents)
     .bind(assistants)
     .bind(groups)
+    .bind(never_masked)
+    .bind(not_applied_to)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| ApiError::not_found("That rule"))?;

@@ -614,6 +614,37 @@ class FirewallTest {
     }
 
     @Test
+    fun aBuiltInRuleKeepsValuesUnmaskedAndLeavesHostsOut() = show(outgoing) {
+        open(emailsRule)
+        onNodeWithContentDescription("Never masked").performTextInput("sam@example.com")
+        onNodeWithContentDescription("Add a value never masked").performClick()
+        onNodeWithContentDescription("Not applied to").performTextInput("*.vault.example.org")
+        onNodeWithText("Save").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { sent("PATCH /firewall/rules/r-emails").isNotEmpty() }
+        assertEquals("""{"never_masked":["sam@example.com"],"not_applied_to":["*.vault.example.org"]}""", sent("PATCH /firewall/rules/r-emails").single().second)
+        open(emailsRule)
+        assertTrue(has("Remove sam@example.com"))
+        assertTrue(has("Remove *.vault.example.org"))
+    }
+
+    @Test
+    fun theRuleDialogWithItsExceptionsIsWholeOnAPhoneAndADesktop() {
+        for (width in listOf(360, 1280)) {
+            show(outgoing, width) {
+                open(emailsRule)
+                onNodeWithContentDescription("Never masked").performTextInput("sam@example.com")
+                onNodeWithContentDescription("Add a value never masked").performClick()
+                onNodeWithContentDescription("Not applied to").performTextInput("vault.example.org")
+                onNodeWithContentDescription("Add a host not applied to").performClick()
+
+                textIsWhole(listOf("Never masked", "Not applied to", "sam@example.com", "vault.example.org"))
+                saveShot("firewall-rule-exceptions-$width")
+            }
+        }
+    }
+
+    @Test
     fun theEmailsRowShowsBothActionsAndEachIsSetOnItsOwn() = show(outgoing) {
         awaitDescription(emailsRule)
 
