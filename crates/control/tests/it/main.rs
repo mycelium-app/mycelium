@@ -117,6 +117,7 @@ mod todos;
 mod tool_review;
 mod traces;
 mod terminal_tools;
+mod transcript_restore;
 mod transcriptions;
 mod usage_history;
 mod usage_limits;

@@ -647,7 +647,7 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
         Some(kept) if state.hub.send(target_node_id, ControlToNode::UseStandby { conversation_id: source.id, path: target_path.clone() }) => kept as usize,
         _ => 0,
     };
-    let rest_sent = (kept.is_some() && from == content.len()) || crate::standby::send_chunks(state, target_node_id, &content, from, |offset, data| ControlToNode::RestoreTranscript { path: target_path.clone(), offset, data });
+    let rest_sent = (kept.is_some() && from == content.len()) || crate::standby::send_chunks(state, target_node_id, &content, from, |offset, data| ControlToNode::RestoreTranscript { path: target_path.clone(), offset, data, size: None });
 
     if !rest_sent {
         return Err("The other node went offline while the transcript was being copied.".to_string());
@@ -663,7 +663,7 @@ async fn copy_transcript(state: &AppState, source: &ConversationRow, target_node
         None => "meta.json".to_string(),
     };
 
-    match state.hub.send(target_node_id, ControlToNode::RestoreTranscript { path: meta_path, offset: 0, data: engine.encode(meta.to_string()) }) {
+    match state.hub.send(target_node_id, ControlToNode::RestoreTranscript { path: meta_path, offset: 0, data: engine.encode(meta.to_string()), size: None }) {
         true => Ok(from > 0),
         false => Err("The other node went offline while the transcript was being copied.".to_string()),
     }
