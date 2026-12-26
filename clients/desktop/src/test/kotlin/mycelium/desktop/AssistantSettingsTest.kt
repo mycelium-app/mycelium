@@ -97,7 +97,7 @@ class AssistantSettingsTest {
                 path.endsWith("/assistants") -> "[$Saved]"
                 path.endsWith("/model-providers") -> Providers
                 path.endsWith("/nodes") -> Nodes
-                path.endsWith("/groups") || path.endsWith("/projects") || path.endsWith("/conversations") -> "[]"
+                path.endsWith("/groups") || path.endsWith("/projects") || path.endsWith("/conversations") || path.endsWith("/knowledge/collections") -> "[]"
                 else -> "{}"
             }
 
