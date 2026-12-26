@@ -331,6 +331,7 @@ async fn a_timeout_after_the_destination_copy_reports_the_retained_copy() {
             source.delete_reached.notified().await;
             tokio::time::pause();
             tokio::time::advance(std::time::Duration::from_secs(46)).await;
+            tokio::time::resume();
         }
     );
 

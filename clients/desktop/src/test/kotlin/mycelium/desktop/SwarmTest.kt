@@ -300,8 +300,15 @@ class SwarmTest {
     fun aMessageMovesNoAgentAndTheGraphComesToRestAfterItsDot() = swarm { store ->
         waitForIdle()
         val before = SwarmAgentNames.map { label(it) }
+        val quiet = graphPixels()
 
+        mainClock.autoAdvance = false
         messageArrives(store)
+        waitUntil(timeoutMillis = 5_000) {
+            mainClock.advanceTimeByFrame()
+            !quiet.contentEquals(graphPixels())
+        }
+        mainClock.autoAdvance = true
         waitForIdle()
         val rested = mainClock.currentTime
         waitForIdle()
