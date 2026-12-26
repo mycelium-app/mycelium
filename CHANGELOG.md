@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.202
+
+- Swarm agents can hold a duty and a schedule. An agent's sheet beside the graph shows its duty, runs and messenger role. Docker for a duty is approved by you and can be withdrawn from the sheet. The graph keeps every agent in view beside the sheet, and on a phone the sheet takes the lower half.
+- The Swarm has a History tab: scrub back through the day to see which agents were working, who managed whom and the messages between them. Labels can be hidden.
+- Firewall rules have values they never mask and hosts they are not applied to. The Emails rule never masks the Claude and OpenAI noreply addresses. A covered match is logged with its exception.
+- Custom firewall strings and emails match whatever their case and in every written form. Secrets, keys and .env values still match exactly.
+
 ## v0.34.201
 
 - The Windows and macOS node apps build again. Mycelium v0.34.200 published no release because those builds failed. This release carries its changes: Swarm board posts show their Markdown formatted.
