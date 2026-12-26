@@ -2,7 +2,7 @@ use crate::common;
 use base64::Engine;
 use crate::common::{NodeLink, Server};
 use mycelium_proto::conversation::ConversationStatus;
-use mycelium_proto::link::NodeToControl;
+use mycelium_proto::link::{ControlToNode, NodeToControl};
 use mycelium_proto::stream::StreamMessage;
 use serde_json::json;
 use std::time::Duration;
@@ -379,4 +379,38 @@ async fn a_session_that_never_starts_after_it_was_requested_stops_the_conversati
     age_agent_activity(&server, conversation.id).await;
 
     wait_for_status(&server, conversation.id, "failed").await;
+}
+
+#[tokio::test]
+async fn a_session_the_node_is_still_starting_keeps_its_turn_past_the_grace() {
+    let server = recovering_server().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("run it")).await;
+    link.expect_start_session().await;
+
+    for _ in 0..12 {
+        link.send(NodeToControl::SessionsStarting { conversation_ids: vec![conversation.id] }).await;
+        age_agent_activity(&server, conversation.id).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    assert_eq!(server.conversation(conversation.id).await["status"], "working");
+    assert_eq!(queued_texts(&server, conversation.id).await, vec!["run it".to_string()]);
+}
+
+#[tokio::test]
+async fn a_start_the_control_plane_gives_up_on_is_closed_on_the_node() {
+    let server = recovering_server().await;
+    let mut link = server.online_node("laptop").await;
+    let conversation = server.create_conversation(link.id, Some("run it")).await;
+    link.expect_start_session().await;
+
+    age_agent_activity(&server, conversation.id).await;
+
+    let closed = loop {
+        if let ControlToNode::CloseSession { conversation_id } = link.next().await {
+            break conversation_id;
+        }
+    };
+    assert_eq!(closed, conversation.id);
 }

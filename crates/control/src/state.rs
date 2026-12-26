@@ -298,7 +298,7 @@ pub struct Hub {
     current_tool_lists: Mutex<HashMap<(crate::mcp::Surface, Vec<u8>), Uuid>>,
     client_tool_streams: Mutex<HashMap<Uuid, broadcast::Sender<crate::client_tools::Notice>>>,
     client_tool_waiters: Mutex<HashMap<(Uuid, String), oneshot::Sender<crate::client_tools::Answer>>>,
-    session_starts: Mutex<HashMap<Uuid, std::time::Instant>>,
+    session_starts: Mutex<HashMap<Uuid, (Uuid, std::time::Instant)>>,
     pub(crate) mcp_sessions: Arc<crate::mcp_client::McpSessions>,
     pub(crate) last_call_purge: std::sync::atomic::AtomicI64,
 }
@@ -655,10 +655,19 @@ impl Hub {
         if let ControlToNode::StartSession { conversation_id, .. } = &start
             && let Ok(mut starts) = self.session_starts.lock()
         {
-            starts.insert(*conversation_id, std::time::Instant::now());
+            starts.insert(*conversation_id, (node_id, std::time::Instant::now()));
         }
 
         self.send(node_id, start)
+    }
+
+    pub fn session_still_starting(&self, node_id: Uuid, conversation_id: Uuid) {
+        if let Ok(mut starts) = self.session_starts.lock()
+            && let Some((starting_on, heard)) = starts.get_mut(&conversation_id)
+            && *starting_on == node_id
+        {
+            *heard = std::time::Instant::now();
+        }
     }
 
     pub fn forget_session_start(&self, conversation_id: Uuid) {
@@ -667,8 +676,12 @@ impl Hub {
         }
     }
 
+    pub fn session_starting(&self, conversation_id: Uuid) -> bool {
+        self.session_starts.lock().is_ok_and(|starts| starts.contains_key(&conversation_id))
+    }
+
     pub fn session_start_overdue(&self, conversation_id: Uuid, grace: Duration) -> bool {
-        self.session_starts.lock().is_ok_and(|starts| starts.get(&conversation_id).is_some_and(|requested| requested.elapsed() > grace))
+        self.session_starts.lock().is_ok_and(|starts| starts.get(&conversation_id).is_some_and(|(_, heard)| heard.elapsed() > grace))
     }
 
     pub fn set_sessions(&self, node_id: Uuid, sessions: HashSet<Uuid>) {

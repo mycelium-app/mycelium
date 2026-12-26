@@ -57,6 +57,7 @@ const BRANCH_COMMITS_INTERVAL: Duration = Duration::from_secs(30);
 #[cfg(windows)]
 const WINDOWS_ENVIRONMENT_UNAVAILABLE: &str = "Desktop environments are unavailable on this node.";
 const USAGE_INTERVAL: Duration = Duration::from_secs(310);
+const STARTING_REPORT_INTERVAL: Duration = Duration::from_secs(30);
 
 type CommandSource = Arc<dyn Fn(AgentId) -> Vec<String> + Send + Sync>;
 type LoginCommandSource = Arc<dyn Fn(AgentId, &str) -> Option<Vec<String>> + Send + Sync>;
@@ -345,6 +346,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
     tokio::spawn(follow_transcripts(daemon.clone()));
     tokio::spawn(follow_usage(daemon.clone()));
     tokio::spawn(follow_working_copies(daemon.clone()));
+    tokio::spawn(report_starting_sessions(daemon.clone()));
 
     #[cfg(unix)]
     if daemon.pods.is_some() {
@@ -405,6 +407,24 @@ async fn follow_transcripts(daemon: Arc<Daemon>) {
 
         transcripts.roots = crate::agents::transcript_roots(&daemon.options.home, &accounts_dir(&daemon.config.state_dir), &daemon.options.transcript_roots);
         transcripts.poll(connected, |acp_session_id| daemon.conversation_for_session(acp_session_id));
+    }
+}
+
+async fn report_starting_sessions(daemon: Arc<Daemon>) {
+    let mut ticker = tokio::time::interval(STARTING_REPORT_INTERVAL);
+
+    loop {
+        ticker.tick().await;
+
+        if !daemon.connected.load(Ordering::SeqCst) {
+            continue;
+        }
+
+        let conversation_ids: Vec<Uuid> = daemon.session_handles().into_iter().filter(|(_, handle)| handle.running() && handle.acp_session_id().is_none()).map(|(id, _)| id).collect();
+
+        if !conversation_ids.is_empty() {
+            let _ = daemon.out.send(NodeToControl::SessionsStarting { conversation_ids });
+        }
     }
 }
 

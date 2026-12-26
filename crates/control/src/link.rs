@@ -214,6 +214,13 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             hello(state, node_id, version, hostname, os, arch, agents, sessions, kubernetes).await
         }
         NodeToControl::SessionStarted { conversation_id, acp_session_id, modes, models, config_options } => session_started(state, node_id, conversation_id, acp_session_id, modes, models, config_options).await,
+        NodeToControl::SessionsStarting { conversation_ids } => {
+            for conversation_id in conversation_ids {
+                state.hub.session_still_starting(node_id, conversation_id);
+            }
+
+            Ok(())
+        }
         NodeToControl::HarnessOffered { agent, modes, models, config_options } => harness_offered(state, node_id, agent, modes, models, config_options).await,
         NodeToControl::PromptReceived { conversation_id, prompt_id } => {
             state.hub.acknowledge_prompt(node_id, conversation_id, prompt_id);

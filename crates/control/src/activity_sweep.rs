@@ -3,6 +3,7 @@ use crate::chats::CHAT_AGENT;
 use crate::error::ApiResult;
 use crate::state::AppState;
 use crate::store::{CONVERSATION_COLUMNS, ConversationRow, has_live_workflow_agent, turn_has_ended_of};
+use mycelium_proto::link::ControlToNode;
 use mycelium_proto::stream::StreamMessage;
 use std::time::Duration;
 use uuid::Uuid;
@@ -114,13 +115,16 @@ async fn sweep(state: &AppState) -> ApiResult<()> {
     let working = sqlx::query_as::<_, (Uuid, Uuid, Uuid, bool)>(sqlx::AssertSqlSafe(quiet_working(state.config.lost_session_grace))).fetch_all(&state.pool).await?;
 
     for (conversation_id, node_id, owner, turn_ended) in working {
-        let lost = state.hub.is_online(node_id) && ((!turn_ended && !state.hub.has_session(node_id, conversation_id)) || state.hub.session_start_overdue(conversation_id, state.config.lost_session_grace));
+        let session_gone = if state.hub.session_starting(conversation_id) { state.hub.session_start_overdue(conversation_id, state.config.lost_session_grace) } else { !turn_ended && !state.hub.has_session(node_id, conversation_id) };
+        let lost = state.hub.is_online(node_id) && session_gone;
 
         if !lost {
             continue;
         }
 
         tracing::warn!(conversation = %conversation_id, "the working conversation has no running session on its node, so the control plane ends its turn");
+        state.hub.send(node_id, ControlToNode::CloseSession { conversation_id });
+        state.hub.forget_session_start(conversation_id);
         state.remove_session(node_id, conversation_id).await?;
 
         if let Err(error) = crate::link::stop_for_failure(state, node_id, conversation_id, Some(owner), None, "The agent's session ended before it finished this turn and did not start again. Your messages are back in the queue: send them to start it again.", None).await {

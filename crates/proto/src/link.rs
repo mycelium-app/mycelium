@@ -69,6 +69,9 @@ pub enum NodeToControl {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_options: Option<Value>,
     },
+    SessionsStarting {
+        conversation_ids: Vec<Uuid>,
+    },
     PromptReceived {
         conversation_id: Uuid,
         prompt_id: Uuid,
