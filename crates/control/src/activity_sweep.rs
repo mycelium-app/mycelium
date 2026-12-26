@@ -72,6 +72,8 @@ fn idle_managed() -> String {
            and not exists (select 1 from artifact_access_requests where conversation_id = c.id and state = 'requested')
            and not exists (select 1 from workflows where conversation_id = c.id and status not in ('done', 'failed', 'stopped'))
            and not exists (select 1 from conversations child where child.parent_id = c.id and child.archived_at is null and (child.status in ('working', 'input') or child.agent_active))
+           and not exists (select 1 from duties d where d.conversation_id = c.id and not d.paused)
+           and not exists (select 1 from schedules s where s.agent_conversation_id = c.id and not s.paused)
            and not exists (select 1 from watches own where own.watcher_id = c.id and own.kind <> 'conversation' and own.ended_at is null)
            and not exists (
                select 1 from watches w join conversations watcher on watcher.id = w.watcher_id

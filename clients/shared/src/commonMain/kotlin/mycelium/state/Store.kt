@@ -71,6 +71,9 @@ import mycelium.api.AssistantSecret
 import mycelium.api.Conversation
 import mycelium.api.ConversationStatus
 import mycelium.api.CreateGroupConnectionRequest
+import mycelium.api.Duty
+import mycelium.api.GroupConnection
+import mycelium.api.SetMessengerRequest
 import mycelium.api.CreateProjectRequest
 import mycelium.api.DeclineInstructionProposalRequest
 import mycelium.api.InstructionProposal
@@ -955,16 +958,7 @@ class Store(
 
         setSwarmAgent(agent.copy(status = "idle", doing = null), failure = null)
         scope.launch {
-            val failure = try {
-                api.stopSwarmAgent(agentId)
-                null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (refused: ApiException) {
-                refused.message
-            } catch (_: Exception) {
-                ControlPlaneUnreachable
-            }
+            val failure = refusalOf { api.stopSwarmAgent(agentId) }
 
             if (failure != null) {
                 setSwarmAgent(agent, QueueFailure("Not stopped. $failure") { stopSwarmAgent(agentId) })
@@ -999,10 +993,43 @@ class Store(
         }
     }
 
-    suspend fun setDuty(assistantId: String, change: suspend () -> mycelium.api.Duty) {
+    suspend fun setDuty(assistantId: String, change: suspend () -> Duty) {
         val duty = change()
 
         mutableState.update { it.copy(duties = it.duties + (assistantId to duty)) }
+    }
+
+    fun changeDuty(holderId: String, refusal: String, expected: Duty?, change: suspend () -> Duty?) {
+        val before = state.value.duties[holderId]
+
+        showDuty(holderId, expected, failure = null)
+        scope.launch {
+            val failure = refusalOf { showDuty(holderId, change(), failure = null) }
+
+            if (failure != null) {
+                showDuty(holderId, before, QueueFailure("$refusal $failure") { changeDuty(holderId, refusal, expected, change) })
+            }
+        }
+    }
+
+    private fun showDuty(holderId: String, duty: Duty?, failure: QueueFailure?) {
+        mutableState.update { current ->
+            val duties = if (duty == null) current.duties - holderId else current.duties + (holderId to duty)
+            val failures = if (failure == null) current.dutyFailures - holderId else current.dutyFailures + (holderId to failure)
+
+            current.copy(duties = duties, dutyFailures = failures)
+        }
+    }
+
+    private suspend fun refusalOf(change: suspend () -> Unit): String? = try {
+        change()
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (refused: ApiException) {
+        refused.message
+    } catch (_: Exception) {
+        ControlPlaneUnreachable
     }
 
     suspend fun refreshActionProposals(assistantId: String) {
@@ -1305,7 +1332,7 @@ class Store(
         mutableState.update { it.copy(assistantChanges = it.assistantChanges + changes.associateBy { change -> change.id }) }
     }
 
-    fun approveAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "approved", "Not created.") {
+    fun approveAssistantChange(change: mycelium.api.AssistantChange) = decideAssistantChange(change, "approved", if (change.kind == "duty") "Not approved." else "Not created.") {
         api.approveAssistantChange(change.id)
     }
 
@@ -1556,6 +1583,25 @@ class Store(
         val connection = api.connectGroups(request)
 
         mutableState.update { it.copy(groupConnections = it.groupConnections + (connection.id to connection)) }
+    }
+
+    fun setMessenger(connection: GroupConnection, agentId: String?) {
+        showMessenger(connection.copy(messengerId = agentId), failure = null)
+        scope.launch {
+            val failure = refusalOf { showMessenger(api.setMessenger(connection.id, SetMessengerRequest(agentId)), failure = null) }
+
+            if (failure != null) {
+                showMessenger(connection, QueueFailure("The messenger was not changed. $failure") { setMessenger(connection, agentId) })
+            }
+        }
+    }
+
+    private fun showMessenger(connection: GroupConnection, failure: QueueFailure?) {
+        mutableState.update { current ->
+            val failures = if (failure == null) current.messengerFailures - connection.id else current.messengerFailures + (connection.id to failure)
+
+            current.copy(groupConnections = current.groupConnections + (connection.id to connection), messengerFailures = failures)
+        }
     }
 
     suspend fun revokeGroupConnection(id: String) {

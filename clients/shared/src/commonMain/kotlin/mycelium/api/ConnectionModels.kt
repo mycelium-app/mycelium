@@ -33,6 +33,7 @@ data class GroupConnection(
     @SerialName("revoked_at") val revokedAt: String? = null,
     @SerialName("both_ways") val bothWays: Boolean = true,
     @SerialName("from_swarm") val fromSwarm: Boolean = false,
+    @SerialName("messenger_id") val messengerId: String? = null,
 )
 
 @Serializable
@@ -41,6 +42,9 @@ data class CreateGroupConnectionRequest(
     @SerialName("target_group_id") val targetGroupId: String,
     @SerialName("both_ways") val bothWays: Boolean,
 )
+
+@Serializable
+data class SetMessengerRequest(@SerialName("agent_id") val agentId: String?)
 
 @Serializable
 data class MessageProposal(

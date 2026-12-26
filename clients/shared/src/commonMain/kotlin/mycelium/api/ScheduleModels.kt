@@ -24,6 +24,7 @@ data class Schedule(
     @SerialName("last_run_at") val lastRunAt: String? = null,
     @SerialName("last_conversation_id") val lastConversationId: String? = null,
     @SerialName("assistant_id") val assistantId: String? = null,
+    @SerialName("agent_conversation_id") val agentConversationId: String? = null,
     @SerialName("action_id") val actionId: String? = null,
     @SerialName("action_inputs") val actionInputs: Map<String, String> = emptyMap(),
     @SerialName("created_at") val createdAt: String,

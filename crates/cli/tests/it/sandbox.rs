@@ -41,12 +41,17 @@ impl Machine {
             hidden: vec![self.home.join(".ssh"), self.home.join(".config/gh"), self.home.join(".git-credentials"), self.state.clone()],
             readable: vec![self.state.join("tools")],
             writable: vec![self.workspace.clone(), PathBuf::from("/dev")],
+            docker: false,
         }
     }
 
     fn run(&self, script: &str) -> Output {
+        self.run_under(&self.rules(), script)
+    }
+
+    fn run_under(&self, rules: &Rules, script: &str) -> Output {
         Command::new(env!("CARGO_BIN_EXE_mycelium"))
-            .args(["sandboxed", "--rules", &serde_json::to_string(&self.rules()).unwrap(), "--", "sh", "-c", script])
+            .args(["sandboxed", "--rules", &serde_json::to_string(rules).unwrap(), "--", "sh", "-c", script])
             .env("H", &self.home)
             .env("S", &self.state)
             .env("W", &self.workspace)
@@ -127,6 +132,25 @@ fn a_sandboxed_agent_cannot_reach_an_ssh_agent_socket_even_by_its_path() {
     let text = refused(&machine, &format!("SSH_AUTH_SOCK={} timeout 5 ssh-add -l", socket.display()));
 
     assert!(listener.accept().is_err(), "the agent socket was reached: {text}");
+}
+
+#[test]
+fn an_agent_approved_for_docker_reaches_the_docker_socket_and_still_cannot_read_a_key() {
+    let machine = Machine::new();
+    let socket = machine.home.join("docker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let ask = format!("curl --silent --max-time 1 --unix-socket {} http://localhost/version", socket.display());
+
+    machine.run(&ask);
+    assert!(listener.accept().is_err(), "an agent without the approval reached the Docker socket");
+
+    let approved = Rules { docker: true, ..machine.rules() };
+    machine.run_under(&approved, &ask);
+    assert!(listener.accept().is_ok(), "the approved agent did not reach the Docker socket");
+
+    let key = machine.run_under(&approved, "cat \"$H/.ssh/id_ed25519\"");
+    assert!(!key.status.success() && !said(&key).contains(KEY), "{}", said(&key));
 }
 
 #[test]

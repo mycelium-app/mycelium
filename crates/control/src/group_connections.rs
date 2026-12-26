@@ -85,6 +85,33 @@ pub async fn messenger(state: &AppState, owner: Uuid, from_group: Uuid, to_group
     Ok(messenger.flatten())
 }
 
+#[derive(sqlx::FromRow)]
+pub struct Messenger {
+    pub id: Uuid,
+    pub name: String,
+    pub is_assistant: bool,
+}
+
+pub async fn vetting_messenger(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<Option<Messenger>> {
+    let messenger = sqlx::query_as::<_, Messenger>(
+        "select m.id, m.name, m.is_assistant from (
+             select a.id, a.name, a.conversation_id, a.archived_at, true as is_assistant from assistants a where a.id = $1 and a.owner = $2
+             union all select c.id, coalesce(nullif(c.title, ''), c.id::text), c.id, c.archived_at, false from conversations c where c.id = $1 and c.owner = $2 and c.assistant_id is null
+         ) m left join conversations c on c.id = m.conversation_id
+         where m.archived_at is null and c.archived_at is null and c.status is distinct from 'failed'
+           and not exists (select 1 from duties d where d.holder_id = m.id and d.paused)
+           and not exists (select 1 from swarm_holds h where h.conversation_id = c.id and (h.holds_queue or h.lifts_at > $3))
+           and (select e.payload->>'stop_reason' from events e where e.conversation_id = c.id and e.kind in ('turn_end', 'user_message') order by e.seq desc limit 1) is distinct from 'cancelled'",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind((state.config.clock)())
+    .fetch_optional(&state.pool)
+    .await?;
+
+    Ok(messenger)
+}
+
 pub async fn group_of(state: &AppState, conversation: Uuid) -> ApiResult<Option<Uuid>> {
     let group = sqlx::query_scalar::<_, Option<Uuid>>(sqlx::AssertSqlSafe(format!("select {CONVERSATION_GROUP_SQL} from conversations where id = $1")))
         .bind(conversation)
@@ -176,23 +203,34 @@ pub async fn create(
 
 #[derive(serde::Deserialize)]
 pub struct MessengerRequest {
-    assistant_id: Option<Uuid>,
+    #[serde(alias = "assistant_id")]
+    agent_id: Option<Uuid>,
 }
 
 pub async fn set_messenger(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<MessengerRequest>) -> ApiResult<Json<GroupConnection>> {
     user.require_full_access()?;
 
-    if let Some(assistant_id) = request.assistant_id {
-        crate::assistants::find_owned(&state, assistant_id, user.id).await?;
+    if let Some(agent_id) = request.agent_id {
         let groups = sqlx::query_as::<_, (Uuid, Uuid)>("select source_group_id, target_group_id from group_connections where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).fetch_optional(&state.pool).await?;
         let (source, target) = groups.ok_or_else(|| ApiError::not_found("That connection"))?;
 
         if let Some(refusal) = crate::swarm::off_refusal(&state, &[source, target]).await? {
             return Err(ApiError::conflict("swarm_off", refusal));
         }
+
+        let is_assistant = sqlx::query_scalar::<_, bool>("select exists (select 1 from assistants where id = $1 and owner = $2)").bind(agent_id).bind(user.id).fetch_one(&state.pool).await?;
+
+        if !is_assistant {
+            crate::store::find_owned(&state.pool, agent_id, user.id).await?;
+            let group = group_of(&state, agent_id).await?;
+
+            if !crate::swarm::is_swarm_agent(&state, agent_id).await? || ![Some(source), Some(target)].contains(&group) {
+                return Err(ApiError::conflict("messenger_not_in_groups", "Choose an agent of the Swarm that is in one of the two groups."));
+            }
+        }
     }
 
-    let changed = sqlx::query("update group_connections set messenger_id = $3 where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).bind(request.assistant_id).execute(&state.pool).await?;
+    let changed = sqlx::query("update group_connections set messenger_id = $3 where id = $1 and owner = $2 and revoked_at is null").bind(id).bind(user.id).bind(request.agent_id).execute(&state.pool).await?;
 
     if changed.rows_affected() == 0 {
         return Err(ApiError::not_found("That connection"));

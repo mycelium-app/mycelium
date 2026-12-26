@@ -688,7 +688,7 @@ impl Daemon {
                     session.ack(seq);
                 }
             }
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker),
             ControlToNode::SyncSettings { conversation_id, sync } => {
                 if let Ok(mut settings) = self.sync_settings.lock() {
                     settings.insert(conversation_id, sync);
@@ -1377,7 +1377,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>, sandboxed: bool) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>, sandboxed: bool, docker: bool) {
         if let Ok(mut refused) = self.refused_starts.lock() {
             refused.remove(&conversation_id);
         }
@@ -1579,7 +1579,7 @@ impl Daemon {
 
             let session_dir = self.session_dir(conversation_id);
             let places = crate::sandbox::Places { home: &self.options.home, state_dir: &self.config.state_dir, config_file: &config_path(), workspace: &folder, session_dir: &session_dir, account_dir: &account_dir };
-            let sandbox = sandboxed.then(|| crate::sandbox::rules(&places));
+            let sandbox = sandboxed.then(|| crate::sandbox::rules(&places, docker));
 
             let token = self.firewall.start_session(conversation_id, environment, Some(&folder));
             let url = format!("http://127.0.0.1:{}/{token}", self.relay_port);

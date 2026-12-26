@@ -731,6 +731,10 @@ class MyceliumApi(
 
     suspend fun putDuty(id: String, request: PutDutyRequest): Duty = call("/assistants/$id/duty") { client.put(it) { authorise(); json(request) } }.body()
 
+    suspend fun deleteDuty(id: String) {
+        call("/assistants/$id/duty") { client.delete(it) { authorise() } }
+    }
+
     suspend fun runDuty(id: String): Duty = call("/assistants/$id/duty/run") { client.post(it) { authorise() } }.body()
 
     suspend fun pauseDuty(id: String): Duty = call("/assistants/$id/duty/pause") { client.post(it) { authorise() } }.body()
@@ -963,6 +967,9 @@ class MyceliumApi(
 
     suspend fun connectGroups(request: CreateGroupConnectionRequest): GroupConnection =
         call("/group-connections") { client.post(it) { authorise(); json(request) } }.body()
+
+    suspend fun setMessenger(id: String, request: SetMessengerRequest): GroupConnection =
+        call("/group-connections/$id/messenger") { client.put(it) { authorise(); json(request) } }.body()
 
     suspend fun revokeGroupConnection(id: String): GroupConnection =
         call("/group-connections/$id") { client.delete(it) { authorise() } }.body()

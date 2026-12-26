@@ -741,8 +741,14 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
         None => None,
     };
 
-    if let Some(at) = resume_at.into_iter().chain(freed_at).min().filter(|_| recorded && !switched) {
+    let resumes_at = resume_at.into_iter().chain(freed_at).min().filter(|_| recorded && !switched);
+
+    if let Some(at) = resumes_at {
         crate::usage_limits::schedule_while_failed(state, conversation_id, at).await?;
+    }
+
+    if recorded && !switched && resumes_at.is_none() {
+        crate::duties::round_failed(state, conversation_id, message).await?;
     }
 
     Ok(())
@@ -878,6 +884,7 @@ async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, a
         }
 
         state.publish(Some(row.owner), StreamMessage::Conversation(updated.to_proto()?));
+        crate::duties::round_failed(state, conversation_id, message).await?;
     }
 
     Ok(())
