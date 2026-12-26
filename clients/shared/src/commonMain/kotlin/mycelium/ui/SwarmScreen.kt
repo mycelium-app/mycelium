@@ -105,6 +105,7 @@ import mycelium.state.AppState
 import mycelium.state.EdgeLitMillis
 import mycelium.state.MessengerKind
 import mycelium.state.OverseerKind
+import mycelium.state.QueueFailure
 import mycelium.state.Store
 import mycelium.state.SubagentOrbit
 import mycelium.state.SwarmBody
@@ -218,6 +219,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                 Label("Sorted by ${usageSort.column.sortedBy}", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
             } else if (swarm != null) {
                 Legend(swarm, colours)
+            } else {
+                SwarmLegendSkeleton()
             }
         }
 
@@ -236,6 +239,12 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
         }
 
         val history: @Composable () -> Unit = {
+            if (timeline != null && historyFailed) {
+                Box(Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel).padding(start = if (phone) Tokens.Space.S3 else Tokens.Space.S6, top = Tokens.Space.S2, end = if (phone) Tokens.Space.S3 else Tokens.Space.S6)) {
+                    RefusalLine(QueueFailure("Could not bring the history up to date. Check your connection, then try again.") { historyTries++ })
+                }
+            }
+
             when {
                 timeline == null && historyFailed -> SwarmHistoryNotice { LoadFailedState("the history", { historyTries++ }) }
                 timeline?.began == false -> SwarmHistoryNotice { Label("Nothing has happened in the swarm yet", color = MyTheme.colors.textMuted) }
@@ -254,6 +263,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 
             if (showsHistory) {
                 history()
+            } else if (view != UsageView) {
+                OverseerDockSkeleton()
             }
 
             return@Column
@@ -787,6 +798,13 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
     Column(Modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
         Hairline()
 
+        if (assistant == null && overseer?.assistantId != null) {
+            DockReply { OverseerReplySkeleton() }
+            OverseerComposerSkeleton()
+
+            return@Column
+        }
+
         if (assistant == null) {
             Row(Modifier.fillMaxWidth().padding(Tokens.Space.S3), horizontalArrangement = Arrangement.Center) {
                 MyButton({ store.act { store.createOverseer() } }, text = "Set up the overseer", variant = ButtonVariant.Outline)
@@ -798,9 +816,10 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
         val requests = conversationRequests(state, target, thread)
         val proposals = proposalsOf(state, target)
         val asks = requests.isNotEmpty() || !proposals.isEmpty
+        val loading = conversationId != null && conversationId !in state.events
 
-        if (expanded || reply != null || asks) {
-            Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        if (expanded || reply != null || asks || loading) {
+            DockReply {
                 if (expanded) {
                     val list = rememberLazyListState()
 
@@ -856,6 +875,8 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                         Dot(Gold)
                         MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
                     }
+                } else if (loading) {
+                    OverseerReplySkeleton()
                 }
 
                 if (asks) {
@@ -876,6 +897,7 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             when {
                 conversation != null -> OverseerComposer(store, state, conversation, expanded, onExpanded, onRoute)
                 conversationId == null -> FirstOverseerMessage(store, assistant, onSent = { onExpanded(true) })
+                else -> OverseerComposerSkeleton()
             }
         }
     }

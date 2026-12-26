@@ -1,14 +1,31 @@
 package mycelium.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.min
@@ -60,6 +77,75 @@ fun SwarmGraphSkeleton(modifier: Modifier) {
 
         for ((x, y, radius) in SkeletonNodes) {
             drawCircle(colour, radius * mark, Offset(x * across, (y - DrawnTop) * down), alpha = pulse.value)
+        }
+    }
+}
+
+private const val SkeletonGroups = 3
+
+@Composable
+private fun metaLine(): Dp = with(LocalDensity.current) { Tokens.Type.Meta.lineHeight.toDp() }
+
+@Composable
+private fun Modifier.pulsing(): Modifier {
+    val pulse = skeletonPulse()
+
+    return graphicsLayer { alpha = pulse.value }
+}
+
+@Composable
+fun SwarmLegendSkeleton() {
+    Row(Modifier.pulsing(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
+        repeat(SkeletonGroups) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+                Dot(MyTheme.colors.bgSelected)
+                SkeletonBlock(Modifier.width(56.dp).height(Tokens.Space.S3))
+            }
+        }
+    }
+}
+
+@Composable
+fun OverseerReplySkeleton() {
+    Row(Modifier.fillMaxWidth().height(metaLine()).pulsing(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+        Dot(MyTheme.colors.bgSelected)
+        SkeletonBlock(Modifier.fillMaxWidth(0.6f).height(Tokens.Space.S3))
+    }
+}
+
+@Composable
+fun OverseerDockSkeleton() {
+    Column(Modifier.fillMaxWidth().background(MyTheme.colors.bgContent)) {
+        Hairline()
+        DockReply { OverseerReplySkeleton() }
+        OverseerComposerSkeleton()
+    }
+}
+
+@Composable
+fun ColumnScope.DockReply(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), content = content)
+}
+
+@Composable
+fun ColumnScope.OverseerComposerSkeleton() {
+    val touch = LocalTouch.current
+    val control = touchMin(Tokens.Size.ControlMd)
+    val place = if (touch) {
+        Modifier.padding(start = Tokens.Space.S2, end = Tokens.Space.S2, bottom = Tokens.Space.S2).padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S1)
+    } else {
+        Modifier.widthIn(max = readingMeasure()).padding(start = Tokens.Space.S2, top = Tokens.Space.S2, end = Tokens.Space.S2, bottom = Tokens.Space.S2)
+    }
+
+    Column(Modifier.align(Alignment.CenterHorizontally).then(place).fillMaxWidth().pulsing(), verticalArrangement = Arrangement.spacedBy(if (touch) 0.dp else Tokens.Space.S1)) {
+        Box(Modifier.fillMaxWidth().height(maxOf(Tokens.Size.ComposerInput, if (touch) control else 0.dp)).padding(horizontal = Tokens.Space.S2), contentAlignment = Alignment.CenterStart) {
+            SkeletonBlock(Modifier.fillMaxWidth(0.4f).height(Tokens.Space.S4))
+        }
+
+        Row(Modifier.fillMaxWidth().height(control), verticalAlignment = Alignment.CenterVertically) {
+            SkeletonBlock(Modifier.size(Tokens.Size.ControlSm))
+            Spacer(Modifier.weight(1f))
+            SkeletonBlock(Modifier.size(Tokens.Size.ControlSm))
         }
     }
 }

@@ -891,7 +891,7 @@ class Store(
 
     suspend fun openSwarmHistory() {
         val known = state.value.swarmHistory?.let { Instant.parse(it.until).toEpochMilliseconds() }
-        mutableSwarmMoment.value = known
+        mutableSwarmMoment.update { it ?: known }
 
         val history = api.swarmHistory()
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -37,6 +38,7 @@ import kotlin.test.assertTrue
 
 private const val HistoryLoading = "Loading the history"
 private const val SwarmLoading = "Loading the swarm"
+private const val StaleHistory = "Could not bring the history up to date. Check your connection, then try again."
 private const val HalfPulse = 800L
 
 @OptIn(ExperimentalTestApi::class)
@@ -48,12 +50,14 @@ class SwarmLoadingTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
     private var swarmHeld = CountDownLatch(0)
     private var historyHeld = CountDownLatch(0)
-    private var historyJson = SwarmHistoryJson
+    private var overseerHeld = CountDownLatch(0)
+    private var historyJson: String? = SwarmHistoryJson
 
     @After
     fun closePlanes() {
         swarmHeld.countDown()
         historyHeld.countDown()
+        overseerHeld.countDown()
         planes.forEach(FakeControlPlane::close)
     }
 
@@ -69,6 +73,13 @@ class SwarmLoadingTest {
             history = {
                 historyHeld.await(20, TimeUnit.SECONDS)
                 historyJson
+            },
+            answer = { _, path, _ ->
+                if (path.contains("/conversations/c-ov")) {
+                    overseerHeld.await(20, TimeUnit.SECONDS)
+                }
+
+                null
             },
         )
 
@@ -157,6 +168,28 @@ class SwarmLoadingTest {
     }
 
     @Test
+    fun aHistoryThatCannotBeBroughtUpToDateStaysWithTheErrorUntilTryAgainWorks() = swarm {
+        openHistory()
+        waitForText("25 Dec, 18:00 UTC")
+        onNodeWithText("Back to live").performClick()
+        waitFor("Overseer conversation")
+        historyJson = null
+        onNodeWithText("History").performClick()
+
+        waitForText(StaleHistory)
+        onNodeWithText("25 Dec, 18:00 UTC").assertIsDisplayed()
+        onNodeWithContentDescription("Time").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        waitForText("25 Dec, 01:00 UTC")
+        historyJson = SwarmHistoryJson.replace("\"until\":\"${stamp(42)}\"", "\"until\":\"${stamp(43)}\"")
+        onNodeWithText("Try again").performClick()
+
+        waitForText("19:00 UTC")
+        onNodeWithText("25 Dec, 01:00 UTC").assertIsDisplayed()
+        onNodeWithText(StaleHistory).assertDoesNotExist()
+        onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    @Test
     fun playPressedWhileTheHistoryLoadsStartsOnceItArrives() = swarm {
         historyHeld = CountDownLatch(1)
         openHistory()
@@ -188,6 +221,33 @@ class SwarmLoadingTest {
         onNodeWithContentDescription(SwarmLoading).assertDoesNotExist()
         assertFalse(onAllNodesWithText("agents", substring = true).fetchSemanticsNodes().isEmpty())
     }
+
+    private fun graphKeepsItsPlace(width: Int) = swarm(width, before = {
+        swarmHeld = CountDownLatch(1)
+        overseerHeld = CountDownLatch(1)
+    }) {
+        if (width < 600) {
+            onNodeWithText("Graph").performClick()
+        }
+
+        waitFor(SwarmLoading)
+        val held = onNodeWithContentDescription(SwarmLoading).fetchSemanticsNode().boundsInRoot
+
+        swarmHeld.countDown()
+        waitFor("Patch scout")
+        assertEquals(held, onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot, "while the dock loads")
+
+        overseerHeld.countDown()
+        waitUntil("the overseer's last reply", 5_000) { onAllNodesWithText("Started Flake hunter for ledger.", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitFor("Message")
+        assertEquals(held, onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot, "with the dock loaded")
+    }
+
+    @Test
+    fun theGraphKeepsItsPlaceFromLoadingToLoadedAtDesktopWidth() = graphKeepsItsPlace(1280)
+
+    @Test
+    fun theGraphKeepsItsPlaceFromLoadingToLoadedAtPhoneWidth() = graphKeepsItsPlace(360)
 
     @Test
     fun aSwarmAlreadyInMemoryIsShownAtOnce() = swarm(before = { store ->
