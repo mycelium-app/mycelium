@@ -357,6 +357,25 @@ async fn docker_reaches_a_duty_only_after_the_person_allows_it_and_ends_when_an_
 }
 
 #[tokio::test]
+async fn withdrawing_docker_keeps_the_duty_and_its_next_session_starts_without_docker() {
+    let mut rig = rig().await;
+    rig.on_duty().await;
+    team::wake_now(&rig.server, &rig.scout).await;
+    rig.round().await;
+    rig.ask_for_docker("approve").await;
+    rig.end_round().await;
+    team::wake_now(&rig.server, &rig.scout).await;
+    assert_eq!(rig.round().await.started, Some((true, true)));
+    rig.end_round().await;
+
+    let (status, duty) = rig.server.user.json(rig.server.user.delete(&format!("/api/v1/assistants/{}/duty/docker", rig.scout.id))).await;
+
+    assert_eq!((status, &duty["docker"], &duty["text"]), (200, &json!(false), &json!(DUTY)), "{duty}");
+    team::wake_now(&rig.server, &rig.scout).await;
+    assert_eq!(rig.round().await.started, Some((true, false)));
+}
+
+#[tokio::test]
 async fn a_duty_the_person_refuses_docker_stays_without_it() {
     let mut rig = rig().await;
     rig.on_duty().await;

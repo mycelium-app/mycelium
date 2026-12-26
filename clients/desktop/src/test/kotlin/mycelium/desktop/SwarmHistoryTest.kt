@@ -267,6 +267,19 @@ class SwarmHistoryTest {
         }
     }
 
+    private fun everyPastAgentIsClickableAt(width: Int) = history(width) {
+        time().performSemanticsAction(SemanticsActions.SetProgress) { it(0.75f) }
+        assertAgent("Ledger owner", true)
+
+        selectEach(Names.values)
+    }
+
+    @Test
+    fun everyPastAgentIsClickableBesideTheOpenSheetAtDesktopWidth() = everyPastAgentIsClickableAt(1280)
+
+    @Test
+    fun everyPastAgentIsClickableAboveTheOpenSheetAtPhoneWidth() = everyPastAgentIsClickableAt(360)
+
     private fun shot(width: Int) = history(width) {
         time().performSemanticsAction(SemanticsActions.SetProgress) { it(0.75f) }
         assertAgent("Ledger owner", true)

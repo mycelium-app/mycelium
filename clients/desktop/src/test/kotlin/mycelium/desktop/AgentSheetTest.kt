@@ -1,8 +1,11 @@
 package mycelium.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -36,7 +39,7 @@ import kotlin.test.assertTrue
 
 internal const val PatchDuty = "Prepare a tested patch for every open GitHub issue in harbour and ledger."
 
-internal const val FailedDuty = """{"text":"$PatchDuty","state":"sleeping","paused":false,"sleep_until":"2026-12-24T21:00:00Z","wake_every_seconds":7200,"five_hour_limit":50.0,"weekly_limit":70.0,"daily_token_cap":3000000,"wake_on":["push"],"project_ids":[],"last_failed_at":"2026-12-24T19:00:00Z","last_failure":"invalid request","docker":false}"""
+internal const val FailedDuty = """{"text":"$PatchDuty","state":"sleeping","paused":false,"sleep_until":"2026-12-24T21:00:00Z","wake_every_seconds":7200,"five_hour_limit":50.0,"weekly_limit":70.0,"daily_token_cap":3000000,"wake_on":["push"],"project_ids":[],"last_failed_at":"2026-12-24T19:00:00Z","last_failure":"invalid request","docker":true}"""
 
 private const val WeeklyDigest = """[{"id":"s1","node_id":"n1","agent":"claude","cwd":"/work/slop/app","prompt":"Weekly digest","cron":"0 9 * * 1","each_run":"same","paused":false,"time_zone":"UTC","proposed":false,"agent_conversation_id":"harbour","next_run_at":"2026-12-28T09:00:00Z","created_at":"2026-12-01T09:00:00Z"}]"""
 
@@ -51,6 +54,14 @@ private const val DutySwarm = """{
   "messages_today":12,
   "overseer_id":"ov"
 }"""
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.selectEach(names: Collection<String>) {
+    for (name in names) {
+        onNodeWithContentDescription(name).performClick()
+        waitUntil("the sheet to show $name", 5_000) { onAllNodes(hasText(name) and hasAnyAncestor(hasContentDescription("Selected agent"))).fetchSemanticsNodes().isNotEmpty() }
+    }
+}
 
 @OptIn(ExperimentalTestApi::class)
 class AgentSheetTest {
@@ -70,6 +81,7 @@ class AgentSheetTest {
         path.endsWith("/duty/results") -> HttpStatusCode.OK to "[]"
         path.endsWith("/harbour/duty/pause") -> HttpStatusCode.OK to duty.replace("\"paused\":false", "\"paused\":true").also { duty = it }
         path.endsWith("/harbour/duty/run") -> HttpStatusCode.OK to duty.replace("\"sleeping\"", "\"working\"").also { duty = it }
+        path.endsWith("/harbour/duty/docker") -> HttpStatusCode.OK to duty.replace("\"docker\":true", "\"docker\":false").also { duty = it }
         path.endsWith("/harbour/duty") && method == "DELETE" -> HttpStatusCode.NoContent to "".also { duty = "null" }
         path.endsWith("/harbour/duty") && method == "PUT" -> HttpStatusCode.OK to duty.replace(PatchDuty, "Watch the willow certificates").also { duty = it }
         path.endsWith("/harbour/duty") -> HttpStatusCode.OK to duty
@@ -79,8 +91,8 @@ class AgentSheetTest {
         else -> null
     }
 
-    private fun graph(width: Int = 1280, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
-        val store = swarmStore(scopes, planes, requests, swarm = { DutySwarm }, answer = ::answer)
+    private fun graph(width: Int = 1280, swarm: String = DutySwarm, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
+        val store = swarmStore(scopes, planes, requests, swarm = { swarm }, answer = ::answer)
         val platform = SwarmPlatform()
 
         setContent {
@@ -88,6 +100,11 @@ class AgentSheetTest {
                 MyceliumTheme(true) { Shell(store, platform, Me("u", "••••••••••••", "Sam"), onSignOut = {}, initialRoute = Route.Swarm) }
             }
         }
+
+        if (width < 600) {
+            onNodeWithText("Graph").performClick()
+        }
+
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Harbour owner").fetchSemanticsNodes().isNotEmpty() }
         then(store)
     }
@@ -204,6 +221,31 @@ class AgentSheetTest {
     }
 
     @Test
+    fun dockerIsShownWhileItIsAllowedAndIsWithdrawnWithoutRemovingTheDuty() = graph {
+        select("Harbour owner")
+        shows("Allowed for this duty")
+
+        onNode(hasContentDescription("Withdraw Docker") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).performScrollTo().performClick()
+
+        sent("DELETE /api/v1/assistants/harbour/duty/docker")
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Docker").fetchSemanticsNodes().isEmpty() }
+        shows(PatchDuty)
+        onNodeWithContentDescription("Withdraw Docker").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedWithdrawalShowsDockerAsStillAllowed() = graph {
+        select("Harbour owner")
+        shows("Allowed for this duty")
+        refuseChange = true
+
+        onNodeWithContentDescription("Withdraw Docker").performScrollTo().performClick()
+
+        shows("Not withdrawn. The control plane had a problem.")
+        shows("Allowed for this duty")
+    }
+
+    @Test
     fun aRefusedChangeBringsTheDutyBackWithTryAgain() = graph {
         select("Harbour owner")
         shows("Pause")
@@ -235,10 +277,6 @@ class AgentSheetTest {
     }
 
     private fun wholeAt(width: Int) = graph(width) {
-        if (width < 600) {
-            onNodeWithText("Graph").performClick()
-        }
-
         select("Harbour owner")
         shows(PatchDuty)
         shows("Weekly digest, Mon 09:00 UTC")
@@ -247,8 +285,13 @@ class AgentSheetTest {
         val area = onNodeWithTag("swarm-graph").fetchSemanticsNode().boundsInRoot
         val sheet = onNodeWithContentDescription("Selected agent").fetchSemanticsNode().boundsInRoot
 
-        assertEquals(listOf(area.right, area.top, area.bottom), listOf(sheet.right, sheet.top, sheet.bottom))
-        assertTrue(sheet.left >= area.left)
+        if (width < 600) {
+            assertEquals(listOf(area.left, area.right, area.bottom), listOf(sheet.left, sheet.right, sheet.top))
+            assertEquals(area.height, sheet.height, 1f)
+        } else {
+            assertEquals(listOf(area.right, area.top, area.bottom), listOf(sheet.left, sheet.top, sheet.bottom))
+            assertEquals(340f, sheet.width)
+        }
 
         for (action in listOf("Run now", "Pause", "Remove duty")) {
             val button = onNode(hasText(action) and hasAnyAncestor(hasContentDescription("Selected agent"))).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -259,6 +302,20 @@ class AgentSheetTest {
         onNodeWithContentDescription("Edit duty").performScrollTo().performClick()
         saveShot("214-agent-sheet-edit-$width")
     }
+
+    private fun everyAgentIsClickableAt(width: Int) = graph(width, SwarmJson) {
+        select("Overseer")
+
+        selectEach(SwarmAgentNames)
+
+        saveShot("214-every-agent-$width")
+    }
+
+    @Test
+    fun everyAgentIsClickableBesideTheOpenSheetAtDesktopWidth() = everyAgentIsClickableAt(1280)
+
+    @Test
+    fun everyAgentIsClickableAboveTheOpenSheetAtPhoneWidth() = everyAgentIsClickableAt(360)
 
     @Test
     fun theSheetIsWholeAtDesktopWidth() = wholeAt(1280)

@@ -5,11 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,7 +39,7 @@ import mycelium.state.swarmLastMessageLine
 import mycelium.state.swarmWritingLine
 import mycelium.state.utcStamp
 
-private val SheetWidth = 340.dp
+internal val AgentSheetWidth = 340.dp
 private const val SheetTickMillis = 10_000L
 
 @Composable
@@ -65,9 +63,6 @@ internal fun AgentSheet(store: Store, state: AppState, replay: SwarmReplay?, age
 
     Column(
         modifier
-            .widthIn(max = SheetWidth)
-            .fillMaxWidth()
-            .fillMaxHeight()
             .background(colors.bgPanel)
             .semantics { contentDescription = "Selected agent" }
             .verticalScrollWithBar()
@@ -178,6 +173,17 @@ private fun DutySection(store: Store, agent: SwarmAgent, duty: Duty?, now: Insta
             FieldHeading("Runs")
             Label(nextRound(duty, now))
             duty.lastFailedAt?.let { Label("Last run failed at ${utcStamp(it, now)}${duty.lastFailure?.let { failure -> ": $failure" }.orEmpty()}", color = colors.statusFailed) }
+        }
+
+        if (duty.docker) {
+            Column {
+                FieldHeading("Docker")
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                    Label("Allowed for this duty", Modifier.weight(1f))
+                    MyButton({ store.changeDuty(agent.id, "Not withdrawn.", duty.copy(docker = false)) { store.api.withdrawDutyDocker(agent.id) } }, text = "Withdraw", description = "Withdraw Docker", size = ButtonSize.Sm)
+                }
+            }
         }
     }
 }

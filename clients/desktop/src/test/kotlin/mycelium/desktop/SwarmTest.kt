@@ -82,7 +82,7 @@ private const val PersonalGroup = """{"id":"g-home","name":"Personal","created_a
 private fun agent(id: String, name: String, group: String?, kind: String = "agent", status: String = "working", doing: String? = null, assistant: String? = null, connection: String? = null) =
     """{"id":"$id","kind":"$kind","name":"$name",${group?.let { "\"group_id\":\"$it\"," }.orEmpty()}"conversation_id":"c-$id","status":"$status"${doing?.let { ",\"doing\":\"$it\"" }.orEmpty()}${assistant?.let { ",\"assistant_id\":\"$it\"" }.orEmpty()}${connection.orEmpty()}}"""
 
-private val SwarmJson = """{
+internal val SwarmJson = """{
   "agents":[
     ${agent("ov", "Overseer", null, kind = "overseer", assistant = "ov")},
     ${agent("scout", "Patch scout", "g-slop", doing = "Preparing a patch for #212 on harbour", assistant = "scout")},
@@ -112,7 +112,7 @@ private val SwarmJson = """{
   "cap":{"daily_tokens":5000000,"used_today":1200000}
 }"""
 
-private val SwarmAgentNames = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Certificate watcher", "Travel planner", "Paper reader", "Benchmark runner", "Slop to Infrastructure messenger")
+internal val SwarmAgentNames = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Certificate watcher", "Travel planner", "Paper reader", "Benchmark runner", "Slop to Infrastructure messenger")
 
 private fun post(id: String, author: String, group: String?, groupName: String?, text: String, at: String, assistant: String? = null) =
     """{"id":"$id","author_kind":"agent","author_name":"$author",${assistant?.let { "\"assistant_id\":\"$it\"," }.orEmpty()}${group?.let { "\"group_id\":\"$it\",\"group_name\":\"$groupName\"," }.orEmpty()}"text":"$text","created_at":"$at"}"""
