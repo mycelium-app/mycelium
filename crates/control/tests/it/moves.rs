@@ -1086,6 +1086,41 @@ async fn a_copy_over_the_limit_pauses_sync_and_keeps_the_last_copy_until_one_fit
 }
 
 #[tokio::test]
+async fn a_working_copy_that_is_slow_to_save_does_not_hold_up_the_rest_of_the_link() {
+    let server = Server::start_with(|config| config.database_pool_size = 12).await;
+    let mut link = server.online_node("laptop").await;
+    let id = server.create_conversation(link.id, None).await.id;
+    let path = format!("/api/v1/conversations/{id}/working-copy");
+    let mut busy = server.pool.begin().await.unwrap();
+    sqlx::query("lock table working_copies in access exclusive mode").execute(&mut *busy).await.unwrap();
+
+    link.send(NodeToControl::WorkingCopy { conversation_id: id, copy: snapshot() }).await;
+    link.barrier(id, 1).await;
+    busy.rollback().await.unwrap();
+
+    eventually("the working copy", || async { (server.user.json(server.user.get(&path)).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
+}
+
+#[tokio::test]
+async fn a_working_copy_sent_in_parts_is_saved_whole_and_a_copy_started_again_replaces_the_unfinished_one() {
+    let mut moving = start(true, false).await;
+    let user = moving.server.user.clone();
+    let conversation_id = moving.conversation;
+    let path = format!("/api/v1/conversations/{conversation_id}/working-copy");
+    let copy = snapshot().to_string();
+    let (start, end) = copy.split_at(copy.len() / 2);
+    let part = |first: bool, last: bool, data: &str| NodeToControl::WorkingCopyPart { conversation_id, first, last, data: data.into() };
+
+    moving.source.send(part(true, false, "{\"branch\": \"unfinished")).await;
+    moving.source.send(part(true, false, start)).await;
+    moving.source.barrier(conversation_id, 50).await;
+    assert!(user.json(user.get(&path)).await.1["branch"].is_null());
+    moving.source.send(part(false, true, end)).await;
+
+    eventually("the working copy", || async { (user.json(user.get(&path)).await.1["branch"] == json!("feature/moves")).then_some(()) }).await;
+}
+
+#[tokio::test]
 async fn a_move_whose_unsaved_work_is_over_the_projects_limit_fails_with_the_way_to_move_it() {
     let mut moving = start(true, false).await;
     mirror_transcript(&mut moving).await;

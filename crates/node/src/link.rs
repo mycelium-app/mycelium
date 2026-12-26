@@ -2,6 +2,7 @@ use crate::daemon::Daemon;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use mycelium_proto::link::{ControlToNode, MAX_MESSAGE_BYTES, NodeToControl, REPLACED_CLOSE_CODE};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -10,8 +11,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use uuid::Uuid;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const COPY_PART_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Backoff {
@@ -119,6 +122,7 @@ async fn connect_once(daemon: &Arc<Daemon>, outgoing: &mut mpsc::UnboundedReceiv
     let mut pings = tokio::time::interval(liveness.ping_every);
     pings.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut deadline = tokio::time::Instant::now() + liveness.dead_after;
+    let mut copy_parts: VecDeque<(Uuid, NodeToControl)> = VecDeque::new();
 
     loop {
         tokio::select! {
@@ -161,10 +165,39 @@ async fn connect_once(daemon: &Arc<Daemon>, outgoing: &mut mpsc::UnboundedReceiv
                     daemon.keep_working_copy(*conversation_id);
                 }
 
+                if let NodeToControl::WorkingCopy { conversation_id, copy } = &message {
+                    copy_parts.retain(|(waiting, _)| waiting != conversation_id);
+                    let parts = in_parts(*conversation_id, copy.to_string());
+
+                    if parts.len() > 1 {
+                        copy_parts.extend(parts.into_iter().map(|part| (*conversation_id, part)));
+
+                        continue;
+                    }
+                }
+
                 send(&mut socket, &message).await.context("sending a message")?;
+            }
+            _ = std::future::ready(()), if !copy_parts.is_empty() => {
+                if let Some((_, part)) = copy_parts.pop_front() {
+                    send(&mut socket, &part).await.context("sending a message")?;
+                }
             }
         }
     }
+}
+
+fn in_parts(conversation_id: Uuid, copy: String) -> Vec<NodeToControl> {
+    let mut parts = Vec::new();
+    let mut rest = copy.as_str();
+
+    while !rest.is_empty() {
+        let (data, after) = rest.split_at(rest.floor_char_boundary(COPY_PART_BYTES));
+        parts.push(NodeToControl::WorkingCopyPart { conversation_id, first: parts.is_empty(), last: after.is_empty(), data: data.to_string() });
+        rest = after;
+    }
+
+    parts
 }
 
 async fn send<S>(socket: &mut S, message: &NodeToControl) -> Result<()>

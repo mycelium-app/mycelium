@@ -236,6 +236,12 @@ pub enum NodeToControl {
         conversation_id: Uuid,
         copy: Value,
     },
+    WorkingCopyPart {
+        conversation_id: Uuid,
+        first: bool,
+        last: bool,
+        data: String,
+    },
     LeftBehind {
         conversation_id: Uuid,
         branch: String,

@@ -6,16 +6,85 @@ use axum::Json;
 use axum::extract::{Path, State};
 use chrono::{DateTime, Utc};
 use mycelium_proto::conversation::EventKind;
-use mycelium_proto::link::{ControlToNode, GitCommand, SyncSettings};
+use mycelium_proto::link::{ControlToNode, GitCommand, MAX_MESSAGE_BYTES, SyncSettings};
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub struct WorkingCopy {
     pub node_id: Uuid,
     pub copy: Value,
     pub taken_at: DateTime<Utc>,
+}
+
+pub struct WorkingCopyQueue {
+    parts: HashMap<Uuid, String>,
+    waiting: mpsc::UnboundedSender<(Uuid, Value)>,
+    saving: JoinHandle<()>,
+}
+
+impl WorkingCopyQueue {
+    pub fn start(state: &AppState, node_id: Uuid) -> WorkingCopyQueue {
+        let (waiting, mut copies) = mpsc::unbounded_channel::<(Uuid, Value)>();
+        let state = state.clone();
+
+        let saving = tokio::spawn(async move {
+            while let Some((conversation_id, copy)) = copies.recv().await {
+                match store(&state, node_id, conversation_id, copy).await {
+                    Ok(()) => {
+                        tokio::spawn(crate::standby::spread(state.clone(), conversation_id));
+                    }
+                    Err(cause) => tracing::warn!("could not save the working copy of conversation {conversation_id} from node {node_id}: {cause:?}"),
+                }
+            }
+        });
+
+        WorkingCopyQueue { parts: HashMap::new(), waiting, saving }
+    }
+
+    pub fn push(&mut self, conversation_id: Uuid, copy: Value) {
+        self.parts.remove(&conversation_id);
+        let _ = self.waiting.send((conversation_id, copy));
+    }
+
+    pub fn push_part(&mut self, conversation_id: Uuid, first: bool, last: bool, data: &str) {
+        if first {
+            self.parts.insert(conversation_id, String::new());
+        }
+
+        let Some(copy) = self.parts.get_mut(&conversation_id) else {
+            return;
+        };
+
+        if copy.len() + data.len() > MAX_MESSAGE_BYTES {
+            tracing::warn!("the working copy of conversation {conversation_id} is over {MAX_MESSAGE_BYTES} bytes, so it is not saved");
+            self.parts.remove(&conversation_id);
+
+            return;
+        }
+
+        copy.push_str(data);
+
+        if !last {
+            return;
+        }
+
+        let copy = self.parts.remove(&conversation_id).unwrap_or_default();
+
+        match serde_json::from_str(&copy) {
+            Ok(copy) => self.push(conversation_id, copy),
+            Err(cause) => tracing::warn!("the working copy of conversation {conversation_id} is unreadable: {cause}"),
+        }
+    }
+
+    pub async fn finish(self) {
+        drop(self.waiting);
+        let _ = self.saving.await;
+    }
 }
 
 pub async fn store(state: &AppState, node_id: Uuid, conversation_id: Uuid, copy: Value) -> ApiResult<()> {

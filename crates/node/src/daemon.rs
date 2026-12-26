@@ -1178,9 +1178,8 @@ impl Daemon {
             let spec = SessionSpec { conversation_id, dir: entry.path(), launch: None, #[cfg(unix)] pods: self.pods.clone() };
             let handle = spawn_session(spec, self.out.clone());
 
-            match handle.ended() {
-                true => self.firewall.end_session(conversation_id),
-                false => self.firewall.restore_session(conversation_id),
+            if handle.ended() {
+                self.firewall.end_session(conversation_id);
             }
 
             if let Ok(mut sessions) = self.sessions.lock() {
@@ -1411,6 +1410,8 @@ impl Daemon {
         let running_here = existing.iter().find(|(id, handle)| *id == conversation_id && handle.running());
         if let Some((_, handle)) = running_here {
             if !reload && handle.launched_as(agent, &account) && !self.secrets_differ_from_launch(conversation_id, &secrets) {
+                handle.replay();
+
                 return;
             }
 

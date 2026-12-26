@@ -11,6 +11,7 @@ use crate::ssh_access;
 use crate::state::{AppState, BrowserActedAnswer, BrowserControlsAnswer, EnvironmentInputAnswer, EnvironmentLaunchAnswer, EnvironmentScreenshotAnswer, FolderAnswer, GitAnswer, ProcessAnswer, RunningCommandAnswer, ResetAnswer, SteerAnswer, TerminalBufferAnswer};
 use crate::store::{CONVERSATION_COLUMNS, TURN_HAS_ENDED, ConversationRow, append_event, enum_text, has_live_workflow_agent, highest_node_seq, highest_node_seqs, lock_on_node, merge_queue, publish_node, set_status, without_nul};
 use crate::transcripts::{WriteError, write_chunk};
+use crate::working_copies::WorkingCopyQueue;
 use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use std::net::SocketAddr;
@@ -72,6 +73,7 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
     let mut icons_checked = false;
     let mut window_started = Instant::now();
     let mut frames_in_window = 0u32;
+    let mut copies = WorkingCopyQueue::start(&state, node_id);
 
     let connected = Instant::now();
     let ended: String = loop {
@@ -134,6 +136,8 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                                 events.save(&state, node_id).await;
                             }
                         }
+                        Ok(NodeToControl::WorkingCopy { conversation_id, copy }) => copies.push(conversation_id, copy),
+                        Ok(NodeToControl::WorkingCopyPart { conversation_id, first, last, data }) => copies.push_part(conversation_id, first, last, &data),
                         Ok(message) => {
                             if !events.retrying() {
                                 events.save(&state, node_id).await;
@@ -197,6 +201,8 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
     if !events.retrying() {
         events.save(&state, node_id).await;
     }
+
+    copies.finish().await;
 
     if state.hub.unregister(node_id, connection_id) {
         state.finish_logins_of_node(node_id);
@@ -524,12 +530,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             Ok(())
         }
         NodeToControl::Transcript { path, offset, data, size } => store_transcript(state, node_id, path, offset, data, size).await,
-        NodeToControl::WorkingCopy { conversation_id, copy } => {
-            crate::working_copies::store(state, node_id, conversation_id, copy).await?;
-            tokio::spawn(crate::standby::spread(state.clone(), conversation_id));
-
-            Ok(())
-        }
+        NodeToControl::WorkingCopy { .. } | NodeToControl::WorkingCopyPart { .. } => Ok(()),
         NodeToControl::LeftBehind { conversation_id, branch, changed_files, base, patch } => crate::working_copies::leave_behind(state, node_id, conversation_id, branch, changed_files, base, patch).await,
         NodeToControl::Resources { sample } => {
             state.hub.record_resources(node_id, sample.clone());

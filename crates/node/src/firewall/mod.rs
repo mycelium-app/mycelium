@@ -144,6 +144,19 @@ impl Firewall {
 
         writing(&firewall.engine).recorded = std::fs::read(firewall.dir.join(RECORDED_FILE)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
 
+        for entry in std::fs::read_dir(&firewall.dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Some(conversation_id) = path.file_stem().and_then(|name| Uuid::parse_str(name.to_str()?).ok()) else {
+                continue;
+            };
+            let Some(session) = std::fs::read(&path).ok().and_then(|text| serde_json::from_slice::<Session>(&text).ok()) else {
+                continue;
+            };
+
+            writing(&firewall.engine).owners.insert(conversation_id, session.owner);
+            writing(&firewall.sessions).insert(conversation_id, session);
+        }
+
         firewall
     }
 
@@ -170,15 +183,6 @@ impl Firewall {
         });
 
         token
-    }
-
-    pub fn restore_session(&self, conversation_id: Uuid) {
-        let kept = std::fs::read(self.dir.join(session_file(conversation_id))).ok().and_then(|text| serde_json::from_slice::<Session>(&text).ok());
-
-        if let Some(session) = kept {
-            writing(&self.engine).owners.insert(conversation_id, session.owner);
-            writing(&self.sessions).insert(conversation_id, session);
-        }
     }
 
     pub fn set_agent(&self, conversation_id: Uuid, owner: Uuid, assistant_id: Option<Uuid>, group_id: Option<Uuid>, secret_names: Vec<String>) {
@@ -400,7 +404,6 @@ mod tests {
         let token = start(&before, conversation_id);
 
         let after = Firewall::open(folder.path(), out);
-        after.restore_session(conversation_id);
 
         assert_eq!(after.conversation_of(&token), Some(conversation_id));
         assert_eq!(after.context(conversation_id).unwrap().assistant_id, Some(Uuid::from_u128(3)));
@@ -475,7 +478,6 @@ mod tests {
         start(&before, conversation_id);
 
         let after = Firewall::open(folder.path(), out);
-        after.restore_session(conversation_id);
         let context = after.context(conversation_id).unwrap();
         let action = |host: &str| reading(&after.engine).check(&context, Way::Outgoing, EventKind::Network, host, &format!("myc_session_{}", "0123456789abcdef".repeat(4))).action;
 

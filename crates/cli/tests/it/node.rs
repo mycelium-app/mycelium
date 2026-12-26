@@ -909,6 +909,24 @@ async fn a_session_started_while_the_previous_one_is_closing_replaces_it_and_tak
 }
 
 #[tokio::test]
+async fn a_start_for_a_session_that_is_already_running_is_answered_and_leaves_its_turn_running() {
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(28);
+    start_conversation(&mut connection, conversation).await;
+    prompt(&connection, conversation, "do something slow");
+    connection.next_matching(|message| update_text(message).as_deref() == Some("working")).await;
+
+    start_conversation(&mut connection, conversation).await;
+    connection.send(ControlToNode::Cancel { conversation_id: conversation });
+
+    let turn_end = connection.next_matching(|message| matches!(message, NodeToControl::TurnEnd { .. })).await;
+    assert!(matches!(&turn_end, NodeToControl::TurnEnd { stop_reason, .. } if stop_reason == "cancelled"));
+}
+
+#[tokio::test]
 async fn secrets_live_in_a_private_file_that_follows_changes_and_a_changed_start_replaces_the_session() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -2455,6 +2473,52 @@ async fn a_finished_turn_sends_a_copy_of_the_working_tree_with_its_unsaved_chang
     assert_eq!((conversation_id, copy["branch"].as_str(), copy["changed_files"].as_u64()), (conversation, Some("feature/sync"), Some(1)));
 }
 
+
+#[tokio::test]
+async fn a_large_working_copy_is_sent_in_small_messages_that_make_up_the_whole_copy() {
+    const LARGEST_MESSAGE: usize = 1024 * 1024;
+    let mut control = ControlServer::start().await;
+    let fixture = Fixture::new(&control.url);
+    let folder = fixture.root.path().join("projects").join("demo");
+    let git = |arguments: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=Sam", "-c", "user.email=sam@example.com"]).args(arguments).current_dir(&folder).status().unwrap().success());
+    git(&["init", "-q", "-b", "feature/sync"]);
+    std::fs::write(folder.join("notes.txt"), "first\n").unwrap();
+    git(&["add", "notes.txt"]);
+    git(&["commit", "-q", "-m", "first"]);
+    let lines: String = (0..60_000).map(|_| format!("{}\n", Uuid::new_v4())).collect();
+    std::fs::write(folder.join("notes.txt"), &lines).unwrap();
+    let _daemon = fixture.start_daemon();
+    let mut connection = control.accept().await;
+    let conversation = Uuid::from_u128(1);
+    start_conversation(&mut connection, conversation).await;
+
+    prompt(&connection, conversation, "hello");
+    let mut whole = String::new();
+
+    loop {
+        let message = serde_json::to_value(connection.next().await).unwrap();
+
+        if !message["type"].as_str().unwrap().starts_with("working_copy") {
+            continue;
+        }
+
+        assert!(message.to_string().len() < LARGEST_MESSAGE, "one message of {} bytes", message.to_string().len());
+
+        if message["first"] == true {
+            whole.clear();
+        }
+
+        whole.push_str(message["data"].as_str().unwrap());
+
+        if message["last"] == true {
+            break;
+        }
+    }
+
+    let copy: Value = serde_json::from_str(&whole).unwrap();
+    assert!(whole.len() > LARGEST_MESSAGE);
+    assert_eq!((copy["branch"].as_str(), copy["changed_files"].as_u64()), (Some("feature/sync"), Some(1)));
+}
 
 #[tokio::test]
 async fn a_finished_turn_in_a_folder_that_is_not_a_repository_sends_a_copy_naming_the_folder() {
