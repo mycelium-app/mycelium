@@ -34,6 +34,7 @@ const PORT_FILE: &str = "proxy-port";
 const PROXY_USER: &str = "agent";
 const TLS_HANDSHAKE: u8 = 0x16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const SLOW_STAGE: Duration = Duration::from_secs(30);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const LARGEST_WHOLE: usize = 16 * 1024 * 1024;
 const LARGEST_DECODED: u64 = 256 * 1024 * 1024;
@@ -293,7 +294,7 @@ impl Proxy {
         let encoding = text_of(&parts.headers, header::CONTENT_ENCODING);
         let is_form = text_of(&parts.headers, header::CONTENT_TYPE).is_some_and(|kind| kind.starts_with("application/x-www-form-urlencoded"));
         let pieces: Pieces = Box::pin(BodyDataStream::new(body).map(|piece| piece.map_err(BoxError::from)));
-        let gathered = match gather(pieces, length.is_none().then_some(WHOLE_WAIT)).await {
+        let gathered = match origin.timed(conversation_id, "request body", gather(pieces, length.is_none().then_some(WHOLE_WAIT))).await {
             Ok(gathered) => gathered,
             Err(_) => return said(StatusCode::BAD_REQUEST, "The request ended before its body did.".to_string()),
         };
@@ -342,7 +343,7 @@ impl Proxy {
             checked.extend(body_text.filter(|_| is_form).map(|part| Part { treatment: Treatment::Keep, ..part }));
         }
 
-        let passed = match inspector.inspect(&checked) {
+        let passed = match origin.timed(conversation_id, "firewall", async { inspector.inspect(&checked) }).await {
             Ok(passed) => passed,
             Err(message) => return said(StatusCode::FORBIDDEN, message),
         };
@@ -401,7 +402,7 @@ impl Proxy {
             outgoing = outgoing.body(body);
         }
 
-        let answered = outgoing.send().await;
+        let answered = origin.timed(conversation_id, "upstream", outgoing.send()).await;
         let refused = refusal.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
 
         if let Some(message) = refused {
@@ -416,7 +417,7 @@ impl Proxy {
 
         match client_side {
             Some(client_side) if response.status() == StatusCode::SWITCHING_PROTOCOLS => switch_protocols(incoming, response, client_side),
-            _ => pass_back(incoming, response, parts.method == Method::HEAD).await,
+            _ => origin.timed(conversation_id, "response body", pass_back(incoming, response, parts.method == Method::HEAD)).await,
         }
     }
 }
@@ -454,6 +455,27 @@ impl Origin {
         let destination = port.map_or_else(|| host.clone(), |port| format!("{host}:{port}"));
 
         Origin { scheme, authority: authority.to_string(), host, destination }
+    }
+
+    async fn timed<T>(&self, conversation: Uuid, stage: &str, work: impl Future<Output = T>) -> T {
+        let start = Instant::now();
+        tokio::pin!(work);
+
+        let result = match timeout_at(start + SLOW_STAGE, &mut work).await {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::warn!(%conversation, host = %self.host, stage, elapsed_ms = start.elapsed().as_millis() as u64, "slow proxy request still waiting");
+                work.await
+            }
+        };
+
+        let elapsed = start.elapsed();
+
+        if elapsed >= SLOW_STAGE {
+            tracing::warn!(%conversation, host = %self.host, stage, elapsed_ms = elapsed.as_millis() as u64, "slow proxy stage finished");
+        }
+
+        result
     }
 }
 
@@ -1095,6 +1117,42 @@ mod tests {
 
     fn leaks(stored: &str) -> bool {
         SECRET.as_bytes().windows(4).any(|part| stored.contains(std::str::from_utf8(part).unwrap()))
+    }
+
+    #[tokio::test]
+    async fn a_slow_upstream_is_identified_without_logging_the_request_or_interrupting_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let setup = setup("http", vec![], vec![], plain()).await;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt().without_time().with_ansi(false).with_writer(log.reopen().unwrap()).finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let request = setup.client.post(format!("http://{HOST}:{port}/private-path?key=private-query")).body("private-body").send();
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+
+            while !bytes.ends_with(b"private-body") {
+                assert_ne!(stream.read_buf(&mut bytes).await.unwrap(), 0);
+            }
+
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(31)).await;
+            tokio::task::yield_now().await;
+            tokio::time::resume();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await.unwrap();
+        };
+
+        let (answer, ()) = tokio::join!(request, server);
+        assert_eq!(answer.unwrap().text().await.unwrap(), "ok");
+        let report = std::fs::read_to_string(log.path()).unwrap();
+
+        assert!(report.contains(HOST));
+        assert!(report.contains("upstream"));
+        assert!(report.contains("elapsed_ms"));
+        assert!(!report.contains("private-"));
     }
 
     #[tokio::test]
