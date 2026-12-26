@@ -890,10 +890,13 @@ class Store(
     val swarmMoment: StateFlow<Long?> = mutableSwarmMoment
 
     suspend fun openSwarmHistory() {
+        val known = state.value.swarmHistory?.let { Instant.parse(it.until).toEpochMilliseconds() }
+        mutableSwarmMoment.value = known
+
         val history = api.swarmHistory()
 
+        mutableSwarmMoment.update { chosen -> chosen?.takeIf { it != known } ?: Instant.parse(history.until).toEpochMilliseconds() }
         mutableState.update { it.copy(swarmHistory = history) }
-        mutableSwarmMoment.value = Instant.parse(history.until).toEpochMilliseconds()
     }
 
     fun showSwarmAt(moment: Long) {
@@ -902,7 +905,6 @@ class Store(
 
     fun closeSwarmHistory() {
         mutableSwarmMoment.value = null
-        mutableState.update { it.copy(swarmHistory = null) }
     }
 
     suspend fun loadOlderSwarmPosts() {

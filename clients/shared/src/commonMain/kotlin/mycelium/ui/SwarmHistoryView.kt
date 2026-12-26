@@ -48,6 +48,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -61,6 +62,8 @@ import kotlin.math.roundToInt
 import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import mycelium.api.Swarm
+import mycelium.state.HalfHour
+import mycelium.state.SwarmSpan
 import mycelium.state.SwarmTimeline
 import mycelium.state.SwarmTrack
 import mycelium.state.swarmTrack
@@ -79,20 +82,22 @@ fun rememberSwarmReplay(timeline: SwarmTimeline, at: State<Long>, jumps: Int): S
     return remember(timeline, at, changes, jumps) { SwarmReplay(timeline.swarmAt(at.value), timeline.tokensAMinuteAt(at.value), jumps, at) }
 }
 
+private val SkeletonBars = listOf(14, 29, 32, 21, 8, 26, 35, 28, 11, 2, 2, 9, 11, 8, 5, 12, 26, 35, 32, 16, 2, 2, 4, 14, 15, 12, 15, 25, 30, 21, 2, 2, 2, 12, 22, 22, 16, 18, 22, 23)
 private val Speeds = listOf(1, 10, 60, 600)
 private const val NanosPerMilli = 1_000_000L
 
 @Composable
-fun SwarmHistoryPanel(timeline: SwarmTimeline, at: State<Long>, current: () -> Long, colours: Map<String?, Color>, labels: Boolean, onLabels: (Boolean) -> Unit, onPlayed: (Long) -> Unit, onJump: (Long) -> Unit, onLive: () -> Unit, phone: Boolean) {
+fun SwarmHistoryPanel(timeline: SwarmTimeline?, at: State<Long>, current: () -> Long, colours: Map<String?, Color>, labels: Boolean, onLabels: (Boolean) -> Unit, onPlayed: (Long) -> Unit, onJump: (Long) -> Unit, onLive: () -> Unit, phone: Boolean) {
     val reducedMotion = LocalReducedMotion.current
     var playing by remember { mutableStateOf(false) }
     var speed by rememberSaveable { mutableStateOf(Speeds.first()) }
     val minute by remember(at) { derivedStateOf { at.value / MinuteMillis * MinuteMillis } }
     val moment = Instant.fromEpochMilliseconds(minute)
     val clock = "${utcClock(moment.toString())} UTC"
+    val date = utcDate(moment)
 
     LaunchedEffect(playing, speed, timeline, reducedMotion) {
-        if (!playing) {
+        if (!playing || timeline == null) {
             return@LaunchedEffect
         }
 
@@ -136,7 +141,7 @@ fun SwarmHistoryPanel(timeline: SwarmTimeline, at: State<Long>, current: () -> L
     Column(Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel).semantics { contentDescription = "Swarm history" }.padding(horizontal = if (phone) Tokens.Space.S3 else Tokens.Space.S6, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S3), verticalAlignment = Alignment.CenterVertically) {
             MyButton({ playing = !playing }, icon = if (playing) MyIcon.Pause else MyIcon.Play, description = if (playing) "Pause" else "Play", variant = ButtonVariant.Outline)
-            Label("${utcDate(moment)}, $clock", maxLines = 1)
+            Label(if (timeline == null) "Now" else "$date, $clock", maxLines = 1)
             Spacer(Modifier.weight(1f))
 
             if (!phone) {
@@ -150,7 +155,11 @@ fun SwarmHistoryPanel(timeline: SwarmTimeline, at: State<Long>, current: () -> L
             settings()
         }
 
-        Scrubber(timeline, at, current, "${utcDate(moment)} $clock", minute, colours, onJump)
+        if (timeline == null) {
+            ScrubberSkeleton()
+        } else {
+            Scrubber(timeline, at, current, "$date $clock", minute, colours, onJump)
+        }
     }
 }
 
@@ -162,6 +171,41 @@ private const val TallestBar = 0.85f
 private const val AfterPlayhead = 0.35f
 private const val QuietInset = 3f
 private const val HatchStep = 6f
+private val TrackHeight = KnobRoom + BarsHeight + PostsGap.dp + PostsHeight
+private val SkeletonSpans = List(56) { bar -> SwarmSpan(bar * HalfHour, (bar + 1) * HalfHour, mapOf(null to SkeletonBars[bar % SkeletonBars.size])) }
+
+@Composable
+private fun ScrubberSkeleton() {
+    val colour = MyTheme.colors.bgSelected
+    val pulse = skeletonPulse()
+
+    BoxWithConstraints(Modifier.fillMaxWidth().loading("Loading the history")) {
+        val track = remember(maxWidth) { SwarmTrack(SkeletonSpans, maxWidth.value) }
+
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+            Canvas(Modifier.fillMaxWidth().height(TrackHeight)) {
+                bars(track, listOf(null)) { _, _, at, size -> drawRect(colour, at, size, alpha = pulse.value) }
+            }
+
+            Spacer(Modifier.height(with(LocalDensity.current) { Tokens.Type.Meta.lineHeight.toDp() }))
+        }
+    }
+}
+
+private fun DrawScope.bars(track: SwarmTrack, groups: Collection<String?>, draw: (SwarmSpan, String?, Offset, Size) -> Unit) {
+    for ((index, span) in track.spans.withIndex()) {
+        var top = (KnobRoom + BarsHeight).toPx()
+
+        for (group in groups) {
+            val height = BarsHeight.toPx() * TallestBar * (span.activity[group] ?: 0) / track.busiest
+
+            if (height > 0f) {
+                top -= height
+                draw(span, group, Offset(track.lefts[index].dp.toPx(), top), Size(track.barWidth.dp.toPx(), (height - 1.dp.toPx()).coerceAtLeast(1f)))
+            }
+        }
+    }
+}
 
 @Composable
 private fun Scrubber(timeline: SwarmTimeline, at: State<Long>, current: () -> Long, spoken: String, minute: Long, colours: Map<String?, Color>, onJump: (Long) -> Unit) {
@@ -180,7 +224,7 @@ private fun Scrubber(timeline: SwarmTimeline, at: State<Long>, current: () -> Lo
             Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height(KnobRoom + BarsHeight + PostsGap.dp + PostsHeight)
+                    .height(TrackHeight)
                     .focusRing(focused, ControlShape)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .focusRequester(focus)
@@ -226,23 +270,13 @@ private fun Scrubber(timeline: SwarmTimeline, at: State<Long>, current: () -> Lo
                 val floor = (KnobRoom + BarsHeight).toPx()
 
                 for ((index, span) in track.spans.withIndex()) {
-                    val left = track.lefts[index].dp.toPx()
-
                     if (span.quiet) {
-                        hatch(left + QuietInset.dp.toPx(), floor, (track.widthOf(span) - QuietInset * 2).dp.toPx(), colors.border)
-                        continue
+                        hatch((track.lefts[index] + QuietInset).dp.toPx(), floor, (track.widthOf(span) - QuietInset * 2).dp.toPx(), colors.border)
                     }
+                }
 
-                    var top = floor
-
-                    for (group in colours.keys + null) {
-                        val height = BarsHeight.toPx() * TallestBar * (span.activity[group] ?: 0) / track.busiest
-
-                        if (height > 0f) {
-                            top -= height
-                            drawRect(if (group == null) Gold else colours.getValue(group), Offset(left, top), Size(track.barWidth.dp.toPx(), (height - 1.dp.toPx()).coerceAtLeast(1f)), alpha = if (span.start > at.value) AfterPlayhead else 1f)
-                        }
-                    }
+                bars(track, colours.keys + null) { span, group, from, size ->
+                    drawRect(if (group == null) Gold else colours.getValue(group), from, size, alpha = if (span.start > at.value) AfterPlayhead else 1f)
                 }
 
                 for (post in timeline.posts) {
