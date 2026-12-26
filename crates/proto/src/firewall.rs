@@ -165,6 +165,10 @@ pub struct FirewallRule {
     pub patterns: Vec<String>,
     pub scope: RuleScope,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never_masked: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_applied_to: Vec<String>,
 }
 
 impl FirewallRule {
@@ -224,6 +228,8 @@ pub struct FirewallEvent {
     pub action: FirewallAction,
     pub request: String,
     pub excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exception: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -249,6 +255,10 @@ pub struct CreateFirewallRuleRequest {
     pub mcp_action: FirewallAction,
     pub patterns: Vec<String>,
     pub scope: RuleScope,
+    #[serde(default)]
+    pub never_masked: Vec<String>,
+    #[serde(default)]
+    pub not_applied_to: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -265,6 +275,10 @@ pub struct UpdateFirewallRuleRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patterns: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub never_masked: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_applied_to: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -320,6 +334,7 @@ pub struct Match {
     pub variable: Option<String>,
     pub action: FirewallAction,
     pub range: Range<usize>,
+    pub exception: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -370,14 +385,23 @@ impl RuleSet {
             }
 
             let stored_destination = self.masked(context, destination);
+            let excepted_host = rule.not_applied_to.iter().find(|host| host_matches(host, destination));
 
             for (variable, label, range) in found {
+                let exception = excepted_host.or_else(|| rule.never_masked.iter().find(|value| value.to_lowercase() == text[range.clone()].to_lowercase()));
+
+                if let Some(exception) = exception {
+                    matches.push(Match { rule_id: rule.id, rule_name: rule.name.clone(), label, variable, action: FirewallAction::Log, range, exception: Some(exception.clone()) });
+
+                    continue;
+                }
+
                 let applying: Vec<&Allowance> = self.allowances.iter().filter(|allowance| allowance.lets_through(rule.id, context, variable.as_deref(), destination, &stored_destination)).collect();
 
                 match applying.iter().find(|allowance| !allowance.once).or(applying.first()) {
                     Some(allowance) if allowance.once && !allowances.contains(&allowance.id) => allowances.push(allowance.id),
                     Some(_) => {}
-                    None => matches.push(Match { rule_id: rule.id, rule_name: rule.name.clone(), label, variable, action: rule.action_on(kind), range }),
+                    None => matches.push(Match { rule_id: rule.id, rule_name: rule.name.clone(), label, variable, action: rule.action_on(kind), range, exception: None }),
                 }
             }
         }
@@ -395,7 +419,7 @@ impl RuleSet {
         let hidden = |text: &str| {
             let patterns = self.rules.iter().filter(|rule| rule.enabled).flat_map(|rule| &rule.patterns);
 
-            self.sensitive(context, text).into_iter().chain(patterns.flat_map(|pattern| occurrences(text, pattern))).collect::<Vec<_>>()
+            self.sensitive(context, text).into_iter().chain(patterns.flat_map(|pattern| written_forms(pattern)).flat_map(|form| occurrences_ignoring_case(text, &form))).collect::<Vec<_>>()
         };
 
         FirewallEvent {
@@ -413,6 +437,7 @@ impl RuleSet {
             action: found.action,
             request: mask(exchange.request, &hidden(exchange.request)),
             excerpt: excerpt(text, hidden(text), &found.range),
+            exception: found.exception.clone(),
         }
     }
 
@@ -424,7 +449,7 @@ impl RuleSet {
             let verdict = self.check(context, exchange.way, exchange.kind, exchange.destination, text);
 
             for found in &verdict.matches {
-                if !reported.iter().any(|event| event.rule_id == found.rule_id && event.label == found.label) {
+                if !reported.iter().any(|event| event.rule_id == found.rule_id && event.label == found.label && event.action == found.action && event.exception == found.exception) {
                     reported.push(self.event(context, exchange, found, text));
                 }
             }
@@ -465,7 +490,7 @@ impl RuleSet {
             RuleKind::AgentSecrets => named(&context.secrets, SHORTEST_SECRET, "Secret"),
             RuleKind::EnvValues => named(&context.env_values, SHORTEST_ENV_VALUE, ".env value"),
             RuleKind::Emails => email_ranges(text).into_iter().map(|range| (None, format!("Email {MASK}"), range)).collect(),
-            RuleKind::Custom => rule.patterns.iter().flat_map(|pattern| occurrences(text, pattern)).map(|range| (None, "Custom string".to_string(), range)).collect(),
+            RuleKind::Custom => rule.patterns.iter().flat_map(|pattern| written_forms(pattern)).flat_map(|form| occurrences_ignoring_case(text, &form)).map(|range| (None, "Custom string".to_string(), range)).collect(),
         }
     }
 
@@ -548,12 +573,42 @@ fn excerpt(text: &str, mut ranges: Vec<Range<usize>>, found: &Range<usize>) -> S
     masked.chars().skip(at.saturating_sub(EXCERPT_LEAD)).take(LONGEST_EXCERPT).collect()
 }
 
+fn host_matches(pattern: &str, destination: &str) -> bool {
+    let host = destination.rsplit_once(':').filter(|(_, port)| port.bytes().all(|byte| byte.is_ascii_digit())).map_or(destination, |(host, _)| host).to_ascii_lowercase();
+    let pattern = pattern.to_ascii_lowercase();
+
+    match pattern.strip_prefix("*.") {
+        Some(parent) => host.strip_suffix(parent).is_some_and(|sub| sub.ends_with('.') && sub.len() > 1),
+        None => host == pattern,
+    }
+}
+
 fn occurrences(text: &str, wanted: &str) -> Vec<Range<usize>> {
     if wanted.is_empty() {
         return Vec::new();
     }
 
     text.match_indices(wanted).map(|(start, found)| start..start + found.len()).collect()
+}
+
+fn occurrences_ignoring_case(text: &str, wanted: &str) -> Vec<Range<usize>> {
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+
+    let mut lowered = String::with_capacity(text.len());
+    let mut starts: Vec<usize> = Vec::with_capacity(text.len());
+    let mut ends: Vec<usize> = Vec::with_capacity(text.len());
+
+    for (at, character) in text.char_indices() {
+        let before = lowered.len();
+        lowered.extend(character.to_lowercase());
+        starts.resize(lowered.len(), at);
+        ends.resize(lowered.len(), at + character.len_utf8());
+        starts[before] = at;
+    }
+
+    lowered.match_indices(&wanted.to_lowercase()).map(|(start, found)| starts[start]..ends[start + found.len() - 1]).collect()
 }
 
 fn named_ranges<'a>(text: &str, named: &'a [(String, String)], shortest: usize) -> Vec<(&'a str, Range<usize>)> {
@@ -658,7 +713,7 @@ mod tests {
     const SECRET: &str = "ghp_0123456789abcdef";
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, patterns: &[&str]) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: patterns.iter().map(|pattern| pattern.to_string()).collect(), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: patterns.iter().map(|pattern| pattern.to_string()).collect(), scope: RuleScope::All, enabled: true, never_masked: Vec::new(), not_applied_to: Vec::new() }
     }
 
     fn rules(rules: Vec<FirewallRule>) -> RuleSet {
@@ -710,6 +765,62 @@ mod tests {
         let filtered = rules.filter(&session(), &exchange(Way::Outgoing), &json!({"text": "Ask sam@example.com. Clone git@example.com:atlas", "count": 3}));
 
         assert_eq!(filtered.outcome, Ok(json!({"text": format!("Ask {MASK}. Clone git@example.com:atlas"), "count": 3})));
+    }
+
+    #[test]
+    fn a_value_the_rule_never_masks_reaches_the_model_unmasked_and_is_logged_with_its_exception() {
+        let emails = FirewallRule { never_masked: vec!["noreply@anthropic.com".into()], ..rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, &[]) };
+        let rules = rules(vec![emails]);
+        let sent = json!({"system": "Co-Authored-By: Claude <noreply@anthropic.com>. Ask sam@example.com"});
+
+        let filtered = rules.filter(&session(), &Exchange { kind: EventKind::Network, destination: "api.anthropic.com", ..exchange(Way::Outgoing) }, &sent);
+
+        assert_eq!(filtered.outcome, Ok(json!({"system": format!("Co-Authored-By: Claude <noreply@anthropic.com>. Ask {MASK}")})));
+        let excepted: Vec<(FirewallAction, Option<&str>)> = filtered.events.iter().map(|event| (event.action, event.exception.as_deref())).collect();
+        assert_eq!(excepted, vec![(FirewallAction::Log, Some("noreply@anthropic.com")), (FirewallAction::Redact, None)]);
+    }
+
+    #[test]
+    fn a_host_the_rule_is_not_applied_to_is_left_untouched_including_its_subdomains() {
+        let emails = FirewallRule { not_applied_to: vec!["*.passwords.example".into(), "vault.example.org".into()], ..rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Block, &[]) };
+        let rules = rules(vec![emails]);
+        let sent = |destination: &str| rules.check(&session(), Way::Outgoing, EventKind::Network, destination, "{\"email\":\"sam@example.com\"}");
+
+        let excepted = |destination: &str| sent(destination).matches.iter().map(|found| (found.action, found.exception.clone())).collect::<Vec<_>>();
+
+        assert_eq!(sent("team.passwords.example").action, Some(FirewallAction::Log));
+        assert_eq!(excepted("team.passwords.example:443"), vec![(FirewallAction::Log, Some("*.passwords.example".to_string()))]);
+        assert_eq!(sent("vault.example.org").action, Some(FirewallAction::Log));
+        assert_eq!(sent("passwords.example.com").action, Some(FirewallAction::Block));
+        assert_eq!(sent("old.vault.example.org").action, Some(FirewallAction::Block));
+    }
+
+    #[test]
+    fn a_custom_string_is_masked_whatever_its_case_and_however_it_is_written() {
+        let rules = rules(vec![rule(RuleKind::Custom, Way::Outgoing, FirewallAction::Redact, &["Sam \"Example\" Ünal"])]);
+        let masked = |text: &str| apply(&rules.check(&session(), Way::Outgoing, EventKind::Network, "example.com", text), text).unwrap();
+
+        assert_eq!(masked("to SAM \"EXAMPLE\" ÜNAL today"), format!("to {MASK} today"));
+        assert_eq!(masked(r#"{"to":"sam \"example\" ünal"}"#), format!(r#"{{"to":"{MASK}"}}"#));
+        assert_eq!(masked("?to=SAM+%22example%22+%C3%9Cnal&x=1"), format!("?to={MASK}&x=1"));
+    }
+
+    #[test]
+    fn a_secret_still_matches_only_in_the_case_it_was_saved_in() {
+        let rules = rules(vec![rule(RuleKind::AgentSecrets, Way::Outgoing, FirewallAction::Block, &[])]);
+        let context = SessionContext { secrets: vec![("PHRASE".into(), "Willow-Orion-42".into())], ..session() };
+
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Network, "example.com", "Willow-Orion-42").action, Some(FirewallAction::Block));
+        assert_eq!(rules.check(&context, Way::Outgoing, EventKind::Network, "example.com", "willow-orion-42").action, None);
+    }
+
+    #[test]
+    fn exceptions_compare_without_case() {
+        let emails = FirewallRule { never_masked: vec!["NoReply@Anthropic.com".into()], not_applied_to: vec!["Vault.Example.org".into()], ..rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, &[]) };
+        let rules = rules(vec![emails]);
+
+        assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Network, "example.com", "noreply@anthropic.com").action, Some(FirewallAction::Log));
+        assert_eq!(rules.check(&session(), Way::Outgoing, EventKind::Network, "VAULT.example.org", "sam@example.com").action, Some(FirewallAction::Log));
     }
 
     #[test]
