@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.34.204
+
+- A running chat is no longer closed with "The agent's session ended" after two quiet minutes when the control plane asks the node to start a session it already runs.
+- After a node restart, running agents keep their Mycelium tools: the node loads each chat's access before it answers requests.
+- A large working copy no longer interrupts the connection between a node and the control plane.
+- The node logs a proxied request that waits 30 seconds, with its host and the stage it waits on. It never logs the path, query or body.
+- On the Swarm graph, hovering an agent or focusing it from the keyboard highlights the agents it is linked to and the links between them.
+- GlitchTip is a built-in integration: add it with its address and an API token, and agents can read issues and stack traces. It replaces the entry that needed GlitchTip's own MCP server.
+
 ## v0.34.203
 
 - At the session limit, a node keeps idle assistants open and closes the least recently used idle conversation that is not an assistant. If every session is busy, a new assistant can start over the limit.
