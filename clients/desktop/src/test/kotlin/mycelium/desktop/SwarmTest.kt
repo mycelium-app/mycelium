@@ -141,7 +141,7 @@ private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: rea
 
 internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }, history: () -> String? = { null }): Store {
     var proposed = changes
     var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
@@ -161,6 +161,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else posts()
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
+            path.endsWith("/swarm/history") -> history()?.let { HttpStatusCode.OK to it } ?: (HttpStatusCode.InternalServerError to """{"error":"internal"}""")
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings
@@ -186,7 +187,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
     return store
 }
 
-private val SwarmClock = object : Clock {
+internal val SwarmClock = object : Clock {
     override fun now() = Instant.parse("2026-12-24T20:31:00Z")
 }
 

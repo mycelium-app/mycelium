@@ -149,3 +149,58 @@ data class SwarmRunner(
 
 @Serializable
 data class SwarmFlag(val kind: String, val text: String)
+
+@Serializable
+data class SwarmHistory(
+    val from: String? = null,
+    val until: String,
+    val agents: List<SwarmPastAgent> = emptyList(),
+    val subagents: List<SwarmPastSubagent> = emptyList(),
+    val groups: List<SwarmGroup> = emptyList(),
+    val events: List<SwarmEvent> = emptyList(),
+    val posts: List<SwarmPost> = emptyList(),
+    val messages: List<SwarmMessage> = emptyList(),
+    val turns: List<SwarmTurn> = emptyList(),
+)
+
+@Serializable
+data class SwarmPastAgent(
+    val id: String,
+    val kind: String,
+    val name: String,
+    @SerialName("group_id") val groupId: String? = null,
+    @SerialName("project_id") val projectId: String? = null,
+    @SerialName("project_name") val projectName: String? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("assistant_id") val assistantId: String? = null,
+    val connection: SwarmConnection? = null,
+    @SerialName("created_at") val createdAt: String,
+)
+
+@Serializable
+data class SwarmPastSubagent(
+    val id: String,
+    @SerialName("parent_id") val parentId: String,
+    val title: String = "",
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String? = null,
+)
+
+@Serializable
+data class SwarmEvent(
+    @SerialName("agent_id") val agentId: String,
+    val kind: String,
+    @SerialName("manager_id") val managerId: String? = null,
+    val at: String,
+)
+
+@Serializable
+data class SwarmMessage(val id: String, val from: String, val to: String, val at: String)
+
+@Serializable
+data class SwarmTurn(
+    @SerialName("agent_id") val agentId: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String? = null,
+    @SerialName("output_tokens") val outputTokens: Long = 0,
+)

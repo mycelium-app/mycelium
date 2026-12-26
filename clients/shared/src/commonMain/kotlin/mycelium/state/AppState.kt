@@ -119,6 +119,7 @@ data class AppState(
     val swarmUsage: mycelium.api.SwarmUsage? = null,
     val swarmPosts: List<mycelium.api.SwarmPost> = emptyList(),
     val swarmPostFailure: QueueFailure? = null,
+    val swarmHistory: mycelium.api.SwarmHistory? = null,
     val swarmStopFailures: Map<String, QueueFailure> = emptyMap(),
     val swarmSettings: mycelium.api.SwarmSettings? = null,
     val moves: Map<String, MoveProgress> = emptyMap(),
