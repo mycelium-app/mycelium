@@ -10,7 +10,10 @@ import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -126,6 +129,7 @@ import mycelium.state.firstMarkdownLine
 import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
 import mycelium.state.parsedMarkdown
+import mycelium.state.other
 import mycelium.state.receiveSwarmMessages
 import mycelium.state.releaseSwarm
 import mycelium.state.reshapeSwarm
@@ -153,6 +157,7 @@ private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Acce
 internal val Gold = Color(0xFFE2B45F)
 private val FailedBadge = Color(0xFFC0392B)
 private val MessengerWhite = Color(0xFFF2F2F2)
+private val LinkBlue = Color(0xFFB8C8EA)
 
 @Composable
 fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: String, onRoute: (Route) -> Unit, phone: Boolean, creating: Boolean = false, onOpenSettings: () -> Unit = {}) {
@@ -518,6 +523,15 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val messenger = messengerColour()
     val maxMessages = max(shown.edges.maxOfOrNull { it.messages } ?: 1L, 1L)
     val kinds = shown.agents.associate { it.id to it.kind }
+    val linkColour = if (dark) LinkBlue else Accent.Blue.light
+    var hoveredId by remember { mutableStateOf<String?>(null) }
+    var focusedId by remember { mutableStateOf<String?>(null) }
+    var pressedId by remember { mutableStateOf<String?>(null) }
+    val focusShownId = focusedId?.takeIf { it != pressedId && it in kinds }
+    val pointedId = hoveredId?.takeIf { it in kinds } ?: focusShownId
+    val linked = pointedId?.let { id -> shown.edges.filter { it.a == id || it.b == id }.map { it.other(id) }.toSet() + id }
+
+    fun strength(lit: Boolean): Float = if (linked == null || lit) 1f else UnlinkedOpacity
 
     Box(
         Modifier
@@ -548,7 +562,8 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val id = agentAt(down.position) ?: return@awaitEachGesture
+                    pressedId = agentAt(down.position)
+                    val id = pressedId ?: return@awaitEachGesture
                     val body = scene.bodies[id] ?: return@awaitEachGesture
                     val grip = world(down.position).let { Offset(body.x - it.x, body.y - it.y) }
                     val hold = { change: PointerInputChange ->
@@ -584,12 +599,14 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val control = middle + Offset(-along.y, along.x) * bend
                 val width = 1f + 2.5f * ln(1f + edge.messages) / ln(1f + maxMessages)
                 val ends = setOf(kinds[edge.a], kinds[edge.b])
+                val pointed = pointedId != null && (edge.a == pointedId || edge.b == pointedId)
                 val hue = when {
                     OverseerKind in ends -> Gold
                     MessengerKind in ends -> messenger
+                    pointed -> linkColour
                     else -> colors.textFaint
                 }
-                val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
+                val lit = pointed || reducedMotion && (edge.a to edge.b) in traffic.waiting
                 val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, shownAt))
                 val dash = if (!dark && hue == messenger) dashes(unit) else null
                 val path = Path().apply {
@@ -597,14 +614,14 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                     quadraticTo(control.x, control.y, end.x, end.y)
                 }
 
-                drawPath(path, tint, alpha = min(a.presence, b.presence), style = Stroke(width * unit, pathEffect = dash))
+                drawPath(path, tint, alpha = min(a.presence, b.presence) * strength(pointed), style = Stroke(width * unit, pathEffect = dash))
 
                 dots[edge.a to edge.b]?.let { dot ->
                     val t = dot.along
                     val at = start * ((1 - t) * (1 - t)) + control * (2 * t * (1 - t)) + end * (t * t)
 
-                    drawCircle(dotColour, 7f * unit, at, alpha = 0.18f)
-                    drawCircle(dotColour, 3.5f * unit, at)
+                    drawCircle(dotColour, 7f * unit, at, alpha = 0.18f * strength(pointed))
+                    drawCircle(dotColour, 3.5f * unit, at, alpha = strength(pointed))
                 }
             }
 
@@ -617,7 +634,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 for (index in children.indices) {
                     val around = swarmSubagentPoint(SwarmPoint(0f, 0f), index, children.size)
 
-                    drawCircle(colour, 3.5f * unit, screen(parent) + Offset(around.x, around.y) * unit, alpha = parent.presence)
+                    drawCircle(colour, 3.5f * unit, screen(parent) + Offset(around.x, around.y) * unit, alpha = parent.presence * strength(parentId == pointedId))
                 }
             }
 
@@ -625,6 +642,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val agent = known[id] ?: continue
                 val at = screen(body)
                 val radius = nodeRadius(agent) * unit * body.presence
+                val opacity = strength(linked?.contains(id) == true)
 
                 rings[id]?.takeIf { it > 0f }?.let { fraction ->
                     val reach = radius + RingGap * unit
@@ -634,18 +652,22 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                         else -> colours[agent.groupId] ?: colors.textMuted
                     }
 
-                    drawCircle(colors.border, reach, at, alpha = body.presence, style = Stroke(RingWidth * unit))
-                    drawArc(lerp(colour, Color.White, RingTint), -90f, 360f * fraction, false, at - Offset(reach, reach), Size(reach * 2, reach * 2), alpha = body.presence, style = Stroke(RingWidth * unit, cap = StrokeCap.Round))
+                    drawCircle(colors.border, reach, at, alpha = body.presence * opacity, style = Stroke(RingWidth * unit))
+                    drawArc(lerp(colour, Color.White, RingTint), -90f, 360f * fraction, false, at - Offset(reach, reach), Size(reach * 2, reach * 2), alpha = body.presence * opacity, style = Stroke(RingWidth * unit, cap = StrokeCap.Round))
                 }
 
                 when (agent.kind) {
-                    MessengerKind -> drawPath(diamond(at, radius), messenger)
-                    OverseerKind -> drawCircle(Gold, radius, at)
-                    else -> drawCircle(colours[agent.groupId] ?: colors.textMuted, radius, at)
+                    MessengerKind -> drawPath(diamond(at, radius), messenger, alpha = opacity)
+                    OverseerKind -> drawCircle(Gold, radius, at, alpha = opacity)
+                    else -> drawCircle(colours[agent.groupId] ?: colors.textMuted, radius, at, alpha = opacity)
                 }
 
                 if (id == selectedId) {
-                    drawCircle(colors.text, radius + SelectionGap * unit, at, style = Stroke(1.5f * unit))
+                    drawCircle(colors.text, radius + SelectionGap * unit, at, alpha = opacity, style = Stroke(1.5f * unit))
+                }
+
+                if (id == focusShownId) {
+                    drawCircle(colors.text, radius + FocusGap * unit, at, style = Stroke(FocusWidth * unit))
                 }
             }
         }
@@ -655,6 +677,38 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 val radius = nodeRadius(agent)
                 val on = agent.id == selectedId
                 val listed = agent.id in kinds
+                val source = remember { MutableInteractionSource() }
+                val hovered by source.collectIsHoveredAsState()
+                val focused by source.collectIsFocusedAsState()
+                val labelGap = if (agent.id == focusShownId) FocusGap + LabelGap - RingGap + FocusWidth else LabelGap
+
+                DisposableEffect(hovered) {
+                    if (hovered) {
+                        hoveredId = agent.id
+                    }
+
+                    onDispose {
+                        if (hoveredId == agent.id) {
+                            hoveredId = null
+                        }
+                    }
+                }
+
+                DisposableEffect(focused) {
+                    if (focused) {
+                        focusedId = agent.id
+                    }
+
+                    onDispose {
+                        if (focusedId == agent.id) {
+                            focusedId = null
+                        }
+
+                        if (pressedId == agent.id) {
+                            pressedId = null
+                        }
+                    }
+                }
 
                 Column(
                     Modifier
@@ -666,14 +720,15 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                             translationY = at.y - radius.dp.toPx() * markScale()
                             scaleX = markScale()
                             scaleY = markScale()
-                            alpha = body.presence
+                            alpha = body.presence * strength(linked?.contains(agent.id) == true)
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         }
                         .widthIn(max = NodeTarget)
                         .then(
                             if (listed) {
                                 Modifier
-                                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = "Select") { onSelect(agent.id) }
+                                    .hoverable(source)
+                                    .clickable(interactionSource = source, indication = null, role = Role.Button, onClickLabel = "Select") { onSelect(agent.id) }
                                     .semantics {
                                         contentDescription = agent.name
                                         selected = on
@@ -685,7 +740,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.size((radius * 2).dp, (radius * 2 + LabelGap).dp)) {
+                    Box(Modifier.size((radius * 2).dp, (radius * 2 + labelGap).dp)) {
                         if (agent.onDuty) {
                             DutyBadge(agent.lastRunFailed, Modifier.offset((radius * (1 + BadgeReach)).dp - DutyBadgeSize / 2, (radius * (1 - BadgeReach)).dp - DutyBadgeSize / 2))
                         }
@@ -711,6 +766,9 @@ private val NodeTarget = 140.dp
 private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
 private const val LabelGap = 9f
 private const val SelectionGap = 6f
+private const val FocusGap = 13f
+private const val FocusWidth = 2f
+private const val UnlinkedOpacity = 0.18f
 private const val RingGap = 7f
 private const val RingWidth = 3f
 private const val RingTint = 0.2f

@@ -93,4 +93,4 @@ fun swarmBusiestLine(agentId: String, edges: List<SwarmEdge>, names: Map<String,
     return "Busiest link: $other, ${formatCount(busiest.today)} today"
 }
 
-private fun SwarmEdge.other(agentId: String): String = if (a == agentId) b else a
+internal fun SwarmEdge.other(agentId: String): String = if (a == agentId) b else a
