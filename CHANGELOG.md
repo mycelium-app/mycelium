@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.34.203
+
+- At the session limit, a node keeps idle assistants open and closes the least recently used idle conversation that is not an assistant. If every session is busy, a new assistant can start over the limit.
+- When a transcript is missing from the node, Mycelium restores the stored copy and its subagent transcripts before resuming or forking the session.
+- In Needs you, dismiss a chat waiting for input until its next turn ends. The card disappears immediately. If dismissal fails, the card returns with Try again. Buttons wrap on narrow screens.
+- The Swarm graph and its history show only swarm agents and keep their place while loading. History indicates when its data is stale.
+- A session still starting on the node keeps its turn. If the control plane abandons the start, the node closes the session.
+- An overseer without a group can no longer start a chat-model subagent.
+
 ## v0.34.202
 
 - Swarm agents can hold a duty and a schedule. An agent's sheet beside the graph shows its duty, runs and messenger role. Docker for a duty is approved by you and can be withdrawn from the sheet. The graph keeps every agent in view beside the sheet, and on a phone the sheet takes the lower half.
