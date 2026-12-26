@@ -220,6 +220,8 @@ data class Duty(
     @SerialName("comment_write_up") val commentWriteUp: Boolean = true,
     @SerialName("post_digest") val postDigest: Boolean = true,
     @SerialName("tokens_today") val tokensToday: Long = 0,
+    @SerialName("last_failed_at") val lastFailedAt: String? = null,
+    @SerialName("last_failure") val lastFailure: String? = null,
 )
 
 @Serializable

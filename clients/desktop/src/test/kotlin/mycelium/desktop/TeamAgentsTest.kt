@@ -260,7 +260,7 @@ class TeamAgentsTest {
         waitForDescription("Issue triager")
         rule.onNodeWithContentDescription("Issue triager").performClick()
         waitForDescription("Selected agent")
-        assertTrue(rule.onAllNodesWithText("Slop").fetchSemanticsNodes().size >= 2, "the selected agent names its group")
+        assertTrue(rule.onAllNodesWithText("Slop · ", substring = true).fetchSemanticsNodes().isNotEmpty(), "the selected agent names its group")
     }
 
     @Test

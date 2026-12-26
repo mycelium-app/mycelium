@@ -565,6 +565,8 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
     val colors = MyTheme.colors
     val runner = rememberAction(change.id)
     val creating = change.kind == "create"
+    val duty = change.kind == "duty"
+    val asks = creating || duty
     val groupName = change.groupId?.let { state.groups[it]?.name }
 
     Column(
@@ -573,13 +575,13 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
     ) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (creating) MyIcon.Plus else MyIcon.Check, colors.textMuted, Tokens.Size.IconSm)
-                Label(if (creating) "Proposed an assistant" else "Updated ${change.name}", style = Tokens.Type.UiStrong)
+                Icon(if (duty) MyIcon.Clock else if (creating) MyIcon.Plus else MyIcon.Check, colors.textMuted, Tokens.Size.IconSm)
+                Label(if (duty) "Proposed a duty for ${change.name}" else if (creating) "Proposed an assistant" else "Updated ${change.name}", style = Tokens.Type.UiStrong)
             }
 
             Label(
                 when (change.state) {
-                    "approved" -> "Created"
+                    "approved" -> if (duty) "Approved" else "Created"
                     "declined" -> "Declined"
                     "applied" -> "Done"
                     "undone" -> "Undone"
@@ -589,7 +591,7 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
                 color = colors.textMuted,
             )
 
-            if (creating && change.state == "proposed") {
+            if (asks && change.state == "proposed") {
                 Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
                     MyButton({ store.approveAssistantChange(change) }, text = "Approve", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
                     MyButton({ store.declineAssistantChange(change) }, text = "Decline", muted = true, size = ButtonSize.Sm)
@@ -599,11 +601,14 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
 
         state.assistantChangeFailures[change.id]?.let { RefusalLine(it) }
 
-        if (creating) {
+        if (duty) {
+            change.instructions?.let { ProposedText("Duty", it) }
+            change.description?.let { Label(it, color = colors.textMuted) }
+        } else if (creating) {
             DetailLine("Name", change.name)
             groupName?.let { DetailLine("Group", it) }
             change.description?.let { DetailLine("Description", it) }
-            change.instructions?.let { ProposedInstructions(it) }
+            change.instructions?.let { ProposedText("Instructions", it) }
         } else {
             change.description?.let { Label("Description: $it", color = colors.textMuted) }
             groupName?.let { Label("Group: $it", color = colors.textMuted) }
@@ -611,7 +616,7 @@ internal fun AssistantChangeCard(store: Store, state: AppState, change: mycelium
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
-        if (!creating && change.state == "applied") {
+        if (!asks && change.state == "applied") {
             Row {
                 MyButton({ runner { store.api.undoAssistantChange(change.id); store.refreshAssistants() } }, text = "Undo", variant = ButtonVariant.Outline)
             }
@@ -623,12 +628,12 @@ internal val WaitingProposalsHeight = 320.dp
 private const val CollapsedInstructionLines = 6
 
 @Composable
-private fun ProposedInstructions(instructions: String) {
-    var expanded by remember(instructions) { mutableStateOf(false) }
-    var cut by remember(instructions) { mutableStateOf(false) }
+private fun ProposedText(label: String, text: String) {
+    var expanded by remember(text) { mutableStateOf(false) }
+    var cut by remember(text) { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S0_5)) {
-        DetailLine("Instructions", instructions, maxLines = if (expanded) Int.MAX_VALUE else CollapsedInstructionLines, onCut = { cut = it })
+        DetailLine(label, text, maxLines = if (expanded) Int.MAX_VALUE else CollapsedInstructionLines, onCut = { cut = it })
 
         if (cut || expanded) {
             MyButton({ expanded = !expanded }, text = if (expanded) "Show less" else "Show more", size = ButtonSize.Sm, muted = true)

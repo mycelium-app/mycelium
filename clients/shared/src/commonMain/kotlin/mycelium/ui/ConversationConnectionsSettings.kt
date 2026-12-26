@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -17,8 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import mycelium.api.CreateGroupConnectionRequest
+import mycelium.api.GroupConnection
+import mycelium.state.AppState
 import mycelium.state.Choice
+import mycelium.state.OverseerKind
+import mycelium.state.QueueFailure
 import mycelium.state.Store
 import mycelium.state.joinableGroups
 
@@ -33,6 +39,7 @@ fun ConversationConnectionsSettings(store: Store) {
             store.refreshGroups()
             store.refreshGroupConnections()
         }
+        store.load { store.refreshSwarm() }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
@@ -78,12 +85,19 @@ private fun GroupConnectionsBlock(store: Store) {
         for (connection in connections) {
             val current = if (connection.bothWays) DirectionBoth else DirectionForward
             val choices = directionChoices(connection.sourceName, connection.targetName)
+            val messengers = messengerChoices(state, connection)
 
             ConnectionRow(
                 connection.sourceName,
                 connection.targetName,
                 "${connection.sourceName} and ${connection.targetName}",
-                note = listOfNotNull(choices.first { it.id == current }.name, "From the Swarm settings".takeIf { connection.fromSwarm }).joinToString(" · "),
+                note = listOfNotNull(
+                    choices.first { it.id == current }.name.takeIf { connection.messengerId == null || !connection.bothWays },
+                    "Through a messenger. While it is stopped, messages wait for your approval.".takeIf { connection.messengerId != null },
+                    "From the Swarm settings".takeIf { connection.fromSwarm },
+                ).joinToString(" · "),
+                failure = state.messengerFailures[connection.id],
+                control = connection.messengerId?.let { messengerId -> { MessengerPicker(store, connection, messengerId, messengers) } },
                 onRevoke = if (connection.fromSwarm) null else ({ store.act { store.revokeGroupConnection(connection.id) } }),
                 menuExtra = { close ->
                     MenuLabel("Direction")
@@ -96,6 +110,14 @@ private fun GroupConnectionsBlock(store: Store) {
                                 runner { store.connectGroups(directedRequest(connection.sourceGroupId, connection.targetGroupId, choice.id)) }
                             }
                         }, checked = choice.id == current)
+                    }
+
+                    if (connection.messengerId == null && messengers.isNotEmpty()) {
+                        MenuLabel("Messenger")
+
+                        for (agent in messengers) {
+                            MenuItem(agent.name, { close(); store.setMessenger(connection, agent.id) })
+                        }
                     }
 
                     Hairline(Modifier.padding(vertical = Tokens.Space.S1))
@@ -157,16 +179,47 @@ private fun directedRequest(first: String, second: String, direction: String) = 
     else -> CreateGroupConnectionRequest(first, second, bothWays = true)
 }
 
-@Composable
-private fun ConnectionRow(first: String, second: String, menuLabel: String, note: String? = null, menuExtra: (@Composable (close: () -> Unit) -> Unit)? = null, onRevoke: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-        Column(Modifier.weight(1f)) {
-            Label(first)
-            Label(second, color = MyTheme.colors.textMuted)
+private val ConnectionNames = 200.dp
+private const val NoMessenger = "none"
 
-            if (note != null) {
-                Label(note, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+private fun messengerChoices(state: AppState, connection: GroupConnection): List<Choice> =
+    state.swarm?.agents.orEmpty().filter { it.kind != OverseerKind && it.groupId in setOf(connection.sourceGroupId, connection.targetGroupId) }.sortedBy { it.name.lowercase() }.map { Choice(it.id, it.name) }
+
+@Composable
+private fun MessengerPicker(store: Store, connection: GroupConnection, messengerId: String, choices: List<Choice>) {
+    val state by store.state.collectAsState()
+    val name = choices.firstOrNull { it.id == messengerId }?.name ?: state.assistants[messengerId]?.name ?: state.conversations[messengerId]?.title ?: "Agent not in the Swarm"
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        Label("Messenger", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+        MessengerMark()
+        OptionMenu(
+            "Messenger",
+            choices + Choice(NoMessenger, "No messenger"),
+            messengerId,
+            { store.setMessenger(connection, it.takeIf { id -> id != NoMessenger }) },
+            size = ButtonSize.Sm,
+            variant = ButtonVariant.Outline,
+            buttonText = name,
+            maxWidth = Tokens.Size.Menu,
+        )
+    }
+}
+
+@Composable
+private fun ConnectionRow(first: String, second: String, menuLabel: String, note: String? = null, control: (@Composable () -> Unit)? = null, failure: QueueFailure? = null, menuExtra: (@Composable (close: () -> Unit) -> Unit)? = null, onRevoke: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1), itemVerticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.widthIn(min = ConnectionNames).weight(1f)) {
+                Label(first)
+                Label(second, color = MyTheme.colors.textMuted)
+
+                if (note != null) {
+                    Label(note, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
+                }
             }
+
+            control?.invoke()
         }
 
         if (onRevoke != null) {
@@ -180,6 +233,8 @@ private fun ConnectionRow(first: String, second: String, menuLabel: String, note
             }
         }
     }
+
+    failure?.let { RefusalLine(it) }
 
     Hairline()
 }

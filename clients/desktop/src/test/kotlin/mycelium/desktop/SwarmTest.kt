@@ -125,6 +125,8 @@ private val PostsJson = listOf(
 
 private val OverseerAssistant = """{"id":"ov","name":"Overseer","state":"idle","session_count":1,"conversation_id":"c-ov","duty":{"state":"sleeping","paused":false,"sleep_until":"${java.time.LocalDate.now(java.time.ZoneOffset.UTC)}T10:58:00Z"},"created_at":"2026-10-22T10:00:00Z"}"""
 
+private const val OverseerDuty = """{"text":"Keep the swarm running","state":"sleeping","sleep_until":"2026-12-24T22:58:00Z","wake_every_seconds":7200,"five_hour_limit":50.0,"weekly_limit":70.0,"daily_token_cap":3000000}"""
+
 private const val PlainReply = "Started Flake hunter for ledger. 12 agents running, 4 sleeping."
 
 private const val MarkdownReply = """## **Done**: 12 agents running\n\nStarted **Flake hunter** for `ledger`.\n\n- *Harbour owner* is sleeping\n- Manager is working\n\n| Agent | State |\n| --- | --- |\n| Gardener | Sleeping |"""
@@ -141,14 +143,14 @@ private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: rea
 
 internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }, answer: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>? = { _, _, _ -> null }): Store {
     var proposed = changes
     var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
     val plane = FakeControlPlane { method, path, body ->
         requests += "$method $path" to body
 
-        when {
+        answer(method, path, body) ?: when {
             path.endsWith("/experiments") -> HttpStatusCode.OK to EnabledExperiments
             path.contains("/assistant-changes/") -> if (refuseDecision()) {
                 HttpStatusCode.InternalServerError to """{"error":"internal","message":"The control plane had a problem."}"""
@@ -171,6 +173,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/conversations/c-ov") -> HttpStatusCode.OK to OverseerChat
             path.endsWith("/conversations/c-ov/prompt") -> if (refusePrompt()) HttpStatusCode.Conflict to """{"error":"conversation_moving","message":"The conversation is moving."}""" else HttpStatusCode.OK to "{}"
             path.endsWith("/assistants/ov/prompt") -> HttpStatusCode.OK to OverseerChat
+            path.endsWith("/assistants/ov/duty") -> HttpStatusCode.OK to OverseerDuty
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") || path.endsWith("/projects") -> HttpStatusCode.OK to "[]"
             path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
             path.endsWith("/goal") || path.endsWith("/walkthrough") -> HttpStatusCode.OK to "null"
@@ -186,7 +189,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
     return store
 }
 
-private val SwarmClock = object : Clock {
+internal val SwarmClock = object : Clock {
     override fun now() = Instant.parse("2026-12-24T20:31:00Z")
 }
 
@@ -261,7 +264,7 @@ class SwarmTest {
         onNodeWithContentDescription("Open Patch scout").assertExists()
         onNodeWithContentDescription("Stop Patch scout").assertExists()
 
-        onNodeWithContentDescription("Swarm graph").performTouchInput { click(Offset(width - 8f, height - 8f)) }
+        onNodeWithContentDescription("Swarm graph").performTouchInput { click(Offset(8f, height - 8f)) }
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Selected agent").fetchSemanticsNodes().isEmpty() }
     }
@@ -461,10 +464,10 @@ class SwarmTest {
     @Test
     fun theOverseerIsANodeThatShowsWhenItWakesAndOpensItsPage() = swarm {
         onNodeWithContentDescription("Overseer").performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Sleeping until 10:58 UTC").fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Next 22:58 UTC").fetchSemanticsNodes().isNotEmpty() }
 
         onNodeWithContentDescription("Open Overseer").performClick()
-        waitUntil(timeoutMillis = 5_000) { requests.any { it.first == "GET /api/v1/assistants/ov/duty" } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Swarm graph").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun ComposeUiTest.label(name: String) = onNodeWithContentDescription(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -810,6 +813,20 @@ class SwarmTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
 
         assertTrue(onAllNodesWithText("Proposed an assistant").fetchSemanticsNodes().isEmpty(), "the declined assistant still waits in the dock")
+    }
+
+    @Test
+    fun aDutyTheOverseerProposesIsApprovedFromTheInbox() = swarm(changes = """[{"id":"ch1","conversation_id":"c-ov","kind":"duty","agent_id":"harbour","name":"Harbour owner","description":"Wakes every 2 h, on a push to main","instructions":"Prepare a tested patch for every open issue.","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]""") {
+        onNodeWithContentDescription("Inbox").performClick()
+
+        for (text in listOf("Proposed a duty for Harbour owner", "Prepare a tested patch for every open issue.", "Wakes every 2 h, on a push to main")) {
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        }
+
+        onNodeWithText("Approve").performClick()
+
+        waitUntil(timeoutMillis = 5_000) { requests.any { it.first == "POST /api/v1/assistant-changes/ch1/approve" } }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Proposed a duty for Harbour owner").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test

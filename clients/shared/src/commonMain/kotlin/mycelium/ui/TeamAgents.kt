@@ -33,14 +33,14 @@ import mycelium.state.dutyLine
 import mycelium.state.newAgentGroup
 import mycelium.state.swarmEnabledGroups
 
-private val WakeKinds = listOf(
+internal val WakeKinds = listOf(
     "issue" to "A new issue or a comment on an issue",
     "push" to "A push to main",
     "ci_failure" to "A failed CI run on main",
     "dependency_release" to "A new release of a dependency",
 )
 
-private val WakeIntervals = listOf(1800, 3600, 7200, 14400, 43200, 86400).map { Choice(it.toString(), hours(it)) }
+internal val WakeIntervals = listOf(1800, 3600, 7200, 14400, 43200, 86400).map { Choice(it.toString(), hours(it)) }
 private val FiveHourLimits = listOf(30, 50, 70, 90).map { Choice(it.toString(), "$it%") }
 private val WeeklyLimits = listOf(50, 70, 90).map { Choice(it.toString(), "$it%") }
 private val TokenCaps = listOf(1_000_000L, 3_000_000L, 5_000_000L, 10_000_000L).map { Choice(it.toString(), tokens(it)) }
@@ -58,7 +58,7 @@ internal fun WindowLimits(fiveHour: Double, onFiveHour: (Double) -> Unit, weekly
     }
 }
 
-private fun hours(seconds: Int): String = if (seconds < 3600) "${seconds / 60} min" else "${seconds / 3600} h"
+internal fun hours(seconds: Int): String = if (seconds % 3600 != 0) "${seconds / 60} min" else "${seconds / 3600} h"
 
 private fun tokens(count: Long): String = "${count / 1_000_000}M"
 
@@ -71,7 +71,7 @@ private fun wakeSummary(duty: Duty): String {
 private fun projectNames(state: AppState, ids: List<String>): String = ids.mapNotNull { state.projects[it]?.name }.joinToString(", ")
 
 @Composable
-private fun CheckLine(checked: Boolean, label: String, onToggle: () -> Unit) {
+internal fun CheckLine(checked: Boolean, label: String, onToggle: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, label, onToggle, checkedState = "On", uncheckedState = "Off")
         Label(label, Modifier.weight(1f))

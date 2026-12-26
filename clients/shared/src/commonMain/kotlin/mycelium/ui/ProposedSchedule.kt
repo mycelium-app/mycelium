@@ -30,6 +30,8 @@ import mycelium.state.projectName
 import mycelium.state.until
 
 private fun whereItRuns(schedule: Schedule, state: AppState): String {
+    schedule.agentConversationId?.takeIf { it != schedule.conversationId }?.let { id -> state.conversations[id]?.title ?: state.swarm?.agents?.firstOrNull { it.id == id }?.name }?.let { return "in $it" }
+
     val folder = state.projects[schedule.projectId]?.name ?: projectName(schedule.cwd)
     val node = state.nodes[schedule.nodeId]?.name
 

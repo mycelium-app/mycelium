@@ -58,7 +58,7 @@ import mycelium.state.projectName
 import mycelium.state.statusSectionName
 import mycelium.state.until
 
-private const val SkippedOutcome = "skipped"
+internal const val SkippedOutcome = "skipped"
 private const val HeldOutcome = "held"
 
 private const val SchedulesList = "schedules"
@@ -200,7 +200,7 @@ fun SchedulesScreen(store: Store, state: AppState, embedded: Boolean = false) {
 }
 
 @Composable
-private fun ScheduleActions(schedule: Schedule, store: Store, state: AppState) {
+internal fun ScheduleActions(schedule: Schedule, store: Store, state: AppState) {
     val colors = MyTheme.colors
     var reviewing by remember(schedule.id) { mutableStateOf(false) }
     var editing by remember(schedule.id) { mutableStateOf(false) }

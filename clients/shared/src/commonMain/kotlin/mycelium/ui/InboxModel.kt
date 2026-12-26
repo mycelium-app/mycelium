@@ -142,7 +142,7 @@ private fun waitingApprovals(state: AppState): List<WaitingApproval> =
         WaitingApproval("artifact-access", request.id, request.conversationId, request.createdAt, approvalCall(request.id, MyceliumCall.RequestArtifactAccess(request.artifactId, request.permission, request.reason, request.id)))
     } + state.instructionProposals.values.filter { it.waiting }.map { proposal ->
         WaitingApproval("instructions", proposal.id, proposal.conversationId, proposal.createdAt, InboxRequest.Instructions(proposal))
-    } + state.assistantChanges.values.filter { it.kind == "create" && it.state == "proposed" }.map { change ->
+    } + state.assistantChanges.values.filter { it.kind in setOf("create", "duty") && it.state == "proposed" }.map { change ->
         WaitingApproval("assistant", change.id, change.conversationId, change.createdAt, InboxRequest.NewAssistant(change))
     }
 
