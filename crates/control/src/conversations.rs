@@ -678,6 +678,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
              left_swarm_at = case when $15 then now() else left_swarm_at end,
              flagged_at = case when $15 or $16 then null else flagged_at end,
              flag_reason = case when $15 or $16 then null else flag_reason end,
+             dismissed_at = case when $18 then now() else dismissed_at end,
              pull_request_label = case when $10 or $11 is not null then null else pull_request_label end,
              pull_request_url = case when $10 or $11 is not null then null else pull_request_url end,
              pull_request_state = case when $10 or $11 is not null then null else pull_request_state end,
@@ -703,6 +704,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     .bind(request.take_over == Some(true))
     .bind(request.clear_flag == Some(true))
     .bind(request.hand_over_by_itself)
+    .bind(request.dismiss == Some(true))
     .fetch_one(&mut *tx)
     .await?;
     let teach_change = match request.teach_me {

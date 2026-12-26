@@ -1243,6 +1243,34 @@ async fn clearing_a_flag_is_streamed_and_keeps_the_conversation_otherwise_as_it_
 }
 
 #[tokio::test]
+async fn a_dismissed_chat_that_waits_for_input_stays_dismissed_until_its_next_turn_ends() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let mut stream = server.user.stream().await;
+    let id = started_conversation(&server, &mut link, Some("book a table")).await;
+    link.expect_prompt().await;
+    let question = |seq: i64| NodeToControl::AcpUpdate { conversation_id: id, seq, update: json!({"sessionId": "acp-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Which day suits you?"}}}) };
+    let end = |seq: i64| NodeToControl::TurnEnd { conversation_id: id, seq, stop_reason: "end_turn".into(), usage: None };
+    link.send(question(1)).await;
+    link.send(end(2)).await;
+    conversation_where(&mut stream, id, |conversation| conversation.status == ConversationStatus::Input).await;
+
+    let (status, dismissed) = server.user.json(server.user.patch(&format!("/api/v1/conversations/{id}")).json(&json!({"dismiss": true}))).await;
+    assert_eq!((status, dismissed["status"].clone(), dismissed["dismissed_at"].is_string()), (200, json!("input"), true), "{dismissed}");
+    assert_eq!(server.conversation(id).await["dismissed_at"], dismissed["dismissed_at"]);
+
+    let (status, sent) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Friday"}))).await;
+    assert_eq!(status, 204, "{sent}");
+    conversation_where(&mut stream, id, |conversation| conversation.status == ConversationStatus::Working).await;
+    link.expect_prompt().await;
+    link.send(question(3)).await;
+    link.send(end(4)).await;
+    conversation_where(&mut stream, id, |conversation| conversation.status == ConversationStatus::Input).await;
+
+    assert_eq!(server.conversation(id).await.get("dismissed_at"), None);
+}
+
+#[tokio::test]
 async fn deleting_an_archived_conversation_is_streamed_as_its_removal() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;
