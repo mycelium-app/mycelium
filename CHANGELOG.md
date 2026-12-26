@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.206
+
+- A message or mention sent to a conversation whose last turn failed is kept in its queue while the node is offline, and the conversation starts again with it when the node reconnects. Before, it was refused.
+
 ## v0.34.205
 
 - A Discord message that mentions the bot's own role now reaches the assistant or agent its rule names, like a mention of the bot itself.
