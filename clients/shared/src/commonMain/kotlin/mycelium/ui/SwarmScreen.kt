@@ -695,9 +695,11 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 }
 
                 DisposableEffect(focused) {
-                    if (focused) {
-                        focusedId = agent.id
+                    if (!focused) {
+                        return@DisposableEffect onDispose {}
                     }
+
+                    focusedId = agent.id
 
                     onDispose {
                         if (focusedId == agent.id) {
