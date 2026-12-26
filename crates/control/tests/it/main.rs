@@ -43,6 +43,7 @@ mod error_reporting;
 mod forges;
 mod freeagent;
 mod git;
+mod glitchtip;
 mod goals;
 mod group_connections;
 mod group_issues;

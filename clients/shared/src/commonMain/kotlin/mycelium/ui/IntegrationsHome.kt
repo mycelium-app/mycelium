@@ -49,6 +49,7 @@ fun IntegrationMark(integration: Integration, size: androidx.compose.ui.unit.Dp 
                 "freeagent" -> MyIcon.Receipt
                 "coolify" -> MyIcon.AppWindow
                 "tandoor" -> MyIcon.ChefHat
+                "glitchtip" -> MyIcon.Alert
                 else -> MyIcon.Server
             }
 

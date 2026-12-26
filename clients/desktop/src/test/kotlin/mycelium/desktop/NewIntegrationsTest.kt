@@ -108,6 +108,25 @@ class NewIntegrationsTest {
     }
 
     @Test
+    fun glitchTipAsksForItsAddressAndTokenAndSendsThemWithItsKind() {
+        open("glitchtip")
+
+        rule.onNodeWithText("Continue").performClick()
+        rule.onNodeWithText("Enter the GlitchTip address, starting with https://, for example https://glitchtip.example.com.").assertExists()
+        type("GlitchTip address", "https://glitchtip.example.com")
+        rule.onNodeWithText("Continue").performClick()
+        waitForLabel("GlitchTip API token")
+        rule.onNodeWithText("Continue").performClick()
+        rule.onNodeWithText("Enter your GlitchTip API token.").assertExists()
+        type("GlitchTip API token", "made-up")
+        rule.onNodeWithText("Continue").performClick()
+        rule.onNodeWithText("Add integration").performClick()
+
+        rule.waitUntil(5_000) { finished }
+        assertTrue(created().contains("\"kind\":\"glitchtip\"") && created().contains("\"url\":\"https://glitchtip.example.com\"") && created().contains("\"bearer_token\":\"made-up\""), created())
+    }
+
+    @Test
     fun freeAgentIsAddedThenOffersSigningIn() {
         open("freeagent")
 

@@ -119,7 +119,7 @@ fun SetupFlow(
     val caldav = kind == "caldav"
     val freeAgent = kind == "freeagent"
     var reusingApp by remember { mutableStateOf(freeAgent && app != null) }
-    val form = kind in setOf("zulip", "email", "stoat", "discord", "freeagent", "actual", "paperless")
+    val form = kind in setOf("zulip", "email", "stoat", "discord", "freeagent", "actual", "paperless", "glitchtip")
     val mcp = !lastFm && !caldav && !form
     val steps = when {
         lastFm -> LastFmSteps
@@ -141,6 +141,7 @@ fun SetupFlow(
         "freeagent" -> "FreeAgent"
         "actual" -> "Actual Budget"
         "paperless" -> "Paperless-ngx"
+        "glitchtip" -> "GlitchTip"
         "murmur" -> "Murmur"
         else -> "MCP server"
     }
@@ -274,7 +275,7 @@ fun SetupFlow(
                 }
             }),
         )
-        "paperless" -> CreateChatToolServerRequest(name.trim(), address.trim(), token.trim().ifEmpty { null }, kind = "paperless")
+        "paperless", "glitchtip" -> CreateChatToolServerRequest(name.trim(), address.trim(), token.trim().ifEmpty { null }, kind = kind)
         else -> CreateChatToolServerRequest(name.trim(), address.trim().ifEmpty { StoatAddress }, token.trim().ifEmpty { null }, kind = "stoat", settings = JsonObject(mapOf("token_kind" to JsonPrimitive(if (tokenType == Bot) "bot" else "user"))))
     }
 
@@ -285,6 +286,7 @@ fun SetupFlow(
                     kind == "zulip" && !address.trim().startsWith("http") -> "Enter the Zulip server address, starting with https://, for example https://example.zulipchat.com."
                     kind == "actual" && !address.trim().startsWith("http") -> "Enter the address of your Actual server, starting with http:// or https://, for example http://localhost:5006."
                     kind == "paperless" && !address.trim().startsWith("http") -> "Enter the Paperless-ngx address, starting with https://, for example https://paperless.example.com."
+                    kind == "glitchtip" && !address.trim().startsWith("http") -> "Enter the GlitchTip address, starting with https://, for example https://glitchtip.example.com."
                     kind == "email" && (imapHost.isBlank() || smtpHost.isBlank()) -> "Enter the IMAP and SMTP servers, for example imap.example.com and smtp.example.com."
                     kind == "email" && imapPort.isNotBlank() && imapPort.trim().toIntOrNull() == null -> "Enter the IMAP port as a number, for example 993."
                     kind == "email" && smtpPort.isNotBlank() && smtpPort.trim().toIntOrNull() == null -> "Enter the SMTP port as a number, for example 465."
@@ -310,6 +312,7 @@ fun SetupFlow(
                     kind == "actual" && budgetSyncId.isBlank() -> "Enter your budget's sync id, from Settings, Show advanced settings in Actual Budget."
                     kind == "actual" && token.isBlank() -> "Enter the password you sign in to your Actual server with."
                     kind == "paperless" && token.isBlank() -> "Enter your Paperless-ngx API token."
+                    kind == "glitchtip" && token.isBlank() -> "Enter your GlitchTip API token."
                     kind in setOf("zulip", "email") && username.isBlank() -> if (kind == "zulip") "Enter your Zulip email address." else "Enter your email username."
                     token.isBlank() -> "Enter the credential for this account."
                     else -> null
@@ -582,6 +585,8 @@ fun SetupFlow(
                 TextInput(address, { address = it }, label = "Actual server address", placeholder = "http://localhost:5006", mono = true, onSubmit = ::next)
             } else if (kind == "paperless") {
                 TextInput(address, { address = it }, label = "Paperless-ngx address", placeholder = "https://paperless.example.com", mono = true, onSubmit = ::next)
+            } else if (kind == "glitchtip") {
+                TextInput(address, { address = it }, label = "GlitchTip address", placeholder = "https://glitchtip.example.com", mono = true, onSubmit = ::next)
             } else if (kind == "stoat") {
                 TextInput(address, { address = it }, label = "Stoat API address", placeholder = StoatAddress, mono = true, onSubmit = ::next)
             } else if (caldav) {
@@ -619,6 +624,9 @@ fun SetupFlow(
                 } else if (kind == "paperless") {
                     TextInput(token, { token = it }, label = "Paperless-ngx API token", mono = true, masked = true, onSubmit = ::next)
                     Label("Copy it from My Profile in Paperless-ngx.", style = Tokens.Type.Meta, color = colors.textMuted)
+                } else if (kind == "glitchtip") {
+                    TextInput(token, { token = it }, label = "GlitchTip API token", mono = true, masked = true, onSubmit = ::next)
+                    Label("Create one in GlitchTip under Profile, Auth Tokens, with the project:read and event:read scopes.", style = Tokens.Type.Meta, color = colors.textMuted)
                 } else {
                     Segmented(listOf(UserSession, Bot), tokenType, { tokenType = it }, "Stoat token type")
                     TextInput(token, { token = it }, label = "Stoat token", mono = true, masked = true, onSubmit = ::next)

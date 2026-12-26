@@ -146,6 +146,7 @@ mod freeagent;
 mod discord;
 mod actual;
 mod local_speech;
+mod glitchtip;
 mod paperless;
 mod mention_triggers;
 mod message_paging;

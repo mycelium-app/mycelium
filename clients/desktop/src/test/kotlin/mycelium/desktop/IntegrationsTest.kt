@@ -224,6 +224,17 @@ class IntegrationsTest {
     }
 
     @Test
+    fun theGlitchTipTileOpensTheGlitchTipDialogNotTheGenericServerOne() {
+        show()
+
+        rule.onNodeWithText("Add integration").performClick()
+        rule.onNodeWithText("GlitchTip").performScrollTo().performClick()
+
+        rule.onNodeWithText("Add GlitchTip").assertExists()
+        rule.onNodeWithContentDescription("GlitchTip address").assertExists()
+    }
+
+    @Test
     fun theCalendarTileOpensTheCalendarDialogNotTheGenericServerOne() {
         show()
 
