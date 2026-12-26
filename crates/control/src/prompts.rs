@@ -368,8 +368,11 @@ pub async fn send_reopening(state: &AppState, owner: Uuid, id: Uuid, request: Pr
         tx.commit().await?;
         held = crate::usage_limits::held_until(state, &row, origin).await?;
 
-        if held.is_none() {
-            retry_failed(state, owner, id).await?;
+        if held.is_none()
+            && let Err(error) = retry_failed(state, owner, id).await
+            && error.code() != node_offline().code()
+        {
+            return Err(error);
         }
 
         tx = state.pool.begin().await?;

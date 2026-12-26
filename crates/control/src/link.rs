@@ -851,13 +851,26 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     crate::opencode::offer_on(state, node_id).await?;
     publish_node(state, node_id).await?;
 
-    let waiting = sqlx::query_scalar::<_, Uuid>("select distinct q.conversation_id from queued_prompts q join conversations c on c.id = q.conversation_id where c.node_id = $1")
-        .bind(node_id)
-        .fetch_all(&state.pool)
-        .await?;
+    let waiting = sqlx::query_as::<_, (Uuid, Uuid, bool)>(
+        "select c.id, c.owner, c.status = 'failed' and c.resume_at is null and c.archived_at is null
+                    and coalesce(bool_or(q.returned_event is null and q.created_at > (select max(e.created_at) from events e where e.conversation_id = c.id and e.kind = 'error')), false)
+             from queued_prompts q join conversations c on c.id = q.conversation_id where c.node_id = $1 group by c.id",
+    )
+    .bind(node_id)
+    .fetch_all(&state.pool)
+    .await?;
 
-    for conversation_id in waiting {
-        pump(state, conversation_id, false).await?;
+    for (conversation_id, owner, sent_after_failing) in waiting {
+        if !sent_after_failing {
+            pump(state, conversation_id, false).await?;
+
+            continue;
+        }
+
+        if let Err(error) = crate::prompts::retry_failed(state, owner, conversation_id).await {
+            let cause = error.into_cause();
+            tracing::warn!("could not start {conversation_id} again for the messages sent while its node was offline: {}", cause);
+        }
     }
 
     Ok(())

@@ -1287,6 +1287,64 @@ async fn retrying_while_the_node_is_offline_says_to_start_it() {
     assert_eq!(status_of(&server, id).await, "failed");
 }
 
+async fn failed_conversation_on_an_offline_node(server: &Server) -> (Uuid, Uuid, String) {
+    let mut link = server.online_node("laptop").await;
+    let id = failed_conversation(server, &mut link).await;
+    let (node, token) = (link.id, link.token.clone());
+    drop(link);
+    common::eventually("the node to go offline", || async {
+        let (_, nodes) = server.user.json(server.user.get("/api/v1/nodes")).await;
+
+        (nodes[0]["online"] == false).then_some(())
+    })
+    .await;
+
+    (id, node, token)
+}
+
+#[tokio::test]
+async fn a_message_to_a_failed_conversation_waits_for_its_offline_node_and_goes_when_it_returns() {
+    let server = Server::start().await;
+    let (id, node, token) = failed_conversation_on_an_offline_node(&server).await;
+
+    let (status, answer) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "water the beans"}))).await;
+
+    assert_eq!((status, answer["queued"].as_bool()), (202, Some(true)), "{answer}");
+    let mut returned = server.connect_node(node, &token).await;
+    returned.hello(vec![(id, 3)]).await;
+    match returned.next().await {
+        ControlToNode::StartSession { conversation_id, resume, .. } => assert_eq!((conversation_id, resume.as_deref()), (id, Some("acp-1"))),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    assert_eq!(returned.expect_prompt().await.1, "water the beans");
+}
+
+#[tokio::test]
+async fn a_message_queued_before_its_conversation_failed_does_not_start_it_again_when_the_node_returns() {
+    let server = Server::start().await;
+    let (id, node, token) = failed_conversation_on_an_offline_node(&server).await;
+    sqlx::query("insert into queued_prompts (conversation_id, position, text, created_at) values ($1, 1, 'waiting', now() - interval '1 hour')").bind(id).execute(&server.pool).await.unwrap();
+
+    let mut returned = server.connect_node(node, &token).await;
+    returned.hello(vec![(id, 3)]).await;
+    returned.barrier(id, 4).await;
+
+    assert_eq!(status_of(&server, id).await, "failed");
+    assert_eq!(queue(&server, id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_message_to_a_failed_conversation_whose_node_was_removed_is_refused() {
+    let server = Server::start().await;
+    let (id, node, _) = failed_conversation_on_an_offline_node(&server).await;
+    sqlx::query("update nodes set revoked_at = now() where id = $1").bind(node).execute(&server.pool).await.unwrap();
+
+    let (status, body) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "water the beans"}))).await;
+
+    assert_eq!((status, body["error"].as_str()), (409, Some("node_removed")));
+    assert_eq!(queue(&server, id).await.len(), 0);
+}
+
 #[tokio::test]
 async fn retrying_a_conversation_whose_node_was_removed_says_to_start_a_new_one() {
     let server = Server::start().await;
