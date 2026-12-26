@@ -56,6 +56,7 @@ class SwarmTimeline(private val history: SwarmHistory) {
     val posts: List<Long> = history.posts.map { millis(it.createdAt) }.sorted()
 
     private val created = history.agents.associate { it.id to millis(it.createdAt) }
+    private val roles = history.agents.mapNotNull { agent -> agent.roleSince?.let { agent.id to millis(it) } }.toMap()
     private val events = history.events.map { PastEvent(millis(it.at), it) }.sortedBy { it.at }
     private val messages = history.messages.map { PastMessage(millis(it.at), it) }.sortedBy { it.at }
     private val turns = history.turns.map { turn ->
@@ -101,12 +102,11 @@ class SwarmTimeline(private val history: SwarmHistory) {
         }
 
         val recent = messages.subList(countUpTo(messages.size) { messages[it].at <= at - Day }, countUpTo(messages.size) { messages[it].at <= at })
-        val messaged = recent.flatMap { listOf(it.message.from, it.message.to) }.toSet()
         val working = turns.filter { it.start <= at && at < it.end }.map { it.agentId }.toSet()
         val agents = history.agents.filter { agent ->
             val standing = standings[agent.id] ?: PastStanding()
 
-            created.getValue(agent.id) <= at && !standing.archived && (agent.assistantId != null || (!standing.flagged && !standing.left && (standing.manager != null || agent.id in working || agent.id in messaged)))
+            created.getValue(agent.id) <= at && !standing.archived && (agent.assistantId != null || roles[agent.id]?.let { it <= at } == true || (standing.manager != null && !standing.flagged && !standing.left))
         }
         val ids = agents.map { it.id }.toSet()
         val today = at / Day

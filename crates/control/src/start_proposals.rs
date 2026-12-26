@@ -316,11 +316,20 @@ pub async fn start_subagent_now(state: &AppState, owner: Uuid, conversation_id: 
         Ok(draft) => draft,
         Err(message) => return Ok(Err(message)),
     };
+    let own_group = crate::swarm::starting_group(state, conversation_id).await?;
     let mut places = Vec::new();
 
     for step in agent_steps(&draft.plan) {
-        places.extend(place_group(state, owner, step).await?);
+        places.push(place_group(state, owner, step).await?.or(own_group));
     }
+
+    if places.is_empty() {
+        places.push(own_group);
+    }
+
+    let Some(places) = places.into_iter().collect::<Option<Vec<Uuid>>>() else {
+        return Ok(Err("Nothing was started. Name a project in a group the Swarm is on for.".to_string()));
+    };
 
     if let Some(refusal) = crate::swarm::off_refusal(state, &places).await? {
         return Ok(Err(refusal));

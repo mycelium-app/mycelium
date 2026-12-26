@@ -309,6 +309,7 @@ pub async fn reported(state: &AppState, conversation_id: Uuid) {
 }
 
 async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> {
+    let listed = crate::swarm::agents_in(state, owner).await?;
     let agents = sqlx::query_as::<_, SwarmAgent>(sqlx::AssertSqlSafe(format!(
         "select c.id as conversation_id, c.node_id, a.id as assistant_id, coalesce(a.name, c.title) as title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id) as group_id,
                 c.agent, c.account, coalesce(c.model, (select u.model from usage_turns u where u.conversation_id = c.id and u.agent = c.agent and u.model is not null order by u.id desc limit 1)) as model,
@@ -325,13 +326,13 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
                     (select 0 from worktrees t join project_checkouts p on p.id = t.checkout_id where p.node_id = c.node_id and (c.cwd = t.path or starts_with(c.cwd, t.path || '/')) limit 1)
                 )::bigint as commits_1h
          from conversations c left join assistants a on a.conversation_id = c.id and a.archived_at is null left join duties d on d.holder_id = coalesce(a.id, c.id)
-         where c.owner = $1 and c.archived_at is null
-           and (a.id is not null or d.holder_id is not null or (c.managed_by is not null and c.flagged_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent'))
+         where c.owner = $1 and c.archived_at is null and coalesce(a.id, c.id) = any($3)
          order by c.created_at, c.id",
         turn_has_ended_of("c.id"),
     )))
     .bind(owner)
     .bind((state.config.clock)())
+    .bind(&listed)
     .fetch_all(&state.pool)
     .await?;
 

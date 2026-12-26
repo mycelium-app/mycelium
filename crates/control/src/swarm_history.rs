@@ -42,6 +42,7 @@ struct AgentRow {
     conversation_id: Option<Uuid>,
     assistant_id: Option<Uuid>,
     created_at: DateTime<Utc>,
+    role_since: Option<DateTime<Utc>>,
     #[serde(skip)]
     overseer: bool,
 }
@@ -92,25 +93,29 @@ async fn began_at(state: &AppState, owner: Uuid) -> ApiResult<Option<DateTime<Ut
 
 async fn agents_since(state: &AppState, owner: Uuid, from: DateTime<Utc>) -> ApiResult<Vec<Agent>> {
     let enabled = crate::swarm::enabled_groups(state, owner).await?;
+    let listed = crate::swarm::agents_in(state, owner).await?;
     let messengers = crate::swarm::messengers_of(state, owner).await?;
     let rows = sqlx::query_as::<_, AgentRow>(sqlx::AssertSqlSafe(format!(
         "select listed.*, (select p.name from projects p where p.id = listed.project_id) as project_name from (
-             select a.id, a.name, a.group_id, c.project_id, a.conversation_id, a.id as assistant_id, a.created_at, coalesce(d.swarm_overseer, false) as overseer
+             select a.id, a.name, a.group_id, c.project_id, a.conversation_id, a.id as assistant_id, a.created_at, null::timestamptz as role_since, coalesce(d.swarm_overseer, false) as overseer
              from assistants a left join conversations c on c.id = a.conversation_id left join duties d on d.assistant_id = a.id
              where a.owner = $1 and (a.archived_at is null or a.archived_at >= $2)
              union all
-             select c.id, c.title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id), c.project_id, c.id, null, c.created_at, false
-             from conversations c
+             select c.id, c.title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id), c.project_id, c.id, null, c.created_at,
+                    case when role.since is not null then greatest(role.since, (select min(e.created_at) from swarm_events e where e.conversation_id = c.id and e.kind in ('start', 'manage'))) end, false
+             from conversations c cross join lateral (
+                 select min(given.created_at) as since from (
+                     select d.created_at from duties d where d.holder_id = c.id
+                     union all select g.created_at from group_connections g where g.messenger_id = c.id and g.revoked_at is null
+                 ) given
+             ) role
              where c.owner = $1 and c.assistant_id is null and c.side_kind is distinct from 'subagent' and (c.archived_at is null or c.archived_at >= $2)
-               and (exists (select 1 from swarm_events e where e.conversation_id = c.id and e.kind in ('start', 'manage'))
-                    or (not exists (select 1 from workflows w cross join lateral jsonb_array_elements(w.steps) step where w.owner = $1 and step->>'conversation_id' = c.id::text)
-                        and (c.status in ('working', 'input')
-                             or exists (select 1 from usage_turns u where u.conversation_id = c.id and u.ended_at >= $2)
-                             or exists (select 1 from message_proposals m where m.owner = $1 and m.state = 'sent' and m.decided_at >= $2 and c.id in (m.conversation_id, m.target_id)))))
+               and (c.id = any($3) or exists (select 1 from swarm_events e where e.conversation_id = c.id and e.kind in ('start', 'manage')))
          ) listed order by listed.created_at, listed.id"
     )))
     .bind(owner)
     .bind(from)
+    .bind(&listed)
     .fetch_all(&state.pool)
     .await?;
 

@@ -95,6 +95,7 @@ fn at(value: &Value) -> DateTime<Utc> {
 #[tokio::test]
 async fn the_history_holds_the_posts_messages_and_turns_since_the_swarm_began() {
     let swarm = swarm().await;
+    swarm.both_managed().await;
     swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
     swarm.message_at(minutes_ago(200), swarm.slop_chat, swarm.infrastructure_chat).await;
     swarm.message_at(minutes_ago(90), swarm.slop_chat, swarm.infrastructure_chat).await;
@@ -127,6 +128,7 @@ async fn a_swarm_where_nothing_has_happened_has_no_beginning() {
 #[tokio::test]
 async fn a_turn_still_running_has_no_end() {
     let swarm = swarm().await;
+    swarm.both_managed().await;
     swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
     sqlx::query("update events set created_at = $2 where conversation_id = $1").bind(swarm.slop_chat).bind(minutes_ago(5)).execute(&swarm.server.pool).await.unwrap();
 
@@ -242,6 +244,7 @@ async fn holding_an_agents_queue_is_recorded_once_and_deleting_the_agent_takes_i
 #[tokio::test]
 async fn an_agent_in_a_group_that_is_off_or_archived_before_the_swarm_began_is_not_in_the_history() {
     let swarm = swarm().await;
+    swarm.both_managed().await;
     let archived = swarm.managed().await;
     swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
     sqlx::query("update conversations set archived_at = $2 where id = $1").bind(archived).bind(minutes_ago(300)).execute(&swarm.server.pool).await.unwrap();
@@ -253,8 +256,38 @@ async fn an_agent_in_a_group_that_is_off_or_archived_before_the_swarm_began_is_n
 }
 
 #[tokio::test]
+async fn a_normal_chat_that_worked_waited_or_messaged_an_agent_is_not_in_the_history() {
+    let swarm = swarm().await;
+    let managed = swarm.managed().await;
+    swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
+    sqlx::query("update conversations set status = 'input' where id = $1").bind(swarm.slop_chat).execute(&swarm.server.pool).await.unwrap();
+    swarm.turn_at(swarm.slop_chat, minutes_ago(60), 10, 4_000).await;
+    swarm.message_at(minutes_ago(90), swarm.infrastructure_chat, managed).await;
+
+    let history = swarm.history().await;
+
+    assert_eq!(agent_ids(&history), [managed], "{history}");
+    assert_eq!((&history["turns"], &history["messages"]), (&json!([]), &json!([])), "{history}");
+}
+
+#[tokio::test]
+async fn an_agent_with_a_duty_stays_in_the_history_from_when_it_was_given_even_after_the_person_took_over() {
+    let swarm = swarm().await;
+    let (holder, plain) = (swarm.managed().await, swarm.managed().await);
+    swarm.give_duty(holder).await;
+    let given: DateTime<Utc> = sqlx::query_scalar("select created_at from duties where conversation_id = $1").bind(holder).fetch_one(&swarm.server.pool).await.unwrap();
+    swarm.patch(holder, json!({"take_over": true})).await;
+
+    let history = swarm.history().await;
+
+    let role_since = |id: Uuid| history["agents"].as_array().unwrap().iter().find(|agent| agent["id"] == json!(id)).unwrap_or_else(|| panic!("{id} is missing from {history}"))["role_since"].clone();
+    assert_eq!((at(&role_since(holder)), role_since(plain)), (given, Value::Null), "{history}");
+}
+
+#[tokio::test]
 async fn a_workflow_step_is_shown_beside_the_agent_that_started_it_and_not_as_an_agent() {
     let swarm = swarm().await;
+    swarm.both_managed().await;
     swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
     let step = swarm.server.create_conversation(swarm.link.id, None).await.id;
     sqlx::query("insert into workflows (id, owner, conversation_id, title, status, plan, steps, created_at, ended_at) select $2, owner, $1, 'Survey atlas', 'done', '{}', jsonb_build_array(jsonb_build_object('conversation_id', $3::uuid)), $4, $5 from conversations where id = $1")
