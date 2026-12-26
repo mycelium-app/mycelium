@@ -226,7 +226,7 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
         let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, node_id, conversation_id).await?;
         let provider = crate::opencode::provider_for(state, conversation_id, agent, account.as_deref()).await?;
         state.hub.provider_fresh(conversation_id);
-        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker });
+        state.hub.start_session(node_id, ControlToNode::StartSession { conversation_id, agent, cwd, resume: acp_session_id, fork: false, account, instructions, reload: reloads, env, model, mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: row.assistant_id.is_some() });
     } else {
         crate::firewall::introduce(state, node_id, conversation_id).await?;
     }
@@ -586,7 +586,7 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, row.node_id, id).await?;
     let agent: AgentId = parse_enum(&row.agent)?;
     let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
-    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker });
+    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: row.assistant_id.is_some() });
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 

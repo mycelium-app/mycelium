@@ -618,6 +618,8 @@ pub enum ControlToNode {
         sandboxed: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         docker: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        assistant: bool,
     },
     SyncSettings {
         conversation_id: Uuid,

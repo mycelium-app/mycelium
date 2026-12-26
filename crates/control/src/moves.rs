@@ -509,7 +509,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             }
 
             let provider = crate::opencode::provider_for(state, forked.id, agent, source.account.as_deref()).await.map_err(|error| reason(error.message()))?;
-            state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id: forked.id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: natively, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker });
+            state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id: forked.id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: natively, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: source.assistant_id.is_some() });
             let ready_ms = began.elapsed().as_millis() as u64;
 
             match wait_for_session(state, target_node_id, forked.id, &target_name).await {
@@ -537,7 +537,7 @@ async fn transfer(state: &AppState, owner: Uuid, conversation_id: Uuid, progress
             let sandbox = crate::duties::sandbox_for(state, conversation_id, target_node_id).await.map_err(|error| reason(error.message()))?;
             let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, target_node_id, conversation_id).await.map_err(|error| reason(error.message()))?;
             let provider = crate::opencode::provider_for(state, conversation_id, agent, source.account.as_deref()).await.map_err(|error| reason(error.message()))?;
-            state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: false, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker });
+            state.hub.start_session(target_node_id, ControlToNode::StartSession { conversation_id, agent, cwd: target_cwd.clone(), resume: source.acp_session_id.clone(), fork: false, account: source.account.clone(), instructions, reload: false, env, model: source.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: source.assistant_id.is_some() });
             let ready_ms = began.elapsed().as_millis() as u64;
 
             match wait_for_session(state, target_node_id, conversation_id, &target_name).await {

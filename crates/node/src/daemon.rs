@@ -126,6 +126,7 @@ pub struct Daemon {
     relay_port: u16,
     proxy: Arc<Proxy>,
     refused_starts: Mutex<std::collections::HashSet<Uuid>>,
+    assistants: Mutex<std::collections::HashSet<Uuid>>,
     waiting_for_install: Mutex<HashMap<Uuid, Vec<ControlToNode>>>,
     logins: LoginManager,
     agent_updates: crate::login::Running,
@@ -331,6 +332,7 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         proxy,
         firewall,
         refused_starts: Mutex::new(std::collections::HashSet::new()),
+        assistants: Mutex::new(std::collections::HashSet::new()),
         waiting_for_install: Mutex::default(),
         connected: AtomicBool::new(false),
         #[cfg(unix)]
@@ -708,7 +710,7 @@ impl Daemon {
                     session.ack(seq);
                 }
             }
-            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker),
+            ControlToNode::StartSession { conversation_id, agent, cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker, assistant } => self.start_session(conversation_id, agent, &cwd, resume, fork, account, model, instructions, reload, env, mcp_token, tool_fingerprints, provider, sandboxed, docker, assistant),
             ControlToNode::SyncSettings { conversation_id, sync } => {
                 if let Ok(mut settings) = self.sync_settings.lock() {
                     settings.insert(conversation_id, sync);
@@ -1397,7 +1399,7 @@ impl Daemon {
         let _ = self.out.send(report());
     }
 
-    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>, sandboxed: bool, docker: bool) {
+    fn start_session(&self, conversation_id: Uuid, agent: AgentId, cwd: &str, resume: Option<String>, fork: bool, account: Option<String>, model: Option<String>, instructions: Option<String>, reload: bool, secrets: Vec<(String, String)>, mcp_token: String, tool_fingerprints: Option<ToolFingerprints>, provider: Option<AgentProvider>, sandboxed: bool, docker: bool, assistant: bool) {
         if let Ok(mut refused) = self.refused_starts.lock() {
             refused.remove(&conversation_id);
         }
@@ -1416,21 +1418,37 @@ impl Daemon {
             settings.remove(&conversation_id);
         }
 
+        let assistants = match self.assistants.lock() {
+            Ok(mut assistants) => {
+                match assistant {
+                    true => assistants.insert(conversation_id),
+                    false => assistants.remove(&conversation_id),
+                };
+
+                assistants.clone()
+            }
+            Err(_) => std::collections::HashSet::new(),
+        };
+
         let running = existing.iter().filter(|(_, handle)| handle.running()).count();
         if running >= self.config.max_sessions {
             let working = conversations_running_commands(&running_processes());
-            let least_recently_used = existing.iter().filter(|(id, handle)| handle.idle() && !working.contains(id)).min_by_key(|(_, handle)| handle.last_active());
+            let least_recently_used = existing.iter().filter(|(id, handle)| handle.idle() && !working.contains(id) && !assistants.contains(id)).min_by_key(|(_, handle)| handle.last_active());
 
-            let Some((closed, idle)) = least_recently_used else {
-                self.refuse(conversation_id, format!("{} {running} conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in {} on this node and restart it.", mycelium_proto::link::NODE_AT_SESSION_LIMIT, self.config_file.display()));
+            match least_recently_used {
+                Some((closed, idle)) => {
+                    tracing::info!(conversation = %closed, started = %conversation_id, "closing the least recently used session, because the node is at its limit of {} sessions", self.config.max_sessions);
+                    let _ = self.out.send(NodeToControl::SessionEvicted { conversation_id: *closed });
+                    self.firewall.end_session(*closed);
+                    idle.close();
+                }
+                None if assistant => tracing::info!(started = %conversation_id, "starting an assistant over the node's limit of {} sessions, because every other session is busy", self.config.max_sessions),
+                None => {
+                    self.refuse(conversation_id, format!("{} {running} conversations, its limit, and every one of them is busy. Wait for one to finish or stop one, or raise max_sessions in {} on this node and restart it.", mycelium_proto::link::NODE_AT_SESSION_LIMIT, self.config_file.display()));
 
-                return;
-            };
-
-            tracing::info!(conversation = %closed, started = %conversation_id, "closing the least recently used session, because the node is at its limit of {} sessions", self.config.max_sessions);
-            let _ = self.out.send(NodeToControl::SessionEvicted { conversation_id: *closed });
-            self.firewall.end_session(*closed);
-            idle.close();
+                    return;
+                }
+            }
         }
 
         let mut agent_command = (self.options.agent_commands)(agent);
