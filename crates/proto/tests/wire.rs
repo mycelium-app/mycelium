@@ -82,6 +82,7 @@ fn conversation() -> Conversation {
         in_swarm: false,
         flagged_at: None,
         flag_reason: None,
+        dismissed_at: None,
         action_items: vec![],
         branch: None,
         pull_request_label: None,

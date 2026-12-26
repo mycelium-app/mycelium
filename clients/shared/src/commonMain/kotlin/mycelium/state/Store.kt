@@ -2471,6 +2471,13 @@ class Store(
         }
     }
 
+    fun dismiss(conversation: Conversation) {
+        rowActions.run(RowVerb.Dismiss, mapOf(dismissKey(conversation.id) to conversation.title)) {
+            val updated = api.patchConversation(conversation.id, PatchConversationRequest(clearFlag = true, dismiss = true))
+            mutableState.update { it.copy(conversations = it.conversations + (updated.id to updated)) }
+        }
+    }
+
     fun setConversationProject(conversation: Conversation, projectId: String?) {
         mutableState.update { it.copy(conversations = it.conversations + (conversation.id to conversation.copy(projectId = projectId))) }
 

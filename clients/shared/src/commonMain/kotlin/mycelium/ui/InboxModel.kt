@@ -2,6 +2,8 @@ package mycelium.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import kotlin.math.roundToLong
 import kotlin.time.Clock
@@ -18,6 +20,8 @@ import mycelium.api.WorkflowKinds
 import mycelium.state.ConversationPlace
 import mycelium.state.place
 import mycelium.state.WorkflowStepStatuses
+import mycelium.state.dismissKey
+import mycelium.state.hiddenRows
 import mycelium.state.AppState
 import mycelium.state.MyceliumCall
 import mycelium.state.MyceliumTool
@@ -40,7 +44,7 @@ sealed interface InboxRequest {
 
     data class Gate(val workflow: Workflow) : InboxRequest
 
-    data class Flag(val text: String) : InboxRequest
+    data class Flag(val text: String, val flagged: Boolean) : InboxRequest
 
     data class ActionItem(val item: mycelium.api.ActionItem, val done: Boolean = false, val succeeded: Boolean = false) : InboxRequest
 
@@ -73,7 +77,7 @@ fun InboxItem.resolved(): InboxItem? = when (request) {
 }
 
 private fun waitsOnPerson(conversation: Conversation) =
-    (conversation.status == ConversationStatus.Input && !conversation.inSwarm) || conversation.flaggedAt != null
+    (conversation.status == ConversationStatus.Input && !conversation.inSwarm && conversation.dismissedAt == null) || conversation.flaggedAt != null
 
 fun inboxConversations(state: AppState): List<Conversation> =
     state.conversations.values.filter { conversation -> conversation.archivedAt == null && (waitsOnPerson(conversation) || conversation.actionItems.isNotEmpty()) }
@@ -179,7 +183,7 @@ fun inboxItems(state: AppState, builders: MutableMap<String, ThreadBuilder> = mu
         } else if (pending.isEmpty() && conversation.id !in approving) {
             val text = conversation.flagReason?.takeIf { it.isNotBlank() } ?: thread.filterIsInstance<ThreadItem.AgentMessage>().lastOrNull()?.text.orEmpty()
 
-            listOf(item(conversation, "flag", waitingSince, null, InboxRequest.Flag(text), thread))
+            listOf(item(conversation, "flag", waitingSince, null, InboxRequest.Flag(text, conversation.flaggedAt != null), thread))
         } else {
             pending.map { item(conversation, it.key, waitingSince, it.context, it.request, thread) }
         }
@@ -226,7 +230,11 @@ fun rememberInbox(store: Store, state: AppState): List<InboxItem> {
         attempt { store.refreshPendingJoins() }
     }
 
-    return remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.assistantChanges, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
+    val pending by store.rowActions.pending.collectAsState()
+    val dismissing = hiddenRows(pending)
+    val items = remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.assistantChanges, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
+
+    return items.filterNot { it.request is InboxRequest.Flag && dismissKey(it.conversation?.id.orEmpty()) in dismissing }
 }
 
 data class TokenSample(val at: Instant, val total: Long, val conversations: Map<String, Long>)
