@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextLayoutResult
@@ -197,6 +199,8 @@ internal val SwarmClock = object : Clock {
 private const val QuietEdge = """{"a":"scout","b":"harbour","messages":14}"""
 
 private const val MessagedEdge = """{"a":"scout","b":"harbour","messages":15,"today":9,"latest":[{"id":"m1","from":"harbour","at":"2026-12-24T20:30:40Z"}]}"""
+
+private val LinkedEdge = Color(0xFFB8C8EA)
 
 private const val MessengerName = "Slop to Infrastructure messenger"
 
@@ -370,6 +374,67 @@ class SwarmTest {
 
         assertTrue(edge.values.any { it.red > 0.85f }, "the edge is not white")
         assertTrue(strokes(edge.keys) <= 5, "the edge is dashed: ${strokes(edge.keys)} strokes")
+    }
+
+    private fun ComposeUiTest.graphShot(): PixelMap {
+        waitForIdle()
+
+        return onNodeWithContentDescription("Swarm graph").captureToImage().toPixelMap()
+    }
+
+    private fun ComposeUiTest.nodeColour(name: String): Color {
+        val graph = onNodeWithContentDescription("Swarm graph").fetchSemanticsNode().boundsInRoot
+        val node = label(name).translate(-graph.topLeft)
+
+        return graphShot()[node.center.x.toInt(), node.top.toInt() + 6]
+    }
+
+    private fun PixelMap.count(colour: Color): Int = (0 until width).sumOf { x -> (0 until height).count { y -> this[x, y] == colour } }
+
+    private fun ComposeUiTest.assertManagersLinksStandOut(linkedBefore: Color, unlinkedBefore: Color) {
+        assertTrue(graphShot().count(LinkedEdge) > 100, "the links are not highlighted")
+        assertEquals(linkedBefore, nodeColour("Kestrel owner"), "a linked agent is dimmed")
+        assertTrue(nodeColour("Rollout agent").green < unlinkedBefore.green / 2, "an unlinked agent is not dimmed")
+    }
+
+    @Test
+    fun hoveringAnAgentHighlightsItsLinksAndLeavingBringsEverythingBack() = swarm(reducedMotion = true) {
+        val linked = nodeColour("Kestrel owner")
+        val unlinked = nodeColour("Rollout agent")
+        assertEquals(0, graphShot().count(LinkedEdge))
+
+        onNodeWithContentDescription("Manager").performMouseInput { moveTo(center) }
+        assertManagersLinksStandOut(linked, unlinked)
+        saveShot("222-swarm-hover-1280")
+
+        onNodeWithContentDescription("Swarm graph").performMouseInput { moveTo(Offset(8f, height - 8f)) }
+        assertEquals(0, graphShot().count(LinkedEdge))
+        assertEquals(unlinked, nodeColour("Rollout agent"))
+    }
+
+    @Test
+    fun aPressedAgentIsNotHighlightedOnceThePointerHasLeft() = swarm(reducedMotion = true) {
+        onNodeWithContentDescription("Manager").performMouseInput { click() }
+        onNodeWithContentDescription("Swarm graph").performMouseInput { moveTo(Offset(8f, height - 8f)) }
+        assertEquals(0, graphShot().count(LinkedEdge), "a mouse click left the highlight on")
+
+        onNodeWithContentDescription("Kestrel owner").performTouchInput { click() }
+        assertEquals(0, graphShot().count(LinkedEdge), "a touch left the highlight on")
+    }
+
+    @Test
+    fun focusingAnAgentFromTheKeyboardHighlightsItsLinksUntilTheFocusLeaves() = swarm(reducedMotion = true) {
+        val linked = nodeColour("Kestrel owner")
+        val unlinked = nodeColour("Rollout agent")
+
+        onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+        onNodeWithContentDescription("Manager").requestFocus()
+        assertManagersLinksStandOut(linked, unlinked)
+        saveShot("222-swarm-focus-1280")
+
+        onNodeWithContentDescription("Message").requestFocus()
+        assertEquals(0, graphShot().count(LinkedEdge))
+        assertEquals(unlinked, nodeColour("Rollout agent"))
     }
 
     private fun ComposeUiTest.hasAMarkBeside(name: SemanticsMatcher, expected: Color): Boolean {
