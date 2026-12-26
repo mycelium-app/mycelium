@@ -49,27 +49,54 @@ struct LockedTurn {
 enum Pumped {
     Done,
     RestartDue { node_id: Uuid },
+    TranscriptDue { node_id: Uuid, cwd: String, session_id: String },
+}
+
+#[derive(Default)]
+struct Checked {
+    runs_command: Option<bool>,
+    transcript: bool,
 }
 
 pub async fn pump(state: &AppState, conversation_id: Uuid, first_start: bool) -> ApiResult<()> {
-    let Pumped::RestartDue { node_id } = deliver_next(state, conversation_id, first_start, None).await? else {
+    let mut checked = Checked::default();
+    let mut pumped = deliver_next(state, conversation_id, first_start, &checked).await?;
+
+    if matches!(pumped, Pumped::Done) {
         return Ok(());
-    };
+    }
+
     let state = state.clone();
 
     tokio::spawn(async move {
-        let answer = state.ask_node::<RunningCommandAnswer>(node_id, RUNNING_COMMAND_WAIT, |request_id| ControlToNode::FindRunningCommand { request_id, conversation_id }).await;
-        let runs_command = answer.is_some_and(|answer| answer.running);
+        loop {
+            match pumped {
+                Pumped::Done => return,
+                Pumped::RestartDue { node_id } => {
+                    let answer = state.ask_node::<RunningCommandAnswer>(node_id, RUNNING_COMMAND_WAIT, |request_id| ControlToNode::FindRunningCommand { request_id, conversation_id }).await;
+                    checked.runs_command = Some(answer.is_some_and(|answer| answer.running));
+                }
+                Pumped::TranscriptDue { node_id, cwd, session_id } => {
+                    crate::transcripts::restore_if_missing(&state, node_id, &cwd, &session_id).await;
+                    checked.transcript = true;
+                }
+            }
 
-        if let Err(error) = deliver_next(&state, conversation_id, first_start, Some(runs_command)).await {
-            tracing::warn!("could not send the next message of {conversation_id}: {}", error.into_cause());
+            pumped = match deliver_next(&state, conversation_id, first_start, &checked).await {
+                Ok(pumped) => pumped,
+                Err(error) => {
+                    tracing::warn!("could not send the next message of {conversation_id}: {}", error.into_cause());
+
+                    return;
+                }
+            };
         }
     });
 
     Ok(())
 }
 
-async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool, runs_command: Option<bool>) -> ApiResult<Pumped> {
+async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool, checked: &Checked) -> ApiResult<Pumped> {
     if state.hub.is_moving(conversation_id) {
         return Ok(Pumped::Done);
     }
@@ -157,11 +184,20 @@ async fn deliver_next(state: &AppState, conversation_id: Uuid, first_start: bool
 
     let agents_work = runs_outdated && !restarts_at_once && crate::link::has_agents_out(state, conversation_id).await?;
 
-    if runs_outdated && !restarts_at_once && !agents_work && runs_command.is_none() {
+    if runs_outdated && !restarts_at_once && !agents_work && checked.runs_command.is_none() {
         return Ok(Pumped::RestartDue { node_id });
     }
 
-    let starts_session = restarts_at_once || (runs_outdated && !agents_work && runs_command != Some(true));
+    let starts_session = restarts_at_once || (runs_outdated && !agents_work && checked.runs_command != Some(true));
+
+    if starts_session
+        && !checked.transcript
+        && let Some(session_id) = &locked.acp_session_id
+        && crate::transcripts::is_stored(state, node_id, session_id).await?
+    {
+        return Ok(Pumped::TranscriptDue { node_id, cwd: locked.cwd.clone(), session_id: session_id.clone() });
+    }
+
     let reloads = starts_session && has_session && (runs_outdated || state.hub.provider_stale(conversation_id));
     let session = match starts_session {
         true => Some((instructions::session_layer(state, conversation_id).await?, crate::assistants::secret_env(state, conversation_id).await?, parse_enum(agent)?, crate::duties::sandbox_for(state, conversation_id, node_id).await?)),
@@ -579,14 +615,22 @@ pub async fn retry_failed(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<
     tx.commit().await?;
 
     state.remove_session(row.node_id, id).await?;
-    state.add_session(row.node_id, id).await?;
-    let instructions = instructions::session_layer(state, id).await?;
-    let env = crate::assistants::secret_env(state, id).await?;
-    let sandbox = crate::duties::sandbox_for(state, id, row.node_id).await?;
-    let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, row.node_id, id).await?;
-    let agent: AgentId = parse_enum(&row.agent)?;
-    let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
-    state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: row.assistant_id.is_some() });
+    let starts_with_its_message = match &row.acp_session_id {
+        Some(session_id) => crate::transcripts::is_stored(state, row.node_id, session_id).await?,
+        None => false,
+    };
+
+    if !starts_with_its_message {
+        state.add_session(row.node_id, id).await?;
+        let instructions = instructions::session_layer(state, id).await?;
+        let env = crate::assistants::secret_env(state, id).await?;
+        let sandbox = crate::duties::sandbox_for(state, id, row.node_id).await?;
+        let (mcp_token, tool_fingerprints) = crate::mcp_tokens::mint(state, row.node_id, id).await?;
+        let agent: AgentId = parse_enum(&row.agent)?;
+        let provider = crate::opencode::provider_for(state, id, agent, row.account.as_deref()).await?;
+        state.hub.start_session(row.node_id, ControlToNode::StartSession { conversation_id: id, agent, cwd: row.cwd.clone(), resume: row.acp_session_id.clone(), fork: false, account: row.account.clone(), instructions, reload: false, env, model: row.model.clone(), mcp_token, tool_fingerprints, provider, sandboxed: sandbox.on, docker: sandbox.docker, assistant: row.assistant_id.is_some() });
+    }
+
     state.publish(Some(owner), StreamMessage::Conversation(updated.to_proto()?));
     pump(state, id, true).await?;
 

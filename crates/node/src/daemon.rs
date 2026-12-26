@@ -812,10 +812,13 @@ impl Daemon {
                     transcripts.ack(&path, bytes);
                 }
             }
-            ControlToNode::RestoreTranscript { path, offset, data } => {
+            ControlToNode::RestoreTranscript { path, offset, data, size } => {
                 let roots = crate::agents::transcript_roots(&self.options.home, &accounts_dir(&self.config.state_dir), &self.options.transcript_roots);
+                let Ok(mut transcripts) = self.transcripts.lock() else {
+                    return;
+                };
 
-                if let Err(error) = crate::transcripts::restore(&self.options.home, &roots, &path, offset, &data) {
+                if let Err(error) = transcripts.restore(&roots, &path, offset, &data, size) {
                     tracing::warn!("could not restore a transcript: {error}");
                 }
             }

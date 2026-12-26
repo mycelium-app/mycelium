@@ -275,7 +275,7 @@ async fn assistant_folder_reaches_the_target(moving: &mut Moving, id: &str) -> (
     assert_eq!((cwd.as_str(), command), (root.as_str(), GitCommand::Folder { session_id: None }));
 
     match next_command(&mut moving.target).await {
-        ControlToNode::RestoreTranscript { path, offset, data } => assert_eq!((path, offset, data), (format!(".claude/projects/-b--mycelium-assistants-{id}/acp-1.jsonl"), 0, engine.encode("one\ntwo\nxyz"))),
+        ControlToNode::RestoreTranscript { path, offset, data, .. } => assert_eq!((path, offset, data), (format!(".claude/projects/-b--mycelium-assistants-{id}/acp-1.jsonl"), 0, engine.encode("one\ntwo\nxyz"))),
         other => panic!("expected the transcript, got {other:?}"),
     }
 
@@ -450,7 +450,7 @@ async fn an_idle_conversation_moves_with_its_branch_unsaved_work_and_transcript_
     }
 
     match next_command(&mut moving.target).await {
-        ControlToNode::RestoreTranscript { path, offset, data } => {
+        ControlToNode::RestoreTranscript { path, offset, data, .. } => {
             assert_eq!((path.as_str(), offset, data), (".claude/projects/-b-acme-org-app/acp-1.jsonl", 0, engine.encode("one\ntwo\nxyz")));
         }
         other => panic!("expected the transcript, got {other:?}"),
@@ -1013,7 +1013,7 @@ async fn a_vibe_conversation_moves_with_its_session_folder_pointed_at_the_new_fo
         other => panic!("expected the messages, got {other:?}"),
     }
     match next_command(&mut moving.target).await {
-        ControlToNode::RestoreTranscript { path, offset, data } => {
+        ControlToNode::RestoreTranscript { path, offset, data, .. } => {
             let meta: Value = serde_json::from_slice(&engine.decode(data).unwrap()).unwrap();
             assert_eq!((path.as_str(), offset, meta["environment"]["working_directory"].clone(), meta["session_id"].clone()), (".vibe/logs/session/session_20261219_101500_acp-1/meta.json", 0, json!(TARGET_PATH), json!("acp-1")));
         }

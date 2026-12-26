@@ -292,15 +292,37 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 const MOST_RESTORED_OFFSET: i64 = 4 * 1024 * 1024 * 1024;
 
-pub fn restore(home: &Path, roots: &[PathBuf], path: &str, offset: i64, data: &str) -> Result<()> {
+pub fn restore(home: &Path, roots: &[PathBuf], path: &str, offset: i64, data: &str, size: Option<i64>) -> Result<()> {
     if !(0..=MOST_RESTORED_OFFSET).contains(&offset) {
         bail!("{path} is not a place this node keeps transcripts.");
     }
 
     let bytes = STANDARD.decode(data).map_err(|_| anyhow!("A transcript chunk was not valid base64."))?;
     let full = destination(home, roots, path)?;
+    let write = || -> std::io::Result<()> {
+        let Some(size) = size else {
+            return write_at(&full, offset as u64, &bytes);
+        };
+        let staged = with_suffix(&full, ".restoring");
 
-    write_at(&full, offset as u64, &bytes).map_err(|cause| anyhow!("Could not write {path}: {cause}."))
+        if offset == 0 && staged.symlink_metadata().is_ok() {
+            std::fs::remove_file(&staged)?;
+        }
+
+        write_at(&staged, offset as u64, &bytes)?;
+
+        if offset + (bytes.len() as i64) < size {
+            return Ok(());
+        }
+
+        if full.exists() {
+            return std::fs::remove_file(&staged);
+        }
+
+        std::fs::rename(&staged, &full)
+    };
+
+    write().map_err(|cause| anyhow!("Could not write {path}: {cause}."))
 }
 
 pub fn keep_standby(file: &Path, offset: i64, data: &str) -> Result<()> {
@@ -399,6 +421,17 @@ impl TranscriptFollower {
         let sent = self.sent.entry(path.to_string()).or_insert(0);
         *sent = (*sent).max(bytes);
         self.dirty = true;
+    }
+
+    pub fn restore(&mut self, roots: &[PathBuf], path: &str, offset: i64, data: &str, size: Option<i64>) -> Result<()> {
+        restore(&self.home, roots, path, offset, data, size)?;
+        let full = self.home.join(path);
+
+        if full.is_file() && roots.iter().any(|root| workflow_journal(root, &full).is_some()) {
+            self.workflow_positions.entry(full.display().to_string()).or_insert_with(|| length_of(&full));
+        }
+
+        Ok(())
     }
 
     pub fn poll(&mut self, connected: bool, conversation_for_session: impl Fn(&str) -> Option<Uuid>) {
@@ -770,7 +803,7 @@ mod tests {
         let folder = ".local/state/mycelium/accounts/codex/account-test/sessions";
         let root = home.path().join(folder);
         let path = format!("{folder}/2026/10/24/session.jsonl");
-        restore(home.path(), &[root], &path, 0, &STANDARD.encode("reported usage\n")).unwrap();
+        restore(home.path(), &[root], &path, 0, &STANDARD.encode("reported usage\n"), None).unwrap();
         assert_eq!(std::fs::read_to_string(home.path().join(path)).unwrap(), "reported usage\n");
     }
 
@@ -782,7 +815,7 @@ mod tests {
         let root = home.path().join(".claude/projects");
         std::fs::create_dir_all(&root).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.join("escape")).unwrap();
-        assert!(restore(home.path(), &[root], ".claude/projects/escape/session.jsonl", 0, &STANDARD.encode("example\n")).is_err());
+        assert!(restore(home.path(), &[root], ".claude/projects/escape/session.jsonl", 0, &STANDARD.encode("example\n"), None).is_err());
         assert!(!outside.path().join("session.jsonl").exists());
     }
 
@@ -807,9 +840,9 @@ mod tests {
         let roots = [dir.path().join(".vibe/logs/session")];
         let folder = ".vibe/logs/session/session_20261219_101500_0a1b2c3d";
 
-        assert!(restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}")).is_err());
-        restore(dir.path(), &roots, &format!("{folder}/messages.jsonl"), 0, &STANDARD.encode("{}\n")).unwrap();
-        restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}")).unwrap();
+        assert!(restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}"), None).is_err());
+        restore(dir.path(), &roots, &format!("{folder}/messages.jsonl"), 0, &STANDARD.encode("{}\n"), None).unwrap();
+        restore(dir.path(), &roots, &format!("{folder}/meta.json"), 0, &STANDARD.encode("{}"), None).unwrap();
 
         assert_eq!(std::fs::read_to_string(dir.path().join(folder).join("meta.json")).unwrap(), "{}");
     }
@@ -819,12 +852,69 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = ".claude/projects/-w-app/abc.jsonl";
 
-        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("one\n")).unwrap();
-        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 4, &STANDARD.encode("two\n")).unwrap();
+        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("one\n"), None).unwrap();
+        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 4, &STANDARD.encode("two\n"), None).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\n");
 
-        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("new\n")).unwrap();
+        restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("new\n"), None).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn a_transcript_restored_in_parts_appears_only_once_it_is_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join(".claude/projects")];
+        let path = ".claude/projects/-w-app/abc.jsonl";
+
+        restore(dir.path(), &roots, path, 0, &STANDARD.encode("one\n"), Some(8)).unwrap();
+        assert!(!dir.path().join(path).exists());
+        assert_eq!(locate(dir.path(), &roots, "abc"), None);
+
+        restore(dir.path(), &roots, path, 4, &STANDARD.encode("two\n"), Some(8)).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\n");
+        assert_eq!(std::fs::read_dir(dir.path().join(path).parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_restore_that_was_cut_off_starts_again_from_the_beginning() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join(".claude/projects")];
+        let path = ".claude/projects/-w-app/abc.jsonl";
+
+        restore(dir.path(), &roots, path, 0, &STANDARD.encode("one\ntwo\n"), Some(12)).unwrap();
+        restore(dir.path(), &roots, path, 0, &STANDARD.encode("one\n"), Some(8)).unwrap();
+        restore(dir.path(), &roots, path, 4, &STANDARD.encode("two\n"), Some(8)).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\n");
+    }
+
+    #[test]
+    fn restoring_a_missing_transcript_leaves_one_that_is_there_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().join(".claude/projects")];
+        let path = ".claude/projects/-w-app/abc.jsonl";
+        append(&dir.path().join(path), "one\ntwo\nthree\n");
+
+        restore(dir.path(), &roots, path, 0, &STANDARD.encode("one\n"), Some(4)).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\nthree\n");
+        assert_eq!(std::fs::read_dir(dir.path().join(path).parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_restored_workflow_journal_is_not_replayed_as_workflow_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("projects");
+        let path = "projects/proj/session-9/subagents/workflows/run-1/journal.jsonl";
+        let (mut follower, mut messages) = follower(dir.path(), &root, &dir.path().join("state.json"));
+        follower.poll(true, |_| Some(Uuid::from_u128(5)));
+
+        follower.restore(std::slice::from_ref(&root), path, 0, &STANDARD.encode("{\"old\":true}\n"), Some(13)).unwrap();
+        append(&dir.path().join(path), "{\"new\":true}\n");
+        follower.poll(true, |_| Some(Uuid::from_u128(5)));
+
+        let lines: Vec<Value> = drain(&mut messages).into_iter().filter_map(|message| if let NodeToControl::Workflow { line, .. } = message { Some(line) } else { None }).collect();
+        assert_eq!(lines, [serde_json::json!({"new": true})]);
     }
 
     #[test]
@@ -838,7 +928,7 @@ mod tests {
         assert!(keep_standby(&standby, 9, &STANDARD.encode("lost\n")).is_err(), "a part that does not follow what the copy holds is refused");
         keep_standby(&standby, 4, &STANDARD.encode("two\n")).unwrap();
         use_standby(dir.path(), &roots, path, &standby).unwrap();
-        restore(dir.path(), &roots, path, 8, &STANDARD.encode("three\n")).unwrap();
+        restore(dir.path(), &roots, path, 8, &STANDARD.encode("three\n"), None).unwrap();
 
         assert_eq!(std::fs::read_to_string(dir.path().join(path)).unwrap(), "one\ntwo\nthree\n");
         assert!(!standby.exists());
@@ -850,7 +940,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = ".claude/projects/-w-app/abc.jsonl";
 
-        let refused = restore(dir.path(), &[dir.path().join(".claude/projects")], path, i64::MAX / 2, &STANDARD.encode("x"));
+        let refused = restore(dir.path(), &[dir.path().join(".claude/projects")], path, i64::MAX / 2, &STANDARD.encode("x"), None);
 
         assert!(refused.is_err());
         assert!(!dir.path().join(path).exists());
@@ -861,7 +951,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         for path in ["../escape.jsonl", ".claude/projects/../../escape.jsonl", "/etc/passwd.jsonl", ".ssh/authorized_keys", ".claude/projects/x/notes.txt"] {
-            assert!(restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("x")).is_err(), "{path}");
+            assert!(restore(dir.path(), &[dir.path().join(".claude/projects"), dir.path().join(".codex/sessions")], path, 0, &STANDARD.encode("x"), None).is_err(), "{path}");
         }
 
         assert!(!dir.path().join("escape.jsonl").exists());

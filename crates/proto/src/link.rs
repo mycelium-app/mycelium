@@ -812,6 +812,8 @@ pub enum ControlToNode {
         path: String,
         offset: i64,
         data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<i64>,
     },
     KeepStandby {
         conversation_id: Uuid,

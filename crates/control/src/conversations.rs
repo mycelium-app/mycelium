@@ -455,6 +455,10 @@ pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConvers
         return Err(node_offline());
     }
 
+    if let Some(session_id) = &fork_of {
+        crate::transcripts::restore_if_missing(state, request.node_id, &cwd, session_id).await;
+    }
+
     let instructions = instructions::session_layer(state, row.id).await?;
     let env = assistants::secret_env(state, row.id).await?;
     let sandbox = crate::duties::sandbox_for(state, row.id, request.node_id).await?;
