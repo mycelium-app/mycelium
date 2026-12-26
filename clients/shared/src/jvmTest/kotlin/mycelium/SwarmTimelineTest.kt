@@ -58,10 +58,18 @@ class SwarmTimelineTest {
     }
 
     @Test
-    fun anUnmanagedConversationIsInTheGraphWhileItWorksAndForADayAfterAMessage() {
-        val timeline = SwarmTimeline(history(agent("lead", assistant = true), agent("atlas"), turns = listOf(SwarmTurn("atlas", iso("08:00"), iso("09:00"))), messages = listOf(SwarmMessage("m1", "atlas", "lead", iso("12:00"))), until = "25T18:00"))
+    fun aChatIsNotInTheGraphBeforeItIsManagedThoughItWorksAndMessagesAnAgent() {
+        val timeline = SwarmTimeline(history(agent("lead", assistant = true), agent("atlas"), events = listOf(event("14:00", "atlas", "manage", "lead"), event("16:00", "atlas", "leave")), turns = listOf(SwarmTurn("atlas", iso("08:00"), iso("17:00"))), messages = listOf(SwarmMessage("m1", "atlas", "lead", iso("12:00")))))
 
-        assertEquals(listOf(false, true, false, true, true, false), listOf("07:59", "08:30", "09:00", "12:00", "25T11:59", "25T12:00").map { "atlas" in timeline.agentsAt(it) })
+        assertEquals(listOf(false, false, true, false), listOf("08:30", "12:30", "14:00", "16:00").map { "atlas" in timeline.agentsAt(it) })
+        assertEquals(emptyList(), timeline.swarmAt(at("12:30")).edges)
+    }
+
+    @Test
+    fun anAgentWithADutyOrTheMessengersRoleStaysInTheGraphAfterThePersonTakesItOver() {
+        val timeline = SwarmTimeline(history(agent("lead", assistant = true), agent("atlas").copy(roleSince = iso("10:00")), events = listOf(event("08:00", "atlas", "manage", "lead"), event("09:00", "atlas", "leave"), event("12:00", "atlas", "flag"), event("14:00", "atlas", "archive"))))
+
+        assertEquals(listOf(true, false, true, true, false), listOf("08:00", "09:00", "10:00", "12:00", "14:00").map { "atlas" in timeline.agentsAt(it) })
     }
 
     @Test

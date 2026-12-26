@@ -177,6 +177,7 @@ data class SwarmPastAgent(
     @SerialName("assistant_id") val assistantId: String? = null,
     val connection: SwarmConnection? = null,
     @SerialName("created_at") val createdAt: String,
+    @SerialName("role_since") val roleSince: String? = null,
 )
 
 @Serializable
