@@ -138,11 +138,13 @@ class InboxDismissTest {
     fun theWaitingCardIsWholeAtPhoneWidth() = runDesktopComposeUiTest(width = 360, height = 780) {
         showInbox(waitingChat("input", ""))
         saveShot("218-waiting-360")
+        textIsWhole(listOf("Send reply", "Open conversation", "Dismiss", "Waiting for a reply"))
     }
 
     @Test
     fun theFlaggedCardIsWholeAtPhoneWidth() = runDesktopComposeUiTest(width = 360, height = 780) {
         showInbox(waitingChat("done", Flagged))
         saveShot("218-flagged-360")
+        textIsWhole(listOf("Send reply", "Open conversation", "Dismiss", "Waiting for a reply"))
     }
 }
