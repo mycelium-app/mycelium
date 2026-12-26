@@ -7,6 +7,8 @@ pub struct Rules {
     pub hidden: Vec<PathBuf>,
     pub readable: Vec<PathBuf>,
     pub writable: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docker: bool,
 }
 
 pub fn visible_roots(dir: &Path, hidden: &[PathBuf]) -> Vec<PathBuf> {
@@ -66,6 +68,10 @@ fn restrict(rules: &Rules) -> Result<()> {
         bail!("This node's kernel cannot sandbox a team agent, because Landlock is not enabled. Use a kernel with Landlock (Linux 5.13 or newer with landlock in its lsm list) to run team agents here.");
     }
 
+    if rules.docker {
+        return Ok(());
+    }
+
     refuse_unix_sockets()
 }
 
@@ -94,7 +100,7 @@ pub fn seatbelt_profile(rules: &Rules) -> String {
         seatbelt_rule("allow file-write*", rules.writable.iter()),
         seatbelt_rule("deny file-write*", rules.hidden.iter()),
         seatbelt_rule("allow file-write*", hidden_writable.into_iter()),
-        "(deny network-outbound (remote unix-socket))\n(deny network-bind (local unix-socket))\n".to_string(),
+        if rules.docker { String::new() } else { "(deny network-outbound (remote unix-socket))\n(deny network-bind (local unix-socket))\n".to_string() },
     ]
     .concat()
 }
@@ -134,6 +140,7 @@ mod tests {
             hidden: vec![PathBuf::from("/Users/sam/.ssh"), PathBuf::from("/Users/sam/.claude")],
             readable: vec![PathBuf::from("/Users/sam/Library/mycelium/tools")],
             writable: vec![PathBuf::from("/Users/sam/projects/harbour \"main\""), PathBuf::from("/Users/sam/.claude/account-1")],
+            docker: false,
         };
         let profile = seatbelt_profile(&rules);
         let lines: Vec<&str> = profile.lines().collect();

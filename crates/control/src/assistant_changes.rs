@@ -1,5 +1,6 @@
 use crate::assistants;
 use crate::auth::AuthUser;
+use crate::duties::{self, PutDutyRequest};
 use crate::error::{ApiError, ApiResult};
 use crate::groups;
 use crate::instruction_proposals;
@@ -13,7 +14,7 @@ use serde_json::Value;
 use sqlx::types::Json as Jsonb;
 use uuid::Uuid;
 
-const CHANGE_COLUMNS: &str = "id, conversation_id, kind, assistant_id, name, description, group_id, instructions, state, created_at, decided_at";
+const CHANGE_COLUMNS: &str = "id, conversation_id, kind, assistant_id, name, description, group_id, instructions, agent_id, state, created_at, decided_at";
 
 #[derive(sqlx::FromRow)]
 struct ChangeRow {
@@ -25,6 +26,7 @@ struct ChangeRow {
     description: Option<String>,
     group_id: Option<Uuid>,
     instructions: Option<String>,
+    agent_id: Option<Uuid>,
     state: String,
     created_at: chrono::DateTime<chrono::Utc>,
     decided_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -41,6 +43,7 @@ impl ChangeRow {
             description: self.description,
             group_id: self.group_id,
             instructions: self.instructions,
+            agent_id: self.agent_id,
             state: self.state,
             created_at: self.created_at,
             decided_at: self.decided_at,
@@ -138,6 +141,56 @@ pub async fn propose_create(state: &AppState, owner: Uuid, conversation_id: Opti
     Ok(Ok(publish(state, owner, row)))
 }
 
+pub async fn propose_duty(state: &AppState, owner: Uuid, conversation_id: Uuid, target: &str, arguments: &Value) -> ApiResult<Result<AssistantChange, String>> {
+    let agent = match crate::swarm::agent_to_manage(state, conversation_id, target).await? {
+        Ok(agent) => agent,
+        Err(message) => return Ok(Err(message)),
+    };
+    let mut duty = serde_json::Map::new();
+
+    for (given, stored) in [("duty", "text"), ("wake_every_seconds", "wake_every_seconds"), ("wake_on", "wake_on"), ("project_ids", "project_ids")] {
+        if let Some(value) = arguments.get(given).filter(|value| !value.is_null()) {
+            duty.insert(stored.to_string(), value.clone());
+        }
+    }
+
+    let request = match serde_json::from_value::<PutDutyRequest>(Value::Object(duty.clone())) {
+        Ok(request) => request,
+        Err(error) => return Ok(Err(format!("The duty could not be read: {error}."))),
+    };
+
+    if let Err(error) = duties::check(state, owner, agent.id, &request).await {
+        return Ok(Err(error.message().to_string()));
+    }
+
+    let superseded = sqlx::query_as::<_, ChangeRow>(sqlx::AssertSqlSafe(format!(
+        "update assistant_changes set state = 'declined', decided_at = now() where owner = $1 and kind = 'duty' and state = 'proposed' and agent_id = $2 returning {CHANGE_COLUMNS}"
+    )))
+    .bind(owner)
+    .bind(agent.id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    for row in superseded {
+        publish(state, owner, row);
+    }
+
+    let row = sqlx::query_as::<_, ChangeRow>(sqlx::AssertSqlSafe(format!(
+        "insert into assistant_changes (owner, conversation_id, kind, agent_id, name, description, instructions, duty) values ($1, $2, 'duty', $3, $4, $5, $6, $7) returning {CHANGE_COLUMNS}",
+    )))
+    .bind(owner)
+    .bind(conversation_id)
+    .bind(agent.id)
+    .bind(&agent.name)
+    .bind(duties::wake_summary(state, agent.id, &request).await?)
+    .bind(request.text.trim())
+    .bind(Jsonb(Value::Object(duty)))
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(Ok(publish(state, owner, row)))
+}
+
 pub async fn update_from_agent(state: &AppState, owner: Uuid, conversation_id: Option<Uuid>, arguments: &Value) -> ApiResult<Result<String, String>> {
     let text = |field: &str| arguments.get(field).and_then(Value::as_str).map(str::trim);
     let Some(id) = text("id").and_then(|given| given.parse::<Uuid>().ok()) else {
@@ -215,8 +268,16 @@ pub async fn update_from_agent(state: &AppState, owner: Uuid, conversation_id: O
 pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AssistantChange>> {
     let found = find_owned(&state, id, user.id).await?;
 
-    if found.kind != "create" || found.state != "proposed" {
+    if !["create", "duty"].contains(&found.kind.as_str()) || found.state != "proposed" {
         return Err(ApiError::conflict("change_not_proposed", "This change has already been decided."));
+    }
+
+    if let Some(agent_id) = found.agent_id {
+        let duty = sqlx::query_scalar::<_, Jsonb<PutDutyRequest>>("select duty from assistant_changes where id = $1").bind(id).fetch_one(&state.pool).await?;
+        duties::change_from_agent(&state, user.id, agent_id, duty.0).await?;
+        let row = sqlx::query_as::<_, ChangeRow>(sqlx::AssertSqlSafe(format!("update assistant_changes set state = 'approved', decided_at = now() where id = $1 returning {CHANGE_COLUMNS}"))).bind(id).fetch_one(&state.pool).await?;
+
+        return Ok(Json(publish(&state, user.id, row)));
     }
 
     if let Some(group_id) = found.group_id {
@@ -233,14 +294,15 @@ pub async fn approve(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<AssistantChange>> {
     let found = find_owned(&state, id, user.id).await?;
 
-    if found.kind != "create" || found.state != "proposed" {
+    if !["create", "duty"].contains(&found.kind.as_str()) || found.state != "proposed" {
         return Err(ApiError::conflict("change_not_proposed", "This change has already been decided."));
     }
 
     let row = sqlx::query_as::<_, ChangeRow>(sqlx::AssertSqlSafe(format!("update assistant_changes set state = 'declined', decided_at = now() where id = $1 returning {CHANGE_COLUMNS}"))).bind(id).fetch_one(&state.pool).await?;
 
     if let Some(conversation_id) = found.conversation_id {
-        let text = format!("I declined the assistant you proposed, {}. Do not propose it again unless I ask.", found.name);
+        let proposed = if found.kind == "duty" { format!("the duty you proposed for {}", found.name) } else { format!("the assistant you proposed, {}", found.name) };
+        let text = format!("I declined {proposed}. Do not propose it again unless I ask.");
         prompts::tell_agent(&state, user.id, conversation_id, text).await;
     }
 

@@ -35,7 +35,7 @@ const VISIBLE: &str = "($2::boolean or p.group_id = $3 or exists (select 1 from 
 const SWARM_TOKENS_TODAY: &str = "select coalesce(sum(u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens), 0)::bigint
      from usage_turns u join conversations c on c.id = u.conversation_id
      where c.owner = $1 and u.day = (now() at time zone 'utc')::date
-       and (exists (select 1 from swarm_agents s where s.conversation_id = c.id) or exists (select 1 from duties d where d.assistant_id = c.assistant_id))";
+       and (exists (select 1 from swarm_agents s where s.conversation_id = c.id) or exists (select 1 from duties d where d.holder_id = coalesce(c.assistant_id, c.id)))";
 
 static LAST_CHANGE: LazyLock<Mutex<HashMap<Uuid, (Instant, bool)>>> = LazyLock::new(Mutex::default);
 
@@ -113,6 +113,8 @@ pub struct Agent {
     pub assistant_id: Option<Uuid>,
     pub manager_id: Option<Uuid>,
     pub connection: Option<Connection>,
+    pub on_duty: bool,
+    pub last_run_failed: bool,
     #[serde(flatten)]
     pub stall: Stall,
 }
@@ -335,6 +337,32 @@ pub async fn is_overseer(state: &AppState, conversation_id: Uuid) -> ApiResult<b
     Ok(overseer)
 }
 
+pub struct ManagedAgent {
+    pub id: Uuid,
+    pub conversation_id: Uuid,
+    pub name: String,
+}
+
+pub async fn agent_to_manage(state: &AppState, overseer: Uuid, target: &str) -> ApiResult<Result<ManagedAgent, String>> {
+    if !is_overseer(state, overseer).await? {
+        return Ok(Err("Only the overseer can give another agent a duty or a schedule.".to_string()));
+    }
+
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(overseer).fetch_one(&state.pool).await?;
+    let conversation_id = match crate::message_proposals::resolve(state, owner, target).await? {
+        Ok(conversation_id) => conversation_id,
+        Err(reason) => return Ok(Err(reason)),
+    };
+
+    if !is_swarm_agent(state, conversation_id).await? {
+        return Ok(Err(format!("{target} is not an agent of the Swarm.")));
+    }
+
+    let (id, name) = sqlx::query_as::<_, (Uuid, String)>("select coalesce(c.assistant_id, c.id), coalesce((select a.name from assistants a where a.id = c.assistant_id), c.title) from conversations c where c.id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+
+    Ok(Ok(ManagedAgent { id, conversation_id, name: crate::message_proposals::label(conversation_id, &name) }))
+}
+
 pub async fn reader_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Reader> {
     Ok(Reader { sees_all: is_overseer(state, conversation_id).await?, group_id: crate::group_connections::group_of(state, conversation_id).await? })
 }
@@ -497,8 +525,8 @@ pub async fn is_swarm_agent(state: &AppState, conversation_id: Uuid) -> ApiResul
         "select exists (select 1 from conversations c where c.id = $1 and (
              exists (select 1 from duties d where d.assistant_id = c.assistant_id and d.swarm_overseer)
              or ((select {CONVERSATION_GROUP_SQL} from conversations where id = c.id) in (select enabled.id from groups enabled where enabled.in_swarm) and (
-                 exists (select 1 from duties d where d.assistant_id = c.assistant_id)
-                 or exists (select 1 from group_connections g where g.messenger_id = c.assistant_id and g.revoked_at is null)
+                 exists (select 1 from duties d where d.holder_id = coalesce(c.assistant_id, c.id))
+                 or exists (select 1 from group_connections g where g.messenger_id = coalesce(c.assistant_id, c.id) and g.revoked_at is null)
                  or (c.flagged_at is null and c.left_swarm_at is null and (c.managed_by is not null or exists (select 1 from swarm_agents s where s.conversation_id = c.id)))))))"
     )))
     .bind(conversation_id)
@@ -564,18 +592,18 @@ pub async fn may_stop(state: &AppState, owner: Uuid, stopper: Uuid, conversation
 }
 
 pub async fn stop_agent(state: &AppState, owner: Uuid, id: Uuid, stopper: Option<Uuid>) -> ApiResult<String> {
-    let assistant = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool)>("select a.id, a.name, a.conversation_id, exists (select 1 from duties d where d.assistant_id = a.id) from assistants a where a.owner = $1 and (a.id = $2 or a.conversation_id = $2)").bind(owner).bind(id).fetch_optional(&state.pool).await?;
+    let assistant = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select a.id, a.name, a.conversation_id from assistants a where a.owner = $1 and (a.id = $2 or a.conversation_id = $2)").bind(owner).bind(id).fetch_optional(&state.pool).await?;
     let (name, conversation_id) = match assistant {
-        Some((assistant_id, name, conversation_id, has_duty)) => {
-            if has_duty {
-                crate::duties::pause_for(state, assistant_id).await?;
-            }
+        Some((assistant_id, name, conversation_id)) => {
+            crate::duties::pause_for(state, assistant_id).await?;
 
             (name, conversation_id)
         }
         None => {
             let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1 and owner = $2").bind(id).bind(owner).fetch_optional(&state.pool).await?;
             let title = title.ok_or_else(|| ApiError::not_found("That agent"))?;
+
+            crate::duties::pause_for(state, id).await?;
 
             (crate::message_proposals::label(id, &title), Some(id))
         }
@@ -716,8 +744,26 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
         .collect())
 }
 
+async fn runs_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, (bool, bool)>> {
+    let held = sqlx::query_as::<_, (Uuid, bool, bool)>(
+        "select held.agent_id, bool_or(held.running),
+                bool_or(held.failed) or exists (select 1 from conversations c where c.id = coalesce((select a.conversation_id from assistants a where a.id = held.agent_id), held.agent_id) and c.status = 'failed' and c.resume_at is null)
+         from (
+             select d.holder_id as agent_id, not d.paused as running, d.last_failed_at is not null as failed from duties d where d.owner = $1
+             union all
+             select coalesce(s.assistant_id, s.agent_conversation_id), not s.paused, coalesce((select r.outcome = 'skipped' from schedule_runs r where r.schedule_id = s.id order by r.ran_at desc, r.id limit 1), false)
+             from schedules s where s.owner = $1 and not s.proposed and coalesce(s.assistant_id, s.agent_conversation_id) is not null
+         ) held group by held.agent_id",
+    )
+    .bind(owner)
+    .fetch_all(&state.pool)
+    .await?;
+
+    Ok(held.into_iter().map(|(agent_id, running, failed)| (agent_id, (running, failed))).collect())
+}
+
 type AssistantNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
-type ConversationNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<Uuid>);
+type ConversationNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<Uuid>, Option<String>, Option<String>);
 
 pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
     let enabled_groups = enabled_groups(state, owner).await?;
@@ -742,10 +788,11 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
     .filter(|(_, _, group_id, .., overseer)| *overseer || enabled(*group_id))
     .collect::<Vec<_>>();
     let conversations = sqlx::query_as::<_, ConversationNode>(sqlx::AssertSqlSafe(format!(
-        "select c.id, c.title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id), c.project_id, (select p.name from projects p where p.id = c.project_id), c.status, (select coalesce(m.assistant_id, m.id) from conversations m where m.id = c.managed_by)
-         from conversations c
-         where c.owner = $1 and c.archived_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent' and c.flagged_at is null and c.left_swarm_at is null
-           and (c.managed_by is not null or c.status in ('working', 'input') or exists (select 1 from message_proposals m where m.state = 'sent' and m.decided_at > now() - interval '24 hours' and (m.conversation_id = c.id or m.target_id = c.id)))
+        "select c.id, c.title, (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id), c.project_id, (select p.name from projects p where p.id = c.project_id), c.status, (select coalesce(m.assistant_id, m.id) from conversations m where m.id = c.managed_by), d.state, d.reason
+         from conversations c left join duties d on d.conversation_id = c.id
+         where c.owner = $1 and c.archived_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent'
+           and (d.holder_id is not null or exists (select 1 from group_connections g where g.messenger_id = c.id and g.revoked_at is null) or (c.flagged_at is null and c.left_swarm_at is null
+           and (c.managed_by is not null or c.status in ('working', 'input') or exists (select 1 from message_proposals m where m.state = 'sent' and m.decided_at > now() - interval '24 hours' and (m.conversation_id = c.id or m.target_id = c.id)))))
          order by c.created_at, c.id"
     )))
     .bind(owner)
@@ -767,6 +814,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
     let shown: Vec<Uuid> = assistants.iter().filter_map(|assistant| assistant.5).chain(conversations.iter().map(|conversation| conversation.0)).collect();
     let mut latest = latest_lines(state, &shown).await?;
     let mut stalls = stalls_of(state, &shown).await?;
+    let runs = runs_of(state, owner).await?;
     let candidates: HashSet<Uuid> = assistants.iter().map(|assistant| assistant.0).chain(conversations.iter().map(|conversation| conversation.0)).collect();
     let step_ids: HashSet<Uuid> = steps.iter().filter(|(_, _, _, starter)| candidates.contains(starter)).map(|(id, ..)| *id).collect();
     let agent_ids: HashSet<Uuid> = candidates.difference(&step_ids).copied().collect();
@@ -787,13 +835,20 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
 
         let status = agent_status(duty_state.as_deref(), conversation_status.as_deref());
         let doing = reason.or_else(|| conversation_id.and_then(|conversation_id| latest.remove(&conversation_id)));
-        let stall = conversation_id.and_then(|conversation_id| stalls.remove(&conversation_id)).unwrap_or_default();
-        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, assistant_id: Some(id), manager_id: None, connection, stall });
+        let mut stall = conversation_id.and_then(|conversation_id| stalls.remove(&conversation_id)).unwrap_or_default();
+        let (running, last_run_failed) = runs.get(&id).copied().unwrap_or_default();
+        stall.has_wake |= running;
+        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, assistant_id: Some(id), manager_id: None, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
     }
 
-    for (id, title, group_id, project_id, project_name, status, manager) in conversations.into_iter().filter(|conversation| agent_ids.contains(&conversation.0)) {
+    for (id, title, group_id, project_id, project_name, status, manager, duty_state, reason) in conversations.into_iter().filter(|conversation| agent_ids.contains(&conversation.0)) {
         let manager_id = manager.filter(|manager| agent_ids.contains(manager));
-        agents.push(Agent { id, kind: "agent", name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(None, Some(&status)), doing: latest.remove(&id), assistant_id: None, manager_id, connection: None, stall: stalls.remove(&id).unwrap_or_default() });
+        let connection = messengers.get(&id).copied();
+        let mut stall = stalls.remove(&id).unwrap_or_default();
+        let (running, last_run_failed) = runs.get(&id).copied().unwrap_or_default();
+        stall.has_wake |= running;
+        let kind = if connection.is_some() { "messenger" } else { "agent" };
+        agents.push(Agent { id, kind, name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(duty_state.as_deref(), Some(&status)), doing: reason.or_else(|| latest.remove(&id)), assistant_id: None, manager_id, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
     }
 
     let counted = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, Vec<Uuid>, Vec<DateTime<Utc>>)>(

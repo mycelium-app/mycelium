@@ -30,7 +30,7 @@ pub struct Places<'a> {
     pub account_dir: &'a Path,
 }
 
-pub fn rules(places: &Places) -> Rules {
+pub fn rules(places: &Places, docker: bool) -> Rules {
     let mut hidden: Vec<PathBuf> = PRIVATE_IN_HOME.iter().map(|path| places.home.join(path)).collect();
     hidden.push(places.state_dir.to_path_buf());
     hidden.extend(places.config_file.parent().map(Path::to_path_buf));
@@ -43,7 +43,7 @@ pub fn rules(places: &Places) -> Rules {
 
     writable.extend(CACHES_IN_HOME.iter().map(|path| places.home.join(path)));
 
-    Rules { hidden: hidden.into_iter().map(resolved).collect(), readable: vec![resolved(places.state_dir.join("tools")), resolved(crate::firewall::authority::public_folder(places.state_dir))], writable: writable.into_iter().map(resolved).collect() }
+    Rules { hidden: hidden.into_iter().map(resolved).collect(), readable: vec![resolved(places.state_dir.join("tools")), resolved(crate::firewall::authority::public_folder(places.state_dir))], writable: writable.into_iter().map(resolved).collect(), docker }
 }
 
 fn resolved(path: PathBuf) -> PathBuf {
@@ -62,7 +62,7 @@ mod tests {
         let account = state.join("accounts/claude/account-1");
         let places = Places { home, state_dir: &state, config_file: &home.join(".config/mycelium/node.toml"), workspace: &home.join("projects/harbour"), session_dir: &state.join("sessions/s1"), account_dir: &account };
 
-        let rules = rules(&places);
+        let rules = rules(&places, false);
 
         for private in [".ssh", ".config/gh", ".config/glab-cli", ".git-credentials", ".config/git/credentials", ".claude", ".codex", ".config/mycelium", ".local/state/mycelium"] {
             assert!(rules.hidden.contains(&home.join(private)), "{private} is not hidden");
@@ -70,6 +70,7 @@ mod tests {
 
         assert!(rules.writable.contains(&account) && rules.writable.contains(&home.join("projects/harbour")) && rules.writable.contains(&state.join("sessions/s1")));
         assert!(!rules.writable.contains(&home.to_path_buf()) && !rules.writable.contains(&home.join(".claude.json")));
+        assert!(!rules.docker);
         assert_eq!(rules.readable, vec![state.join("tools"), state.join("firewall/public")]);
     }
 
@@ -79,7 +80,7 @@ mod tests {
         let state = home.join(".local/state/mycelium");
         let places = Places { home, state_dir: &state, config_file: &home.join(".config/mycelium/node.toml"), workspace: &home.join("projects/harbour"), session_dir: &state.join("sessions/s1"), account_dir: &home.join(".claude") };
 
-        let rules = rules(&places);
+        let rules = rules(&places, false);
 
         assert!(rules.writable.contains(&home.join(".claude")) && rules.writable.contains(&home.join(".claude.json")));
     }
