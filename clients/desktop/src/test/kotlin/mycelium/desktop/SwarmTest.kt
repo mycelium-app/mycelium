@@ -437,6 +437,17 @@ class SwarmTest {
         assertEquals(unlinked, nodeColour("Rollout agent"))
     }
 
+    @Test
+    fun focusingAnAgentHighlightsItsLinksAtPhoneWidth() = swarm(width = 360, reducedMotion = true) {
+        val linked = nodeColour("Kestrel owner")
+        val unlinked = nodeColour("Rollout agent")
+
+        onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
+        onNodeWithContentDescription("Manager").requestFocus()
+        assertManagersLinksStandOut(linked, unlinked)
+        saveShot("222-swarm-focus-360")
+    }
+
     private fun ComposeUiTest.hasAMarkBeside(name: SemanticsMatcher, expected: Color): Boolean {
         val text = onNode(name, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val pixels = onAllNodes(isRoot()).onFirst().captureToImage().toPixelMap()
