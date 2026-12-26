@@ -1,5 +1,6 @@
 package mycelium.ui
 
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,7 +11,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -20,6 +24,22 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+
+private const val HalfPulseMillis = 800
+private const val PulseLow = 0.55f
+private const val PulseHigh = 0.85f
+
+@Composable
+fun skeletonPulse(): State<Float> = if (LocalReducedMotion.current) {
+    remember { mutableFloatStateOf(PulseHigh) }
+} else {
+    rememberInfiniteTransition().animateFloat(PulseLow, PulseHigh, infiniteRepeatable(tween(HalfPulseMillis, easing = EaseInOut), RepeatMode.Reverse))
+}
+
+fun Modifier.loading(description: String): Modifier = semantics {
+    contentDescription = description
+    progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+}
 
 private const val SweepMillis = 1200
 private const val SegmentFraction = 0.35f
@@ -40,10 +60,7 @@ fun IndeterminateProgress(description: String, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(Tokens.Size.ProgressBar)
             .clipToBounds()
-            .semantics {
-                contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
-            },
+            .loading(description),
     ) {
         val radius = CornerRadius(size.height / 2f)
 

@@ -44,13 +44,13 @@ import kotlin.test.assertTrue
 private val Agents = listOf("ov" to null, "scout" to "g-slop", "harbour" to "g-slop", "ledger" to "g-slop", "manager" to "g-slop", "rollout" to "g-infra", "dns" to "g-infra", "wellness" to "g-home")
 private val Names = mapOf("ov" to "Overseer", "scout" to "Patch scout", "harbour" to "Harbour owner", "ledger" to "Ledger owner", "manager" to "Manager", "rollout" to "Rollout agent", "dns" to "DNS agent", "wellness" to "Wellness")
 
-private fun stamp(hour: Int, minute: Int = 0): String = Instant.parse("2026-12-24T00:00:00Z").plusSeconds(hour * 3600L + minute * 60).toString()
+internal fun stamp(hour: Int, minute: Int = 0): String = Instant.parse("2026-12-24T00:00:00Z").plusSeconds(hour * 3600L + minute * 60).toString()
 
 private fun turn(agent: String, start: Int, end: Int) = """{"agent_id":"$agent","started_at":"${stamp(0, start)}","ended_at":"${stamp(0, end)}","output_tokens":${(end - start) * 900}}"""
 
 private fun post(id: String, at: String, text: String) = """{"id":"$id","author_kind":"agent","author_name":"Harbour owner","group_id":"g-slop","group_name":"Slop","text":"$text","created_at":"$at"}"""
 
-private val HistoryJson = """{
+internal val SwarmHistoryJson = """{
   "from":"${stamp(8)}","until":"${stamp(42)}",
   "agents":[${Agents.joinToString(",") { (id, group) -> """{"id":"$id","kind":"${if (id == "ov") "overseer" else "agent"}","name":"${Names[id]}",${group?.let { "\"group_id\":\"$it\"," }.orEmpty()}"conversation_id":"c-$id",${if (id == "ledger") "" else "\"assistant_id\":\"$id\","}"created_at":"2026-12-01T00:00:00Z"}""" }}],
   "groups":[{"id":"g-slop","name":"Slop"},{"id":"g-infra","name":"Infrastructure"},{"id":"g-home","name":"Personal"}],
@@ -67,7 +67,7 @@ class SwarmHistoryTest {
 
     private val planes = mutableListOf<FakeControlPlane>()
     private val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
-    private var historyJson: String? = HistoryJson
+    private var historyJson: String? = SwarmHistoryJson
 
     @After
     fun closePlanes() = planes.forEach(FakeControlPlane::close)
@@ -85,7 +85,7 @@ class SwarmHistoryTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Patch scout").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("History").performClick()
 
-        if (historyJson == HistoryJson) {
+        if (historyJson == SwarmHistoryJson) {
             waitForText("25 Dec, 18:00 UTC")
         }
 
@@ -259,7 +259,7 @@ class SwarmHistoryTest {
         historyJson = null
         history {
             waitUntil(timeoutMillis = 5_000) { onAllNodesWithContentDescription("Retry loading the history").fetchSemanticsNodes().isNotEmpty() }
-            historyJson = HistoryJson
+            historyJson = SwarmHistoryJson
 
             onNodeWithContentDescription("Retry loading the history").performClick()
 

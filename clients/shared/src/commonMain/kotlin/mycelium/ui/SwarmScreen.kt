@@ -105,6 +105,7 @@ import mycelium.state.AppState
 import mycelium.state.EdgeLitMillis
 import mycelium.state.MessengerKind
 import mycelium.state.OverseerKind
+import mycelium.state.QueueFailure
 import mycelium.state.Store
 import mycelium.state.SubagentOrbit
 import mycelium.state.SwarmBody
@@ -171,7 +172,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
     var jumps by remember { mutableIntStateOf(0) }
     var historyTries by remember { mutableIntStateOf(0) }
     var historyFailed by remember { mutableStateOf(false) }
-    val timeline = remember(state.swarmHistory, groupFilter) { state.swarmHistory?.let { SwarmTimeline(swarmHistoryIn(it, groupFilter)) } }?.takeIf { showsHistory }
+    val timeline = remember(state.swarmHistory, groupFilter, showsHistory) { state.swarmHistory?.takeIf { showsHistory }?.let { SwarmTimeline(swarmHistoryIn(it, groupFilter)) } }
     val moment = store.swarmMoment.collectAsState()
     val at = remember(timeline) { derivedStateOf { moment.value ?: timeline?.until ?: 0L } }
     val replay = timeline?.let { rememberSwarmReplay(it, at, jumps) }
@@ -179,7 +180,10 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
     val colours = groupColours(swarm)
 
     if (showsHistory) {
-        LaunchedEffect(historyTries) { historyFailed = attempt { store.openSwarmHistory() } != null }
+        LaunchedEffect(historyTries) {
+            historyFailed = false
+            historyFailed = attempt { store.openSwarmHistory() } != null
+        }
 
         LaunchedEffect(Unit) {
             store.swarmMoment.dropWhile { it == null }.first { it == null }
@@ -215,6 +219,8 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                 Label("Sorted by ${usageSort.column.sortedBy}", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
             } else if (swarm != null) {
                 Legend(swarm, colours)
+            } else {
+                SwarmLegendSkeleton()
             }
         }
 
@@ -232,9 +238,33 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             return@Column
         }
 
+        val history: @Composable () -> Unit = {
+            if (timeline != null && historyFailed) {
+                Box(Modifier.fillMaxWidth().background(MyTheme.colors.bgPanel).padding(start = if (phone) Tokens.Space.S3 else Tokens.Space.S6, top = Tokens.Space.S2, end = if (phone) Tokens.Space.S3 else Tokens.Space.S6)) {
+                    RefusalLine(QueueFailure("Could not bring the history up to date. Check your connection, then try again.") { historyTries++ })
+                }
+            }
+
+            when {
+                timeline == null && historyFailed -> SwarmHistoryNotice { LoadFailedState("the history", { historyTries++ }) }
+                timeline?.began == false -> SwarmHistoryNotice { Label("Nothing has happened in the swarm yet", color = MyTheme.colors.textMuted) }
+                else -> SwarmHistoryPanel(timeline, at, { store.swarmMoment.value ?: timeline?.until ?: 0L }, colours, labels, { labels = it }, store::showSwarmAt, { jumps++; store.showSwarmAt(it) }, { view = GraphView }, phone)
+            }
+        }
+
         if (shown == null || swarm == null) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Label("Loading the swarm", color = MyTheme.colors.textMuted)
+            if (view == UsageView) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Label("Loading the swarm", color = MyTheme.colors.textMuted)
+                }
+            } else {
+                SwarmGraphSkeleton(Modifier.weight(1f).fillMaxWidth())
+            }
+
+            if (showsHistory) {
+                history()
+            } else if (view != UsageView) {
+                OverseerDockSkeleton()
             }
 
             return@Column
@@ -277,12 +307,10 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
                 }
 
-                when {
-                    !showsHistory -> OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
-                    timeline == null && historyFailed -> SwarmHistoryNotice { LoadFailedState("the history", { historyTries++ }) }
-                    timeline == null -> SwarmHistoryNotice { Label("Loading the history", color = MyTheme.colors.textMuted) }
-                    !timeline.began -> SwarmHistoryNotice { Label("Nothing has happened in the swarm yet", color = MyTheme.colors.textMuted) }
-                    else -> SwarmHistoryPanel(timeline, at, { store.swarmMoment.value ?: timeline.until }, colours, labels, { labels = it }, store::showSwarmAt, { jumps++; store.showSwarmAt(it) }, { view = GraphView }, phone)
+                if (showsHistory) {
+                    history()
+                } else {
+                    OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
                 }
             }
         }
@@ -770,6 +798,13 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
     Column(Modifier.fillMaxWidth().background(colors.bgContent).semantics { contentDescription = "Overseer conversation" }) {
         Hairline()
 
+        if (assistant == null && overseer?.assistantId != null) {
+            DockReply { OverseerReplySkeleton() }
+            OverseerComposerSkeleton()
+
+            return@Column
+        }
+
         if (assistant == null) {
             Row(Modifier.fillMaxWidth().padding(Tokens.Space.S3), horizontalArrangement = Arrangement.Center) {
                 MyButton({ store.act { store.createOverseer() } }, text = "Set up the overseer", variant = ButtonVariant.Outline)
@@ -781,9 +816,10 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
         val requests = conversationRequests(state, target, thread)
         val proposals = proposalsOf(state, target)
         val asks = requests.isNotEmpty() || !proposals.isEmpty
+        val loading = conversationId != null && conversationId !in state.events
 
-        if (expanded || reply != null || asks) {
-            Column(Modifier.fillMaxWidth().widthIn(max = Tokens.Size.Measure).align(Alignment.CenterHorizontally).padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+        if (expanded || reply != null || asks || loading) {
+            DockReply {
                 if (expanded) {
                     val list = rememberLazyListState()
 
@@ -839,6 +875,8 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
                         Dot(Gold)
                         MarkdownText("Overseer${latest?.let { " · ${utcClock(it)} UTC" }.orEmpty()}${firstLine?.let { ": $it" }.orEmpty()}", Modifier.weight(1f), Tokens.Type.Meta, colors.textMuted, maxLines = 1)
                     }
+                } else if (loading) {
+                    OverseerReplySkeleton()
                 }
 
                 if (asks) {
@@ -859,6 +897,7 @@ private fun OverseerDock(store: Store, state: AppState, swarm: Swarm, expanded: 
             when {
                 conversation != null -> OverseerComposer(store, state, conversation, expanded, onExpanded, onRoute)
                 conversationId == null -> FirstOverseerMessage(store, assistant, onSent = { onExpanded(true) })
+                else -> OverseerComposerSkeleton()
             }
         }
     }
@@ -950,7 +989,8 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
     val colors = MyTheme.colors
     val colours = groupColours(state.swarm)
     val moment = store.swarmMoment.collectAsState()
-    val past = remember(state.swarmHistory) { state.swarmHistory?.posts?.map { it to Instant.parse(it.createdAt).toEpochMilliseconds() } }
+    val replaying by remember { derivedStateOf { moment.value != null } }
+    val past = remember(state.swarmHistory, replaying) { state.swarmHistory?.takeIf { replaying }?.posts?.map { it to Instant.parse(it.createdAt).toEpochMilliseconds() } }
     val later by remember(past) { derivedStateOf { moment.value?.let { at -> past?.count { (_, postedAt) -> postedAt > at } } ?: 0 } }
     val posts = mycelium.state.swarmPostsIn(past?.drop(later)?.map { it.first } ?: state.swarmPosts, groupFilter)
     var composing by rememberSaveable { mutableStateOf(false) }
