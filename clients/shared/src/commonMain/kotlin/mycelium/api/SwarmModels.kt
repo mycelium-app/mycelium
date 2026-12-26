@@ -28,6 +28,8 @@ data class SwarmAgent(
     val doing: String? = null,
     @SerialName("assistant_id") val assistantId: String? = null,
     val connection: SwarmConnection? = null,
+    @SerialName("on_duty") val onDuty: Boolean = false,
+    @SerialName("last_run_failed") val lastRunFailed: Boolean = false,
 )
 
 @Serializable

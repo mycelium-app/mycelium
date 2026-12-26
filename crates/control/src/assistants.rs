@@ -1016,8 +1016,8 @@ pub async fn secret_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Ve
     Ok(env)
 }
 
-pub async fn push_secrets(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
-    let sessions = sqlx::query_as::<_, (Uuid, Uuid)>("select id, node_id from conversations where assistant_id = $1 and agent <> $2").bind(assistant_id).bind(chats::CHAT_AGENT).fetch_all(&state.pool).await?;
+pub async fn push_secrets(state: &AppState, holder_id: Uuid) -> ApiResult<()> {
+    let sessions = sqlx::query_as::<_, (Uuid, Uuid)>("select id, node_id from conversations where (assistant_id = $1 or id = $1) and agent <> $2").bind(holder_id).bind(chats::CHAT_AGENT).fetch_all(&state.pool).await?;
 
     for (conversation_id, node_id) in sessions {
         if !state.hub.has_session(node_id, conversation_id) {

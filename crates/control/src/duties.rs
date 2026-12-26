@@ -9,6 +9,8 @@ use crate::error::{ApiError, ApiResult};
 use crate::forges::{self, ForgeApi, RunQuery};
 use crate::goals::{FIVE_HOUR_WINDOW, WEEKLY_WINDOW};
 use crate::knowledge_access::Reader;
+use crate::mcp::approval;
+use crate::mcp::call::Caller;
 use crate::mcp::knowledge::round_pages;
 use crate::projects;
 use crate::state::AppState;
@@ -27,11 +29,15 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub const DUTY_ORIGIN: &str = "duty";
+const DEFAULT_WAKE_SECONDS: i32 = 7200;
+const SHORTEST_WAKE_SECONDS: i32 = 60;
 const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, coalesce((select p.title from knowledge_pages p where p.id = duties.role_page_id), role) as role, role_page_id, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer";
+const DUTY_COLUMNS: &str = "text, coalesce((select p.title from knowledge_pages p where p.id = duties.role_page_id), role) as role, role_page_id, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer, last_failed_at, last_failure, docker_approved_at is not null as docker";
+const HOLDERS: &str = "(select a.id, a.id as assistant_id, a.owner, a.conversation_id, a.name, a.archived_at from assistants a
+     union all select c.id, null::uuid, c.owner, c.id, c.title, c.archived_at from conversations c where c.assistant_id is null and c.side_kind is distinct from 'subagent')";
 
 #[derive(sqlx::FromRow)]
 struct Duty {
@@ -54,11 +60,22 @@ struct Duty {
     comment_write_up: bool,
     post_digest: bool,
     swarm_overseer: bool,
+    last_failed_at: Option<DateTime<Utc>>,
+    last_failure: Option<String>,
+    docker: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Holder {
+    id: Uuid,
+    assistant_id: Option<Uuid>,
+    owner: Uuid,
+    name: String,
 }
 
 #[derive(Deserialize)]
 pub struct PutDutyRequest {
-    text: String,
+    pub(crate) text: String,
     role: Option<String>,
     role_page_id: Option<Uuid>,
     wake_every_seconds: Option<i32>,
@@ -73,27 +90,43 @@ pub struct PutDutyRequest {
     swarm_overseer: Option<bool>,
 }
 
-async fn load(state: &AppState, assistant_id: Uuid) -> ApiResult<Option<Duty>> {
-    let duty = sqlx::query_as::<_, Duty>(sqlx::AssertSqlSafe(format!("select {DUTY_COLUMNS} from duties where assistant_id = $1"))).bind(assistant_id).fetch_optional(&state.pool).await?;
+async fn find_holder(state: &AppState, id: Uuid, owner: Uuid) -> ApiResult<Holder> {
+    let holder = sqlx::query_as::<_, Holder>(sqlx::AssertSqlSafe(format!("select h.id, h.assistant_id, h.owner, h.name from {HOLDERS} h where h.id = $1 and h.owner = $2"))).bind(id).bind(owner).fetch_optional(&state.pool).await?;
+
+    holder.ok_or_else(|| ApiError::not_found("That agent"))
+}
+
+async fn docker_of(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<bool>> {
+    let approved = sqlx::query_scalar::<_, bool>("select d.docker_approved_at is not null from conversations c join duties d on d.holder_id = coalesce(c.assistant_id, c.id) where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+    Ok(approved)
+}
+
+pub async fn holds_duty(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
+    Ok(docker_of(state, conversation_id).await?.is_some())
+}
+
+async fn load(state: &AppState, holder_id: Uuid) -> ApiResult<Option<Duty>> {
+    let duty = sqlx::query_as::<_, Duty>(sqlx::AssertSqlSafe(format!("select {DUTY_COLUMNS} from duties where holder_id = $1"))).bind(holder_id).fetch_optional(&state.pool).await?;
 
     Ok(duty)
 }
 
-async fn tokens_today(state: &AppState, assistant_id: Uuid) -> ApiResult<i64> {
+async fn tokens_today(state: &AppState, holder_id: Uuid) -> ApiResult<i64> {
     let tokens = sqlx::query_scalar::<_, i64>(
         "select coalesce(sum(u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens), 0)::bigint
          from usage_turns u join conversations c on c.id = u.conversation_id
-         where c.assistant_id = $1 and u.day = (now() at time zone 'utc')::date",
+         where (c.assistant_id = $1 or c.id = $1) and u.day = (now() at time zone 'utc')::date",
     )
-    .bind(assistant_id)
+    .bind(holder_id)
     .fetch_one(&state.pool)
     .await?;
 
     Ok(tokens)
 }
 
-async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
-    let Some(duty) = load(state, assistant_id).await? else {
+async fn shown(state: &AppState, holder_id: Uuid) -> ApiResult<Value> {
+    let Some(duty) = load(state, holder_id).await? else {
         return Ok(Value::Null);
     };
 
@@ -116,12 +149,15 @@ async fn shown(state: &AppState, assistant_id: Uuid) -> ApiResult<Value> {
         "comment_write_up": duty.comment_write_up,
         "post_digest": duty.post_digest,
         "swarm_overseer": duty.swarm_overseer,
-        "tokens_today": tokens_today(state, assistant_id).await?,
+        "last_failed_at": duty.last_failed_at,
+        "last_failure": duty.last_failure,
+        "docker": duty.docker,
+        "tokens_today": tokens_today(state, holder_id).await?,
     }))
 }
 
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
@@ -146,8 +182,8 @@ pub async fn create_for(state: &AppState, owner: Uuid, id: Uuid, text: &str, swa
     changed(state, &affected).await
 }
 
-async fn role_page_for(state: &AppState, owner: Uuid, assistant_id: Uuid, request: &PutDutyRequest) -> ApiResult<Option<RolePage>> {
-    let current = team_roles::page_of_duty(state, assistant_id).await?;
+async fn role_page_for(state: &AppState, owner: Uuid, holder_id: Uuid, request: &PutDutyRequest) -> ApiResult<Option<RolePage>> {
+    let current = team_roles::page_of_duty(state, holder_id).await?;
     let mut offered = current.into_iter().chain(team_roles::pages_of(state, owner).await?);
 
     match (request.role_page_id, request.role.as_deref()) {
@@ -158,10 +194,23 @@ async fn role_page_for(state: &AppState, owner: Uuid, assistant_id: Uuid, reques
 }
 
 pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PutDutyRequest>) -> ApiResult<Json<Value>> {
-    let assistant = assistants::find_owned(&state, id, user.id).await?;
-    let text = request.text.trim();
+    give(&state, user.id, id, request).await?;
 
-    if text.is_empty() {
+    Ok(Json(shown(&state, id).await?))
+}
+
+pub async fn check(state: &AppState, owner: Uuid, id: Uuid, request: &PutDutyRequest) -> ApiResult<String> {
+    let holder = find_holder(state, id, owner).await?;
+
+    if holder.assistant_id.is_none() && !holds_duty(state, id).await? && !crate::swarm::is_swarm_agent(state, id).await? {
+        return Err(ApiError::conflict("not_a_swarm_agent", format!("{} is not an agent of the Swarm, so it cannot hold a duty.", crate::message_proposals::label(id, &holder.name))));
+    }
+
+    if holder.assistant_id.is_none() && request.swarm_overseer == Some(true) {
+        return Err(ApiError::conflict("overseer_needs_an_assistant", "Only an assistant can be the overseer."));
+    }
+
+    if request.text.trim().is_empty() {
         return Err(ApiError::bad_request("duty_text_required", "Enter the duty this agent works on."));
     }
 
@@ -169,17 +218,27 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         return Err(ApiError::bad_request("wake_on_invalid", format!("A duty cannot wake on \"{kind}\". Choose from issue, push, ci_failure and dependency_release.")));
     }
 
+    if request.wake_every_seconds.is_some_and(|seconds| seconds < SHORTEST_WAKE_SECONDS) {
+        return Err(ApiError::bad_request("wake_interval_invalid", "Enter a wake interval of 60 seconds or more."));
+    }
+
     if let Some(project_ids) = &request.project_ids {
-        let owned = sqlx::query_scalar::<_, i64>("select count(*) from projects where owner = $1 and id = any($2)").bind(user.id).bind(project_ids).fetch_one(&state.pool).await?;
+        let owned = sqlx::query_scalar::<_, i64>("select count(*) from projects where owner = $1 and id = any($2)").bind(owner).bind(project_ids).fetch_one(&state.pool).await?;
 
         if owned != project_ids.len() as i64 {
             return Err(ApiError::bad_request("project_invalid", "Choose projects of your own for this duty."));
         }
     }
 
-    let role_page = role_page_for(&state, user.id, id, &request).await?;
+    Ok(holder.name)
+}
+
+pub async fn give(state: &AppState, owner: Uuid, id: Uuid, request: PutDutyRequest) -> ApiResult<()> {
+    let name = check(state, owner, id, &request).await?;
+    let text = request.text.trim();
+    let role_page = role_page_for(state, owner, id, &request).await?;
     let role = role_page.as_ref().map(|page| page.title.clone()).or(request.role);
-    let named = role.as_deref().unwrap_or(&assistant.name);
+    let named = role.as_deref().unwrap_or(&name);
     let branch_prefix = match request.branch_prefix.as_deref().map(str::trim) {
         Some(chosen) => {
             let chosen = format!("{}/", chosen.trim_end_matches('/'));
@@ -196,14 +255,14 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
 
     let mut tx = state.pool.begin().await?;
     let mut affected = match request.swarm_overseer {
-        Some(true) => release_overseer(&mut tx, user.id, id).await?,
+        Some(true) => release_overseer(&mut tx, owner, id).await?,
         _ => Vec::new(),
     };
 
     sqlx::query(
-        "insert into duties (assistant_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer, role_page_id)
-         values ($1, $2, $3, now(), 'started', coalesce($4, 7200), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true), $14, coalesce($15, false), $16)
-         on conflict (assistant_id) do update set text = excluded.text, role = excluded.role, role_page_id = excluded.role_page_id,
+        "insert into duties (assistant_id, conversation_id, text, role, sleep_until, wake_reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, comment_write_up, post_digest, owner, swarm_overseer, role_page_id)
+         values ((select id from assistants where id = $1), (select id from conversations where id = $1), $2, $3, now(), 'started', coalesce($4, $17), coalesce($5, 50), coalesce($6, 70), coalesce($7, 3000000), coalesce($8, '{}'), coalesce($9, '{}'), coalesce($10, $11), coalesce($12, true), coalesce($13, true), $14, coalesce($15, false), $16)
+         on conflict (holder_id) do update set text = excluded.text, role = excluded.role, role_page_id = excluded.role_page_id,
              wake_every_seconds = coalesce($4, duties.wake_every_seconds), five_hour_limit = coalesce($5, duties.five_hour_limit),
              weekly_limit = coalesce($6, duties.weekly_limit), daily_token_cap = coalesce($7, duties.daily_token_cap),
              wake_on = coalesce($8, duties.wake_on), project_ids = coalesce($9, duties.project_ids), branch_prefix = coalesce($10, duties.branch_prefix),
@@ -222,24 +281,39 @@ pub async fn put(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     .bind(default_prefix)
     .bind(request.comment_write_up)
     .bind(request.post_digest)
-    .bind(user.id)
+    .bind(owner)
     .bind(request.swarm_overseer)
     .bind(role_page.map(|page| page.id))
+    .bind(DEFAULT_WAKE_SECONDS)
     .execute(&mut *tx)
     .await?;
-    crate::swarm::settle_overseer(&mut tx, user.id).await?;
+    crate::swarm::settle_overseer(&mut tx, owner).await?;
     tx.commit().await?;
     affected.push(id);
-    assistants::push_secrets(&state, id).await?;
-    changed(&state, &affected).await?;
+    assistants::push_secrets(state, id).await?;
+    changed(state, &affected).await
+}
 
-    Ok(Json(shown(&state, id).await?))
+pub async fn wake_summary(state: &AppState, id: Uuid, request: &PutDutyRequest) -> ApiResult<String> {
+    let current = load(state, id).await?;
+    let every = request.wake_every_seconds.or(current.as_ref().map(|duty| duty.wake_every_seconds)).unwrap_or(DEFAULT_WAKE_SECONDS);
+    let kinds = request.wake_on.clone().or(current.map(|duty| duty.wake_on)).unwrap_or_default();
+    let timer = if every % 3600 == 0 { format!("every {} h", every / 3600) } else { format!("every {} min", every / 60) };
+    let named = kinds.iter().filter_map(|kind| match kind.as_str() {
+        "issue" => Some("a new issue or a comment on an issue"),
+        "push" => Some("a push to main"),
+        "ci_failure" => Some("a failed CI run on main"),
+        "dependency_release" => Some("a new release of a dependency"),
+        _ => None,
+    });
+
+    Ok(format!("Wakes {}", std::iter::once(timer).chain(named.map(|event| format!("on {event}"))).collect::<Vec<_>>().join(", ")))
 }
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
     let mut tx = state.pool.begin().await?;
-    sqlx::query("delete from duties where assistant_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("delete from duties where holder_id = $1").bind(id).execute(&mut *tx).await?;
     crate::swarm::settle_overseer(&mut tx, user.id).await?;
     tx.commit().await?;
     assistants::push_secrets(&state, id).await?;
@@ -249,7 +323,7 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
 }
 
 pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
     let Some(duty) = load(&state, id).await? else {
         return Err(ApiError::not_found("duty"));
     };
@@ -258,14 +332,14 @@ pub async fn run(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
         return Err(ApiError::conflict("round_running", "A round is running. Wait for it to end, or interrupt it, then run the duty again."));
     }
 
-    sqlx::query("update duties set state = 'sleeping', sleep_until = now(), wake_reason = 'run_now', reason = null, updated_at = now() where assistant_id = $1").bind(id).execute(&state.pool).await?;
+    sqlx::query("update duties set state = 'sleeping', sleep_until = now(), wake_reason = 'run_now', reason = null, updated_at = now() where holder_id = $1").bind(id).execute(&state.pool).await?;
     changed(&state, &[id]).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
 
 pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
     pause_for(&state, id).await?;
     crate::swarm_usage::stays_paused(&state, id).await?;
 
@@ -273,53 +347,109 @@ pub async fn pause(State(state): State<AppState>, user: AuthUser, Path(id): Path
 }
 
 pub async fn pause_for(state: &AppState, id: Uuid) -> ApiResult<()> {
-    sqlx::query(
+    let paused = sqlx::query_scalar::<_, Uuid>(
         "update duties set paused = true, state = case when state = 'working' then state else 'paused' end,
              sleep_until = case when state = 'working' then sleep_until else null end, updated_at = now()
-         where assistant_id = $1",
+         where holder_id = $1 returning holder_id",
     )
     .bind(id)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
-    changed(state, &[id]).await
+    changed(state, &paused).await
 }
 
 pub async fn resume(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
     resume_for(&state, id).await?;
 
     Ok(Json(shown(&state, id).await?))
 }
 
 pub async fn resume_for(state: &AppState, id: Uuid) -> ApiResult<()> {
-    sqlx::query(
+    let resumed = sqlx::query_scalar::<_, Uuid>(
         "update duties set paused = false, state = case when state = 'paused' then 'sleeping' else state end,
              sleep_until = case when state = 'paused' then now() else sleep_until end,
              wake_reason = case when state = 'paused' then 'resumed' else wake_reason end, updated_at = now()
-         where assistant_id = $1",
+         where holder_id = $1 returning holder_id",
     )
     .bind(id)
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
-    changed(state, &[id]).await
+    changed(state, &resumed).await
+}
+
+pub async fn request_docker(caller: &Caller<'_>, conversation_id: Uuid, reason: &str) -> ApiResult<Result<String, String>> {
+    let state = caller.state;
+    let found = sqlx::query_as::<_, (Uuid, String, bool, String, String)>(
+        "select d.holder_id, d.text, d.docker_approved_at is not null, n.name, n.version from conversations c join duties d on d.holder_id = coalesce(c.assistant_id, c.id) join nodes n on n.id = c.node_id where c.id = $1",
+    )
+    .bind(conversation_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((holder_id, text, approved, node, version)) = found else {
+        return Ok(Err("Only an agent on duty asks for Docker. This conversation holds no duty.".to_string()));
+    };
+
+    if approved {
+        return Ok(Ok("The person already allowed Docker for this duty.".to_string()));
+    }
+
+    if !crate::nodes::node_has(&version, crate::nodes::DUTY_DOCKER_SINCE) {
+        let (major, minor, patch) = crate::nodes::DUTY_DOCKER_SINCE;
+
+        return Ok(Err(format!("{node} needs Mycelium v{major}.{minor}.{patch} or newer to give a duty Docker.")));
+    }
+
+    let shown = json!({"duty": text, "node": node, "reason": reason, "allows": format!("This duty may use Docker on {node}, in every round until you remove the duty. An agent with Docker can read and change everything on {node}.")});
+
+    if let Err(refusal) = approval::approved(caller, "request_duty_docker", &shown).await? {
+        return Ok(Err(refusal));
+    }
+
+    let allowed = sqlx::query("update duties set docker_approved_at = now() where holder_id = $1 and text = $2").bind(holder_id).bind(&text).execute(&state.pool).await?;
+
+    if allowed.rows_affected() == 0 {
+        return Ok(Err("The duty changed while the person was deciding, so Docker was not allowed. Ask again if the new duty needs it.".to_string()));
+    }
+
+    assistants::push_secrets(state, holder_id).await?;
+    changed(state, &[holder_id]).await?;
+
+    Ok(Ok("The person allowed Docker for this duty. It works from the next round.".to_string()))
+}
+
+pub async fn change_from_agent(state: &AppState, owner: Uuid, holder_id: Uuid, mut request: PutDutyRequest) -> ApiResult<()> {
+    if let Some(current) = load(state, holder_id).await? {
+        request.role = request.role.or(current.role);
+        request.role_page_id = request.role_page_id.or(current.role_page_id);
+    }
+
+    sqlx::query("update duties set docker_approved_at = null where holder_id = $1").bind(holder_id).execute(&state.pool).await?;
+
+    give(state, owner, holder_id, request).await
 }
 
 pub async fn locked_down_env(state: &AppState, conversation_id: Uuid) -> ApiResult<Vec<(String, String)>> {
-    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
-
-    if !team_agent {
+    let docker = docker_of(state, conversation_id).await?;
+    let Some(docker) = docker else {
         return Ok(Vec::new());
-    }
+    };
+    let without_docker = Some(("DOCKER_HOST", "unix:///nonexistent/mycelium-team-agent")).filter(|_| !docker);
 
-    Ok(locked_down_vars().into_iter().map(|(name, value)| (name.to_string(), value.to_string())).collect())
+    Ok(locked_down_vars().into_iter().chain(without_docker).map(|(name, value)| (name.to_string(), value.to_string())).collect())
 }
 
-pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -> ApiResult<bool> {
-    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+#[derive(Default)]
+pub struct Sandbox {
+    pub on: bool,
+    pub docker: bool,
+}
 
-    if !team_agent {
-        return Ok(false);
-    }
+pub async fn sandbox_for(state: &AppState, conversation_id: Uuid, node_id: Uuid) -> ApiResult<Sandbox> {
+    let docker = docker_of(state, conversation_id).await?;
+    let Some(docker) = docker else {
+        return Ok(Sandbox::default());
+    };
 
     let (name, version, os) = sqlx::query_as::<_, (String, String, String)>("select name, version, os from nodes where id = $1").bind(node_id).fetch_one(&state.pool).await?;
 
@@ -337,15 +467,15 @@ pub async fn sandboxed(state: &AppState, conversation_id: Uuid, node_id: Uuid) -
         return Err(ApiError::conflict("node_outdated", format!("{name} needs Mycelium v{major}.{minor}.{patch} or newer to sandbox a team agent, so its session was not started. Update the node, then try again.")));
     }
 
-    Ok(true)
+    Ok(Sandbox { on: true, docker: docker && crate::nodes::node_has(&version, crate::nodes::DUTY_DOCKER_SINCE) })
 }
 
 pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uuid, branch: Option<&str>, stale: bool, summary: &str, write_up: &str, write_up_entry_id: Option<Uuid>) -> ApiResult<()> {
     let recorded = sqlx::query_scalar::<_, Uuid>(
-        "insert into duty_results (assistant_id, issue_id, branch, state, summary, write_up, write_up_entry_id)
-         select c.assistant_id, $2, $3, case when $3::text is null then 'write_up' when $6 then 'stale' else 'ready' end, $4, $7, $5 from conversations c where c.id = $1 and c.assistant_id is not null
-         on conflict (assistant_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up = excluded.write_up, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
-         returning assistant_id",
+        "insert into duty_results (assistant_id, conversation_id, issue_id, branch, state, summary, write_up, write_up_entry_id)
+         select d.assistant_id, d.conversation_id, $2, $3, case when $3::text is null then 'write_up' when $6 then 'stale' else 'ready' end, $4, $7, $5 from conversations c join duties d on d.holder_id = coalesce(c.assistant_id, c.id) where c.id = $1
+         on conflict (holder_id, issue_id) do update set branch = excluded.branch, state = excluded.state, summary = excluded.summary, write_up = excluded.write_up, write_up_entry_id = excluded.write_up_entry_id, updated_at = now()
+         returning holder_id",
     )
     .bind(conversation_id)
     .bind(issue_id)
@@ -362,9 +492,9 @@ pub async fn record_result(state: &AppState, conversation_id: Uuid, issue_id: Uu
 }
 
 pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    assistants::find_owned(&state, id, user.id).await?;
+    find_holder(&state, id, user.id).await?;
     let rows = sqlx::query_as::<_, (Uuid, i32, String, Option<String>, Option<String>, String, String, String, Option<Uuid>, DateTime<Utc>)>(
-        "select i.id, i.number, i.title, p.name, r.branch, r.state, r.summary, r.write_up, r.write_up_entry_id, r.updated_at from duty_results r join group_issues i on i.id = r.issue_id left join projects p on p.id = i.project_id where r.assistant_id = $1 and i.closed_at is null order by r.updated_at desc, i.number desc",
+        "select i.id, i.number, i.title, p.name, r.branch, r.state, r.summary, r.write_up, r.write_up_entry_id, r.updated_at from duty_results r join group_issues i on i.id = r.issue_id left join projects p on p.id = i.project_id where r.holder_id = $1 and i.closed_at is null order by r.updated_at desc, i.number desc",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -378,9 +508,9 @@ pub async fn results(State(state): State<AppState>, user: AuthUser, Path(id): Pa
 }
 
 pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, issue_id)): Path<(Uuid, Uuid)>, Json(request): Json<StartWorkspaceRequest>) -> ApiResult<(StatusCode, Json<Conversation>)> {
-    let assistant = assistants::find_owned(&state, id, user.id).await?;
+    let holder = find_holder(&state, id, user.id).await?;
     let found = sqlx::query_as::<_, (i32, String, Option<Uuid>, Option<String>, String)>(
-        "select i.number, i.title, i.project_id, r.branch, r.write_up from duty_results r join group_issues i on i.id = r.issue_id where r.assistant_id = $1 and r.issue_id = $2",
+        "select i.number, i.title, i.project_id, r.branch, r.write_up from duty_results r join group_issues i on i.id = r.issue_id where r.holder_id = $1 and r.issue_id = $2",
     )
     .bind(id)
     .bind(issue_id)
@@ -399,7 +529,7 @@ pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, is
     let project = projects::find_owned(&state, project_id, user.id).await?;
     let checkout = project.oldest_checkout()?;
     let cwd = worktrees::for_remote_branch(&state, checkout, &branch).await?;
-    let prompt = format!("Pick up #{number} {title}: {} prepared {branch}.\n\n{}", assistant.name, write_up.trim());
+    let prompt = format!("Pick up #{number} {title}: {} prepared {branch}.\n\n{}", holder.name, write_up.trim());
     let start = CreateConversationRequest { mode: None, config: None, account: None, node_id: checkout.node_id, agent: request.agent, cwd, project_id: None, branch: None, worktree_path: None, title: Some(format!("#{number} {title}")), prompt: Some(prompt), parent_id: None, side_kind: None, model: None, routing: None, client_id: None };
     let conversation = conversations::start(&state, user.id, start).await?;
 
@@ -407,13 +537,13 @@ pub async fn pick_up(State(state): State<AppState>, user: AuthUser, Path((id, is
 }
 
 pub async fn submission_settings(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<(String, bool)>> {
-    let settings = sqlx::query_as::<_, (String, bool)>("select d.branch_prefix, d.comment_write_up from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+    let settings = sqlx::query_as::<_, (String, bool)>("select d.branch_prefix, d.comment_write_up from conversations c join duties d on d.holder_id = coalesce(c.assistant_id, c.id) where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
     Ok(settings)
 }
 
 pub async fn branch_prefix(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
-    let prefix = sqlx::query_scalar::<_, String>("select d.branch_prefix from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+    let prefix = sqlx::query_scalar::<_, String>("select d.branch_prefix from conversations c join duties d on d.holder_id = coalesce(c.assistant_id, c.id) where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
 
     Ok(prefix)
 }
@@ -460,49 +590,77 @@ pub async fn forge_write_refusal(state: &AppState, conversation_id: Option<Uuid>
         return Ok(None);
     }
 
-    let team_agent = sqlx::query_scalar::<_, bool>("select exists (select 1 from conversations c join duties d on d.assistant_id = c.assistant_id where c.id = $1)").bind(conversation_id).fetch_one(&state.pool).await?;
+    let team_agent = holds_duty(state, conversation_id).await?;
 
     Ok(team_agent.then(|| format!("Team agents only prepare work, so {} refused {tool}: they never comment on a forge, open pull or merge requests, or change a repository through it. Push your branch through Mycelium and put the write-up on the Mycelium issue instead.", server.name)))
 }
 
 pub async fn plan_changed(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
-    let assistant_ids = sqlx::query_scalar::<_, Uuid>("select d.assistant_id from duties d join assistants a on a.id = d.assistant_id where a.conversation_id = $1").bind(conversation_id).fetch_all(&state.pool).await?;
+    let holders = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!("select d.holder_id from duties d join {HOLDERS} h on h.id = d.holder_id where h.conversation_id = $1"))).bind(conversation_id).fetch_all(&state.pool).await?;
 
-    changed(state, &assistant_ids).await
+    changed(state, &holders).await
 }
 
-pub async fn changed(state: &AppState, assistant_ids: &[Uuid]) -> ApiResult<()> {
-    let owners = sqlx::query_as::<_, (Uuid, Uuid)>("select id, owner from assistants where id = any($1)").bind(assistant_ids).fetch_all(&state.pool).await?;
+pub async fn changed(state: &AppState, holder_ids: &[Uuid]) -> ApiResult<()> {
+    let holders = sqlx::query_as::<_, Holder>(sqlx::AssertSqlSafe(format!("select h.id, h.assistant_id, h.owner, h.name from {HOLDERS} h where h.id = any($1)"))).bind(holder_ids).fetch_all(&state.pool).await?;
 
-    for (assistant_id, owner) in owners {
-        state.publish(Some(owner), StreamMessage::DutyChanged { assistant_id });
-        crate::swarm::changed(state, owner);
-        crate::assistants::publish(state, owner, assistant_id).await?;
+    for holder in holders {
+        state.publish(Some(holder.owner), StreamMessage::DutyChanged { assistant_id: holder.id });
+        crate::swarm::changed(state, holder.owner);
+
+        if let Some(assistant_id) = holder.assistant_id {
+            assistants::publish(state, holder.owner, assistant_id).await?;
+        }
     }
 
     Ok(())
 }
 
 pub async fn round_ended(state: &AppState, conversation_id: Uuid) -> ApiResult<()> {
-    let ended = sqlx::query_scalar::<_, Uuid>(
+    finish_round(state, conversation_id, None).await
+}
+
+pub async fn round_failed(state: &AppState, conversation_id: Uuid, failure: &str) -> ApiResult<()> {
+    finish_round(state, conversation_id, Some(failure)).await
+}
+
+async fn finish_round(state: &AppState, conversation_id: Uuid, failure: Option<&str>) -> ApiResult<()> {
+    let mut tx = state.pool.begin().await?;
+    let finished = sqlx::query_as::<_, (Uuid, Uuid)>(sqlx::AssertSqlSafe(format!(
         "update duties d set state = case when d.paused then 'paused' else 'sleeping' end,
              sleep_until = case when d.paused then null when d.pending_wake is not null then now() else now() + make_interval(secs => d.wake_every_seconds) end,
              wake_reason = case when d.paused then null when d.pending_wake is not null then 'event' else 'timer' end,
-             wake_detail = case when d.paused then null else d.pending_wake end, pending_wake = null, round_started_at = null, updated_at = now()
-         from assistants a
-         where a.id = d.assistant_id and a.conversation_id = $1 and d.state = 'working'
-         returning d.assistant_id",
-    )
+             wake_detail = case when d.paused then null else d.pending_wake end, pending_wake = null, round_started_at = null,
+             last_failure = $2, last_failed_at = case when $2 is not null then now() end, updated_at = now()
+         from {HOLDERS} h
+         where h.id = d.holder_id and h.conversation_id = $1 and d.state = 'working'
+           and ($2 is not null or not exists (select 1 from queued_prompts q where q.conversation_id = $1 and q.origin = $3))
+         returning d.holder_id, h.owner"
+    )))
     .bind(conversation_id)
-    .fetch_all(&state.pool)
+    .bind(failure)
+    .bind(DUTY_ORIGIN)
+    .fetch_all(&mut *tx)
     .await?;
-    changed(state, &ended).await?;
+    let dropped = match failure.filter(|_| !finished.is_empty()) {
+        Some(_) => sqlx::query("delete from queued_prompts where conversation_id = $1 and origin = $2").bind(conversation_id).bind(DUTY_ORIGIN).execute(&mut *tx).await?.rows_affected(),
+        None => 0,
+    };
+    tx.commit().await?;
 
-    Ok(())
+    if dropped > 0 {
+        for (_, owner) in &finished {
+            crate::store::publish_queue(state, *owner, conversation_id).await?;
+        }
+    }
+
+    let holders: Vec<Uuid> = finished.into_iter().map(|(holder_id, _)| holder_id).collect();
+
+    changed(state, &holders).await
 }
 
 pub async fn wake_for(state: &AppState, owner: Uuid, project_ids: &[Uuid], kind: &str, detail: &str) -> ApiResult<()> {
-    let watching = sqlx::query_scalar::<_, Uuid>("select d.assistant_id from duties d join assistants a on a.id = d.assistant_id where a.owner = $1 and d.project_ids && $2 and $3 = any(d.wake_on)")
+    let watching = sqlx::query_scalar::<_, Uuid>("select d.holder_id from duties d where d.owner = $1 and d.project_ids && $2 and $3 = any(d.wake_on)")
         .bind(owner)
         .bind(project_ids)
         .bind(kind)
@@ -512,8 +670,8 @@ pub async fn wake_for(state: &AppState, owner: Uuid, project_ids: &[Uuid], kind:
     wake_duties(state, &watching, detail).await
 }
 
-async fn wake_duties(state: &AppState, assistant_ids: &[Uuid], detail: &str) -> ApiResult<()> {
-    let woken = sqlx::query_scalar::<_, Uuid>(
+async fn wake_duties(state: &AppState, holder_ids: &[Uuid], detail: &str) -> ApiResult<()> {
+    let woken = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
         "update duties d set
              sleep_until = case when d.state in ('sleeping', 'waiting_for_quota') then now() else d.sleep_until end,
              wake_detail = case when d.state not in ('sleeping', 'waiting_for_quota') then d.wake_detail
@@ -521,11 +679,11 @@ async fn wake_duties(state: &AppState, assistant_ids: &[Uuid], detail: &str) -> 
              wake_reason = case when d.state in ('sleeping', 'waiting_for_quota') then 'event' else d.wake_reason end,
              pending_wake = case when d.state = 'working' then coalesce(d.pending_wake || E'\\n', '') || $2 else d.pending_wake end,
              updated_at = now()
-         from assistants a
-         where a.id = d.assistant_id and a.archived_at is null and d.assistant_id = any($1) and not d.paused
-         returning d.assistant_id",
-    )
-    .bind(assistant_ids)
+         from {HOLDERS} h
+         where h.id = d.holder_id and h.archived_at is null and d.holder_id = any($1) and not d.paused
+         returning d.holder_id"
+    )))
+    .bind(holder_ids)
     .bind(detail)
     .fetch_all(&state.pool)
     .await?;
@@ -535,25 +693,25 @@ async fn wake_duties(state: &AppState, assistant_ids: &[Uuid], detail: &str) -> 
 }
 
 async fn retest_after_push(state: &AppState, owner: Uuid, project_ids: &[Uuid], moved: &str) -> ApiResult<()> {
-    let retesting = sqlx::query_as::<_, (Uuid, String)>(
+    let retesting = sqlx::query_as::<_, (Uuid, String)>(sqlx::AssertSqlSafe(format!(
         "update duty_results r set state = 'retesting', updated_at = now()
-         from group_issues i, assistants a
-         where i.id = r.issue_id and a.id = r.assistant_id and a.owner = $1 and i.project_id = any($2) and r.branch is not null and r.state in ('ready', 'stale')
-         returning r.assistant_id, r.branch",
-    )
+         from group_issues i, {HOLDERS} h
+         where i.id = r.issue_id and h.id = r.holder_id and h.owner = $1 and i.project_id = any($2) and r.branch is not null and r.state in ('ready', 'stale')
+         returning r.holder_id, r.branch"
+    )))
     .bind(owner)
     .bind(project_ids)
     .fetch_all(&state.pool)
     .await?;
     let mut by_agent: std::collections::BTreeMap<Uuid, Vec<String>> = std::collections::BTreeMap::new();
 
-    for (assistant_id, branch) in retesting {
-        by_agent.entry(assistant_id).or_default().push(branch);
+    for (holder_id, branch) in retesting {
+        by_agent.entry(holder_id).or_default().push(branch);
     }
 
-    for (assistant_id, branches) in by_agent {
+    for (holder_id, branches) in by_agent {
         let detail = format!("{moved} Rebase these prepared branches on it and test them again: {}. Then submit each result again with submit_result, with stale set to true when the rebase conflicts or the tests fail.", branches.join(", "));
-        wake_duties(state, &[assistant_id], &detail).await?;
+        wake_duties(state, &[holder_id], &detail).await?;
     }
 
     Ok(())
@@ -576,16 +734,16 @@ pub async fn post_digests_regularly(state: AppState) {
 }
 
 async fn post_digests(state: &AppState) -> ApiResult<()> {
-    let due = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>)>(
-        "select d.assistant_id, a.owner, a.conversation_id, a.name, coalesce(d.digest_posted_at, d.created_at) from duties d join assistants a on a.id = d.assistant_id
-         where a.archived_at is null and a.conversation_id is not null and d.post_digest and (d.digest_posted_at is null or d.digest_posted_at <= now() - make_interval(secs => $1))",
-    )
+    let due = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>)>(sqlx::AssertSqlSafe(format!(
+        "select d.holder_id, h.owner, h.conversation_id, h.name, coalesce(d.digest_posted_at, d.created_at) from duties d join {HOLDERS} h on h.id = d.holder_id
+         where h.archived_at is null and h.conversation_id is not null and d.post_digest and (d.digest_posted_at is null or d.digest_posted_at <= now() - make_interval(secs => $1))"
+    )))
     .bind(state.config.duty_digest_interval.as_secs_f64())
     .fetch_all(&state.pool)
     .await?;
 
-    for (assistant_id, owner, conversation_id, name, since) in due {
-        let counts = sqlx::query_as::<_, (String, i64)>("select state, count(*) from duty_results where assistant_id = $1 and updated_at > $2 group by state").bind(assistant_id).bind(since).fetch_all(&state.pool).await?;
+    for (holder_id, owner, conversation_id, name, since) in due {
+        let counts = sqlx::query_as::<_, (String, i64)>("select state, count(*) from duty_results where holder_id = $1 and updated_at > $2 group by state").bind(holder_id).bind(since).fetch_all(&state.pool).await?;
         let count_of = |wanted: &str| counts.iter().find(|(found, _)| found == wanted).map_or(0, |(_, count)| *count);
         let parts: Vec<String> = [("ready", "ready for you", "ready for you"), ("retesting", "retesting", "retesting"), ("stale", "stale", "stale"), ("write_up", "write-up", "write-ups")]
             .into_iter()
@@ -602,7 +760,7 @@ async fn post_digests(state: &AppState) -> ApiResult<()> {
 
         let message = format!("{name} since its last digest: {}.", parts.join(", "));
         crate::inbox_feed::post_from_agent(state, owner, conversation_id, &json!({"message": message})).await?.map_err(ApiError::internal)?;
-        sqlx::query("update duties set digest_posted_at = now() where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+        sqlx::query("update duties set digest_posted_at = now() where holder_id = $1").bind(holder_id).execute(&state.pool).await?;
     }
 
     Ok(())
@@ -813,7 +971,7 @@ async fn latest_version(state: &AppState, ecosystem: &str, name: &str) -> Option
 async fn check_forges(state: &AppState) -> ApiResult<()> {
     let repositories = sqlx::query_as::<_, (Uuid, Uuid, String)>(
         "select distinct p.owner, p.forge_id, p.repository from duties d join projects p on p.id = any(d.project_ids)
-         where not d.paused and p.forge_id is not null and p.repository is not null and (d.wake_on && array['issue', 'push', 'ci_failure'] or exists (select 1 from duty_results r where r.assistant_id = d.assistant_id and r.branch is not null))",
+         where not d.paused and p.forge_id is not null and p.repository is not null and (d.wake_on && array['issue', 'push', 'ci_failure'] or exists (select 1 from duty_results r where r.holder_id = d.holder_id and r.branch is not null))",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -881,23 +1039,23 @@ async fn check_forge(state: &AppState, owner: Uuid, forge_id: Uuid, repository: 
 async fn start_due(state: &AppState) -> ApiResult<()> {
     let due = sqlx::query_as::<_, (Uuid, Option<String>)>(sqlx::AssertSqlSafe(format!(
         "update duties set state = 'working', round_started_at = now(), updated_at = now()
-         where assistant_id in (
-             select assistant_id from duties
-             where state in ('sleeping', 'waiting_for_quota') and (not paused or wake_reason = 'run_now') and sleep_until <= now()
-             order by sleep_until limit {DUE_BATCH} for update skip locked)
-         returning assistant_id, wake_reason",
+         where holder_id in (
+             select d.holder_id from duties d join {HOLDERS} h on h.id = d.holder_id
+             where h.archived_at is null and d.state in ('sleeping', 'waiting_for_quota') and (not d.paused or d.wake_reason = 'run_now') and d.sleep_until <= now()
+             order by d.sleep_until limit {DUE_BATCH} for update of d skip locked)
+         returning holder_id, wake_reason",
     )))
     .fetch_all(&state.pool)
     .await?;
 
-    let started: Vec<Uuid> = due.iter().map(|(assistant_id, _)| *assistant_id).collect();
+    let started: Vec<Uuid> = due.iter().map(|(holder_id, _)| *holder_id).collect();
 
-    for (assistant_id, wake_reason) in due {
-        if let Err(error) = start_round(state, assistant_id, wake_reason.as_deref()).await {
+    for (holder_id, wake_reason) in due {
+        if let Err(error) = start_round(state, holder_id, wake_reason.as_deref()).await {
             let cause = error.into_cause();
-            tracing::warn!("could not start a round of the duty of assistant {assistant_id}: {cause}");
-            sqlx::query("update duties set state = 'sleeping', reason = $2, sleep_until = now() + make_interval(secs => wake_every_seconds), round_started_at = null where assistant_id = $1")
-                .bind(assistant_id)
+            tracing::warn!("could not start a round of the duty of {holder_id}: {cause}");
+            sqlx::query("update duties set state = 'sleeping', reason = $2, last_failure = $2, last_failed_at = now(), sleep_until = now() + make_interval(secs => wake_every_seconds), round_started_at = null where holder_id = $1")
+                .bind(holder_id)
                 .bind(cause.to_string())
                 .execute(&state.pool)
                 .await?;
@@ -909,14 +1067,14 @@ async fn start_due(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&str>) -> ApiResult<()> {
-    let Some(duty) = load(state, assistant_id).await? else {
+async fn start_round(state: &AppState, holder_id: Uuid, wake_reason: Option<&str>) -> ApiResult<()> {
+    let Some(duty) = load(state, holder_id).await? else {
         return Ok(());
     };
 
-    if let Some(reason) = quota_shut(state, assistant_id, &duty).await? {
-        sqlx::query("update duties set state = 'waiting_for_quota', reason = $2, sleep_until = now() + make_interval(secs => $3), round_started_at = null, updated_at = now() where assistant_id = $1")
-            .bind(assistant_id)
+    if let Some(reason) = quota_shut(state, holder_id, &duty).await? {
+        sqlx::query("update duties set state = 'waiting_for_quota', reason = $2, sleep_until = now() + make_interval(secs => $3), round_started_at = null, updated_at = now() where holder_id = $1")
+            .bind(holder_id)
             .bind(reason)
             .bind(QUOTA_RECHECK_SECONDS as f64)
             .execute(&state.pool)
@@ -925,14 +1083,13 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         return Ok(());
     }
 
-    let session = sqlx::query_as::<_, (Uuid, Uuid)>("select c.id, c.node_id from assistants a join conversations c on c.id = a.conversation_id where a.id = $1 and c.agent <> $2").bind(assistant_id).bind(CHAT_AGENT).fetch_optional(&state.pool).await?;
+    let session = sqlx::query_as::<_, (Uuid, Uuid)>(sqlx::AssertSqlSafe(format!("select c.id, c.node_id from {HOLDERS} h join conversations c on c.id = h.conversation_id where h.id = $1 and c.agent <> $2"))).bind(holder_id).bind(CHAT_AGENT).fetch_optional(&state.pool).await?;
 
     if let Some((conversation_id, node_id)) = session {
-        sandboxed(state, conversation_id, node_id).await?;
+        sandbox_for(state, conversation_id, node_id).await?;
     }
 
-    sqlx::query("update duties set reason = null, wake_detail = null where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
-    let (owner, group_id) = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(assistant_id).fetch_one(&state.pool).await?;
+    sqlx::query("update duties set reason = null, wake_detail = null where holder_id = $1").bind(holder_id).execute(&state.pool).await?;
     let why = match wake_reason {
         Some("started") => "Duty started.".to_string(),
         Some("run_now") => "Run now.".to_string(),
@@ -940,8 +1097,23 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         Some("event") => format!("Woken by:\n{}", duty.wake_detail.as_deref().unwrap_or_default()),
         _ => "Woken by its timer.".to_string(),
     };
+    let role = match (team_roles::page_of_duty(state, holder_id).await?, &duty.role) {
+        (Some(page), _) => format!("\n\nYour role, read from the knowledge base at {} for this round:\n\n{}", page.path, page.body.trim()),
+        (None, Some(name)) => format!("\n\nYour role {name} has no page in the knowledge base, so work from the duty alone this round."),
+        (None, None) => String::new(),
+    };
+    let duty_text = format!("A round of your duty. {why}\n\nDuty: {}{role}", duty.text);
+    let closing = "Work on it for this round, then end your turn. The next round starts on its own.";
+    let prompt = |text: String| PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() };
+    let assistant = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(holder_id).fetch_optional(&state.pool).await?;
+    let Some((owner, group_id)) = assistant else {
+        let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(holder_id).fetch_one(&state.pool).await?;
+        crate::prompts::send(state, owner, holder_id, prompt(format!("{duty_text}\n\n{closing}"))).await?;
+
+        return Ok(());
+    };
     let journal = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>("select path, updated_at from assistant_files where assistant_id = $1 and starts_with(path, 'journal/') order by updated_at desc limit $2")
-        .bind(assistant_id)
+        .bind(holder_id)
         .bind(JOURNAL_LISTED)
         .fetch_all(&state.pool)
         .await?;
@@ -950,12 +1122,7 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         true => String::new(),
         false => format!("\n\nJournal files, newest first:{listed}"),
     };
-    let role = match (team_roles::page_of_duty(state, assistant_id).await?, &duty.role) {
-        (Some(page), _) => format!("\n\nYour role, read from the knowledge base at {} for this round:\n\n{}", page.path, page.body.trim()),
-        (None, Some(name)) => format!("\n\nYour role {name} has no page in the knowledge base, so work from the duty alone this round."),
-        (None, None) => String::new(),
-    };
-    let board = crate::swarm::round_board(state, owner, assistant_id, duty.swarm_overseer).await?;
+    let board = crate::swarm::round_board(state, owner, holder_id, duty.swarm_overseer).await?;
     let pages = match &board {
         Some(_) => round_pages(state, owner, Reader { sees_all: false, group_id }, &duty.text).await?,
         None => String::new(),
@@ -966,24 +1133,23 @@ async fn start_round(state: &AppState, assistant_id: Uuid, wake_reason: Option<&
         false => String::new(),
     };
     let text = format!(
-        "{pages}A round of your duty. {why}\n\nDuty: {}{role}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\nWork on it for this round, then end your turn. The next round starts on its own.",
-        duty.text
+        "{pages}{duty_text}\n\nYour journal keeps one file per issue in your storage, at journal/<project>/<issue>.md. Before working on an issue, read its journal file with assistant_read_file. After, add what you tried and how it ended with assistant_write_file, so no later round repeats a dead end.{journal}{board}{usage}\n\n{closing}"
     );
 
-    assistants::wake(state, owner, assistant_id, PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() }, &StartOverrides::default()).await?;
+    assistants::wake(state, owner, holder_id, prompt(text), &StartOverrides::default()).await?;
 
     Ok(())
 }
 
-async fn quota_shut(state: &AppState, assistant_id: Uuid, duty: &Duty) -> ApiResult<Option<String>> {
-    let used_today = tokens_today(state, assistant_id).await?;
+async fn quota_shut(state: &AppState, holder_id: Uuid, duty: &Duty) -> ApiResult<Option<String>> {
+    let used_today = tokens_today(state, holder_id).await?;
 
     if used_today >= duty.daily_token_cap {
         return Ok(Some(format!("{} tokens used today, over this duty's daily cap of {}.", grouped(used_today), grouped(duty.daily_token_cap))));
     }
 
-    let session = sqlx::query_as::<_, (Uuid, String, Option<String>)>("select c.node_id, c.agent, c.account from assistants a join conversations c on c.id = a.conversation_id where a.id = $1")
-        .bind(assistant_id)
+    let session = sqlx::query_as::<_, (Uuid, String, Option<String>)>(sqlx::AssertSqlSafe(format!("select c.node_id, c.agent, c.account from {HOLDERS} h join conversations c on c.id = h.conversation_id where h.id = $1")))
+        .bind(holder_id)
         .fetch_optional(&state.pool)
         .await?;
     let Some((node_id, agent, account)) = session.filter(|(_, agent, _)| agent != CHAT_AGENT) else {

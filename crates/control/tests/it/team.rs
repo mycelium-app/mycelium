@@ -73,6 +73,11 @@ pub(crate) async fn end_turn(server: &Server, link: &mut NodeLink, conversation:
     link.barrier(conversation, seq + 1).await;
 }
 
+pub(crate) async fn fail_session(server: &Server, link: &mut NodeLink, conversation: Uuid, message: &str) {
+    let seq = server.events(conversation).await.iter().filter_map(|event| event["seq"].as_i64()).max().unwrap_or(0) + 1;
+    link.send(NodeToControl::SessionFailed { conversation_id: conversation, seq, message: message.into() }).await;
+}
+
 pub(crate) async fn next_prompt(link: &mut NodeLink, conversation: Uuid) -> String {
     next_matching(link, |message| match message {
         ControlToNode::Prompt { conversation_id, text, .. } if *conversation_id == conversation => Some(text.clone()),
@@ -114,7 +119,7 @@ pub(crate) async fn expect_round(link: &mut NodeLink, conversation: Uuid) -> Str
 }
 
 pub(crate) async fn wake_now(server: &Server, agent: &TeamAgent) {
-    sqlx::query("update duties set sleep_until = now() where assistant_id = $1::uuid").bind(&agent.id).execute(&server.pool).await.unwrap();
+    sqlx::query("update duties set sleep_until = now() where holder_id = $1::uuid").bind(&agent.id).execute(&server.pool).await.unwrap();
 }
 
 pub(crate) async fn report_windows(link: &mut NodeLink, five_hour: f64, weekly: f64) {
@@ -179,6 +184,33 @@ async fn interrupting_a_round_ends_only_that_round_and_the_duty_sleeps_until_the
     assert!(duty["sleep_until"].is_string(), "{duty}");
     wake_now(&server, &agent).await;
     expect_round(&mut link, agent.conversation).await;
+}
+
+#[tokio::test]
+async fn a_round_whose_session_fails_ends_with_the_failure_shown_and_the_next_round_still_starts() {
+    let server = fast_server().await;
+    let mut link = server.online_node_as("laptop", SANDBOXING_NODE).await;
+    let agent = team_agent(&server, &mut link).await;
+    put_duty(&server, &agent, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+    expect_round(&mut link, agent.conversation).await;
+
+    fail_session(&server, &mut link, agent.conversation, "API Error: 400 invalid request").await;
+
+    let failed = duty_reaches(&server, &agent, "sleeping").await;
+    assert_eq!(failed["last_failure"], "API Error: 400 invalid request", "{failed}");
+    assert!(failed["last_failed_at"].is_string(), "{failed}");
+    let until: chrono::DateTime<chrono::Utc> = failed["sleep_until"].as_str().unwrap().parse().unwrap();
+    assert!(until - chrono::Utc::now() > chrono::Duration::minutes(55), "{failed}");
+
+    wake_now(&server, &agent).await;
+    let started = next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    assert_eq!(started, ());
+    link.start_session(agent.conversation, "acp-2").await;
+    expect_round(&mut link, agent.conversation).await;
+    end_turn(&server, &mut link, agent.conversation, "end_turn").await;
+
+    let recovered = duty_reaches(&server, &agent, "sleeping").await;
+    assert_eq!((&recovered["last_failure"], &recovered["last_failed_at"]), (&Value::Null, &Value::Null), "{recovered}");
 }
 
 #[tokio::test]

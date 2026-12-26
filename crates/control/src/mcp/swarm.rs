@@ -31,7 +31,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_start_agent",
-            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. An agent of the swarm starts it at once; from a conversation the person works in directly, the person approves a card first. This conversation manages it, and the start goes on the swarm board. Agents started this way can start more, and they count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder.",
+            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. An agent of the swarm starts it at once; from a conversation the person works in directly, the person approves a card first. This conversation manages it, and the start goes on the swarm board. Agents started this way can start more, and they count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder. To give the new agent a duty, call swarm_set_duty with the id this returns; to give it a schedule, call propose_schedule with that id as agent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -44,6 +44,32 @@ pub fn definitions() -> Value {
                     "reason": {"type": "string", "description": "Why the swarm needs this agent, shown on the board."},
                 },
                 "required": ["title", "prompt", "reason"],
+            },
+        },
+        {
+            "name": "swarm_set_duty",
+            "description": "As the overseer, propose the standing duty of a swarm agent, when it starts or later. The agent works on it in rounds that start on their own, and a failed round never stops the next one. The person approves it on a card first and nothing changes before. An agent on duty runs in the sandbox, without Docker. It replaces the duty the agent holds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "conversation": {"type": "string", "description": "The id of the agent's conversation, as swarm_start_agent returned it, or its exact title."},
+                    "duty": {"type": "string", "description": "What the agent does in every round. Write it so it makes sense without this conversation."},
+                    "wake_every_seconds": {"type": "integer", "minimum": 60, "description": "How long it sleeps after a round when nothing else wakes it. Defaults to 7200."},
+                    "wake_on": {"type": "array", "items": {"type": "string", "enum": ["issue", "push", "ci_failure", "dependency_release"]}, "description": "Events in its projects that wake it early."},
+                    "projects": {"type": "array", "items": {"type": "string"}, "description": "The names or ids of the projects whose events wake it."},
+                },
+                "required": ["conversation", "duty"],
+            },
+        },
+        {
+            "name": "request_duty_docker",
+            "description": "Agents on duty only. Ask the person to allow Docker for your duty. The sandbox has no Docker until they approve it, once for the duty, in a card in this conversation. It works from the next round, and it ends when the duty is removed or an agent changes it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "What the duty needs Docker for, in plain words."},
+                },
+                "required": ["reason"],
             },
         },
         {
@@ -248,6 +274,42 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             match overseer {
                 true => ToolReply::text(&reply, false),
                 false => ToolReply::text(&format!("{reply} You are not the overseer, so the overseer sees this start on the board and may stop it."), false),
+            }
+        }
+        "swarm_set_duty" => {
+            let (Some(target), Some(_)) = (field("conversation"), field("duty")) else {
+                return Ok(ToolReply::invalid("swarm_set_duty needs conversation and duty, strings."));
+            };
+            let mut proposed = arguments.clone();
+
+            if let Some(named) = arguments.get("projects").and_then(Value::as_array) {
+                let mut project_ids = Vec::new();
+
+                for project in named.iter().filter_map(Value::as_str) {
+                    let found = sqlx::query_scalar::<_, Uuid>("select id from projects where owner = $1 and (id::text = lower($2) or name = $2) order by created_at, id limit 1").bind(owner).bind(project).fetch_optional(&state.pool).await?;
+                    let Some(project_id) = found else {
+                        return Ok(ToolReply::text(&format!("Nothing was proposed. The person has no project called {project}. List them with list_places."), true));
+                    };
+
+                    project_ids.push(project_id);
+                }
+
+                proposed["project_ids"] = json!(project_ids);
+            }
+
+            match crate::assistant_changes::propose_duty(state, owner, conversation_id, target, &proposed).await? {
+                Ok(change) => ToolReply::text(&format!("Waiting for the person to approve the duty of {} (proposal {}). Nothing has changed.", change.name, change.id), false),
+                Err(message) => ToolReply::text(&format!("Nothing was proposed. {message}"), true),
+            }
+        }
+        "request_duty_docker" => {
+            let Some(reason) = field("reason") else {
+                return Ok(ToolReply::invalid("request_duty_docker needs reason, a string."));
+            };
+
+            match crate::duties::request_docker(&caller, conversation_id, reason).await? {
+                Ok(message) => ToolReply::text(&message, false),
+                Err(message) => ToolReply::text(&message, true),
             }
         }
         "swarm_stop_agent" => {

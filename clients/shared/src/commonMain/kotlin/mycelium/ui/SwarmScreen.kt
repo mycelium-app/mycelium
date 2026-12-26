@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -29,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -117,7 +119,6 @@ import mycelium.state.advanceSwarmTraffic
 import mycelium.state.agentIsWorking
 import mycelium.state.awaitingPickUp
 import mycelium.state.buildThread
-import mycelium.state.dutyLine
 import mycelium.state.firstMarkdownLine
 import mycelium.state.fitSwarm
 import mycelium.state.holdSwarm
@@ -130,18 +131,13 @@ import mycelium.state.sessionOptions
 import mycelium.state.settleSwarm
 import mycelium.state.slashCommands
 import mycelium.state.stepSwarm
-import mycelium.state.stoppable
-import mycelium.state.swarmAgentPlace
-import mycelium.state.swarmBusiestLine
 import mycelium.state.swarmEdgeOpacity
 import mycelium.state.swarmEdgesFade
 import mycelium.state.swarmHistoryIn
 import mycelium.state.swarmIn
-import mycelium.state.swarmLastMessageLine
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
 import mycelium.state.swarmTokensAMinute
-import mycelium.state.swarmWritingLine
 import mycelium.state.utcClock
 import mycelium.state.waitingMessages
 import mycelium.state.withoutReturned
@@ -152,6 +148,7 @@ private const val UsageView = "Usage"
 private const val TimelineView = "History"
 private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Accent.Rose)
 internal val Gold = Color(0xFFE2B45F)
+private val FailedBadge = Color(0xFFC0392B)
 private val MessengerWhite = Color(0xFFF2F2F2)
 
 @Composable
@@ -252,7 +249,13 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                     }
 
                     else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                        SwarmGraph(store, state, motion, shown, colours, selectedId, { selectedId = it }, onRoute, replay, labels || !showsHistory)
+                        SwarmGraph(store, state, motion, shown, colours, selectedId, { selectedId = it }, replay, labels || !showsHistory)
+
+                        shown.agents.firstOrNull { it.id == selectedId }?.let { chosen ->
+                            key(chosen.id) {
+                                AgentSheet(store, state, replay, chosen, colours, (replay?.tokensAMinute ?: swarmTokensAMinute(state.swarmUsage))[chosen.id], onRoute, onClose = { selectedId = null }, Modifier.align(Alignment.TopEnd))
+                            }
+                        }
                     }
                 }
 
@@ -286,8 +289,14 @@ internal fun groupColours(swarm: Swarm?): Map<String?, Color> {
 internal fun messengerColour(): Color = if (LocalAppearance.current.dark) MessengerWhite else MyTheme.colors.text
 
 @Composable
+internal fun MessengerMark() {
+    val colour = messengerColour()
+
+    Canvas(Modifier.size(9.dp)) { drawPath(diamond(Offset(size.width / 2, size.height / 2), size.width / 2), colour) }
+}
+
+@Composable
 private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
-    val messenger = messengerColour()
     val items: @Composable () -> Unit = {
         for (group in swarm.groups) {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
@@ -297,7 +306,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(9.dp)) { drawPath(diamond(Offset(size.width / 2, size.height / 2), size.width / 2), messenger) }
+            MessengerMark()
             Label("Messenger", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
         }
     }
@@ -306,7 +315,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
 }
 
 @Composable
-private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<SwarmScene>, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, onRoute: (Route) -> Unit, replay: SwarmReplay?, labels: Boolean) {
+private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<SwarmScene>, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, replay: SwarmReplay?, labels: Boolean) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
@@ -324,7 +333,6 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val moving by remember { derivedStateOf { scene.moving } }
     val held by remember { derivedStateOf { scene.hold != null } }
     val known = remember { mutableMapOf<String, SwarmAgent>() }
-    val chosen = shown.agents.firstOrNull { it.id == selectedId }
     val select by rememberUpdatedState(onSelect)
 
     known.putAll(shown.agents.associateBy { it.id })
@@ -406,14 +414,14 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
         trafficJumps = replay?.jumps
     }
 
-    LaunchedEffect(edges, chosen?.id, replay == null) {
+    LaunchedEffect(edges, replay == null) {
         if (replay != null) {
             return@LaunchedEffect
         }
 
         now = clock.now()
 
-        while (chosen != null || swarmEdgesFade(edges, now)) {
+        while (swarmEdgesFade(edges, now)) {
             delay(ActivityTickMillis)
             now = clock.now()
         }
@@ -583,7 +591,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 }
 
                 if (id == selectedId) {
-                    drawCircle(colors.text, radius + 3 * unit, at, style = Stroke(1.5f * unit))
+                    drawCircle(colors.text, radius + SelectionGap * unit, at, style = Stroke(1.5f * unit))
                 }
             }
         }
@@ -623,7 +631,11 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(Modifier.size((radius * 2).dp, (radius * 2 + LabelGap).dp))
+                    Box(Modifier.size((radius * 2).dp, (radius * 2 + LabelGap).dp)) {
+                        if (agent.onDuty) {
+                            DutyBadge(agent.lastRunFailed, Modifier.offset((radius * (1 + BadgeReach)).dp - DutyBadgeSize / 2, (radius * (1 - BadgeReach)).dp - DutyBadgeSize / 2))
+                        }
+                    }
 
                     if (labels) {
                         Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), NodeLabel, colors.text, maxLines = 2)
@@ -631,25 +643,43 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                 }
             }
         }
-
-        if (chosen != null) {
-            SelectedAgent(store, state, swarm, replay, chosen, colours, rates[chosen.id], now, onRoute, Modifier.align(Alignment.TopStart).padding(Tokens.Space.S3))
-        }
     }
 }
 
+private val DutyBadgeSize = 16.dp
+private val DutyBadgeEdge = 2.dp
+private val DutyBadgeIcon = 10.dp
+private const val BadgeReach = 0.63f
 private val DockThreadHeight = 260.dp
 private const val PersonBubbleShare = 0.8f
 private const val OverseerBubbleShare = 0.85f
 private val NodeTarget = 140.dp
 private val NodeLabel = Tokens.Type.Meta.copy(textAlign = TextAlign.Center)
 private const val LabelGap = 9f
+private const val SelectionGap = 6f
 private const val RingGap = 7f
 private const val RingWidth = 3f
 private const val RingTint = 0.2f
 private const val ActivityTickMillis = 10_000L
 private const val StepNanos = 1_000_000_000L / 60
 private const val StepsPerFrame = 4
+
+@Composable
+private fun DutyBadge(failed: Boolean, modifier: Modifier) {
+    val colors = MyTheme.colors
+
+    Box(
+        modifier
+            .size(DutyBadgeSize)
+            .background(colors.bgContent, CircleShape)
+            .padding(DutyBadgeEdge)
+            .background(if (failed) FailedBadge else colors.bgSelected, CircleShape)
+            .semantics { contentDescription = if (failed) "Duty, last run failed" else "Duty" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(MyIcon.Clock, if (failed) Color.White else colors.text, DutyBadgeIcon)
+    }
+}
 
 private fun swarmShape(shown: Swarm, measurer: TextMeasurer, labelStyle: TextStyle, density: Density, area: IntSize): SwarmShape {
     val parents = shown.subagents.map { it.parentId }.toSet()
@@ -678,62 +708,6 @@ private fun diamond(centre: Offset, radius: Float): Path = Path().apply {
     lineTo(centre.x, centre.y + radius)
     lineTo(centre.x - radius, centre.y)
     close()
-}
-
-@Composable
-private fun SelectedAgent(store: Store, state: AppState, swarm: Swarm?, replay: SwarmReplay?, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, liveNow: Instant, onRoute: (Route) -> Unit, modifier: Modifier) {
-    val colors = MyTheme.colors
-    val names = state.groups.mapValues { it.value.name }
-    val duty = state.assistants[agent.assistantId]?.duty?.takeIf { it.state != "working" && replay == null }
-    val now = replay?.now ?: liveNow
-
-    Column(
-        modifier
-            .widthIn(max = 320.dp)
-            .background(colors.bgRaised, FloatShape)
-            .padding(Tokens.Space.S3)
-            .semantics { contentDescription = "Selected agent" },
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            Dot(if (agent.kind == MessengerKind) messengerColour() else colours[agent.groupId] ?: colors.textMuted)
-            Label(agent.name, Modifier.semantics { heading() }, Tokens.Type.Title, maxLines = 1)
-        }
-
-        Label(swarmAgentPlace(agent, names), style = Tokens.Type.Meta, color = colors.textMuted)
-        val doing = duty?.let { dutyLine(it) } ?: agent.doing ?: agentStatusText(agent.status).takeUnless { agent.status in setOf("working", "idle") }
-        val edges = swarm?.edges.orEmpty()
-        val agentNames = swarm?.agents.orEmpty().associate { it.id to it.name }
-
-        doing?.let { Label(it, style = Tokens.Type.Ui) }
-
-        for (line in listOfNotNull(swarmWritingLine(agent.status, tokensAMinute), swarmLastMessageLine(agent.id, edges, agentNames, now), swarmBusiestLine(agent.id, edges, agentNames))) {
-            Label(line, style = Tokens.Type.Meta, color = colors.textMuted)
-        }
-
-        state.swarmStopFailures[agent.id]?.let { RefusalLine(it) }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-            val opens = agent.assistantId?.let { Route.Assistant(it) } ?: agent.conversationId?.let { Route.Chat(it) }
-
-            if (opens != null) {
-                MyButton({ onRoute(opens) }, text = "Open", description = "Open ${agent.name}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
-            }
-
-            if (replay == null && stoppable(agent)) {
-                MyButton({ store.stopSwarmAgent(agent.id) }, text = "Stop", description = "Stop ${agent.name}", size = ButtonSize.Sm)
-            }
-        }
-    }
-}
-
-private fun agentStatusText(status: String): String = when (status) {
-    "working" -> "Working"
-    "sleeping" -> "Sleeping"
-    "waiting" -> "Waiting for spare quota"
-    "paused" -> "Paused"
-    "failed" -> "Stopped with an error"
-    else -> "Idle"
 }
 
 @Composable

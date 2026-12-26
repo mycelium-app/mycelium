@@ -2177,6 +2177,8 @@ pub struct Schedule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_conversation_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub action_inputs: std::collections::BTreeMap<String, String>,
@@ -3061,6 +3063,8 @@ pub struct AssistantChange {
     pub group_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<Uuid>,
     pub state: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

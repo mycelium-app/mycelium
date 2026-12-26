@@ -1,5 +1,5 @@
 mod api_access;
-mod approval;
+pub(crate) mod approval;
 pub mod arguments;
 mod artifacts;
 mod assistants;
@@ -156,7 +156,7 @@ pub fn area_of(tool: &str) -> Option<Area> {
         "terminal_list" | "terminal_read" | "terminal_type" => Some(Area::Terminals),
         "post_to_feed" => Some(Area::Feed),
         "list_issues" | "read_issue" | "read_issue_image" | "comment_on_issue" | "create_issue" | "update_issue" | "submit_result" => Some(Area::Issues),
-        "swarm_read" | "swarm_post" | "swarm_start_agent" | "swarm_stop_agent" | "messenger_pass" | "messenger_hold" => Some(Area::Swarm),
+        "swarm_read" | "swarm_post" | "swarm_start_agent" | "swarm_set_duty" | "request_duty_docker" | "swarm_stop_agent" | "messenger_pass" | "messenger_hold" => Some(Area::Swarm),
         "swarm_usage" | "swarm_move_agent" | "swarm_pause_agent" | "swarm_resume_agent" => Some(Area::SwarmUsage),
         name if name.starts_with(crate::client_tools::PREFIX) => Some(Area::ClientTools),
         name if name.contains("__") => Some(Area::ServerTools),

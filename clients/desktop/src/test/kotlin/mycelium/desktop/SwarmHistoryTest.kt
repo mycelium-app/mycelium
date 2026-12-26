@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import io.ktor.http.HttpStatusCode
 import mycelium.api.Me
 import mycelium.state.Store
 import mycelium.ui.LocalClock
@@ -74,7 +75,7 @@ class SwarmHistoryTest {
     private fun ComposeUiTest.waitForText(text: String) = waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     private fun history(width: Int = 1280, reducedMotion: Boolean = false, then: ComposeUiTest.(Store) -> Unit) = runDesktopComposeUiTest(width = width, height = if (width < 600) 800 else 900) {
-        val store = swarmStore(scopes, planes, requests, history = { historyJson })
+        val store = swarmStore(scopes, planes, requests, history = { historyJson }, answer = { method, path, _ -> (HttpStatusCode.OK to FailedDuty).takeIf { method == "GET" && path.endsWith("/scout/duty") } })
 
         setContent {
             CompositionLocalProvider(LocalTouch provides (width < 600), LocalClock provides SwarmClock, LocalReducedMotion provides reducedMotion) {
@@ -230,6 +231,20 @@ class SwarmHistoryTest {
     }
 
     @Test
+    fun aPastAgentsSheetLeavesOutTheDutyItHoldsNow() = history { store ->
+        time().performSemanticsAction(SemanticsActions.SetProgress) { it(0.05f) }
+        onNodeWithContentDescription("Patch scout").performClick()
+        waitUntil(timeoutMillis = 5_000) { store.state.value.duties["scout"] != null }
+
+        onNodeWithText(PatchDuty).assertDoesNotExist()
+        onNodeWithContentDescription("Edit duty").assertDoesNotExist()
+        onNodeWithText("Pause").assertDoesNotExist()
+
+        onNodeWithText("Back to live").performClick()
+        waitForText(PatchDuty)
+    }
+
+    @Test
     fun postingFromThePastReturnsToTheLiveBoardWithThePost() = history {
         onNodeWithText("Post").performClick()
         onNodeWithContentDescription("Post to the swarm board").performTextInput("Hold releases")
@@ -268,6 +283,10 @@ class SwarmHistoryTest {
         textIsWhole(listOf("600×", "Labels", "Back to live", "h quiet", "18:00 UTC", "History", "25 Dec, "))
         onNodeWithText("Labels").performClick()
         saveShot("217-history-unlabelled-$width")
+
+        onNodeWithContentDescription("Patch scout").performClick()
+        onNodeWithContentDescription("Selected agent").assertIsDisplayed()
+        saveShot("217-history-selected-$width")
     }
 
     @Test

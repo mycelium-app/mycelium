@@ -59,7 +59,7 @@ struct SwarmAgent {
 struct DueHold {
     conversation_id: Uuid,
     owner: Uuid,
-    assistant_id: Option<Uuid>,
+    agent_id: Uuid,
     holds_queue: bool,
     carries_on: bool,
 }
@@ -315,7 +315,7 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
                 c.status, c.resume_at, d.state as duty_state, coalesce(d.paused, exists (select 1 from swarm_holds h where h.conversation_id = c.id and h.holds_queue)) as paused,
                 exists (select 1 from swarm_holds h where h.conversation_id = c.id and not h.holds_queue and h.lifts_at > $2) as may_overspend, c.pending_runner is not null as moving,
                 coalesce(d.swarm_overseer, false) as overseer,
-                exists (select 1 from group_connections g where g.messenger_id = a.id and g.revoked_at is null) as messenger,
+                exists (select 1 from group_connections g where g.messenger_id = coalesce(a.id, c.id) and g.revoked_at is null) as messenger,
                 (select count(*) from queued_prompts q where q.conversation_id = c.id) as queued,
                 case when c.status in ('working', 'input') and not {} then
                     (select extract(epoch from now() - e.created_at)::bigint from events e where e.conversation_id = c.id and e.kind = 'user_message' order by e.seq desc limit 1)
@@ -324,9 +324,9 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
                     (select case when w.taken_at > $2 - interval '1 hour' then (w.copy->>'commits_last_hour')::bigint when w.copy->>'commits_last_hour' is not null then 0 end from working_copies w where w.conversation_id = c.id and w.node_id = c.node_id),
                     (select 0 from worktrees t join project_checkouts p on p.id = t.checkout_id where p.node_id = c.node_id and (c.cwd = t.path or starts_with(c.cwd, t.path || '/')) limit 1)
                 )::bigint as commits_1h
-         from conversations c left join assistants a on a.conversation_id = c.id and a.archived_at is null left join duties d on d.assistant_id = a.id
+         from conversations c left join assistants a on a.conversation_id = c.id and a.archived_at is null left join duties d on d.holder_id = coalesce(a.id, c.id)
          where c.owner = $1 and c.archived_at is null
-           and (a.id is not null or (c.managed_by is not null and c.flagged_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent'))
+           and (a.id is not null or d.holder_id is not null or (c.managed_by is not null and c.flagged_at is null and c.assistant_id is null and c.side_kind is distinct from 'subagent'))
          order by c.created_at, c.id",
         turn_has_ended_of("c.id"),
     )))
@@ -690,14 +690,14 @@ pub async fn moved(state: &AppState, owner: Uuid, conversation_id: Uuid, reason:
 
 pub async fn pause_agent(state: &AppState, owner: Uuid, conversation_id: Uuid, reason: &str, lifts_at: Option<DateTime<Utc>>) -> ApiResult<String> {
     let agent = agent_in(state, owner, conversation_id).await?;
-    let on_duty = agent.assistant_id.filter(|_| agent.duty_state.is_some());
+    let on_duty = Some(agent.id()).filter(|_| agent.duty_state.is_some());
 
     if agent.turn_seconds.is_some() && !state.hub.is_online(agent.node_id) {
         return Err(crate::nodes::node_offline());
     }
 
-    if let Some(assistant_id) = on_duty {
-        crate::duties::pause_for(state, assistant_id).await?;
+    if let Some(holder_id) = on_duty {
+        crate::duties::pause_for(state, holder_id).await?;
     }
 
     sqlx::query(
@@ -740,14 +740,14 @@ pub async fn release(state: &AppState, owner: Uuid, conversation_id: Uuid) -> Ap
     Ok(())
 }
 
-pub async fn stays_paused(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
-    sqlx::query("update swarm_holds h set carries_on = false from conversations c where c.id = h.conversation_id and c.assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
+pub async fn stays_paused(state: &AppState, holder_id: Uuid) -> ApiResult<()> {
+    sqlx::query("update swarm_holds h set carries_on = false from conversations c where c.id = h.conversation_id and (c.assistant_id = $1 or c.id = $1)").bind(holder_id).execute(&state.pool).await?;
 
     Ok(())
 }
 
 async fn lift_due(state: &AppState) -> ApiResult<()> {
-    let due = sqlx::query_as::<_, DueHold>("select h.conversation_id, c.owner, c.assistant_id, h.holds_queue, h.carries_on from swarm_holds h join conversations c on c.id = h.conversation_id where h.lifts_at <= $1 and c.archived_at is null order by h.held_at, h.conversation_id")
+    let due = sqlx::query_as::<_, DueHold>("select h.conversation_id, c.owner, coalesce(c.assistant_id, c.id) as agent_id, h.holds_queue, h.carries_on from swarm_holds h join conversations c on c.id = h.conversation_id where h.lifts_at <= $1 and c.archived_at is null order by h.held_at, h.conversation_id")
         .bind((state.config.clock)())
         .fetch_all(&state.pool)
         .await?;
@@ -765,10 +765,10 @@ async fn lift_due(state: &AppState) -> ApiResult<()> {
 }
 
 async fn lift(state: &AppState, hold: DueHold) -> ApiResult<()> {
-    let DueHold { conversation_id, owner, assistant_id, holds_queue, carries_on } = hold;
+    let DueHold { conversation_id, owner, agent_id, holds_queue, carries_on } = hold;
 
-    if let Some(assistant_id) = assistant_id.filter(|_| carries_on && !holds_queue) {
-        crate::duties::resume_for(state, assistant_id).await?;
+    if carries_on && !holds_queue {
+        crate::duties::resume_for(state, agent_id).await?;
     }
 
     let mut tx = state.pool.begin().await?;

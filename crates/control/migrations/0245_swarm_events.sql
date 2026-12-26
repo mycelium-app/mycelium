@@ -85,13 +85,21 @@ create trigger swarm_holds_log_pause after insert or update or delete on swarm_h
 
 create function log_duty_pause() returns trigger language plpgsql as $$
 begin
-    insert into swarm_events (owner, assistant_id, kind) select owner, id, case when new.paused then 'pause' else 'resume' end from assistants where id = new.assistant_id;
+    insert into swarm_events (owner, assistant_id, conversation_id, kind)
+    select holder.owner, holder.assistant_id, holder.conversation_id, case when new.paused then 'pause' else 'resume' end
+    from (
+        select owner, id as assistant_id, null::uuid as conversation_id from assistants where id = old.assistant_id
+        union all
+        select owner, null, id from conversations where id = old.conversation_id
+    ) holder;
 
     return null;
 end
 $$;
 
 create trigger duties_log_pause after update of paused on duties for each row when (new.paused <> old.paused) execute function log_duty_pause();
+
+create trigger duties_log_removal after delete on duties for each row when (old.paused) execute function log_duty_pause();
 
 create function log_assistant_archive() returns trigger language plpgsql as $$
 begin

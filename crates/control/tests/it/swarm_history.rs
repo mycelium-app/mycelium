@@ -68,6 +68,16 @@ impl Swarm {
             .unwrap();
     }
 
+    async fn give_duty(&self, agent: Uuid) {
+        let (status, duty) = self.server.user.json(self.server.user.put(&format!("/api/v1/assistants/{agent}/duty")).json(&json!({"text": "Triage atlas", "wake_every_seconds": 3600}))).await;
+        assert_eq!(status, 200, "{duty}");
+    }
+
+    async fn change_duty(&self, agent: Uuid, action: &str) {
+        let (status, duty) = self.server.user.json(self.server.user.post(&format!("/api/v1/assistants/{agent}/duty/{action}"))).await;
+        assert_eq!(status, 200, "{duty}");
+    }
+
     async fn patch(&self, conversation: Uuid, change: Value) {
         let (status, changed) = self.server.user.json(self.server.user.patch(&format!("/api/v1/conversations/{conversation}")).json(&change)).await;
         assert_eq!(status, 200, "{changed}");
@@ -179,13 +189,38 @@ async fn pausing_and_resuming_a_duty_and_archiving_its_assistant_are_recorded_on
     swarm.post_at(minutes_ago(120), "Hold releases until Friday").await;
 
     for action in ["pause", "pause", "resume"] {
-        let (status, duty) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/assistants/{scout}/duty/{action}"))).await;
-        assert_eq!(status, 200, "{duty}");
+        swarm.change_duty(scout, action).await;
     }
 
     sqlx::query("update assistants set archived_at = now() where id = $1").bind(scout).execute(&swarm.server.pool).await.unwrap();
 
     assert_eq!(swarm.kinds(scout).await, ["pause", "resume", "archive"]);
+}
+
+#[tokio::test]
+async fn pausing_and_resuming_a_swarm_agents_own_duty_is_recorded_on_the_agent() {
+    let swarm = swarm().await;
+    let managed = swarm.managed().await;
+    swarm.give_duty(managed).await;
+
+    for action in ["pause", "resume"] {
+        swarm.change_duty(managed, action).await;
+    }
+
+    assert_eq!(swarm.kinds(managed).await, ["manage", "pause", "resume"]);
+}
+
+#[tokio::test]
+async fn an_agent_whose_paused_duty_is_removed_is_not_paused_any_more() {
+    let swarm = swarm().await;
+    let managed = swarm.managed().await;
+    swarm.give_duty(managed).await;
+    swarm.change_duty(managed, "pause").await;
+
+    let removed = swarm.server.user.delete(&format!("/api/v1/assistants/{managed}/duty")).send().await.unwrap();
+
+    assert_eq!(removed.status(), 204);
+    assert_eq!(swarm.kinds(managed).await, ["manage", "pause", "resume"]);
 }
 
 #[tokio::test]

@@ -51,8 +51,8 @@ pub async fn pages_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<RolePage>>
     Ok(pages)
 }
 
-pub async fn page_of_duty(state: &AppState, assistant_id: Uuid) -> ApiResult<Option<RolePage>> {
-    let page = sqlx::query_as::<_, RolePage>(sqlx::AssertSqlSafe(format!("{ROLE_PAGES} join duties d on d.role_page_id = p.id where d.assistant_id = $1"))).bind(assistant_id).fetch_optional(&state.pool).await?;
+pub async fn page_of_duty(state: &AppState, holder_id: Uuid) -> ApiResult<Option<RolePage>> {
+    let page = sqlx::query_as::<_, RolePage>(sqlx::AssertSqlSafe(format!("{ROLE_PAGES} join duties d on d.role_page_id = p.id where d.holder_id = $1"))).bind(holder_id).fetch_optional(&state.pool).await?;
 
     Ok(page)
 }

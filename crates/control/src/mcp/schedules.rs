@@ -16,6 +16,7 @@ pub fn definitions() -> Value {
                     "preset": {"type": "string", "description": "When to run, as \"weekdays at 20:00\", \"daily at 09:00\", \"every 15 minutes\" or \"every 2 hours\". Give this or cron."},
                     "cron": {"type": "string", "description": "When to run, as five cron fields, for example 0 20 * * 1-5. Evaluated in time_zone. Used when preset is not given."},
                     "each_run": {"type": "string", "enum": ["same", "new"], "description": "same (default) queues each run in this conversation. new starts a new conversation for each run."},
+                    "agent": {"type": "string", "description": "As the overseer, the swarm agent that holds the schedule: the id of its conversation, as swarm_start_agent returned it, or its exact title. Each run is queued there."},
                     "time_zone": {"type": "string", "description": "An IANA time zone such as Europe/London. Defaults to the person's own."},
                 },
                 "required": ["prompt"],
@@ -51,9 +52,21 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     let Some((conversation_id, _)) = caller.conversation().await? else {
         return Ok(ToolReply::text("Nothing was proposed. A schedule belongs to a conversation, and this call did not come from one.", true));
     };
+    let agent = match arguments.get("agent").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()) {
+        Some(named) => match crate::swarm::agent_to_manage(state, conversation_id, named).await? {
+            Ok(agent) => Some(agent.conversation_id),
+            Err(message) => return Ok(ToolReply::text(&format!("Nothing was proposed. {message}"), true)),
+        },
+        None => None,
+    };
+
+    if agent.is_some() && each_run == EachRun::New {
+        return Ok(ToolReply::text("Nothing was proposed. A schedule an agent holds runs in that agent, so leave each_run out.", true));
+    }
+
     let time_zone = arguments.get("time_zone").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
 
-    Ok(match schedules::propose(state, conversation_id, ProposedSchedule { cron, prompt, each_run, time_zone }).await? {
+    Ok(match schedules::propose(state, conversation_id, ProposedSchedule { cron, prompt, each_run, time_zone, agent }).await? {
         Ok(schedule) => ToolReply::text(&format!("Schedule {} proposed ({}, {}). It waits for the person to confirm and will not run until they do.", schedule.id, schedule.cron, schedule.time_zone), false),
         Err(message) => ToolReply::text(&message, true),
     })

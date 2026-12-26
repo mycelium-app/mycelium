@@ -384,6 +384,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
     tokio::spawn(database_waits::watch_regularly(background.clone()));
     tokio::spawn(goals::nudge_regularly(background.clone()));
     tokio::spawn(duties::run_regularly(background.clone()));
+    tokio::spawn(message_proposals::release_unvetted_regularly(background.clone()));
     tokio::spawn(team_role_copy::run_regularly(background.clone()));
     tokio::spawn(duties::watch_forges_regularly(background.clone()));
     tokio::spawn(duties::watch_dependencies_regularly(background.clone()));

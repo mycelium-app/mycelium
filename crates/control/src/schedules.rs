@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 pub const SCHEDULE_ORIGIN: &str = "schedule";
 
-const SCHEDULE_COLUMNS: &str = "id, owner, node_id, agent, cwd, project_id, prompt, cron, each_run, paused, time_zone, proposed, conversation_id, next_run_at, last_run_at, last_conversation_id, created_at, assistant_id, action_id, action_inputs, account, routing, model";
+const SCHEDULE_COLUMNS: &str = "id, owner, node_id, agent, cwd, project_id, prompt, cron, each_run, paused, time_zone, proposed, conversation_id, next_run_at, last_run_at, last_conversation_id, created_at, assistant_id, agent_conversation_id, action_id, action_inputs, account, routing, model";
 const RUN_COLUMNS: &str = "id, schedule_id, ran_at, outcome, reason, conversation_id";
 const DUE_BATCH: i64 = 20;
 const DUE: &str = "not paused and not proposed and next_run_at <= now()";
@@ -50,6 +50,7 @@ struct ScheduleRow {
     last_conversation_id: Option<Uuid>,
     created_at: chrono::DateTime<chrono::Utc>,
     assistant_id: Option<Uuid>,
+    agent_conversation_id: Option<Uuid>,
     action_id: Option<Uuid>,
     action_inputs: sqlx::types::Json<std::collections::BTreeMap<String, String>>,
     account: Option<String>,
@@ -79,6 +80,7 @@ impl ScheduleRow {
             last_run_at: self.last_run_at,
             last_conversation_id: self.last_conversation_id,
             assistant_id: self.assistant_id,
+            agent_conversation_id: self.agent_conversation_id,
             action_id: self.action_id,
             action_inputs: self.action_inputs.0,
             created_at: self.created_at,
@@ -316,7 +318,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
     let schedule_moved = cron != found.cron || zone.name() != found.time_zone;
     let next_run_at = next_run_after(cron, zone, chrono::Utc::now())?;
     let row = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
-        "update schedules set paused = $2, prompt = $3, cron = $4, each_run = $5, time_zone = $6, next_run_at = case when $2 and not $7 then next_run_at else $8 end where id = $1 returning {SCHEDULE_COLUMNS}",
+        "update schedules set paused = $2, prompt = $3, cron = $4, each_run = $5, agent_conversation_id = case when $5 = 'same' then agent_conversation_id end, time_zone = $6, next_run_at = case when $2 and not $7 then next_run_at else $8 end where id = $1 returning {SCHEDULE_COLUMNS}",
     )))
     .bind(id)
     .bind(paused)
@@ -346,6 +348,7 @@ pub async fn confirm(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     let next_run_at = next_run_after(cron, zone, chrono::Utc::now())?;
     let row = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
         "update schedules set proposed = false, cron = $2, time_zone = $3, each_run = $4, next_run_at = $5,
+         agent_conversation_id = case when $4 = 'same' then agent_conversation_id end,
          last_conversation_id = case when $4 = 'same' then coalesce(last_conversation_id, conversation_id) else last_conversation_id end
          where id = $1 returning {SCHEDULE_COLUMNS}",
     )))
@@ -401,11 +404,13 @@ pub struct ProposedSchedule<'a> {
     pub prompt: &'a str,
     pub each_run: EachRun,
     pub time_zone: Option<&'a str>,
+    pub agent: Option<Uuid>,
 }
 
 pub async fn propose(state: &AppState, conversation_id: Uuid, proposal: ProposedSchedule<'_>) -> ApiResult<Result<Schedule, String>> {
+    let runs_in = proposal.agent.unwrap_or(conversation_id);
     let ProposingConversation { owner, node_id, agent, cwd, project_id, assistant_id } =
-        sqlx::query_as::<_, ProposingConversation>("select owner, node_id, agent, cwd, project_id, assistant_id from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+        sqlx::query_as::<_, ProposingConversation>("select owner, node_id, agent, cwd, project_id, assistant_id from conversations where id = $1").bind(runs_in).fetch_one(&state.pool).await?;
     let agent = if assistant_id.is_some() { "claude".to_string() } else { agent };
     let zone = match proposal.time_zone {
         Some(name) => match name.trim().parse::<Tz>() {
@@ -419,9 +424,10 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, proposal: Proposed
         Err(cause) => return Ok(Err(format!("Nothing was proposed. {}", cause.message()))),
     };
     let same = proposal.each_run == EachRun::Same;
+    let holds = same && assistant_id.is_none() && (proposal.agent.is_some() || crate::swarm::is_swarm_agent(state, runs_in).await?);
     let row = sqlx::query_as::<_, ScheduleRow>(sqlx::AssertSqlSafe(format!(
-        "insert into schedules (owner, node_id, agent, cwd, project_id, prompt, cron, each_run, next_run_at, time_zone, proposed, conversation_id, last_conversation_id, assistant_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, $11, case when $12 then $11 end, $13) returning {SCHEDULE_COLUMNS}",
+        "insert into schedules (owner, node_id, agent, cwd, project_id, prompt, cron, each_run, next_run_at, time_zone, proposed, conversation_id, last_conversation_id, assistant_id, agent_conversation_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, $11, case when $12 then $14 end, $13, case when $15 then $14 end) returning {SCHEDULE_COLUMNS}",
     )))
     .bind(owner)
     .bind(node_id)
@@ -436,6 +442,8 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, proposal: Proposed
     .bind(conversation_id)
     .bind(same)
     .bind(assistant_id)
+    .bind(runs_in)
+    .bind(holds)
     .fetch_one(&state.pool)
     .await?;
 
@@ -587,6 +595,12 @@ async fn start_run(state: &AppState, row: &ScheduleRow) -> ApiResult<Uuid> {
         let woken = assistants::wake(state, row.owner, assistant_id, PromptRequest { text: row.prompt.clone(), origin: Some(SCHEDULE_ORIGIN.to_string()), ..Default::default() }, &StartOverrides::default()).await?;
 
         return Ok(woken.id);
+    }
+
+    if let Some(conversation_id) = row.agent_conversation_id {
+        prompts::send(state, row.owner, conversation_id, PromptRequest { text: row.prompt.clone(), origin: Some(SCHEDULE_ORIGIN.to_string()), ..Default::default() }).await?;
+
+        return Ok(conversation_id);
     }
 
     let (Some(node_id), Some(agent)) = (row.node_id, row.agent.as_deref()) else {
