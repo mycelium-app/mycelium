@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -205,6 +207,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val threadHeight = minOf(DockThreadHeight, maxHeight / 2)
+            val sheetBelow = maxWidth < AgentSheetWidth * 2
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
@@ -213,12 +216,27 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                         SwarmUsageView(store, state.swarmUsage, swarm, groupFilter, colours, usageSort, { usageSort = it; saveSwarmUsageSort(platform, it) }, selectedId, { selectedId = it }, phone)
                     }
 
-                    else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                        SwarmGraph(store, state, motion, shown, colours, selectedId) { selectedId = it }
+                    else -> {
+                        val graph: @Composable (Modifier) -> Unit = { place ->
+                            Box(place.testTag("swarm-graph")) { SwarmGraph(store, state, motion, shown, colours, selectedId) { selectedId = it } }
+                        }
+                        val sheet: @Composable (Modifier) -> Unit = { place ->
+                            shown.agents.firstOrNull { it.id == selectedId }?.let { chosen ->
+                                key(chosen.id) {
+                                    AgentSheet(store, state, chosen, colours, swarmTokensAMinute(state.swarmUsage)[chosen.id], onRoute, onClose = { selectedId = null }, place)
+                                }
+                            }
+                        }
 
-                        shown.agents.firstOrNull { it.id == selectedId }?.let { chosen ->
-                            key(chosen.id) {
-                                AgentSheet(store, state, chosen, colours, swarmTokensAMinute(state.swarmUsage)[chosen.id], onRoute, onClose = { selectedId = null }, Modifier.align(Alignment.TopEnd))
+                        if (sheetBelow) {
+                            Column(Modifier.weight(1f).fillMaxWidth()) {
+                                graph(Modifier.weight(1f).fillMaxWidth())
+                                sheet(Modifier.weight(1f).fillMaxWidth())
+                            }
+                        } else {
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
+                                graph(Modifier.weight(1f).fillMaxHeight())
+                                sheet(Modifier.width(AgentSheetWidth).fillMaxHeight())
                             }
                         }
                     }
@@ -293,8 +311,16 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val held by remember { derivedStateOf { scene.hold != null } }
     val known = remember { mutableMapOf<String, SwarmAgent>() }
     val select by rememberUpdatedState(onSelect)
+    val chosen = selectedId != null
 
     known.putAll(shown.agents.associateBy { it.id })
+
+    LaunchedEffect(chosen) {
+        if (chosen) {
+            zoom = 1f
+            pan = Offset.Zero
+        }
+    }
 
     LaunchedEffect(shape, held, reducedMotion) {
         if (shape == null) {

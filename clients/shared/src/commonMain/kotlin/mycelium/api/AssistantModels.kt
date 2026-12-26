@@ -222,6 +222,7 @@ data class Duty(
     @SerialName("tokens_today") val tokensToday: Long = 0,
     @SerialName("last_failed_at") val lastFailedAt: String? = null,
     @SerialName("last_failure") val lastFailure: String? = null,
+    val docker: Boolean = false,
 )
 
 @Serializable

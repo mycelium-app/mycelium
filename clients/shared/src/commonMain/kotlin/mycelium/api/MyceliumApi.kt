@@ -741,6 +741,8 @@ class MyceliumApi(
 
     suspend fun resumeDuty(id: String): Duty = call("/assistants/$id/duty/resume") { client.post(it) { authorise() } }.body()
 
+    suspend fun withdrawDutyDocker(id: String): Duty = call("/assistants/$id/duty/docker") { client.delete(it) { authorise() } }.body()
+
     suspend fun dutyResults(id: String): List<DutyResult> = call("/assistants/$id/duty/results") { client.get(it) { authorise() } }.body()
 
     suspend fun pickUpResult(id: String, issueId: String, request: PickUpRequest): Conversation =
