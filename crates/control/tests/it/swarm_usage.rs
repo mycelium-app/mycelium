@@ -46,6 +46,7 @@ impl Swarm {
         let mut link = server.online_node_as("willow", version).await;
         let slop = group(&server, "Slop", "/work/slop").await;
         let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
+        sqlx::query("update groups set in_swarm = true where builtin_key is null").execute(&server.pool).await.unwrap();
         let manager = working_conversation(&server, &mut link, "Manage the release", "/work/slop/manager").await;
 
         Swarm { server, link, slop, infrastructure, manager }
@@ -328,11 +329,11 @@ async fn group_budgets_are_kept_with_the_daily_cap_and_count_only_their_own_grou
 
     let budgets = json!([{"group_id": swarm.slop, "daily_tokens": 1_000}]);
     let (_, settings) = swarm.server.user.json(swarm.server.user.get("/api/v1/settings/swarm")).await;
-    assert_eq!(settings, json!({"daily_token_cap": 5_000_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [], "group_budgets": budgets}));
+    assert_eq!(settings, json!({"daily_token_cap": 5_000_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [swarm.slop, swarm.infrastructure], "group_budgets": budgets}));
     assert_eq!(swarm.usage("").await["budget"], json!({"daily_tokens": 5_000_000, "used_today": 0, "groups": [{"group_id": swarm.slop, "daily_tokens": 1_000, "used_today": 900}]}));
 
     let (status, kept) = swarm.server.user.json(swarm.server.user.put("/api/v1/settings/swarm").json(&json!({"daily_token_cap": 9_000}))).await;
-    assert_eq!((status, kept), (200, json!({"daily_token_cap": 9_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [], "group_budgets": budgets})));
+    assert_eq!((status, kept), (200, json!({"daily_token_cap": 9_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [swarm.slop, swarm.infrastructure], "group_budgets": budgets})));
 }
 
 #[tokio::test]
@@ -343,7 +344,7 @@ async fn a_group_budget_below_one_token_is_refused_and_changes_nothing() {
 
     assert_eq!((status, refused["message"].clone()), (400, json!("Enter a daily budget of 1 token or more for each group.")));
     let (_, settings) = swarm.server.user.json(swarm.server.user.get("/api/v1/settings/swarm")).await;
-    assert_eq!(settings, json!({"daily_token_cap": 5_000_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [], "group_budgets": []}));
+    assert_eq!(settings, json!({"daily_token_cap": 5_000_000, "five_hour_limit": null, "weekly_limit": null, "enabled_groups": [swarm.slop, swarm.infrastructure], "group_budgets": []}));
 }
 
 #[tokio::test]
