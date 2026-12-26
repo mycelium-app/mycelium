@@ -5,11 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,16 +39,16 @@ import mycelium.state.swarmLastMessageLine
 import mycelium.state.swarmWritingLine
 import mycelium.state.utcStamp
 
-private val SheetWidth = 340.dp
+internal val AgentSheetWidth = 340.dp
 private const val SheetTickMillis = 10_000L
 
 @Composable
-internal fun AgentSheet(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, onRoute: (Route) -> Unit, onClose: () -> Unit, modifier: Modifier) {
+internal fun AgentSheet(store: Store, state: AppState, replay: SwarmReplay?, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, onRoute: (Route) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val colors = MyTheme.colors
     val clock = LocalClock.current
     var now by remember { mutableStateOf(clock.now()) }
-    val schedules = state.schedules.values.filter { !it.proposed && (it.agentConversationId == agent.id || it.assistantId == agent.id) }.sortedBy { it.createdAt }
-    val duty = state.duties[agent.id]
+    val schedules = state.schedules.values.filter { replay == null && !it.proposed && (it.agentConversationId == agent.id || it.assistantId == agent.id) }.sortedBy { it.createdAt }
+    val duty = state.duties[agent.id].takeIf { replay == null }
     var editing by remember(agent.id) { mutableStateOf(false) }
 
     LaunchedEffect(agent.id) {
@@ -65,18 +63,15 @@ internal fun AgentSheet(store: Store, state: AppState, agent: SwarmAgent, colour
 
     Column(
         modifier
-            .widthIn(max = SheetWidth)
-            .fillMaxWidth()
-            .fillMaxHeight()
             .background(colors.bgPanel)
             .semantics { contentDescription = "Selected agent" }
             .verticalScrollWithBar()
             .padding(horizontal = Tokens.Space.S4, vertical = Tokens.Space.S4),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3),
     ) {
-        AgentSummary(store, state, agent, colours, tokensAMinute, now, onRoute, onClose)
+        AgentSummary(store, state, replay, agent, colours, tokensAMinute, replay?.now ?: now, onRoute, onClose)
 
-        if (duty != null || (agent.kind != MessengerKind && agent.id in state.dutyResults)) {
+        if (duty != null || (replay == null && agent.kind != MessengerKind && agent.id in state.dutyResults)) {
             DutySection(store, agent, duty, now, editing) { editing = it }
         }
 
@@ -97,10 +92,11 @@ internal fun AgentSheet(store: Store, state: AppState, agent: SwarmAgent, colour
 }
 
 @Composable
-private fun AgentSummary(store: Store, state: AppState, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, now: Instant, onRoute: (Route) -> Unit, onClose: () -> Unit) {
+private fun AgentSummary(store: Store, state: AppState, replay: SwarmReplay?, agent: SwarmAgent, colours: Map<String?, Color>, tokensAMinute: Long?, now: Instant, onRoute: (Route) -> Unit, onClose: () -> Unit) {
     val colors = MyTheme.colors
-    val edges = state.swarm?.edges.orEmpty()
-    val names = state.swarm?.agents.orEmpty().associate { it.id to it.name }
+    val swarm = replay?.swarm ?: state.swarm
+    val edges = swarm?.edges.orEmpty()
+    val names = swarm?.agents.orEmpty().associate { it.id to it.name }
     val groupNames = state.swarm?.groups.orEmpty().associate { it.id to it.name } + state.groups.mapValues { it.value.name }
     val opens = agent.assistantId?.let { Route.Assistant(it) } ?: agent.conversationId?.let { Route.Chat(it) }
 
@@ -128,7 +124,7 @@ private fun AgentSummary(store: Store, state: AppState, agent: SwarmAgent, colou
                 MyButton({ onRoute(opens) }, text = "Open", description = "Open ${agent.name}", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
             }
 
-            if (stoppable(agent)) {
+            if (replay == null && stoppable(agent)) {
                 MyButton({ store.stopSwarmAgent(agent.id) }, text = "Stop", description = "Stop ${agent.name}", size = ButtonSize.Sm)
             }
         }
@@ -177,6 +173,17 @@ private fun DutySection(store: Store, agent: SwarmAgent, duty: Duty?, now: Insta
             FieldHeading("Runs")
             Label(nextRound(duty, now))
             duty.lastFailedAt?.let { Label("Last run failed at ${utcStamp(it, now)}${duty.lastFailure?.let { failure -> ": $failure" }.orEmpty()}", color = colors.statusFailed) }
+        }
+
+        if (duty.docker) {
+            Column {
+                FieldHeading("Docker")
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+                    Label("Allowed for this duty", Modifier.weight(1f))
+                    MyButton({ store.changeDuty(agent.id, "Not withdrawn.", duty.copy(docker = false)) { store.api.withdrawDutyDocker(agent.id) } }, text = "Withdraw", description = "Withdraw Docker", size = ButtonSize.Sm)
+                }
+            }
         }
     }
 }

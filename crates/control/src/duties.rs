@@ -418,6 +418,15 @@ pub async fn request_docker(caller: &Caller<'_>, conversation_id: Uuid, reason: 
     Ok(Ok("The person allowed Docker for this duty. It works from the next round.".to_string()))
 }
 
+pub async fn withdraw_docker(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    find_holder(&state, id, user.id).await?;
+    sqlx::query("update duties set docker_approved_at = null, updated_at = now() where holder_id = $1").bind(id).execute(&state.pool).await?;
+    assistants::push_secrets(&state, id).await?;
+    changed(&state, &[id]).await?;
+
+    Ok(Json(shown(&state, id).await?))
+}
+
 pub async fn change_from_agent(state: &AppState, owner: Uuid, holder_id: Uuid, mut request: PutDutyRequest) -> ApiResult<()> {
     if let Some(current) = load(state, holder_id).await? {
         request.role = request.role.or(current.role);

@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,12 +36,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -86,7 +91,10 @@ import androidx.compose.ui.util.lerp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Instant
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import mycelium.Platform
 import mycelium.api.Assistant
 import mycelium.api.Conversation
@@ -105,6 +113,7 @@ import mycelium.state.SwarmFit
 import mycelium.state.SwarmPoint
 import mycelium.state.SwarmScene
 import mycelium.state.SwarmShape
+import mycelium.state.SwarmTimeline
 import mycelium.state.SwarmTraffic
 import mycelium.state.ThreadItem
 import mycelium.state.TokensAMinuteCeiling
@@ -126,6 +135,7 @@ import mycelium.state.slashCommands
 import mycelium.state.stepSwarm
 import mycelium.state.swarmEdgeOpacity
 import mycelium.state.swarmEdgesFade
+import mycelium.state.swarmHistoryIn
 import mycelium.state.swarmIn
 import mycelium.state.swarmSubagentPoint
 import mycelium.state.swarmSummary
@@ -137,6 +147,7 @@ import mycelium.state.withoutReturned
 private const val BoardView = "Board"
 private const val GraphView = "Graph"
 private const val UsageView = "Usage"
+private const val TimelineView = "History"
 private val GroupAccents = listOf(Accent.Blue, Accent.Green, Accent.Violet, Accent.Rose)
 internal val Gold = Color(0xFFE2B45F)
 private val FailedBadge = Color(0xFFC0392B)
@@ -155,8 +166,28 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var usageSort by remember { mutableStateOf(loadSwarmUsageSort(platform)) }
     val motion = remember { mutableStateOf(SwarmScene()) }
-    val shown = swarm?.let { swarmIn(it, groupFilter) }
+    val showsHistory = view == TimelineView
+    var labels by rememberSaveable { mutableStateOf(true) }
+    var jumps by remember { mutableIntStateOf(0) }
+    var historyTries by remember { mutableIntStateOf(0) }
+    var historyFailed by remember { mutableStateOf(false) }
+    val timeline = remember(state.swarmHistory, groupFilter) { state.swarmHistory?.let { SwarmTimeline(swarmHistoryIn(it, groupFilter)) } }?.takeIf { showsHistory }
+    val moment = store.swarmMoment.collectAsState()
+    val at = remember(timeline) { derivedStateOf { moment.value ?: timeline?.until ?: 0L } }
+    val replay = timeline?.let { rememberSwarmReplay(it, at, jumps) }
+    val shown = replay?.swarm ?: swarm?.let { swarmIn(it, groupFilter) }
     val colours = groupColours(swarm)
+
+    if (showsHistory) {
+        LaunchedEffect(historyTries) { historyFailed = attempt { store.openSwarmHistory() } != null }
+
+        LaunchedEffect(Unit) {
+            store.swarmMoment.dropWhile { it == null }.first { it == null }
+            view = GraphView
+        }
+
+        DisposableEffect(Unit) { onDispose { store.closeSwarmHistory() } }
+    }
 
     Column(Modifier.fillMaxSize().background(MyTheme.colors.bgContent)) {
         Bar {
@@ -165,7 +196,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             BarTitle("Swarm")
 
             if (!phone) {
-                Segmented(listOf(GraphView, UsageView), if (view == UsageView) UsageView else GraphView, { view = it }, "Swarm view")
+                Segmented(listOf(GraphView, UsageView, TimelineView), if (view == BoardView) GraphView else view, { view = it }, "Swarm view")
             }
 
             if (!phone && view != UsageView && shown != null) {
@@ -177,12 +208,18 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             MyButton({ onRoute(Route.NewAgent) }, text = "New agent".takeUnless { phone }, icon = MyIcon.Plus, description = "New agent", variant = if (phone) ButtonVariant.Ghost else ButtonVariant.Outline)
 
             if (phone) {
-                Segmented(listOf(BoardView, GraphView, UsageView), view, { view = it }, "Swarm view")
-            } else if (view == UsageView) {
+                return@Bar
+            }
+
+            if (view == UsageView) {
                 Label("Sorted by ${usageSort.column.sortedBy}", style = Tokens.Type.Meta, color = MyTheme.colors.textMuted, maxLines = 1)
             } else if (swarm != null) {
                 Legend(swarm, colours)
             }
+        }
+
+        if (phone) {
+            Segmented(listOf(BoardView, GraphView, UsageView, TimelineView), view, { view = it }, "Swarm view", Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S1_5), stretch = true)
         }
 
         if (creating && swarm != null) {
@@ -195,7 +232,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
             return@Column
         }
 
-        if (shown == null) {
+        if (shown == null || swarm == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Label("Loading the swarm", color = MyTheme.colors.textMuted)
             }
@@ -205,6 +242,7 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val threadHeight = minOf(DockThreadHeight, maxHeight / 2)
+            val sheetBelow = maxWidth < AgentSheetWidth * 2
             var expanded by rememberSaveable { mutableStateOf(false) }
 
             Column(Modifier.fillMaxSize()) {
@@ -213,18 +251,39 @@ fun SwarmScreen(store: Store, state: AppState, platform: Platform, groupFilter: 
                         SwarmUsageView(store, state.swarmUsage, swarm, groupFilter, colours, usageSort, { usageSort = it; saveSwarmUsageSort(platform, it) }, selectedId, { selectedId = it }, phone)
                     }
 
-                    else -> Box(Modifier.weight(1f).fillMaxWidth().testTag("swarm-graph")) {
-                        SwarmGraph(store, state, motion, shown, colours, selectedId) { selectedId = it }
+                    else -> {
+                        val graph: @Composable (Modifier) -> Unit = { place ->
+                            Box(place.testTag("swarm-graph")) { SwarmGraph(store, state, motion, shown, colours, selectedId, { selectedId = it }, replay, labels || !showsHistory) }
+                        }
+                        val sheet: @Composable (Modifier) -> Unit = { place ->
+                            shown.agents.firstOrNull { it.id == selectedId }?.let { chosen ->
+                                key(chosen.id) {
+                                    AgentSheet(store, state, replay, chosen, colours, (replay?.tokensAMinute ?: swarmTokensAMinute(state.swarmUsage))[chosen.id], onRoute, onClose = { selectedId = null }, place)
+                                }
+                            }
+                        }
 
-                        shown.agents.firstOrNull { it.id == selectedId }?.let { chosen ->
-                            key(chosen.id) {
-                                AgentSheet(store, state, chosen, colours, swarmTokensAMinute(state.swarmUsage)[chosen.id], onRoute, onClose = { selectedId = null }, Modifier.align(Alignment.TopEnd))
+                        if (sheetBelow) {
+                            Column(Modifier.weight(1f).fillMaxWidth()) {
+                                graph(Modifier.weight(1f).fillMaxWidth())
+                                sheet(Modifier.weight(1f).fillMaxWidth())
+                            }
+                        } else {
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
+                                graph(Modifier.weight(1f).fillMaxHeight())
+                                sheet(Modifier.width(AgentSheetWidth).fillMaxHeight())
                             }
                         }
                     }
                 }
 
-                OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
+                when {
+                    !showsHistory -> OverseerDock(store, state, swarm, expanded, { expanded = it }, threadHeight, onRoute)
+                    timeline == null && historyFailed -> SwarmHistoryNotice { LoadFailedState("the history", { historyTries++ }) }
+                    timeline == null -> SwarmHistoryNotice { Label("Loading the history", color = MyTheme.colors.textMuted) }
+                    !timeline.began -> SwarmHistoryNotice { Label("Nothing has happened in the swarm yet", color = MyTheme.colors.textMuted) }
+                    else -> SwarmHistoryPanel(timeline, at, { store.swarmMoment.value ?: timeline.until }, colours, labels, { labels = it }, store::showSwarmAt, { jumps++; store.showSwarmAt(it) }, { view = GraphView }, phone)
+                }
             }
         }
     }
@@ -274,7 +333,7 @@ private fun Legend(swarm: Swarm, colours: Map<String?, Color>) {
 }
 
 @Composable
-private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<SwarmScene>, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit) {
+private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<SwarmScene>, shown: Swarm, colours: Map<String?, Color>, selectedId: String?, onSelect: (String?) -> Unit, replay: SwarmReplay?, labels: Boolean) {
     val colors = MyTheme.colors
     val density = LocalDensity.current
     val reducedMotion = LocalReducedMotion.current
@@ -293,8 +352,16 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     val held by remember { derivedStateOf { scene.hold != null } }
     val known = remember { mutableMapOf<String, SwarmAgent>() }
     val select by rememberUpdatedState(onSelect)
+    val chosen = selectedId != null
 
     known.putAll(shown.agents.associateBy { it.id })
+
+    LaunchedEffect(chosen) {
+        if (chosen) {
+            zoom = 1f
+            pan = Offset.Zero
+        }
+    }
 
     LaunchedEffect(shape, held, reducedMotion) {
         if (shape == null) {
@@ -359,16 +426,25 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     var now by remember { mutableStateOf(clock.now()) }
     var traffic by remember { mutableStateOf(SwarmTraffic()) }
     var rings by remember { mutableStateOf(emptyMap<String, Float>()) }
-    val edges = state.swarm?.edges.orEmpty()
-    val rates = swarmTokensAMinute(state.swarmUsage)
+    var trafficJumps by remember { mutableStateOf(replay?.jumps) }
+    val swarm = replay?.swarm ?: state.swarm
+    val edges = swarm?.edges.orEmpty()
+    val rates = replay?.tokensAMinute ?: swarmTokensAMinute(state.swarmUsage)
     val filled = rates.mapValues { (_, tokens) -> min(tokens / TokensAMinuteCeiling, 1f) }
     val travelling by remember { derivedStateOf { traffic.moving } }
 
     LaunchedEffect(Unit) { store.followSwarmUsage() }
 
-    LaunchedEffect(edges) { traffic = receiveSwarmMessages(traffic, edges) }
+    LaunchedEffect(edges, replay?.jumps) {
+        traffic = receiveSwarmMessages(if (replay?.jumps == trafficJumps) traffic else SwarmTraffic(), edges)
+        trafficJumps = replay?.jumps
+    }
 
-    LaunchedEffect(edges) {
+    LaunchedEffect(edges, replay == null) {
+        if (replay != null) {
+            return@LaunchedEffect
+        }
+
         now = clock.now()
 
         while (swarmEdgesFade(edges, now)) {
@@ -466,6 +542,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val unit = markScale() * density.density
+            val shownAt = replay?.now ?: now
             val dots = if (reducedMotion) emptyMap() else traffic.dots.associateBy { it.link }
 
             for (edge in shown.edges) {
@@ -485,7 +562,7 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                     else -> colors.textFaint
                 }
                 val lit = reducedMotion && (edge.a to edge.b) in traffic.waiting
-                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, now))
+                val tint = hue.copy(alpha = if (lit) 1f else swarmEdgeOpacity(edge, shownAt))
                 val dash = if (!dark && hue == messenger) dashes(unit) else null
                 val path = Path().apply {
                     moveTo(start.x, start.y)
@@ -585,7 +662,10 @@ private fun SwarmGraph(store: Store, state: AppState, motion: MutableState<Swarm
                             DutyBadge(agent.lastRunFailed, Modifier.offset((radius * (1 + BadgeReach)).dp - DutyBadgeSize / 2, (radius * (1 - BadgeReach)).dp - DutyBadgeSize / 2))
                         }
                     }
-                    Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), NodeLabel, colors.text, maxLines = 2)
+
+                    if (labels) {
+                        Label(agent.name, Modifier.background(colors.bgContent, ControlShape).padding(horizontal = Tokens.Space.S1), NodeLabel, colors.text, maxLines = 2)
+                    }
                 }
             }
         }
@@ -869,7 +949,10 @@ private fun ColumnScope.FirstOverseerMessage(store: Store, assistant: Assistant,
 fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Route) -> Unit, modifier: Modifier = Modifier) {
     val colors = MyTheme.colors
     val colours = groupColours(state.swarm)
-    val posts = mycelium.state.swarmPostsIn(state.swarmPosts, groupFilter)
+    val moment = store.swarmMoment.collectAsState()
+    val past = remember(state.swarmHistory) { state.swarmHistory?.posts?.map { it to Instant.parse(it.createdAt).toEpochMilliseconds() } }
+    val later by remember(past) { derivedStateOf { moment.value?.let { at -> past?.count { (_, postedAt) -> postedAt > at } } ?: 0 } }
+    val posts = mycelium.state.swarmPostsIn(past?.drop(later)?.map { it.first } ?: state.swarmPosts, groupFilter)
     var composing by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf("") }
     val list = rememberLazyListState()
@@ -878,7 +961,17 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
         store.load { store.refreshSwarmPosts() }
     }
 
-    LaunchedEffect(list) {
+    LaunchedEffect(later) {
+        if (past != null) {
+            list.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(list, past == null) {
+        if (past != null) {
+            return@LaunchedEffect
+        }
+
         androidx.compose.runtime.snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }.collect { (last, total) ->
             if (last != null && total > 0 && last >= total - 3) {
                 store.load { store.loadOlderSwarmPosts() }
@@ -897,6 +990,7 @@ fun SwarmBoard(store: Store, state: AppState, groupFilter: String, onRoute: (Rou
                 fun post() {
                     val group = mycelium.state.chosenGroups(groupFilter).singleOrNull()?.takeIf { it in state.groups }
 
+                    store.closeSwarmHistory()
                     store.postToSwarm(draft, group)
                     draft = ""
                     composing = false

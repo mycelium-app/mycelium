@@ -87,6 +87,12 @@ pub struct Reader {
     group_id: Option<Uuid>,
 }
 
+impl Reader {
+    pub fn person() -> Self {
+        Reader { sees_all: true, group_id: None }
+    }
+}
+
 #[derive(Serialize)]
 pub struct Graph {
     pub agents: Vec<Agent>,
@@ -193,7 +199,7 @@ struct EdgeMessage {
 }
 
 #[derive(Serialize)]
-struct Group {
+pub struct Group {
     id: Uuid,
     name: String,
     colour: Option<String>,
@@ -624,6 +630,10 @@ pub async fn stop_agent(state: &AppState, owner: Uuid, id: Uuid, stopper: Option
             continue;
         }
 
+        if let Some(conversation_id) = conversation_id {
+            sqlx::query("select log_swarm_event($1, 'stop')").bind(conversation_id).execute(&state.pool).await?;
+        }
+
         let text = format!("Stopped {name}.");
 
         match stopper {
@@ -762,13 +772,8 @@ async fn runs_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, (bool
     Ok(held.into_iter().map(|(agent_id, running, failed)| (agent_id, (running, failed))).collect())
 }
 
-type AssistantNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
-type ConversationNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<Uuid>, Option<String>, Option<String>);
-
-pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
-    let enabled_groups = enabled_groups(state, owner).await?;
-    let enabled = |group_id: Option<Uuid>| group_id.is_some_and(|group_id| enabled_groups.contains(&group_id));
-    let messengers: HashMap<Uuid, Connection> = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>("select messenger_id, source_group_id, target_group_id from group_connections where owner = $1 and revoked_at is null and messenger_id is not null order by created_at")
+pub async fn messengers_of(state: &AppState, owner: Uuid) -> ApiResult<HashMap<Uuid, Connection>> {
+    let messengers = sqlx::query_as::<_, (Uuid, Uuid, Uuid)>("select messenger_id, source_group_id, target_group_id from group_connections where owner = $1 and revoked_at is null and messenger_id is not null order by created_at")
         .bind(owner)
         .fetch_all(&state.pool)
         .await?
@@ -776,6 +781,31 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         .rev()
         .map(|(messenger, a_group, b_group)| (messenger, Connection { a_group, b_group }))
         .collect();
+
+    Ok(messengers)
+}
+
+pub async fn groups_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<Group>> {
+    let groups = sqlx::query_as::<_, (Uuid, String)>("select id, name from groups where owner = $1 and in_swarm order by created_at, id").bind(owner).fetch_all(&state.pool).await?;
+
+    Ok(groups.into_iter().map(|(id, name)| Group { id, name, colour: None }).collect())
+}
+
+pub fn agent_kind(overseer: bool, connection: Option<Connection>) -> &'static str {
+    match (overseer, connection) {
+        (true, _) => "overseer",
+        (false, Some(_)) => "messenger",
+        (false, None) => "agent",
+    }
+}
+
+type AssistantNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<String>, Option<String>, bool);
+type ConversationNode = (Uuid, String, Option<Uuid>, Option<Uuid>, Option<String>, String, Option<Uuid>, Option<String>, Option<String>);
+
+pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
+    let enabled_groups = enabled_groups(state, owner).await?;
+    let enabled = |group_id: Option<Uuid>| group_id.is_some_and(|group_id| enabled_groups.contains(&group_id));
+    let messengers = messengers_of(state, owner).await?;
     let assistants = sqlx::query_as::<_, AssistantNode>(
         "select a.id, a.name, a.group_id, c.project_id, (select p.name from projects p where p.id = c.project_id), a.conversation_id, c.status, d.state, d.reason, coalesce(d.swarm_overseer, false)
          from assistants a left join conversations c on c.id = a.conversation_id left join duties d on d.assistant_id = a.id
@@ -823,11 +853,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
 
     for (id, name, group_id, project_id, project_name, conversation_id, conversation_status, duty_state, reason, overseer) in assistants {
         let connection = messengers.get(&id).copied();
-        let kind = match (overseer, connection) {
-            (true, _) => "overseer",
-            (false, Some(_)) => "messenger",
-            (false, None) => "agent",
-        };
+        let kind = agent_kind(overseer, connection);
 
         if overseer {
             overseer_id = Some(id);
@@ -847,8 +873,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         let mut stall = stalls.remove(&id).unwrap_or_default();
         let (running, last_run_failed) = runs.get(&id).copied().unwrap_or_default();
         stall.has_wake |= running;
-        let kind = if connection.is_some() { "messenger" } else { "agent" };
-        agents.push(Agent { id, kind, name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(duty_state.as_deref(), Some(&status)), doing: reason.or_else(|| latest.remove(&id)), assistant_id: None, manager_id, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
+        agents.push(Agent { id, kind: agent_kind(false, connection), name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(duty_state.as_deref(), Some(&status)), doing: reason.or_else(|| latest.remove(&id)), assistant_id: None, manager_id, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
     }
 
     let counted = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, Vec<Uuid>, Vec<DateTime<Utc>>)>(
@@ -882,7 +907,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
 
     let edges = pairs.into_iter().map(|((a, b), traffic)| Edge { a, b, traffic }).collect();
     let subagents = steps.into_iter().filter(|(id, _, _, starter)| agent_ids.contains(starter) && !agent_ids.contains(id)).map(|(id, title, status, parent_id)| Subagent { id, parent_id, title, status }).collect();
-    let groups = sqlx::query_as::<_, (Uuid, String)>("select id, name from groups where owner = $1 order by created_at, id").bind(owner).fetch_all(&state.pool).await?.into_iter().filter(|(id, _)| enabled(Some(*id))).map(|(id, name)| Group { id, name, colour: None }).collect();
+    let groups = groups_of(state, owner).await?;
     let messages_today = sqlx::query_scalar::<_, i64>("select count(*) from message_proposals where owner = $1 and state = 'sent' and (decided_at at time zone 'utc')::date = (now() at time zone 'utc')::date").bind(owner).fetch_one(&state.pool).await?;
     let cap = Cap { daily_tokens: daily_cap(state, owner).await?, used_today: tokens_today(state, owner).await? };
 
@@ -896,7 +921,7 @@ pub async fn graph(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
 pub async fn posts(State(state): State<AppState>, user: AuthUser, Query(query): Query<PostsQuery>) -> ApiResult<Json<Vec<SwarmPost>>> {
     let limit = query.limit.unwrap_or(PAGE).clamp(1, PAGE);
 
-    Ok(Json(visible_posts(&state, user.id, Reader { sees_all: true, group_id: None }, query.before, limit).await?))
+    Ok(Json(visible_posts(&state, user.id, Reader::person(), query.before, limit).await?))
 }
 
 pub async fn create_post(State(state): State<AppState>, user: AuthUser, Json(request): Json<CreatePostRequest>) -> ApiResult<(StatusCode, Json<SwarmPost>)> {

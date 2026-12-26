@@ -82,7 +82,7 @@ private const val PersonalGroup = """{"id":"g-home","name":"Personal","created_a
 private fun agent(id: String, name: String, group: String?, kind: String = "agent", status: String = "working", doing: String? = null, assistant: String? = null, connection: String? = null) =
     """{"id":"$id","kind":"$kind","name":"$name",${group?.let { "\"group_id\":\"$it\"," }.orEmpty()}"conversation_id":"c-$id","status":"$status"${doing?.let { ",\"doing\":\"$it\"" }.orEmpty()}${assistant?.let { ",\"assistant_id\":\"$it\"" }.orEmpty()}${connection.orEmpty()}}"""
 
-private val SwarmJson = """{
+internal val SwarmJson = """{
   "agents":[
     ${agent("ov", "Overseer", null, kind = "overseer", assistant = "ov")},
     ${agent("scout", "Patch scout", "g-slop", doing = "Preparing a patch for #212 on harbour", assistant = "scout")},
@@ -112,7 +112,7 @@ private val SwarmJson = """{
   "cap":{"daily_tokens":5000000,"used_today":1200000}
 }"""
 
-private val SwarmAgentNames = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Certificate watcher", "Travel planner", "Paper reader", "Benchmark runner", "Slop to Infrastructure messenger")
+internal val SwarmAgentNames = listOf("Overseer", "Patch scout", "Harbour owner", "Ledger owner", "Rollout agent", "DNS agent", "Wellness", "Manager", "Kestrel owner", "Gardener", "Flake hunter", "Backup checker", "Infrastructure", "Archivist", "Certificate watcher", "Travel planner", "Paper reader", "Benchmark runner", "Slop to Infrastructure messenger")
 
 private fun post(id: String, author: String, group: String?, groupName: String?, text: String, at: String, assistant: String? = null) =
     """{"id":"$id","author_kind":"agent","author_name":"$author",${assistant?.let { "\"assistant_id\":\"$it\"," }.orEmpty()}${group?.let { "\"group_id\":\"$it\",\"group_name\":\"$groupName\"," }.orEmpty()}"text":"$text","created_at":"$at"}"""
@@ -143,7 +143,7 @@ private val ProposedInstructions = (1..200).joinToString("\\n") { "Step $it: rea
 
 internal fun proposedAssistant(conversation: String) = """[{"id":"ch1","conversation_id":"$conversation","kind":"create","name":"Reviewer","description":"Reads merge requests.","instructions":"$ProposedInstructions","state":"proposed","created_at":"2026-12-24T20:31:00Z"}]"""
 
-internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }, answer: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>? = { _, _, _ -> null }): Store {
+internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>, requests: MutableList<Pair<String, String>>, refusePost: () -> Boolean = { false }, refuseStop: () -> Boolean = { false }, usage: () -> String = { "{}" }, refuseSettings: () -> Boolean = { false }, reply: String = PlainReply, refusePrompt: () -> Boolean = { false }, changes: String = "[]", refuseDecision: () -> Boolean = { false }, swarm: () -> String = { SwarmJson }, posts: () -> String = { PostsJson }, history: () -> String? = { null }, answer: (method: String, path: String, body: String) -> Pair<HttpStatusCode, String>? = { _, _, _ -> null }): Store {
     var proposed = changes
     var settings = """{"daily_token_cap":5000000,"five_hour_limit":50.0,"weekly_limit":70.0,"enabled_groups":["g-slop"],"group_budgets":[]}"""
 
@@ -163,6 +163,7 @@ internal fun swarmStore(scopes: TestScopes, planes: MutableList<FakeControlPlane
             path.endsWith("/swarm/posts") && method == "POST" -> if (refusePost()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.Created to post("p9", "You", null, null, Regex("\"text\":\"([^\"]*)\"").find(body)!!.groupValues[1], "2026-12-24T21:05:00Z").replace("\"agent\"", "\"person\"")
             path.endsWith("/swarm/posts") -> HttpStatusCode.OK to if (path.contains("before")) "[]" else posts()
             path.endsWith("/stop") -> if (refuseStop()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.NoContent to ""
+            path.endsWith("/swarm/history") -> history()?.let { HttpStatusCode.OK to it } ?: (HttpStatusCode.InternalServerError to """{"error":"internal"}""")
             path.endsWith("/swarm/usage") -> HttpStatusCode.OK to usage()
             path.endsWith("/settings/swarm") && method == "PUT" -> if (refuseSettings()) HttpStatusCode.InternalServerError to """{"error":"internal"}""" else HttpStatusCode.OK to body.also { settings = it }
             path.endsWith("/settings/swarm") -> HttpStatusCode.OK to settings

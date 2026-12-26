@@ -100,6 +100,7 @@ enum class MyIcon(vararg val paths: String) {
     Shield("M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"),
     Stop(rect(6f, 6f, 12f, 12f, 2f)),
     Play("m6 3 14 9-14 9Z"),
+    Pause(rect(6f, 4f, 4f, 16f, 1f), rect(14f, 4f, 4f, 16f, 1f)),
     Pencil("M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"),
     Close("M18 6 6 18M6 6l12 12"),
     Clipboard(rect(8f, 3f, 8f, 4f, 1f), "M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"),

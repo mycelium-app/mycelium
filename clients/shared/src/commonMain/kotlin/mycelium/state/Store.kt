@@ -886,6 +886,25 @@ class Store(
         swarmUsageChanges.collect { orNull { refreshSwarmUsage() } }
     }
 
+    private val mutableSwarmMoment = MutableStateFlow<Long?>(null)
+    val swarmMoment: StateFlow<Long?> = mutableSwarmMoment
+
+    suspend fun openSwarmHistory() {
+        val history = api.swarmHistory()
+
+        mutableState.update { it.copy(swarmHistory = history) }
+        mutableSwarmMoment.value = Instant.parse(history.until).toEpochMilliseconds()
+    }
+
+    fun showSwarmAt(moment: Long) {
+        mutableSwarmMoment.update { it?.let { moment } }
+    }
+
+    fun closeSwarmHistory() {
+        mutableSwarmMoment.value = null
+        mutableState.update { it.copy(swarmHistory = null) }
+    }
+
     suspend fun loadOlderSwarmPosts() {
         val oldest = state.value.swarmPosts.lastOrNull { !it.id.startsWith(PendingSwarmPost) } ?: return
         val older = api.swarmPosts(before = oldest.createdAt)

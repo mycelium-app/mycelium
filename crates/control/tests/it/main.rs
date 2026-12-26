@@ -106,6 +106,7 @@ mod stoat;
 mod swarm;
 mod swarm_duties;
 mod swarm_group;
+mod swarm_history;
 mod swarm_usage;
 mod tandoor;
 mod team;
