@@ -265,9 +265,10 @@ fun RequestCard(store: Store, state: AppState, conversationId: String, request: 
         }
         is InboxRequest.Flag -> FlagCard(
             request.text,
+            request.flagged,
             onReply = { store.send(conversationId, it) },
             onOpen = { store.clearFlag(conversationId); onOpenConversation(conversationId) },
-            onDismiss = { store.clearFlag(conversationId) },
+            onDismiss = { state.conversations[conversationId]?.let(store::dismiss) },
         )
         is InboxRequest.ActionItem -> ActionItemCard(store, state, conversationId, request, onOpenConversation)
         is InboxRequest.Join -> JoinCard(store, request.device)
@@ -313,7 +314,7 @@ private fun JoinCard(store: Store, device: PendingDevice) {
 private const val JoinTickMillis = 15_000L
 
 @Composable
-private fun FlagCard(text: String, onReply: (String) -> Unit, onOpen: () -> Unit, onDismiss: () -> Unit) {
+private fun FlagCard(text: String, flagged: Boolean, onReply: (String) -> Unit, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val colors = MyTheme.colors
     var reply by remember { mutableStateOf("") }
 
@@ -326,8 +327,11 @@ private fun FlagCard(text: String, onReply: (String) -> Unit, onOpen: () -> Unit
 
     Card {
         CardHead {
-            StatusMark("Flagged for you", Tone.Attention, MyIcon.Alert)
-            Label("Waiting for a reply", Modifier.weight(1f), Tokens.Type.Meta.copy(textAlign = TextAlign.End), colors.textMuted, maxLines = 1)
+            if (flagged) {
+                StatusMark("Flagged for you", Tone.Attention, MyIcon.Alert)
+            }
+
+            Label("Waiting for a reply", Modifier.weight(1f), Tokens.Type.Meta.copy(textAlign = if (flagged) TextAlign.End else TextAlign.Start), colors.textMuted, maxLines = 1)
         }
 
         Column(Modifier.padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {

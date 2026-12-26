@@ -24,6 +24,7 @@ enum class RowVerb(val running: String, val infinitive: String) {
     Unpin("Unpinning", "unpin"),
     Allow("Allowing", "allow"),
     StopAllowing("Stopping", "stop allowing"),
+    Dismiss("Dismissing", "dismiss"),
 }
 
 data class RowAction(val verb: RowVerb, val ids: Set<String>)
@@ -102,6 +103,8 @@ class RowActions(private val scope: CoroutineScope) {
         mutableUndoable.value = null
     }
 }
+
+fun dismissKey(conversationId: String): String = "dismiss:$conversationId"
 
 fun hiddenRows(pending: List<RowAction>): Set<String> = pending.flatMapTo(mutableSetOf()) { it.ids }
 
