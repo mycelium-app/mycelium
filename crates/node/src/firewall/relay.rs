@@ -602,7 +602,7 @@ mod tests {
     }
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: pattern.map(String::from).into_iter().collect(), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "A rule".into(), way, network_action: action, mcp_action: action, patterns: pattern.map(String::from).into_iter().collect(), scope: RuleScope::All, enabled: true, never_masked: Vec::new(), not_applied_to: Vec::new() }
     }
 
     fn node() -> Node {

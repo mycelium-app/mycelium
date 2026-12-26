@@ -222,6 +222,10 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
     var name by remember { mutableStateOf(rule?.name.orEmpty()) }
     var patterns by remember { mutableStateOf(rule?.patterns.orEmpty()) }
     var adding by remember { mutableStateOf("") }
+    var neverMasked by remember { mutableStateOf(rule?.neverMasked.orEmpty()) }
+    var addingValue by remember { mutableStateOf("") }
+    var notAppliedTo by remember { mutableStateOf(rule?.notAppliedTo.orEmpty()) }
+    var addingHost by remember { mutableStateOf("") }
     var networkAction by remember { mutableStateOf(rule?.networkAction ?: ActionBlock) }
     var mcpAction by remember { mutableStateOf(rule?.mcpAction ?: ActionBlock) }
     var limited by remember { mutableStateOf(rule?.scope?.type == ScopeOnly) }
@@ -233,15 +237,6 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
     val patternMissing = custom && patterns.isEmpty() && adding.isBlank()
     val scopeMissing = limited && groups.isEmpty() && assistants.isEmpty()
 
-    fun addPattern() {
-        if (adding.isBlank()) {
-            return
-        }
-
-        patterns = (patterns + adding).distinct()
-        adding = ""
-    }
-
     fun save() {
         checked = true
 
@@ -249,18 +244,20 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
             return
         }
 
-        addPattern()
+        patterns = withTyped(patterns, adding)
+        neverMasked = withTyped(neverMasked, addingValue)
+        notAppliedTo = withTyped(notAppliedTo, addingHost)
 
         val scope = if (limited) RuleScope(ScopeOnly, assistants.toList(), groups.toList()) else EveryAgent
 
         if (rule == null) {
-            store.firewall.createRule(name.trim(), way, networkAction, mcpAction, patterns, scope, enabled)
+            store.firewall.createRule(name.trim(), way, networkAction, mcpAction, patterns, scope, enabled, neverMasked, notAppliedTo)
         } else {
             val unchanged = scope.type == rule.scope.type && scope.groups.toSet() == rule.scope.groups.toSet() && scope.assistants.toSet() == rule.scope.assistants.toSet()
 
             store.firewall.updateRule(
                 rule,
-                rule.copy(name = if (custom) name.trim() else rule.name, patterns = if (custom) patterns else rule.patterns, networkAction = networkAction, mcpAction = mcpAction, scope = if (unchanged) rule.scope else scope, enabled = enabled),
+                rule.copy(name = if (custom) name.trim() else rule.name, patterns = if (custom) patterns else rule.patterns, networkAction = networkAction, mcpAction = mcpAction, scope = if (unchanged) rule.scope else scope, enabled = enabled, neverMasked = neverMasked, notAppliedTo = notAppliedTo),
             )
         }
 
@@ -273,24 +270,13 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
         if (custom) {
             TextInput(name, { name = it }, label = "Name", error = if (checked && nameMissing) "Enter a name for the rule" else null, onSubmit = ::save)
 
-            TextInput(adding, { adding = it }, label = "Text to match", mono = true, error = if (checked && patternMissing) "Enter the text to match" else null, onSubmit = ::addPattern, trailing = {
-                MyButton(::addPattern, text = "Add", description = "Add text to match", size = ButtonSize.Sm, muted = true)
-            })
-
-            if (patterns.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                    for (pattern in patterns) {
-                        Row(Modifier.background(colors.bgSelected, ControlShape).padding(start = Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
-                            Label(pattern, Modifier.weight(1f, fill = false), Tokens.Type.Code)
-                            MyButton({ patterns = patterns - pattern }, icon = MyIcon.Close, description = "Remove $pattern", size = ButtonSize.Sm, muted = true)
-                        }
-                    }
-                }
-            }
+            TextList("Text to match", "Add text to match", patterns, { patterns = it }, adding, { adding = it }, error = if (checked && patternMissing) "Enter the text to match" else null)
         }
 
         ActionChoice("On network requests", networkAction) { networkAction = it }
         ActionChoice("On MCP calls", mcpAction) { mcpAction = it }
+        TextList("Never masked", "Add a value never masked", neverMasked, { neverMasked = it }, addingValue, { addingValue = it })
+        TextList("Not applied to", "Add a host not applied to", notAppliedTo, { notAppliedTo = it }, addingHost, { addingHost = it })
 
         Column(Modifier.selectableGroup().semantics { contentDescription = ScopeLabel }, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label(ScopeLabel, style = Tokens.Type.MetaStrong, color = colors.textMuted)
@@ -334,6 +320,33 @@ private fun RuleDialog(store: Store, state: AppState, way: String, rule: Firewal
 
             MyButton(onDismiss, text = "Cancel", muted = true)
             MyButton(::save, text = "Save", variant = ButtonVariant.Outline)
+        }
+    }
+}
+
+private fun withTyped(values: List<String>, typed: String): List<String> = if (typed.isBlank()) values else (values + typed.trim()).distinct()
+
+@Composable
+private fun TextList(label: String, addDescription: String, values: List<String>, onValues: (List<String>) -> Unit, typed: String, onTyped: (String) -> Unit, error: String? = null) {
+    val colors = MyTheme.colors
+
+    fun add() {
+        onValues(withTyped(values, typed))
+        onTyped("")
+    }
+
+    TextInput(typed, onTyped, label = label, mono = true, error = error, onSubmit = ::add, trailing = {
+        MyButton(::add, text = "Add", description = addDescription, size = ButtonSize.Sm, muted = true)
+    })
+
+    if (values.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+            for (value in values) {
+                Row(Modifier.background(colors.bgSelected, ControlShape).padding(start = Tokens.Space.S1_5), verticalAlignment = Alignment.CenterVertically) {
+                    Label(value, Modifier.weight(1f, fill = false), Tokens.Type.Code)
+                    MyButton({ onValues(values - value) }, icon = MyIcon.Close, description = "Remove $value", size = ButtonSize.Sm, muted = true)
+                }
+            }
         }
     }
 }

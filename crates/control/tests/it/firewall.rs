@@ -139,6 +139,7 @@ impl Rig {
             action: FirewallAction::Block,
             request: "POST https://example.com/".into(),
             excerpt: MASK.into(),
+            exception: None,
         }
     }
 }
@@ -237,6 +238,44 @@ async fn redacting_replaces_only_the_match_in_both_directions() {
 
     assert_eq!(rig.received(), [json!({"query": format!("maps of {MASK} bay")})]);
     assert_eq!(answer, (false, format!("The {MASK} has 3 maps")));
+}
+
+#[tokio::test]
+async fn the_emails_rule_starts_with_the_agents_own_addresses_never_masked() {
+    let rig = rig().await;
+
+    let emails = rig.built_in("emails").await;
+
+    assert_eq!(emails["never_masked"], json!(["noreply@anthropic.com", "noreply@openai.com"]));
+    assert_eq!(emails["not_applied_to"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_value_a_built_in_rule_never_masks_goes_through_and_is_logged_with_its_exception() {
+    let rig = rig().await;
+    let emails = rig.built_in("emails").await;
+    let (status, changed) = rig.change(&emails, json!({"mcp_action": "redact", "never_masked": ["sam@example.com", " sam@example.com "], "not_applied_to": ["*.Vault.example.org"]})).await;
+    assert_eq!(status, 200, "{changed}");
+    assert_eq!((&changed["never_masked"], &changed["not_applied_to"]), (&json!(["sam@example.com"]), &json!(["*.vault.example.org"])));
+
+    rig.search("ask sam@example.com or alex@example.com").await;
+
+    assert_eq!(rig.received(), [json!({"query": format!("ask sam@example.com or {MASK}")})]);
+    let events = rig.get("events").await["events"].as_array().unwrap().clone();
+    let outcomes: Vec<(&Value, &Value)> = events.iter().map(|event| (&event["action"], &event["exception"])).collect();
+    assert!(outcomes.contains(&(&json!("log"), &json!("sam@example.com"))), "{events:?}");
+    assert!(outcomes.contains(&(&json!("redact"), &Value::Null)), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_host_that_is_not_a_host_name_is_refused_with_how_to_write_one() {
+    let rig = rig().await;
+    let emails = rig.built_in("emails").await;
+
+    let (status, refused) = rig.change(&emails, json!({"not_applied_to": ["https://vault.example.org/login"]})).await;
+
+    assert_eq!((status, refused["error"].clone()), (400, json!("rule_host_invalid")), "{refused}");
+    assert_eq!(rig.built_in("emails").await["not_applied_to"], Value::Null);
 }
 
 #[tokio::test]

@@ -47,6 +47,8 @@ data class FirewallRule(
     val patterns: List<String> = emptyList(),
     val scope: RuleScope = EveryAgent,
     val enabled: Boolean = true,
+    @SerialName("never_masked") val neverMasked: List<String> = emptyList(),
+    @SerialName("not_applied_to") val notAppliedTo: List<String> = emptyList(),
 )
 
 @Serializable
@@ -74,6 +76,8 @@ data class CreateFirewallRuleRequest(
     @SerialName("mcp_action") val mcpAction: String,
     val patterns: List<String>,
     val scope: RuleScope,
+    @SerialName("never_masked") val neverMasked: List<String> = emptyList(),
+    @SerialName("not_applied_to") val notAppliedTo: List<String> = emptyList(),
 )
 
 @Serializable
@@ -84,6 +88,8 @@ data class PatchFirewallRuleRequest(
     val enabled: Boolean? = null,
     val name: String? = null,
     val patterns: List<String>? = null,
+    @SerialName("never_masked") val neverMasked: List<String>? = null,
+    @SerialName("not_applied_to") val notAppliedTo: List<String>? = null,
 )
 
 @Serializable
@@ -101,6 +107,7 @@ data class FirewallEvent(
     val action: String,
     val request: String,
     val excerpt: String,
+    val exception: String? = null,
 )
 
 @Serializable

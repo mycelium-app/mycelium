@@ -283,6 +283,11 @@ private fun EventDetail(store: Store, event: FirewallEvent, agent: FirewallAgent
         Field("Agent") { AgentName(agent, colours) }
         Field("Request") { Label(event.request, style = Tokens.Type.Code) }
         Field("Rule") { Label(event.ruleName) }
+
+        if (event.exception != null) {
+            Field("Exception") { Label(event.exception, style = Tokens.Type.Code) }
+        }
+
         Field("Where it matched") { BasicText(excerpt, style = code) }
 
         if (allowance != null) {

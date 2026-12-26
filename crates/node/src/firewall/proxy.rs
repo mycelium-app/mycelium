@@ -999,7 +999,7 @@ mod tests {
     }
 
     fn rule(kind: RuleKind, way: Way, action: FirewallAction, pattern: Option<&str>) -> FirewallRule {
-        FirewallRule { id: Uuid::new_v4(), kind, name: "Agent secrets".into(), way, network_action: action, mcp_action: FirewallAction::Log, patterns: pattern.into_iter().map(String::from).collect(), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::new_v4(), kind, name: "Agent secrets".into(), way, network_action: action, mcp_action: FirewallAction::Log, patterns: pattern.into_iter().map(String::from).collect(), scope: RuleScope::All, enabled: true, never_masked: Vec::new(), not_applied_to: Vec::new() }
     }
 
     async fn setup(scheme: &str, rules: Vec<FirewallRule>, allowances: Vec<Allowance>, answer: Answer) -> Setup {
@@ -1165,6 +1165,31 @@ mod tests {
             assert_eq!(sent["messages"][0], format!("line one\n{MASK}"));
             assert_eq!(sent["system"], "keep\tthis");
         }
+    }
+
+    #[tokio::test]
+    async fn an_email_the_rule_never_masks_reaches_the_model_unmasked() {
+        let emails = FirewallRule { never_masked: vec!["noreply@anthropic.com".into()], ..rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None) };
+        let setup = setup("http", vec![emails], vec![], plain()).await;
+        let body = "{\"system\": \"Co-Authored-By: Claude <noreply@anthropic.com>\", \"messages\": [\"ask sam@example.org\"]}";
+
+        setup.client.post(setup.address.replace(HOST, "api.anthropic.com")).body(body).send().await.unwrap();
+
+        let received = setup.received.lock().unwrap().pop().unwrap().body;
+        let sent: serde_json::Value = serde_json::from_str(&received).unwrap();
+        assert_eq!(sent["system"], "Co-Authored-By: Claude <noreply@anthropic.com>");
+        assert_eq!(sent["messages"][0], format!("ask {MASK}"));
+    }
+
+    #[tokio::test]
+    async fn a_request_to_a_host_the_rule_is_not_applied_to_is_untouched() {
+        let emails = FirewallRule { not_applied_to: vec!["example.org".into()], ..rule(RuleKind::Emails, Way::Outgoing, FirewallAction::Redact, None) };
+        let setup = setup("http", vec![emails], vec![], plain()).await;
+        let body = "{\"email\": \"sam@example.org\"}";
+
+        setup.client.post(setup.address.replace(HOST, "example.org")).body(body).send().await.unwrap();
+
+        assert_eq!(setup.received.lock().unwrap().pop().unwrap().body, body);
     }
 
     #[tokio::test]

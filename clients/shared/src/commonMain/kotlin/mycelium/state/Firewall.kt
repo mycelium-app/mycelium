@@ -92,12 +92,12 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         }
     }
 
-    fun createRule(name: String, way: String, networkAction: String, mcpAction: String, patterns: List<String>, ruleScope: RuleScope, enabled: Boolean) {
+    fun createRule(name: String, way: String, networkAction: String, mcpAction: String, patterns: List<String>, ruleScope: RuleScope, enabled: Boolean, neverMasked: List<String>, notAppliedTo: List<String>) {
         val key = PendingPrefix + newClientId()
-        val shown = FirewallRule(key, CustomRule, name, way, networkAction, mcpAction, patterns, ruleScope, enabled)
+        val shown = FirewallRule(key, CustomRule, name, way, networkAction, mcpAction, patterns, ruleScope, enabled, neverMasked, notAppliedTo)
 
         ruleAction(RowVerb.Create, shown, { it + shown }, { rules -> rules.filterNot { it.id == key } }) {
-            val created = api.createFirewallRule(CreateFirewallRuleRequest(name, way, networkAction, mcpAction, patterns, ruleScope))
+            val created = api.createFirewallRule(CreateFirewallRuleRequest(name, way, networkAction, mcpAction, patterns, ruleScope, neverMasked, notAppliedTo))
 
             replaceRules { rules -> rules.filterNot { it.id == key || it.id == created.id } + created.copy(enabled = enabled) }
 
@@ -115,6 +115,8 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
             enabled = changed.enabled.takeIf { it != rule.enabled },
             name = changed.name.takeIf { it != rule.name },
             patterns = changed.patterns.takeIf { it != rule.patterns },
+            neverMasked = changed.neverMasked.takeIf { it != rule.neverMasked },
+            notAppliedTo = changed.notAppliedTo.takeIf { it != rule.notAppliedTo },
         )
 
         if (request == PatchFirewallRuleRequest()) {
@@ -132,7 +134,7 @@ class FirewallStore(private val api: MyceliumApi, private val scope: CoroutineSc
         ruleAction(RowVerb.Delete, rule, { rules -> rules.filterNot { it.id == rule.id } }, { rules -> rules.toMutableList().apply { add(position.coerceIn(0, size), rule) } }) {
             api.deleteFirewallRule(rule.id)
         }
-        rowActions.offerUndo("Deleted rule ${rule.name}") { createRule(rule.name, rule.way, rule.networkAction, rule.mcpAction, rule.patterns, rule.scope, rule.enabled) }
+        rowActions.offerUndo("Deleted rule ${rule.name}") { createRule(rule.name, rule.way, rule.networkAction, rule.mcpAction, rule.patterns, rule.scope, rule.enabled, rule.neverMasked, rule.notAppliedTo) }
     }
 
     suspend fun refreshEvents(filter: FirewallFilter = FirewallFilter()) = loadEvents(filter, null)

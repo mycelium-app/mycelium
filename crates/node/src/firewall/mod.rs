@@ -355,7 +355,7 @@ mod tests {
     const OWNER: Uuid = Uuid::from_u128(5);
 
     fn secrets_rule() -> FirewallRule {
-        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, network_action: FirewallAction::Block, mcp_action: FirewallAction::Block, patterns: Vec::new(), scope: RuleScope::All, enabled: true }
+        FirewallRule { id: Uuid::from_u128(1), kind: RuleKind::AgentSecrets, name: "Agent secrets".into(), way: Way::Outgoing, network_action: FirewallAction::Block, mcp_action: FirewallAction::Block, patterns: Vec::new(), scope: RuleScope::All, enabled: true, never_masked: Vec::new(), not_applied_to: Vec::new() }
     }
 
     fn start(firewall: &Firewall, conversation_id: Uuid) -> String {
