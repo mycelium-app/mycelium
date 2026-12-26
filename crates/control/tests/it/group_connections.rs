@@ -603,7 +603,7 @@ async fn conversations_started_before_management_are_managed_by_their_starter_af
     fleet.link.start_session(new_chat, "acp-new").await;
     fleet.link.expect_prompt().await;
     let unrelated = fleet.immich_chat;
-    sqlx::query("alter table conversations drop column managed_by, drop column flagged_at, drop column flag_reason").execute(&fleet.server.pool).await.unwrap();
+    sqlx::query("alter table conversations drop column managed_by cascade, drop column flagged_at, drop column flag_reason").execute(&fleet.server.pool).await.unwrap();
 
     sqlx::raw_sql(include_str!("../../migrations/0163_managed_conversations.sql")).execute(&fleet.server.pool).await.unwrap();
 
