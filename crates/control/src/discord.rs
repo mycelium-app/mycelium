@@ -135,6 +135,12 @@ pub async fn members(http: &reqwest::Client, credentials: &Credentials, server: 
         .collect())
 }
 
+pub async fn bot_roles(http: &reqwest::Client, credentials: &Credentials, server: &str, bot_id: &str) -> Result<Vec<String>, String> {
+    let body = send(request(http, credentials, reqwest::Method::GET, &format!("guilds/{server}/roles"))).await?;
+
+    Ok(body.as_array().into_iter().flatten().filter(|role| role["tags"]["bot_id"].as_str() == Some(bot_id)).filter_map(|role| role["id"].as_str().map(str::to_string)).collect())
+}
+
 pub async fn call(http: &reqwest::Client, credentials: &Credentials, tool: &str, arguments: &Value) -> CallOutput {
     let outcome = match tool {
         "list_servers" => send(request(http, credentials, reqwest::Method::GET, "users/@me/guilds"))

@@ -79,6 +79,14 @@ pub struct Mention {
     pub content: String,
 }
 
+#[derive(Default)]
+struct DiscordSession {
+    id: String,
+    gateway: String,
+    sequence: Value,
+    bot_id: String,
+}
+
 pub fn first_match<'a>(rules: &'a [TriggerRow], account: Uuid, mention: &Mention) -> Option<&'a TriggerRow> {
     rules.iter().find(|rule| rule.matches(account, mention))
 }
@@ -355,11 +363,13 @@ async fn server_row(state: &AppState, server_id: Uuid) -> ApiResult<Option<Serve
 }
 
 async fn listen(state: AppState, server_id: Uuid) {
+    let mut session = DiscordSession::default();
+
     loop {
         let row = server_row(&state, server_id).await;
         let outcome = match row {
             Ok(Some(row)) => match row.integration() {
-                Some(Integration::Discord) => listen_discord(&state, &row).await,
+                Some(Integration::Discord) => listen_discord(&state, &row, &mut session).await,
                 Some(Integration::Stoat) => listen_stoat(&state, &row).await,
                 _ => return,
             },
@@ -369,59 +379,106 @@ async fn listen(state: AppState, server_id: Uuid) {
 
         if let Err(reason) = outcome {
             tracing::warn!(%server_id, %reason, "mention listener stopped; it starts again shortly");
+            tokio::time::sleep(RETRY_AFTER).await;
         }
-
-        tokio::time::sleep(RETRY_AFTER).await;
     }
 }
 
-async fn listen_discord(state: &AppState, row: &ServerRow) -> Result<(), String> {
+async fn listen_discord(state: &AppState, row: &ServerRow, session: &mut DiscordSession) -> Result<(), String> {
     let credentials = row.credentials();
-    let gateway = discord_gateway(&state.http, &credentials).await?;
-    let (socket, _) = tokio_tungstenite::connect_async(format!("{gateway}/?v=10&encoding=json")).await.map_err(|_| "Mycelium could not open Discord's gateway.".to_string())?;
+    let gateway = if session.gateway.is_empty() { discord_gateway(&state.http, &credentials).await? } else { session.gateway.clone() };
+    let Ok((socket, _)) = tokio_tungstenite::connect_async(format!("{gateway}/?v=10&encoding=json")).await else {
+        session.gateway.clear();
+
+        return Err("Mycelium could not open Discord's gateway.".to_string());
+    };
     let (mut writer, mut reader) = socket.split();
-    let mut sequence = Value::Null;
-    let mut bot_id = String::new();
+    let mut signed_in = false;
+    let mut answered = true;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(3600));
 
     loop {
         tokio::select! {
-            _ = heartbeat.tick() => {
-                writer.send(Message::Text(json!({"op": 1, "d": sequence}).to_string().into())).await.map_err(|_| "The Discord gateway closed.".to_string())?;
-            }
+            biased;
             frame = reader.next() => {
                 let Some(Ok(Message::Text(payload))) = frame else {
+                    if !signed_in {
+                        *session = DiscordSession::default();
+                    }
+
                     return Err("The Discord gateway closed.".to_string());
                 };
                 let event: Value = serde_json::from_str(payload.as_str()).unwrap_or(Value::Null);
 
                 if !event["s"].is_null() {
-                    sequence = event["s"].clone();
+                    session.sequence = event["s"].clone();
                 }
 
                 match (event["op"].as_u64(), event["t"].as_str()) {
                     (Some(10), _) => {
                         let every = Duration::from_millis(event["d"]["heartbeat_interval"].as_u64().unwrap_or(41_250));
                         heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
-                        let identify = json!({"op": 2, "d": {"token": credentials.secret, "intents": DISCORD_INTENTS, "properties": {"os": "linux", "browser": "mycelium", "device": "mycelium"}}});
-                        writer.send(Message::Text(identify.to_string().into())).await.map_err(|_| "The Discord gateway closed.".to_string())?;
+                        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        answered = true;
+                        let opening = if session.id.is_empty() {
+                            json!({"op": 2, "d": {"token": credentials.secret, "intents": DISCORD_INTENTS, "properties": {"os": "linux", "browser": "mycelium", "device": "mycelium"}}})
+                        } else {
+                            json!({"op": 6, "d": {"token": credentials.secret, "session_id": session.id, "seq": session.sequence}})
+                        };
+                        writer.send(Message::Text(opening.to_string().into())).await.map_err(|_| "The Discord gateway closed.".to_string())?;
                     }
-                    (Some(7 | 9), _) => return Err("Discord asked Mycelium to connect again.".to_string()),
-                    (Some(0), Some("READY")) => bot_id = event["d"]["user"]["id"].as_str().unwrap_or_default().to_string(),
+                    (Some(11), _) => answered = true,
+                    (Some(7), _) => return Ok(()),
+                    (Some(9), _) => {
+                        if event["d"] != true {
+                            *session = DiscordSession::default();
+                        }
+
+                        return Err("Discord asked Mycelium to connect again.".to_string());
+                    }
+                    (Some(0), Some("READY")) => {
+                        signed_in = true;
+                        session.id = event["d"]["session_id"].as_str().unwrap_or_default().to_string();
+                        session.gateway = event["d"]["resume_gateway_url"].as_str().map_or(gateway.as_str(), |url| url.trim_end_matches('/')).to_string();
+                        session.bot_id = event["d"]["user"]["id"].as_str().unwrap_or_default().to_string();
+                    }
+                    (Some(0), Some("RESUMED")) => signed_in = true,
                     (Some(0), Some("MESSAGE_CREATE")) => {
                         let message = &event["d"];
+                        let bot_id = session.bot_id.as_str();
                         let author_id = message["author"]["id"].as_str().unwrap_or_default();
-                        let mentioned = message["mentions"].as_array().into_iter().flatten().any(|user| user["id"].as_str() == Some(bot_id.as_str()));
-                        let direct = message["guild_id"].is_null();
 
-                        if !bot_id.is_empty() && author_id != bot_id && (mentioned || direct) {
+                        if bot_id.is_empty() || author_id == bot_id {
+                            continue;
+                        }
+
+                        let guild = message["guild_id"].as_str();
+                        let mentioned_roles = message["mention_roles"].as_array().filter(|roles| !roles.is_empty());
+                        let mut mentioned = message["mentions"].as_array().into_iter().flatten().any(|user| user["id"].as_str() == Some(bot_id));
+
+                        if let (false, Some(guild), Some(mentioned_roles)) = (mentioned, guild, mentioned_roles) {
+                            match crate::discord::bot_roles(&state.http, &credentials, guild, bot_id).await {
+                                Ok(own) => mentioned = mentioned_roles.iter().filter_map(Value::as_str).any(|role| own.iter().any(|own| own == role)),
+                                Err(reason) => tracing::warn!(server_id = %row.id, %reason, "could not tell whether a Discord message mentions the bot's role"),
+                            }
+                        }
+
+                        if mentioned || guild.is_none() {
                             let author = message["author"]["global_name"].as_str().or_else(|| message["author"]["username"].as_str()).unwrap_or(author_id);
-                            let mention = Mention { id: message["id"].as_str().unwrap_or_default().to_string(), direct, guild: message["guild_id"].as_str().map(str::to_string), channel: message["channel_id"].as_str().unwrap_or_default().to_string(), author_id: author_id.to_string(), author: author.to_string(), content: message["content"].as_str().unwrap_or_default().to_string() };
+                            let mention = Mention { id: message["id"].as_str().unwrap_or_default().to_string(), direct: guild.is_none(), guild: guild.map(str::to_string), channel: message["channel_id"].as_str().unwrap_or_default().to_string(), author_id: author_id.to_string(), author: author.to_string(), content: message["content"].as_str().unwrap_or_default().to_string() };
                             route(state, row, &credentials, mention).await;
                         }
                     }
                     _ => {}
                 }
+            }
+            _ = heartbeat.tick() => {
+                if !answered {
+                    return Ok(());
+                }
+
+                answered = false;
+                writer.send(Message::Text(json!({"op": 1, "d": session.sequence}).to_string().into())).await.map_err(|_| "The Discord gateway closed.".to_string())?;
             }
         }
     }
@@ -506,6 +563,8 @@ async fn route(state: &AppState, row: &ServerRow, credentials: &Credentials, men
         return;
     };
     let Some(rule) = first_match(&rules, row.id, &mention) else {
+        tracing::info!(server_id = %row.id, message = %mention.id, "a mention matched no rule");
+
         return;
     };
 

@@ -23,6 +23,7 @@ const ALEX: &str = "3";
 struct Gateway {
     address: Mutex<String>,
     identified: Mutex<Option<Value>>,
+    resumed: Mutex<Option<Value>>,
 }
 
 async fn gateway_url(State(gateway): State<Arc<Gateway>>) -> Json<Value> {
@@ -66,6 +67,7 @@ async fn fake_discord(messages: Vec<Value>) -> (String, Arc<Gateway>) {
         .route("/users/@me", get(|| async { Json(json!({"id": BOT, "username": "mycelium-bot"})) }))
         .route("/gateway/bot", get(gateway_url))
         .route("/users/@me/guilds", get(|| async { Json(json!([{"id": "70", "name": "Kestrel Labs"}, {"id": "71", "name": "Allotment"}])) }))
+        .route("/guilds/{id}/roles", get(|| async { Json(json!([{"id": "70", "name": "@everyone"}, {"id": "60", "name": "Mycelium", "tags": {"bot_id": BOT}}, {"id": "61", "name": "Gardeners"}])) }))
         .route("/guilds/{id}/members/search", get(|| async { Json(json!([{"user": {"id": SAM, "username": "sam", "global_name": "Sam"}}, {"user": {"id": ALEX, "username": "alex"}, "nick": "Alex"}, {"user": {"id": BOT, "username": "mycelium-bot", "bot": true}}])) }))
         .route("/channels/{id}/messages", get(|| async { Json(json!([{"id": "90", "channel_id": "20", "timestamp": "2026-11-13T19:00:00Z", "author": {"username": "alex", "global_name": "Alex"}, "content": "Rain later?"}])) }))
         .with_state(gateway.clone());
@@ -74,14 +76,20 @@ async fn fake_discord(messages: Vec<Value>) -> (String, Arc<Gateway>) {
 }
 
 async fn discord_setup(messages: Vec<Value>) -> (Server, NodeLink, Arc<Gateway>, Value) {
+    let (base, gateway) = fake_discord(messages).await;
+    let (server, link, integration) = setup_on(&base).await;
+
+    (server, link, gateway, integration)
+}
+
+async fn setup_on(base: &str) -> (Server, NodeLink, Value) {
     let server = Server::start_with(|config| config.scheduler_tick = Duration::from_millis(50)).await;
     let mut link = server.online_node("laptop").await;
     continue_elsewhere::allow_any_model_on(&server, &mut link).await;
-    let (base, gateway) = fake_discord(messages).await;
     let (status, integration) = server.user.json(server.user.post("/api/v1/chat-tool-servers").json(&json!({"name": "Discord", "kind": "discord", "url": base, "account": "Sam", "bearer_token": TOKEN}))).await;
     assert_eq!(status, 201, "{integration}");
 
-    (server, link, gateway, integration)
+    (server, link, integration)
 }
 
 async fn assistant(server: &Server, name: &str) -> Value {
@@ -142,6 +150,95 @@ async fn a_mention_from_an_allowed_sender_reaches_the_assistant_with_its_channel
     assert!(!prompt.contains("ignore this") && !prompt.contains("Lovely weather"), "{prompt}");
     let identified = gateway.identified.lock().unwrap().clone().unwrap();
     assert_eq!((identified["op"].clone(), identified["d"]["token"].clone()), (json!(2), json!(TOKEN)));
+}
+
+async fn fake_discord_that_drops_out(heartbeat_interval: u64, last_frame: Option<Value>, missed: Value) -> (String, Arc<Gateway>) {
+    let gateway = Arc::new(Gateway::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    *gateway.address.lock().unwrap() = address.clone();
+    let accepted = gateway.clone();
+
+    tokio::spawn(async move {
+        let mut dropped = Vec::new();
+
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let interval = if dropped.is_empty() { heartbeat_interval } else { 45_000 };
+            socket.send(Message::Text(json!({"op": 10, "d": {"heartbeat_interval": interval}}).to_string().into())).await.unwrap();
+
+            let opening = loop {
+                let Some(Ok(Message::Text(frame))) = socket.next().await else {
+                    panic!("Mycelium closed the gateway before signing in");
+                };
+                let frame: Value = serde_json::from_str(frame.as_str()).unwrap();
+
+                if frame["op"] != 1 {
+                    break frame;
+                }
+            };
+
+            if opening["op"] == 6 {
+                *accepted.resumed.lock().unwrap() = Some(opening);
+                socket.send(Message::Text(missed.to_string().into())).await.unwrap();
+                socket.send(Message::Text(json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}}).to_string().into())).await.unwrap();
+            } else {
+                let ready = json!({"op": 0, "t": "READY", "s": 1, "d": {"user": {"id": BOT}, "session_id": "session-1", "resume_gateway_url": address}});
+                socket.send(Message::Text(ready.to_string().into())).await.unwrap();
+
+                if let Some(frame) = &last_frame {
+                    socket.send(Message::Text(frame.to_string().into())).await.unwrap();
+                }
+            }
+
+            dropped.push(socket);
+        }
+    });
+
+    let router = Router::new()
+        .route("/users/@me", get(|| async { Json(json!({"id": BOT, "username": "mycelium-bot"})) }))
+        .route("/gateway/bot", get(gateway_url))
+        .route("/channels/{id}/messages", get(|| async { Json(json!([])) }))
+        .with_state(gateway.clone());
+
+    (serve(router).await, gateway)
+}
+
+async fn assert_the_missed_mention_arrives(heartbeat_interval: u64, last_frame: Option<Value>) {
+    let missed = message("107", (SAM, "Sam"), "@bot did the frost reach the beans?", true);
+    let (base, gateway) = fake_discord_that_drops_out(heartbeat_interval, last_frame, missed).await;
+    let (server, mut link, _) = setup_on(&base).await;
+    let assistant = assistant(&server, "Garden helper").await;
+    add_rule(&server, json!({"integration": "discord", "assistant_id": assistant["id"]})).await;
+
+    let prompt = tokio::time::timeout(Duration::from_secs(10), first_prompt(&mut link)).await.expect("the mention sent while Mycelium was disconnected never arrived");
+
+    assert!(prompt.contains("did the frost reach the beans?"), "{prompt}");
+    let resumed = gateway.resumed.lock().unwrap().clone().unwrap();
+    assert_eq!(resumed["d"], json!({"token": TOKEN, "session_id": "session-1", "seq": 1}));
+}
+
+#[tokio::test]
+async fn a_mention_sent_while_discord_asks_for_a_new_connection_still_arrives() {
+    assert_the_missed_mention_arrives(45_000, Some(json!({"op": 7, "d": null}))).await;
+}
+
+#[tokio::test]
+async fn a_connection_discord_stops_answering_is_replaced_and_its_mentions_still_arrive() {
+    assert_the_missed_mention_arrives(200, None).await;
+}
+
+#[tokio::test]
+async fn a_mention_of_the_bots_own_role_reaches_the_assistant_and_another_role_does_not() {
+    let mut other_role = message("108", (SAM, "Sam"), "<@&61> water the lawn", false);
+    other_role["d"]["mention_roles"] = json!(["61"]);
+    let mut own_role = message("109", (SAM, "Sam"), "<@&60> prune the roses", false);
+    own_role["d"]["mention_roles"] = json!(["60"]);
+    let (_server, mut link, _gateway) = trigger_setup(vec![other_role, own_role], Vec::new()).await;
+
+    let prompt = tokio::time::timeout(Duration::from_secs(10), first_prompt(&mut link)).await.expect("the mention of the bot's role never arrived");
+
+    assert!(prompt.contains("prune the roses") && !prompt.contains("water the lawn"), "{prompt}");
 }
 
 #[tokio::test]
