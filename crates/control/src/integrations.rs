@@ -2,7 +2,7 @@ use crate::chat_tool_servers::{ServerRow, StoredTool};
 use crate::integration_access::Audience;
 use crate::integration_policy::{self, Effective, Source};
 use mycelium_proto::api::{ApprovalPreset, IntegrationStatus, ToolKind};
-use crate::{actual, caldav, coolify, discord, email, freeagent, lastfm, paperless, stoat, tandoor, web_search, zulip};
+use crate::{actual, caldav, coolify, discord, email, freeagent, glitchtip, lastfm, paperless, stoat, tandoor, web_search, zulip};
 use crate::state::AppState;
 use uuid::Uuid;
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ pub enum Integration {
     Coolify,
     Tandoor,
     WebSearch,
+    GlitchTip,
 }
 
 pub struct Credentials {
@@ -87,6 +88,7 @@ impl Integration {
             "coolify" => Some(Integration::Coolify),
             "tandoor" => Some(Integration::Tandoor),
             "web_search" => Some(Integration::WebSearch),
+            "glitchtip" => Some(Integration::GlitchTip),
             _ => None,
         }
     }
@@ -121,7 +123,7 @@ impl Integration {
             Integration::CalDav => Some("Enter your calendar username."),
             Integration::Discord => Some("Enter the name people know you by on Discord."),
             Integration::FreeAgent => Some("Enter your FreeAgent OAuth identifier."),
-            Integration::Actual | Integration::Paperless | Integration::Coolify | Integration::Tandoor | Integration::WebSearch => None,
+            Integration::Actual | Integration::Paperless | Integration::Coolify | Integration::Tandoor | Integration::WebSearch | Integration::GlitchTip => None,
         }
     }
 
@@ -139,6 +141,7 @@ impl Integration {
             Integration::Coolify => "Enter your Coolify API token.",
             Integration::Tandoor => "Enter your Tandoor API token.",
             Integration::WebSearch => "Enter your Brave Search API key.",
+            Integration::GlitchTip => "Enter a GlitchTip API token with the project:read and event:read scopes. Create one in GlitchTip under Profile, Auth Tokens.",
         }
     }
 
@@ -152,7 +155,7 @@ impl Integration {
             Integration::Actual => actual::normalise_settings(settings),
             Integration::Coolify => coolify::normalise_settings(settings),
             Integration::WebSearch => web_search::normalise_settings(settings),
-            Integration::Discord | Integration::FreeAgent | Integration::Paperless | Integration::Tandoor => Ok(Value::Null),
+            Integration::Discord | Integration::FreeAgent | Integration::Paperless | Integration::Tandoor | Integration::GlitchTip => Ok(Value::Null),
         }
     }
 
@@ -170,6 +173,7 @@ impl Integration {
             Integration::Coolify => coolify::tools(),
             Integration::Tandoor => tandoor::tools(),
             Integration::WebSearch => web_search::tools(),
+            Integration::GlitchTip => glitchtip::tools(),
         }
     }
 
@@ -187,6 +191,7 @@ impl Integration {
             Integration::Coolify => coolify::always_asks(tool),
             Integration::Tandoor => tandoor::always_asks(tool),
             Integration::WebSearch => web_search::always_asks(tool),
+            Integration::GlitchTip => false,
         }
     }
 
@@ -204,6 +209,7 @@ impl Integration {
             Integration::Coolify => coolify::verify(http, credentials).await,
             Integration::Tandoor => tandoor::verify(http, credentials).await.map(|_| Value::Null),
             Integration::WebSearch => web_search::verify(http, credentials).await.map(|_| Value::Null),
+            Integration::GlitchTip => glitchtip::verify(http, credentials).await.map(|_| Value::Null),
         }
     }
 
@@ -223,6 +229,7 @@ impl Integration {
             Integration::Coolify => coolify::call(state, owner, server, &credentials, conversation, tool, arguments).await,
             Integration::Tandoor => tandoor::call(&state.http, &credentials, tool, arguments).await,
             Integration::WebSearch => web_search::call(&state.http, &credentials, tool, arguments).await,
+            Integration::GlitchTip => glitchtip::call(&state.http, &credentials, tool, arguments).await,
         }
     }
 }

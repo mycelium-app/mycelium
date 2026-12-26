@@ -45,6 +45,7 @@ private const val DiscordType = "Discord"
 private const val FreeAgentType = "FreeAgent"
 private const val ActualType = "Actual Budget"
 private const val PaperlessType = "Paperless-ngx"
+private const val GlitchTipType = "GlitchTip"
 private const val CoolifyType = "Coolify"
 private const val TandoorType = "Tandoor"
 private const val MurmurType = "Murmur"
@@ -75,6 +76,7 @@ private fun flowId(kind: String): String = when (kind) {
     FreeAgentType -> "freeagent"
     ActualType -> "actual"
     PaperlessType -> "paperless"
+    GlitchTipType -> "glitchtip"
     CoolifyType -> "coolify"
     TandoorType -> "tandoor"
     MurmurType -> "murmur"
@@ -93,6 +95,7 @@ private fun formKind(entry: CatalogueEntry): String = when (entry.kind) {
     "freeagent" -> FreeAgentType
     "actual" -> ActualType
     "paperless" -> PaperlessType
+    "glitchtip" -> GlitchTipType
     "coolify" -> CoolifyType
     "tandoor" -> TandoorType
     "murmur" -> MurmurType

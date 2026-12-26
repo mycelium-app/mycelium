@@ -103,6 +103,7 @@ class IntegrationsRenderTest {
                     }.length() > 5_000,
                 )
                 assertTrue(screen("setup-flow-email", dark, phone) { SetupFlow(store, "email", null, emptySet(), {}, {}, {}) }.length() > 5_000)
+                assertTrue(screen("setup-flow-glitchtip", dark, phone) { SetupFlow(store, "glitchtip", null, emptySet(), {}, {}, {}) }.length() > 5_000)
                 assertTrue(screen("integration-account", dark, phone) { AccountPage(store, email, email.accounts.first(), pageActions, {}) {} }.length() > 5_000)
                 assertTrue(screen("decisions-settings", dark, phone) { DecisionsSettings(store) }.length() > 3_000)
             }
