@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.205
+
+- A Discord message that mentions the bot's own role now reaches the assistant or agent its rule names, like a mention of the bot itself.
+- Discord mentions sent while Mycelium is reconnecting are no longer lost: Mycelium resumes its Discord session and receives them. A connection that Discord stops answering is replaced.
+
 ## v0.34.204
 
 - A running chat is no longer closed with "The agent's session ended" after two quiet minutes when the control plane asks the node to start a session it already runs.
