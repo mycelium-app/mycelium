@@ -1,4 +1,5 @@
-use crate::common::{NodeLink, Server, call_tool, eventually, next_matching};
+use crate::chats::{add_openai, fake_openai};
+use crate::common::{NodeLink, Server, call_tool, eventually, next_matching, serve};
 use crate::continue_elsewhere::report_accounts;
 use crate::group_connections::{connect, group, queue, text, working_conversation};
 use crate::swarm_usage::account;
@@ -973,16 +974,37 @@ async fn a_subagent_the_overseer_starts_in_a_folder_without_a_group_takes_the_gr
 }
 
 #[tokio::test]
+async fn a_chat_model_subagent_the_overseer_starts_takes_the_group_of_the_overseers_folder_and_is_on_the_graph() {
+    let mut swarm = swarm().await;
+    let (_, overseer_chat) = swarm.overseer("Overseer").await;
+    let provider = add_openai(&swarm.server, &serve(fake_openai(None).0).await, None).await;
+
+    let started = swarm.call(overseer_chat, "start_subagent", json!({"step": {"title": "Summarise the board", "prompt": "Sum up the last day", "provider_id": provider["id"], "model": "llama3.2", "reason": "The person asked for a summary"}})).await;
+
+    assert_eq!(started["isError"], false, "{started}");
+    let pool = swarm.server.pool.clone();
+    let subagent: Uuid = eventually("the subagent to join the swarm", || async { sqlx::query_scalar("select conversation_id from swarm_agents where started_by_conversation = $1").bind(overseer_chat).fetch_optional(&pool).await.unwrap() }).await;
+    eventually("the subagent to be on the graph", || async {
+        let graph = swarm.graph().await;
+
+        graph["agents"].as_array().unwrap().iter().any(|agent| agent["id"] == json!(subagent) && agent["group_id"] == json!(swarm.slop)).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_agent_the_overseer_starts_with_no_group_to_put_it_in_is_refused_by_both_start_tools() {
     let mut swarm = swarm().await;
     let (_, overseer_chat) = swarm.overseer("Overseer").await;
     sqlx::query("update conversations set cwd = '/srv/overseer' where id = $1").bind(overseer_chat).execute(&swarm.server.pool).await.unwrap();
+    let provider = add_openai(&swarm.server, &serve(fake_openai(None).0).await, None).await;
     let conversations = || async { sqlx::query_scalar::<_, i64>("select count(*) from conversations").fetch_one(&swarm.server.pool).await.unwrap() };
     let before = conversations().await;
 
     let calls = [
         ("swarm_start_agent", json!({"title": "Clean up willow", "prompt": "Free some disk space", "reason": "The disk is nearly full"})),
         ("start_subagent", json!({"step": {"title": "Clean up willow", "prompt": "Free some disk space", "agent": "claude", "node": "willow", "cwd": "/srv/builds", "reason": "The disk is nearly full"}})),
+        ("start_subagent", json!({"step": {"title": "Summarise the board", "prompt": "Sum up the last day", "provider_id": provider["id"], "model": "llama3.2", "reason": "The person asked for a summary"}})),
     ];
 
     for (tool, arguments) in calls {
