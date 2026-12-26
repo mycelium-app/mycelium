@@ -13,17 +13,20 @@ use uuid::Uuid;
 const CAP_REFUSAL: &str = "The swarm's daily token cap of 1,000 is used up (1,200 today). It resets at 00:00 UTC.";
 const INFRASTRUCTURE_OFF: &str = "The Swarm is off for Infrastructure. Turn it on in Settings, Swarm.";
 
-struct Swarm {
-    server: Server,
-    link: NodeLink,
-    slop: Uuid,
-    infrastructure: Uuid,
-    slop_chat: Uuid,
-    infrastructure_chat: Uuid,
+pub struct Swarm {
+    pub server: Server,
+    pub link: NodeLink,
+    pub slop: Uuid,
+    pub infrastructure: Uuid,
+    pub slop_chat: Uuid,
+    pub infrastructure_chat: Uuid,
 }
 
 async fn swarm() -> Swarm {
-    let server = Server::start().await;
+    swarm_on(Server::start().await).await
+}
+
+pub async fn swarm_on(server: Server) -> Swarm {
     let mut link = server.online_node("willow").await;
     let slop = group(&server, "Slop", "/work/slop").await;
     let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
@@ -44,15 +47,15 @@ async fn enable_groups(server: &Server, groups: &[Uuid]) -> Value {
 }
 
 impl Swarm {
-    async fn enable(&self, groups: &[Uuid]) -> Value {
+    pub async fn enable(&self, groups: &[Uuid]) -> Value {
         enable_groups(&self.server, groups).await
     }
 
-    async fn call(&self, conversation: Uuid, tool: &str, arguments: Value) -> Value {
+    pub async fn call(&self, conversation: Uuid, tool: &str, arguments: Value) -> Value {
         call_tool(&self.server, &self.link.token, conversation, tool, arguments).await
     }
 
-    async fn assistant(&mut self, name: &str, group: Uuid, folder: &str) -> (Uuid, Uuid) {
+    pub async fn assistant(&mut self, name: &str, group: Uuid, folder: &str) -> (Uuid, Uuid) {
         let conversation = working_conversation(&self.server, &mut self.link, name, folder).await;
         let assistant: Uuid = sqlx::query_scalar("insert into assistants (owner, name, description, group_id, conversation_id) select owner, $2, '', $3, id from conversations where id = $1 returning id")
             .bind(conversation)
@@ -66,7 +69,7 @@ impl Swarm {
         (assistant, conversation)
     }
 
-    async fn overseer(&mut self, name: &str) -> (Uuid, Uuid) {
+    pub async fn overseer(&mut self, name: &str) -> (Uuid, Uuid) {
         let (assistant, conversation) = self.assistant(name, self.slop, "/work/slop/overseer").await;
         let (status, duty) = self.server.user.json(self.server.user.put(&format!("/api/v1/assistants/{assistant}/duty")).json(&json!({"text": "Keep the swarm running", "swarm_overseer": true}))).await;
         assert_eq!(status, 200, "{duty}");
@@ -74,21 +77,21 @@ impl Swarm {
         (assistant, conversation)
     }
 
-    async fn graph(&self) -> Value {
+    pub async fn graph(&self) -> Value {
         let (status, graph) = self.server.user.json(self.server.user.get("/api/v1/swarm")).await;
         assert_eq!(status, 200, "{graph}");
 
         graph
     }
 
-    async fn managed(&self) -> Uuid {
+    pub async fn managed(&self) -> Uuid {
         let managed = self.server.create_conversation(self.link.id, None).await.id;
         sqlx::query("update conversations set managed_by = $2, status = 'done', cwd = '/work/slop/app' where id = $1").bind(managed).bind(self.slop_chat).execute(&self.server.pool).await.unwrap();
 
         managed
     }
 
-    async fn messenger(&mut self) -> (Uuid, Uuid) {
+    pub async fn messenger(&mut self) -> (Uuid, Uuid) {
         let (_, connection) = connect(&self.server, self.slop, self.infrastructure).await;
         let (messenger, messenger_chat) = self.assistant("Courier", self.slop, "/work/slop/courier").await;
         let (status, set) = self.server.user.json(self.server.user.put(&format!("/api/v1/group-connections/{}/messenger", connection["id"].as_str().unwrap())).json(&json!({"assistant_id": messenger}))).await;
@@ -104,7 +107,7 @@ impl Swarm {
         agent
     }
 
-    async fn starts(&mut self, starter: Uuid, title: &str) -> Uuid {
+    pub async fn starts(&mut self, starter: Uuid, title: &str) -> Uuid {
         let started = self.call(starter, "swarm_start_agent", json!({"title": title, "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})).await;
         assert_eq!(started["isError"], false, "{started}");
         next_matching(&mut self.link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
@@ -722,7 +725,7 @@ async fn changing_a_messenger_the_cap_or_the_overseer_and_stopping_an_agent_are_
     assert_eq!((stopped.text.as_str(), stopped.author_name.as_str()), ("Stopped Fix billing export.", "Overseer"));
 }
 
-fn noon() -> DateTime<Utc> {
+pub fn noon() -> DateTime<Utc> {
     DateTime::from_timestamp(1_772_452_800, 0).unwrap()
 }
 

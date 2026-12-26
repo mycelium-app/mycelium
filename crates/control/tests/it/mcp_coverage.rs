@@ -402,6 +402,7 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("GET", "/api/v1/swarm"),
     ("GET", "/api/v1/swarm/posts"),
     ("GET", "/api/v1/swarm/usage"),
+    ("GET", "/api/v1/swarm/history"),
     ("POST", "/api/v1/swarm/posts"),
     ("POST", "/api/v1/swarm/agents/{id}/stop"),
     ("POST", "/api/v1/swarm/overseer"),

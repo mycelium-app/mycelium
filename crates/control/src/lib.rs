@@ -152,6 +152,7 @@ mod message_paging;
 mod paging;
 mod stoat;
 mod swarm;
+mod swarm_history;
 mod swarm_usage;
 mod tandoor;
 mod team_role_copy;
@@ -712,6 +713,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/swarm", get(swarm::graph))
         .route("/api/v1/swarm/posts", get(swarm::posts).post(swarm::create_post))
         .route("/api/v1/swarm/usage", get(swarm_usage::get))
+        .route("/api/v1/swarm/history", get(swarm_history::get))
         .route("/api/v1/swarm/agents/{id}/stop", post(swarm::stop))
         .route("/api/v1/swarm/overseer", post(swarm::create_overseer))
         .route("/api/v1/settings/swarm", get(swarm_usage::get_settings).put(swarm_usage::put_settings))
