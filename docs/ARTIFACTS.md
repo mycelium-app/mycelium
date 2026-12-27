@@ -270,3 +270,11 @@ The person retains access to every artefact they own. Agent access is separate: 
 An artefact can link to several projects or conversations, with view or edit access for each. The conversation artefact panel includes its direct links and its project's links. Removing a link revokes that route to agent access immediately; another valid project or conversation link can still grant access.
 
 `find_artifacts(query)` discovers only reachable artefacts. `request_artifact_access(artifact, permission, reason)` creates a durable approval request for a known id or slug. The person can approve or decline it in the conversation or Artefacts screen, and can grant the conversation's whole project access. View permits content and feedback reads; edit additionally permits versions and design changes. Request approval never reduces a pre-existing edit grant. The agent receives the decision as a message.
+
+## Group access (v0.34.210)
+
+An artefact created by a conversation in a group, or in a project of that group, also grants the whole group edit access. Any conversation of the group can then find, view and edit it without a request, including an assistant's next session, and after the creating conversation is deleted.
+
+Approving a request from a conversation in a group grants the access to its group instead of to the conversation or project. A conversation without a group keeps the rules above. A connected group is still another group and needs its own approval.
+
+`artifact_links` holds exactly one of `project_id`, `conversation_id` and `group_id`. **Manage access** lists the group and removes it like a project. Removing it ends the group's access at once; a project or conversation link that is still listed keeps granting access. The group is recorded when access is granted, so moving a project or conversation to another group later does not move the access.

@@ -7,7 +7,7 @@ import mycelium.api.Workflow
 
 fun artifactInGroup(artifact: Artifact, state: AppState, filter: String): Boolean {
     val conversations = listOfNotNull(artifact.conversationId) + artifact.conversationIds.orEmpty()
-    val groups = artifact.projectIds.orEmpty().map { state.projects[it]?.groupId } + conversations.map { state.conversations[it]?.groupId }
+    val groups = artifact.projectIds.orEmpty().map { state.projects[it]?.groupId } + conversations.map { state.conversations[it]?.groupId } + artifact.groupIds
 
     return groups.ifEmpty { listOf(null) }.any { inGroup(it, filter) }
 }

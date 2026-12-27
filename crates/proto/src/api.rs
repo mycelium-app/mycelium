@@ -2651,6 +2651,8 @@ pub struct Artifact {
     pub project_ids: Vec<Uuid>,
     #[serde(default)]
     pub conversation_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub group_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<ArtifactOrigin>,
     pub kind: ArtifactKind,
@@ -2679,6 +2681,8 @@ pub struct ArtifactLink {
     pub artifact_id: Uuid,
     pub project_id: Option<Uuid>,
     pub conversation_id: Option<Uuid>,
+    #[serde(default)]
+    pub group_id: Option<Uuid>,
     pub permission: String,
 }
 
@@ -2686,6 +2690,8 @@ pub struct ArtifactLink {
 pub struct LinkArtifactRequest {
     pub project_id: Option<Uuid>,
     pub conversation_id: Option<Uuid>,
+    #[serde(default)]
+    pub group_id: Option<Uuid>,
     pub permission: String,
 }
 

@@ -1,7 +1,7 @@
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-use crate::store::find_owned;
+use crate::store::{CONVERSATION_GROUP_SQL, find_owned};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 const REQUEST_COLUMNS: &str =
     "id, artifact_id, conversation_id, permission, reason, state, created_at, decided_at";
+const LINK_COLUMNS: &str = "id, artifact_id, project_id, conversation_id, group_id, permission";
 
 #[derive(sqlx::FromRow)]
 struct LinkRow {
@@ -21,6 +22,7 @@ struct LinkRow {
     artifact_id: Uuid,
     project_id: Option<Uuid>,
     conversation_id: Option<Uuid>,
+    group_id: Option<Uuid>,
     permission: String,
 }
 
@@ -31,6 +33,7 @@ impl From<LinkRow> for ArtifactLink {
             artifact_id: row.artifact_id,
             project_id: row.project_id,
             conversation_id: row.conversation_id,
+            group_id: row.group_id,
             permission: row.permission,
         }
     }
@@ -74,6 +77,10 @@ fn permission(value: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn linked_to_the_caller() -> String {
+    format!("(l.conversation_id = c.id or l.project_id = c.project_id or l.group_id = (select {CONVERSATION_GROUP_SQL} from conversations where id = c.id))")
+}
+
 pub async fn require(
     state: &AppState,
     owner: Uuid,
@@ -81,7 +88,7 @@ pub async fn require(
     artifact: Uuid,
     edit: bool,
 ) -> ApiResult<()> {
-    let allowed: bool = sqlx::query_scalar("select exists(select 1 from artifact_links l join artifacts a on a.id = l.artifact_id join conversations c on c.id = $3 and c.owner = $2 where a.id = $1 and a.owner = $2 and (l.conversation_id = c.id or l.project_id = c.project_id) and (not $4 or l.permission = 'edit'))")
+    let allowed: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select exists(select 1 from artifact_links l join artifacts a on a.id = l.artifact_id join conversations c on c.id = $3 and c.owner = $2 where a.id = $1 and a.owner = $2 and {} and (not $4 or l.permission = 'edit'))", linked_to_the_caller())))
         .bind(artifact).bind(owner).bind(conversation).bind(edit).fetch_one(&state.pool).await?;
 
     if !allowed {
@@ -102,7 +109,7 @@ pub async fn find(
     query: &str,
 ) -> ApiResult<String> {
     find_owned(&state.pool, conversation, owner).await?;
-    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as("select a.id, a.title, a.slug, a.kind, bool_or(l.permission = 'edit') from artifacts a join artifact_links l on l.artifact_id = a.id join conversations c on c.id = $2 and c.owner = $1 where a.owner = $1 and (l.conversation_id = c.id or l.project_id = c.project_id) and ($3 = '' or strpos(lower(a.title || ' ' || a.slug), lower($3)) > 0) group by a.id order by a.updated_at desc limit 100")
+    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("select a.id, a.title, a.slug, a.kind, bool_or(l.permission = 'edit') from artifacts a join artifact_links l on l.artifact_id = a.id join conversations c on c.id = $2 and c.owner = $1 where a.owner = $1 and {} and ($3 = '' or strpos(lower(a.title || ' ' || a.slug), lower($3)) > 0) group by a.id order by a.updated_at desc limit 100", linked_to_the_caller())))
         .bind(owner).bind(conversation).bind(query.trim()).fetch_all(&state.pool).await?;
     let artifacts: Vec<_> = rows.into_iter().map(|(id, title, slug, kind, edit)| json!({"id": id, "title": title, "slug": slug, "kind": kind, "permission": if edit { "edit" } else { "view" }})).collect();
 
@@ -155,7 +162,7 @@ pub async fn links(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<ArtifactLink>>> {
     crate::artifacts::find_owned(&state, id, user.id).await?;
-    let rows = sqlx::query_as::<_, LinkRow>("select id, artifact_id, project_id, conversation_id, permission from artifact_links where artifact_id = $1 order by id").bind(id).fetch_all(&state.pool).await?;
+    let rows = sqlx::query_as::<_, LinkRow>(sqlx::AssertSqlSafe(format!("select {LINK_COLUMNS} from artifact_links where artifact_id = $1 order by id"))).bind(id).fetch_all(&state.pool).await?;
 
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
@@ -169,10 +176,10 @@ pub async fn link(
     crate::artifacts::find_owned(&state, id, user.id).await?;
     permission(&request.permission)?;
 
-    if request.project_id.is_some() == request.conversation_id.is_some() {
+    if [request.project_id, request.conversation_id, request.group_id].into_iter().flatten().count() != 1 {
         return Err(ApiError::bad_request(
             "target_required",
-            "Choose one project or conversation.",
+            "Choose one project, conversation or group.",
         ));
     }
 
@@ -194,12 +201,20 @@ pub async fn link(
         find_owned(&state.pool, conversation, user.id).await?;
     }
 
-    let row = sqlx::query_as::<_, LinkRow>("insert into artifact_links (artifact_id, project_id, conversation_id, permission) values ($1, $2, $3, $4) on conflict do nothing returning id, artifact_id, project_id, conversation_id, permission")
-        .bind(id).bind(request.project_id).bind(request.conversation_id).bind(&request.permission).fetch_optional(&state.pool).await?;
+    if let Some(group) = request.group_id {
+        let exists = sqlx::query_scalar::<_, bool>("select exists(select 1 from groups where id = $1 and owner = $2)").bind(group).bind(user.id).fetch_one(&state.pool).await?;
+
+        if !exists {
+            return Err(ApiError::not_found("That group"));
+        }
+    }
+
+    let row = sqlx::query_as::<_, LinkRow>(sqlx::AssertSqlSafe(format!("insert into artifact_links (artifact_id, project_id, conversation_id, group_id, permission) values ($1, $2, $3, $4, $5) on conflict do nothing returning {LINK_COLUMNS}")))
+        .bind(id).bind(request.project_id).bind(request.conversation_id).bind(request.group_id).bind(&request.permission).fetch_optional(&state.pool).await?;
     let row = match row {
         Some(row) => row,
-        None => sqlx::query_as::<_, LinkRow>("update artifact_links set permission = $4 where artifact_id = $1 and (project_id = $2 or conversation_id = $3) returning id, artifact_id, project_id, conversation_id, permission")
-            .bind(id).bind(request.project_id).bind(request.conversation_id).bind(request.permission).fetch_one(&state.pool).await?,
+        None => sqlx::query_as::<_, LinkRow>(sqlx::AssertSqlSafe(format!("update artifact_links set permission = $5 where artifact_id = $1 and (project_id = $2 or conversation_id = $3 or group_id = $4) returning {LINK_COLUMNS}")))
+            .bind(id).bind(request.project_id).bind(request.conversation_id).bind(request.group_id).bind(request.permission).fetch_one(&state.pool).await?,
     };
     crate::artifacts::republish(&state, id).await?;
 
@@ -252,28 +267,23 @@ pub async fn approve(
         ));
     }
 
-    let project: Option<Uuid> =
-        sqlx::query_scalar("select project_id from conversations where id = $1 and owner = $2")
-            .bind(row.conversation_id)
-            .bind(user.id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (project, group) = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>)>(sqlx::AssertSqlSafe(format!("select project_id, {CONVERSATION_GROUP_SQL} from conversations where id = $1 and owner = $2")))
+        .bind(row.conversation_id)
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
 
-    if choice.project && project.is_none() {
+    if group.is_none() && choice.project && project.is_none() {
         return Err(ApiError::bad_request(
             "project_required",
             "This conversation has no project. Grant access to the conversation instead.",
         ));
     }
 
-    let project = if choice.project { project } else { None };
-    let conversation = if choice.project {
-        None
-    } else {
-        Some(row.conversation_id)
-    };
-    sqlx::query("insert into artifact_links (artifact_id, project_id, conversation_id, permission) values ($1, $2, $3, $4) on conflict do nothing").bind(row.artifact_id).bind(project).bind(conversation).bind(&row.permission).execute(&mut *tx).await?;
-    sqlx::query("update artifact_links set permission = 'edit' where artifact_id = $1 and (project_id = $2 or conversation_id = $3) and $4 = 'edit'").bind(row.artifact_id).bind(project).bind(conversation).bind(&row.permission).execute(&mut *tx).await?;
+    let project = project.filter(|_| group.is_none() && choice.project);
+    let conversation = (group.is_none() && !choice.project).then_some(row.conversation_id);
+    sqlx::query("insert into artifact_links (artifact_id, project_id, conversation_id, group_id, permission) values ($1, $2, $3, $4, $5) on conflict do nothing").bind(row.artifact_id).bind(project).bind(conversation).bind(group).bind(&row.permission).execute(&mut *tx).await?;
+    sqlx::query("update artifact_links set permission = 'edit' where artifact_id = $1 and (project_id = $2 or conversation_id = $3 or group_id = $4) and $5 = 'edit'").bind(row.artifact_id).bind(project).bind(conversation).bind(group).bind(&row.permission).execute(&mut *tx).await?;
     let decided = sqlx::query_as::<_, RequestRow>(sqlx::AssertSqlSafe(format!("update artifact_access_requests set state = 'approved', decided_at = now() where id = $1 returning {REQUEST_COLUMNS}"))).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     let request: ArtifactAccessRequest = decided.into();

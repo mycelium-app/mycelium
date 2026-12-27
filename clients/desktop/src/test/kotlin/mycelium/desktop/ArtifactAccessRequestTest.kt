@@ -4,10 +4,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.ktor.client.engine.mock.MockEngine
@@ -20,13 +24,16 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import androidx.compose.runtime.CompositionLocalProvider
+import mycelium.api.Artifact
 import mycelium.api.Event
 import mycelium.api.Me
 import mycelium.api.MyceliumApi
 import mycelium.state.Store
 import mycelium.state.buildThread
 import mycelium.ui.ArtifactAccessControls
+import mycelium.ui.ArtifactAccessDialog
 import mycelium.ui.LocalArtifactAccessControls
+import mycelium.ui.MyButton
 import mycelium.ui.MyceliumTheme
 import mycelium.ui.Route
 import mycelium.ui.Shell
@@ -59,16 +66,21 @@ class ArtifactAccessRequestTest {
     @get:Rule
     val scopes = TestScopes()
 
-    private fun engine(events: String) = MockEngine { request ->
+    private var removed = false
+
+    private fun engine(events: String, conversation: String = Waiting) = MockEngine { request ->
         val path = request.url.encodedPath
         request.body.toByteArray()
         val body = when {
             path.endsWith("/artifact-access-requests") -> "[$Request]"
             path.endsWith("/inbox/feed") -> """{"posts":[]}"""
             path.endsWith("/privacy") -> """{}"""
-            path.endsWith("/conversations") -> "[$Waiting]"
+            path.endsWith("/conversations") -> "[$conversation]"
             path.endsWith("/conversations/c1/events") -> events
-            path.endsWith("/nodes") || path.endsWith("/groups") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") -> "[]"
+            path.endsWith("/groups") -> """[{"id":"g1","name":"Slop","created_at":"2026-10-22T10:00:00Z"}]"""
+            path.endsWith("/artifacts/a1/links") -> if (removed) "[]" else """[{"id":"l1","artifact_id":"a1","group_id":"g1","permission":"edit"}]"""
+            path.endsWith("/artifacts/a1/links/l1") -> "{}".also { removed = true }
+            path.endsWith("/nodes") || path.endsWith("/workflows") || path.endsWith("/queue") || path.endsWith("/session-updates") -> "[]"
             else -> "{}"
         }
 
@@ -89,5 +101,47 @@ class ArtifactAccessRequestTest {
 
         assertEquals(1, rule.onAllNodesWithText("Approve").fetchSemanticsNodes().size)
         assertEquals(1, rule.onAllNodesWithText("Decline").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aRequestFromAGroupedConversationSaysTheWholeGroupGetsTheAccess() {
+        val grouped = Waiting.replace("\"id\":\"c1\"", "\"id\":\"c1\",\"group_id\":\"g1\"")
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine("[]", grouped)), scopes.create())
+
+        runBlocking {
+            store.refresh()
+            store.refreshArtifactAccessRequests()
+        }
+        rule.setContent { MyceliumTheme(true) { Shell(store, AppsPlatform(), Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.Inbox) } }
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Approving gives every conversation in Slop this access.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun manageAccessListsTheGroupAndRemovesIt() {
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine("[]")), scopes.create())
+        val artifact = Artifact("a1", "u", kind = "document", title = "Release plan", createdAt = "2026-10-22T10:00:00Z", updatedAt = "2026-10-22T10:00:00Z")
+
+        runBlocking {
+            store.refresh()
+            store.refreshGroups()
+        }
+        rule.setContent {
+            MyceliumTheme(true) {
+                val state by store.state.collectAsState()
+                var open by remember { mutableStateOf(false) }
+
+                MyButton({ open = true }, text = "Manage access")
+
+                if (open) {
+                    ArtifactAccessDialog(artifact, store, state, onDismiss = { open = false })
+                }
+            }
+        }
+        rule.onNodeWithText("Manage access").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Slop group").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Remove access for Slop group").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Slop group").fetchSemanticsNodes().isEmpty() }
     }
 }

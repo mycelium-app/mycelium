@@ -40,7 +40,7 @@ const ARTBOARD_GAP: i64 = 80;
 const ARTBOARD_WIDTH: i64 = 1440;
 const ARTBOARD_HEIGHT: i64 = 900;
 const MOST_INDEXED_CHARACTERS: usize = 250_000;
-const COLUMNS: &str = "id, owner, conversation_id, array(select project_id from artifact_links where artifact_id = artifacts.id and project_id is not null) as project_ids, array(select conversation_id from artifact_links where artifact_id = artifacts.id and conversation_id is not null) as conversation_ids, kind, design_system_id, title, slug, public, latest_version, created_at, updated_at, (select max(version) from artifact_versions where artifact_id = artifacts.id and thumbnail_sha256 is not null) as thumbnail_version, (select media_type from artifact_versions where artifact_id = artifacts.id and version = artifacts.latest_version) as media_type, (select title from conversations where id = artifacts.conversation_id) as origin_title, (select project_id from conversations where id = artifacts.conversation_id) as origin_project_id, (select name from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_name, (select icon from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_icon";
+const COLUMNS: &str = "id, owner, conversation_id, array(select project_id from artifact_links where artifact_id = artifacts.id and project_id is not null) as project_ids, array(select conversation_id from artifact_links where artifact_id = artifacts.id and conversation_id is not null) as conversation_ids, array(select group_id from artifact_links where artifact_id = artifacts.id and group_id is not null) as group_ids, kind, design_system_id, title, slug, public, latest_version, created_at, updated_at, (select max(version) from artifact_versions where artifact_id = artifacts.id and thumbnail_sha256 is not null) as thumbnail_version, (select media_type from artifact_versions where artifact_id = artifacts.id and version = artifacts.latest_version) as media_type, (select title from conversations where id = artifacts.conversation_id) as origin_title, (select project_id from conversations where id = artifacts.conversation_id) as origin_project_id, (select name from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_name, (select icon from projects where id = (select project_id from conversations where id = artifacts.conversation_id)) as origin_project_icon";
 const COMMENT_COLUMNS: &str = "id, artifact_id, author_name, body, anchor, resolved, created_at";
 
 #[derive(sqlx::FromRow)]
@@ -50,6 +50,7 @@ pub(crate) struct ArtifactRow {
     conversation_id: Option<Uuid>,
     project_ids: Vec<Uuid>,
     conversation_ids: Vec<Uuid>,
+    group_ids: Vec<Uuid>,
     kind: String,
     design_system_id: Option<Uuid>,
     title: String,
@@ -193,6 +194,7 @@ impl ArtifactRow {
             conversation_id: self.conversation_id,
             project_ids: self.project_ids,
             conversation_ids: self.conversation_ids,
+            group_ids: self.group_ids,
             origin: self.conversation_id.zip(self.origin_title).map(|(conversation_id, conversation_title)| ArtifactOrigin { conversation_id, conversation_title, project_id: self.origin_project_id, project_name: self.origin_project_name, project_icon: self.origin_project_icon }),
             kind: parse_kind(&self.kind).map_err(|_| ApiError::internal(format!("unknown artefact kind {}", self.kind)))?,
             design_system_id: self.design_system_id,
@@ -540,9 +542,11 @@ pub async fn create_one(state: &AppState, new: NewArtifact<'_>) -> ApiResult<Art
     designs::link(&mut tx, row.id, &artboards).await?;
     if let Some(conversation_id) = new.conversation_id {
         sqlx::query("insert into artifact_links (artifact_id, project_id, conversation_id, permission) select $1, project_id, case when project_id is null then id end, 'edit' from conversations where id = $2").bind(row.id).bind(conversation_id).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("insert into artifact_links (artifact_id, group_id, permission) select $1, held.group_id, 'edit' from (select {} as group_id from conversations where id = $2) as held where held.group_id is not null", store::CONVERSATION_GROUP_SQL))).bind(row.id).bind(conversation_id).execute(&mut *tx).await?;
     }
     if let Some(project_id) = new.project_id {
         sqlx::query("insert into artifact_links (artifact_id, project_id, permission) select $1, id, 'edit' from projects where id = $2 and owner = $3 on conflict do nothing").bind(row.id).bind(project_id).bind(new.owner).execute(&mut *tx).await?;
+        sqlx::query("insert into artifact_links (artifact_id, group_id, permission) select $1, group_id, 'edit' from projects where id = $2 and owner = $3 and group_id is not null on conflict do nothing").bind(row.id).bind(project_id).bind(new.owner).execute(&mut *tx).await?;
     }
     if let Some(design_system_id) = new.design_system_id {
         sqlx::query("update artifacts set design_system_id = $2 where id = $1").bind(row.id).bind(design_system_id).execute(&mut *tx).await?;

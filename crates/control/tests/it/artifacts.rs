@@ -1,5 +1,6 @@
 use base64::Engine;
 use crate::common::{Client, NodeLink, Server};
+use crate::group_connections::{connect, group};
 use mycelium_proto::link::{ControlToNode, GitCommand, NodeToControl};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -702,6 +703,185 @@ async fn artefacts_belong_to_the_creator_project_and_can_be_shared_with_more_pro
     let (_, artifact) = server.user.json(server.user.get(&format!("/api/v1/artifacts/{id}"))).await;
     assert_eq!(artifact["project_ids"].as_array().unwrap().len(), 2);
     assert!(artifact["conversation_ids"].as_array().unwrap().is_empty());
+}
+
+async fn may(server: &Server, link: &NodeLink, conversation: Uuid, artefact: &str, name: &str) -> bool {
+    let arguments = match name {
+        "update_artifact" => json!({"artifact": artefact, "content": "# Changed"}),
+        _ => json!({"artifact": artefact}),
+    };
+
+    !tool(server, link, conversation, name, arguments).await.0
+}
+
+struct Grouped {
+    server: Server,
+    link: NodeLink,
+    slop: Uuid,
+    infrastructure: Uuid,
+}
+
+impl Grouped {
+    async fn new() -> Self {
+        let server = Server::start().await;
+        let link = server.online_node("atlas").await;
+        let slop = group(&server, "Slop", "/work/slop").await;
+        let infrastructure = group(&server, "Infrastructure", "/work/infrastructure").await;
+
+        Grouped { server, link, slop, infrastructure }
+    }
+
+    async fn chat(&self, folder: &str) -> Uuid {
+        let chat = self.server.create_conversation(self.link.id, None).await.id;
+        sqlx::query("update conversations set cwd = $2 where id = $1").bind(chat).bind(folder).execute(&self.server.pool).await.unwrap();
+
+        chat
+    }
+
+    async fn project_chat(&self, name: &str) -> Uuid {
+        let chat = self.chat(&format!("/work/slop/{name}")).await;
+        let project: Uuid = sqlx::query_scalar("insert into projects (owner, node_id, name, path, group_id) select owner, node_id, $2, cwd, $3 from conversations where id = $1 returning id").bind(chat).bind(name).bind(self.slop).fetch_one(&self.server.pool).await.unwrap();
+        sqlx::query("update conversations set project_id = $2 where id = $1").bind(chat).bind(project).execute(&self.server.pool).await.unwrap();
+
+        chat
+    }
+
+    async fn notes_by(&self, chat: Uuid) -> String {
+        let (failed, text) = tool(&self.server, &self.link, chat, "create_artifact", json!({"kind": "markdown", "title": "Release notes", "content": "# Notes"})).await;
+        assert!(!failed, "{text}");
+
+        artifact_id(&text)
+    }
+
+    async fn delete(&self, chat: Uuid) {
+        sqlx::query("delete from conversations where id = $1").bind(chat).execute(&self.server.pool).await.unwrap();
+    }
+
+    async fn approve_only_request(&self) {
+        let (_, requests) = self.server.user.json(self.server.user.get("/api/v1/artifact-access-requests")).await;
+        let (status, approved) = self.server.user.json(self.server.user.post(&format!("/api/v1/artifact-access-requests/{}/approve", requests[0]["id"].as_str().unwrap())).json(&json!({}))).await;
+        assert_eq!(status, 200, "{approved}");
+    }
+
+    async fn links(&self, artefact: &str) -> Vec<Value> {
+        let (status, links) = self.server.user.json(self.server.user.get(&format!("/api/v1/artifacts/{artefact}/links"))).await;
+        assert_eq!(status, 200, "{links}");
+
+        links.as_array().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn an_assistants_new_session_edits_what_its_earlier_session_made_even_once_that_session_is_deleted() {
+    let grouped = Grouped::new().await;
+    let (earlier, current) = (grouped.chat(".mycelium-assistants/earlier").await, grouped.chat(".mycelium-assistants/current").await);
+    sqlx::query("with made as (insert into assistants (owner, name, description, group_id, conversation_id) select owner, 'Librarian', '', $3, id from conversations where id = $2 returning id) update conversations set assistant_id = (select id from made) where id in ($1, $2)")
+        .bind(earlier)
+        .bind(current)
+        .bind(grouped.slop)
+        .execute(&grouped.server.pool)
+        .await
+        .unwrap();
+    let artefact = grouped.notes_by(earlier).await;
+
+    assert!(may(&grouped.server, &grouped.link, current, &artefact, "update_artifact").await);
+    grouped.delete(earlier).await;
+    assert!(may(&grouped.server, &grouped.link, current, &artefact, "update_artifact").await);
+}
+
+#[tokio::test]
+async fn a_chat_in_another_project_of_the_group_finds_and_edits_its_artefacts_but_another_group_cannot_even_when_connected() {
+    let grouped = Grouped::new().await;
+    let creator = grouped.project_chat("harbour").await;
+    let colleague = grouped.project_chat("lighthouse").await;
+    let outsider = grouped.chat("/work/infrastructure/app").await;
+    let artefact = grouped.notes_by(creator).await;
+
+    let (_, found) = tool(&grouped.server, &grouped.link, colleague, "find_artifacts", json!({})).await;
+    assert_eq!(serde_json::from_str::<Value>(&found).unwrap()["artifacts"][0]["permission"], "edit", "{found}");
+    assert!(may(&grouped.server, &grouped.link, colleague, &artefact, "update_artifact").await);
+    grouped.delete(creator).await;
+    assert!(may(&grouped.server, &grouped.link, colleague, &artefact, "update_artifact").await);
+
+    assert!(!may(&grouped.server, &grouped.link, outsider, &artefact, "read_artifact").await);
+    connect(&grouped.server, grouped.slop, grouped.infrastructure).await;
+    assert!(!may(&grouped.server, &grouped.link, outsider, &artefact, "read_artifact").await);
+    let (_, found) = tool(&grouped.server, &grouped.link, outsider, "find_artifacts", json!({})).await;
+    assert_eq!(serde_json::from_str::<Value>(&found).unwrap()["artifacts"], json!([]));
+}
+
+#[tokio::test]
+async fn approving_a_view_request_gives_the_whole_group_view_only_until_the_group_is_removed() {
+    let grouped = Grouped::new().await;
+    let (asker, colleague) = (grouped.chat("/work/slop/harbour").await, grouped.chat("/work/slop/lighthouse").await);
+    let artefact = created(&grouped.server.user, "markdown", "Roadmap", "# Plan").await["id"].as_str().unwrap().to_string();
+    tool(&grouped.server, &grouped.link, asker, "request_artifact_access", json!({"artifact": artefact, "permission": "view", "reason": "Read the roadmap"})).await;
+    assert!(!may(&grouped.server, &grouped.link, asker, &artefact, "read_artifact").await);
+
+    grouped.approve_only_request().await;
+
+    for chat in [asker, colleague] {
+        assert!(may(&grouped.server, &grouped.link, chat, &artefact, "read_artifact").await);
+        assert!(!may(&grouped.server, &grouped.link, chat, &artefact, "update_artifact").await);
+    }
+
+    let links = grouped.links(&artefact).await;
+    assert_eq!((links.len(), links[0]["group_id"].clone(), links[0]["permission"].clone()), (1, json!(grouped.slop), json!("view")), "{links:?}");
+    let removed = grouped.server.user.delete(&format!("/api/v1/artifacts/{artefact}/links/{}", links[0]["id"].as_str().unwrap())).send().await.unwrap();
+    assert_eq!(removed.status(), 204);
+
+    for chat in [asker, colleague] {
+        assert!(!may(&grouped.server, &grouped.link, chat, &artefact, "read_artifact").await);
+    }
+}
+
+#[tokio::test]
+async fn a_chat_without_a_group_shares_its_artefacts_with_no_other_chat() {
+    let grouped = Grouped::new().await;
+    let (creator, stranger) = (grouped.chat("/srv/notes").await, grouped.chat("/srv/other").await);
+    let artefact = grouped.notes_by(creator).await;
+
+    assert!(may(&grouped.server, &grouped.link, creator, &artefact, "update_artifact").await);
+    assert!(!may(&grouped.server, &grouped.link, stranger, &artefact, "read_artifact").await);
+    assert_eq!(grouped.links(&artefact).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_person_can_grant_a_group_of_their_own_access_and_nobody_elses() {
+    let grouped = Grouped::new().await;
+    let chat = grouped.chat("/work/infrastructure/app").await;
+    let artefact = created(&grouped.server.user, "markdown", "Roadmap", "# Plan").await["id"].as_str().unwrap().to_string();
+    let grant = |target: Uuid| grouped.server.user.json(grouped.server.user.post(&format!("/api/v1/artifacts/{artefact}/links")).json(&json!({"group_id": target, "permission": "edit"})));
+    let other = grouped.server.second_user("alex@example.com").await;
+    sqlx::query("update groups set owner = (select id from users where email = 'alex@example.com') where id = $1").bind(grouped.slop).execute(&grouped.server.pool).await.unwrap();
+    drop(other);
+
+    assert_eq!(grant(grouped.slop).await.0, 404);
+    assert_eq!(grant(grouped.infrastructure).await.0, 200);
+    assert!(may(&grouped.server, &grouped.link, chat, &artefact, "update_artifact").await);
+}
+
+#[tokio::test]
+async fn the_upgrade_gives_groups_the_access_their_chats_and_projects_already_had() {
+    let grouped = Grouped::new().await;
+    let (project_chat, plain_chat, ungrouped) = (grouped.project_chat("harbour").await, grouped.chat("/work/slop/notes").await, grouped.chat("/srv/notes").await);
+    let mut made = Vec::new();
+
+    for chat in [project_chat, plain_chat, ungrouped] {
+        made.push(grouped.notes_by(chat).await);
+    }
+
+    sqlx::raw_sql("delete from artifact_links where group_id is not null; update artifact_links set permission = 'view' where conversation_id is not null; alter table artifact_links drop constraint artifact_links_one_target, drop column group_id; alter table artifact_links add constraint artifact_links_check check ((project_id is null) <> (conversation_id is null))").execute(&grouped.server.pool).await.unwrap();
+
+    sqlx::raw_sql(include_str!("../../migrations/0250_artifact_links_of_groups.sql")).execute(&grouped.server.pool).await.unwrap();
+
+    let mut held = Vec::new();
+
+    for artefact in &made {
+        held.push(grouped.links(artefact).await.iter().filter(|link| link["group_id"] == json!(grouped.slop)).map(|link| link["permission"].as_str().unwrap().to_string()).collect::<Vec<_>>());
+    }
+
+    assert_eq!(held, [vec!["edit".to_string()], vec!["view".to_string()], Vec::new()]);
 }
 
 #[tokio::test]

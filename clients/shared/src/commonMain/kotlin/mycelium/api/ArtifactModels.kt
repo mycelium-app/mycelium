@@ -19,6 +19,7 @@ data class Artifact(
     @SerialName("conversation_id") val conversationId: String? = null,
     @SerialName("project_ids") val projectIds: List<String>? = null,
     @SerialName("conversation_ids") val conversationIds: List<String>? = null,
+    @SerialName("group_ids") val groupIds: List<String> = emptyList(),
     val origin: ArtifactOrigin? = null,
     val kind: String,
     @SerialName("design_system_id") val designSystemId: String? = null,
@@ -39,6 +40,7 @@ data class ArtifactLink(
     @SerialName("artifact_id") val artifactId: String,
     @SerialName("project_id") val projectId: String? = null,
     @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("group_id") val groupId: String? = null,
     val permission: String,
 )
 
@@ -46,6 +48,7 @@ data class ArtifactLink(
 data class LinkArtifactRequest(
     @SerialName("project_id") val projectId: String? = null,
     @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("group_id") val groupId: String? = null,
     val permission: String,
 )
 

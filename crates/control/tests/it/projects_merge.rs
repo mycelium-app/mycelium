@@ -189,7 +189,7 @@ async fn fingerprint(pool: &PgPool) -> String {
     all
 }
 
-const KEPT_TABLES: [&str; 8] = ["conversations", "schedules", "usage_turns", "memories", "exercises", "workflows", "artifact_links", "worktrees"];
+const KEPT_TABLES: [&str; 8] = ["conversations", "schedules", "usage_turns", "memories", "exercises", "workflows", "artifact_links where project_id is not null", "worktrees"];
 
 async fn counts(pool: &PgPool) -> Vec<i64> {
     let mut found = Vec::new();

@@ -38,7 +38,11 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
     var permission by remember { mutableStateOf("View") }
     var query by remember { mutableStateOf("") }
     var choosing by remember { mutableStateOf(false) }
-    val targets = if (targetKind == "Project") state.projects.values.map { it.id to it.name } else state.conversations.values.filter { it.projectId == null }.map { it.id to it.title.ifEmpty { "Untitled conversation" } }
+    val targets = when (targetKind) {
+        "Project" -> state.projects.values.map { it.id to it.name }
+        "Group" -> state.groups.values.map { it.id to it.name }
+        else -> state.conversations.values.filter { it.projectId == null }.map { it.id to it.title.ifEmpty { "Untitled conversation" } }
+    }
     val chosen = targets.firstOrNull { it.first == selected }
 
     LaunchedEffect(artifact.id, artifact.updatedAt) {
@@ -48,8 +52,8 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
     Dialog(onDismiss) {
         Label("${artifact.title}: access", Modifier.semantics { heading() }, Tokens.Type.Title)
 
-        Segmented(listOf("Project", "Conversation"), targetKind, { targetKind = it; selected = null }, groupLabel = "Access target")
-        TextInput(query, { query = it }, label = "Search projects or conversations")
+        Segmented(listOf("Project", "Conversation", "Group"), targetKind, { targetKind = it; selected = null }, groupLabel = "Access target")
+        TextInput(query, { query = it }, label = "Search projects, conversations or groups")
         Box {
             MyButton({ choosing = true }, text = chosen?.second ?: "Choose ${targetKind.lowercase()}", trailingIcon = MyIcon.ChevronDown, fill = true)
 
@@ -64,7 +68,7 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
         Segmented(listOf("View", "Edit"), permission, { permission = it }, groupLabel = "Artefact permission")
 
         for (link in links) {
-            val name = link.projectId?.let { state.projects[it]?.name ?: "Project $it" } ?: link.conversationId?.let { state.conversations[it]?.title ?: "Conversation $it" }.orEmpty()
+            val name = link.projectId?.let { state.projects[it]?.name ?: "Project $it" } ?: link.groupId?.let { "${state.groups[it]?.name ?: it} group" } ?: link.conversationId?.let { state.conversations[it]?.title ?: "Conversation $it" }.orEmpty()
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
                 Label(name, Modifier.weight(1f), maxLines = 2)
@@ -87,8 +91,8 @@ fun ArtifactAccessDialog(artifact: Artifact, store: Store, state: AppState, onDi
             MyButton(onDismiss, text = "Close", muted = true)
             MyButton({
                 store.act {
-                    val target = chosen ?: error("Choose a project or conversation to grant access.")
-                    store.api.linkArtifact(artifact.id, LinkArtifactRequest(projectId = target.first.takeIf { targetKind == "Project" }, conversationId = target.first.takeIf { targetKind == "Conversation" }, permission = permission.lowercase()))
+                    val target = chosen ?: error("Choose a project, conversation or group to grant access.")
+                    store.api.linkArtifact(artifact.id, LinkArtifactRequest(projectId = target.first.takeIf { targetKind == "Project" }, conversationId = target.first.takeIf { targetKind == "Conversation" }, groupId = target.first.takeIf { targetKind == "Group" }, permission = permission.lowercase()))
                     links = store.api.artifactLinks(artifact.id)
                 }
             }, text = "Add access", variant = ButtonVariant.Outline)
@@ -101,13 +105,16 @@ fun ArtifactAccessRequestCard(request: ArtifactAccessRequest, store: Store, stat
     var project by remember(request.id) { mutableStateOf(false) }
     val conversation = state.conversations[request.conversationId]
     val title = state.artifacts[request.artifactId]?.title ?: "Artefact"
+    val group = conversation?.groupId?.let { state.groups[it]?.name ?: "its group" }
 
     Card(Modifier.padding(Tokens.Space.S2)) {
         Column(Modifier.padding(Tokens.Space.S3), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             Label("${conversation?.title ?: "Conversation"} asks to ${request.permission} $title", style = Tokens.Type.UiStrong)
             MarkdownBlocks(parsedMarkdown(request.reason), textStyle = Tokens.Type.Ui, blockSpacing = Tokens.Space.S2)
 
-            if (conversation?.projectId != null) {
+            if (group != null) {
+                Label("Approving gives every conversation in $group this access.", style = Tokens.Type.Meta)
+            } else if (conversation?.projectId != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(project, "Grant access to its project", { project = !project }, checkedState = "Project access", uncheckedState = "Conversation access")
                     Label("Grant to its project")

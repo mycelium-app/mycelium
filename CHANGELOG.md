@@ -4,6 +4,7 @@
 
 - An assistant's own chat starts swarm agents in its own group at once, without an approval card. Other chats still show the card, and so do subagents, standing duties and starts in a group that is not connected. The swarm's token cap still applies.
 - An assistant can start a swarm agent without naming a project. The agent joins the assistant's group and works in a private, empty folder of its own. Before, the start was refused, because an assistant's private folder belongs to no group.
+- Conversations in a group share the group's artefacts. Any of them, including an assistant's next session, can find, view and edit what another one made without asking, also after the conversation that made it is deleted. Approving an access request gives the access to the whole group, and the request says so. Existing artefacts and approved access are carried over. Manage access lists the group and can remove it. Artefacts of another group still need approval.
 
 ## v0.34.209
 

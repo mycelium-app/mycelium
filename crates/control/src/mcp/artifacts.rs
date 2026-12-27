@@ -8,12 +8,12 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "find_artifacts",
-            "description": "Find artefacts this conversation or its project can view or edit. Returns ids, slugs, titles and access. Use request_artifact_access for another known artefact.",
+            "description": "Find artefacts this conversation, its project or its group can view or edit. Returns ids, slugs, titles and access. Use request_artifact_access for another known artefact.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "additionalProperties": false}
         },
         {
             "name": "request_artifact_access",
-            "description": "Ask the person to grant this conversation view or edit access to an artefact. A durable approval card appears in Artefacts. Access is granted only after approval.",
+            "description": "Ask the person for view or edit access to an artefact. Artefacts made in this conversation's group need no request. Approval covers this conversation's whole group, or this conversation alone when it has no group. A durable approval card appears in Artefacts. Access is granted only after approval.",
             "inputSchema": {"type": "object", "properties": {"artifact": {"type": "string"}, "permission": {"type": "string", "enum": ["view", "edit"]}, "reason": {"type": "string"}}, "required": ["artifact", "permission", "reason"], "additionalProperties": false}
         },
         {
