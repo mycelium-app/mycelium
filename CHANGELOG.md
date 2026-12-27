@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.210
+
+- An assistant's own chat starts swarm agents in its own group at once, without an approval card. Other chats still show the card, and so do subagents, standing duties and starts in a group that is not connected. The swarm's token cap still applies.
+- An assistant can start a swarm agent without naming a project. The agent joins the assistant's group and works in a private, empty folder of its own. Before, the start was refused, because an assistant's private folder belongs to no group.
+
 ## v0.34.209
 
 - A chat that wakes itself with a wake-up, or wakes because a release or pipeline it watches finished, now tells the chats watching it when that turn ends. Before, those turns ended without a notice, so a manager could hear nothing from a chat that works through wake-ups. A turn started by another chat's notice still tells nobody, so two chats that watch each other cannot wake each other for ever.

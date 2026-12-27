@@ -263,6 +263,16 @@ pub async fn start(state: &AppState, owner: Uuid, request: CreateConversationReq
     start_for(state, owner, request, None, false, None).await
 }
 
+pub async fn start_in_group(state: &AppState, owner: Uuid, request: CreateConversationRequest, group_id: Option<Uuid>) -> ApiResult<Conversation> {
+    if request.project_id.is_some() || !request.cwd.trim().is_empty() {
+        return start(state, owner, request).await;
+    }
+
+    let settings = chats::ChatSettings { group_id, ..Default::default() };
+
+    start_for(state, owner, request, None, true, Some(&settings)).await
+}
+
 pub async fn start_for(state: &AppState, owner: Uuid, mut request: CreateConversationRequest, assistant_id: Option<Uuid>, scratch: bool, chat: Option<&chats::ChatSettings>) -> ApiResult<Conversation> {
     let mut any_node_name = None;
     let project = match request.project_id {

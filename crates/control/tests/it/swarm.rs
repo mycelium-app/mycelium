@@ -1015,6 +1015,87 @@ async fn an_agent_the_overseer_starts_with_no_group_to_put_it_in_is_refused_by_b
     assert_eq!(conversations().await, before);
 }
 
+const TRIAGE_WITHOUT_A_PROJECT: &str = r#"{"title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"}"#;
+
+#[tokio::test]
+async fn an_agent_a_grouped_chat_without_a_folder_starts_joins_its_group_in_a_private_folder_of_its_own_once_approved() {
+    let swarm = swarm().await;
+    let private = format!(".mycelium-assistants/{}", swarm.slop_chat);
+    sqlx::query("update conversations set cwd = $2, chat_group_id = $3 where id = $1").bind(swarm.slop_chat).bind(&private).bind(swarm.slop).execute(&swarm.server.pool).await.unwrap();
+
+    let proposed = swarm.call(swarm.slop_chat, "swarm_start_agent", serde_json::from_str(TRIAGE_WITHOUT_A_PROJECT).unwrap()).await;
+    assert!(text(&proposed).contains("Waiting for the person to approve"), "{proposed}");
+    let card = swarm.cards().await.remove(0);
+    let (status, approved) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/start-proposals/{}/approve", card["id"].as_str().unwrap())).json(&json!({}))).await;
+
+    assert_eq!(status, 200, "{approved}");
+    assert_eq!((card["target_group"].clone(), card["steps"][0]["folder"].clone()), (json!("Slop"), Value::Null), "{card}");
+    let (started, folder, scratch): (Uuid, String, bool) = sqlx::query_as("select id, cwd, scratch from conversations where managed_by = $1").bind(swarm.slop_chat).fetch_one(&swarm.server.pool).await.unwrap();
+    assert_eq!((folder, scratch), (format!(".mycelium-assistants/{started}"), true));
+    let graph = swarm.graph().await;
+    assert!(graph["agents"].as_array().unwrap().iter().any(|agent| agent["id"] == json!(started) && agent["group_id"] == json!(swarm.slop)), "{graph}");
+}
+
+#[tokio::test]
+async fn an_assistants_own_chat_starts_an_agent_in_its_group_without_a_card_and_the_board_shows_it() {
+    let mut swarm = swarm().await;
+    let private = format!(".mycelium-assistants/{}", Uuid::new_v4());
+    let (_, librarian) = swarm.assistant("Librarian", swarm.slop, &private).await;
+
+    let started = swarm.starts(librarian, "Triage atlas").await;
+
+    assert_eq!(swarm.cards().await, Vec::<Value>::new());
+    assert_eq!(swarm.texts().await, ["Librarian started Triage atlas: Issues are waiting"]);
+    let folder: String = sqlx::query_scalar("select cwd from conversations where id = $1").bind(started).fetch_one(&swarm.server.pool).await.unwrap();
+    assert_eq!(folder, format!(".mycelium-assistants/{started}"));
+    let graph = swarm.graph().await;
+    assert!(graph["agents"].as_array().unwrap().iter().any(|agent| agent["id"] == json!(started) && agent["group_id"] == json!(swarm.slop)), "{graph}");
+}
+
+#[tokio::test]
+async fn an_assistants_own_chat_still_needs_a_card_for_a_subagent_or_another_group_and_stays_under_the_token_cap() {
+    let mut swarm = swarm().await;
+    let (_, librarian) = swarm.assistant("Librarian", swarm.slop, "/work/slop/librarian").await;
+
+    let calls = [
+        ("start_subagent", json!({"step": {"title": "Review the schema", "prompt": "Read the schema", "agent": "claude", "node": "willow", "cwd": "/work/slop/app"}})),
+        ("start_conversation", json!({"group": "Infrastructure", "node": "willow", "folder": "/work/infrastructure/app", "title": "Triage atlas", "prompt": "Triage the atlas issues", "reason": "Issues are waiting"})),
+    ];
+
+    for (tool, arguments) in calls {
+        let proposed = swarm.call(librarian, tool, arguments).await;
+        assert!(text(&proposed).contains("Waiting for the person to approve"), "{tool}: {proposed}");
+    }
+
+    swarm.spend(1200, 1000).await;
+    let refused = swarm.call(librarian, "swarm_start_agent", serde_json::from_str(TRIAGE_WITHOUT_A_PROJECT).unwrap()).await;
+    assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), CAP_REFUSAL), "{refused}");
+}
+
+#[tokio::test]
+async fn an_agent_a_swarm_assistant_starts_at_once_without_a_project_never_works_in_the_assistants_private_folder() {
+    let mut swarm = swarm().await;
+    let private = format!(".mycelium-assistants/{}", Uuid::new_v4());
+    let (_, librarian) = swarm.assistant("Librarian", swarm.slop, &private).await;
+    hand_to_a_manager(&swarm.server, swarm.link.id, &[librarian]).await;
+
+    let started = swarm.starts(librarian, "Triage atlas").await;
+
+    let folder: String = sqlx::query_scalar("select cwd from conversations where id = $1").bind(started).fetch_one(&swarm.server.pool).await.unwrap();
+    assert_eq!(folder, format!(".mycelium-assistants/{started}"));
+}
+
+#[tokio::test]
+async fn an_assistant_working_in_another_groups_folder_must_name_a_project_of_its_own_group() {
+    let mut swarm = swarm().await;
+    let (_, librarian) = swarm.assistant("Librarian", swarm.slop, "/work/infrastructure/app").await;
+
+    let refused = swarm.call(librarian, "swarm_start_agent", serde_json::from_str(TRIAGE_WITHOUT_A_PROJECT).unwrap()).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), "Nothing was started. Name a project in the Slop group for the agent to work in."), "{refused}");
+    assert_eq!(swarm.cards().await, Vec::<Value>::new());
+}
+
 #[tokio::test]
 async fn a_messenger_to_a_group_that_is_off_is_refused_naming_the_group() {
     let mut swarm = swarm().await;

@@ -482,7 +482,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 });
             }
 
-            let started = match start_managed(state, owner, conversation_id, request).await? {
+            let started = match start_managed(state, owner, conversation_id, request, target_group).await? {
                 Ok(started) => started,
                 Err(message) => return Ok(nothing(message)),
             };
@@ -944,8 +944,8 @@ pub(super) async fn project_place(state: &crate::state::AppState, owner: Uuid, p
     })
 }
 
-pub(super) async fn start_managed(state: &crate::state::AppState, owner: Uuid, manager: Uuid, request: mycelium_proto::api::CreateConversationRequest) -> ApiResult<Result<mycelium_proto::conversation::Conversation, String>> {
-    let started = match crate::conversations::start(state, owner, request).await {
+pub(super) async fn start_managed(state: &crate::state::AppState, owner: Uuid, manager: Uuid, request: mycelium_proto::api::CreateConversationRequest, group_id: Uuid) -> ApiResult<Result<mycelium_proto::conversation::Conversation, String>> {
+    let started = match crate::conversations::start_in_group(state, owner, request, Some(group_id)).await {
         Ok(started) => started,
         Err(error) => return Ok(Err(error.message().to_string())),
     };

@@ -46,6 +46,13 @@ async fn place_group(state: &AppState, owner: Uuid, step: &WorkflowStep) -> ApiR
     })
 }
 
+async fn joined_group(state: &AppState, owner: Uuid, starter: Uuid, step: &WorkflowStep) -> ApiResult<Option<Uuid>> {
+    match place_group(state, owner, step).await? {
+        Some(group) => Ok(Some(group)),
+        None => crate::swarm::starting_group(state, starter).await,
+    }
+}
+
 fn agent_steps(plan: &WorkflowPlan) -> Vec<&WorkflowStep> {
     plan.steps
         .iter()
@@ -96,9 +103,10 @@ async fn to_proto(state: &AppState, row: ProposalRow) -> ApiResult<StartProposal
     let mut in_target = Vec::new();
 
     for step in &plan.steps {
-        let group = match row.target_group_id {
-            Some(_) => place_group(state, row.owner, step).await?,
-            None => None,
+        let group = match (row.target_group_id, row.conversation_id) {
+            (Some(_), Some(starter)) => joined_group(state, row.owner, starter, step).await?,
+            (Some(_), None) => place_group(state, row.owner, step).await?,
+            (None, _) => None,
         };
         in_target.push(group.is_some() && group == row.target_group_id);
     }
@@ -407,7 +415,7 @@ pub async fn approve_for(state: &AppState, owner: Uuid, id: Uuid, request: Appro
         let (Some(source), Some(target_group), Some(node_id), Some(agent)) = (found.conversation_id, found.target_group_id, step.node_id, step.agent) else {
             return Err(ApiError::conflict("source_removed", "The conversation that proposed this, or the group it targets, has been removed."));
         };
-        if place_group(state, owner, step).await? != Some(target_group) {
+        if joined_group(state, owner, source, step).await? != Some(target_group) {
             return Err(ApiError::conflict("target_group_changed", "That place is no longer in the group this was proposed for. Nothing was started."));
         }
 
@@ -435,7 +443,7 @@ pub async fn approve_for(state: &AppState, owner: Uuid, id: Uuid, request: Appro
             routing: step.routing,
             client_id: None,
         };
-        let started = crate::conversations::start(state, owner, request).await;
+        let started = crate::conversations::start_in_group(state, owner, request, Some(target_group)).await;
 
         match started {
             Ok(conversation) => {

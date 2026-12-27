@@ -31,7 +31,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_start_agent",
-            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. An agent of the swarm starts it at once; from a conversation the person works in directly, the person approves a card first. This conversation manages it, and the start goes on the swarm board. Agents started this way can start more, and they count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder. To give the new agent a duty, call swarm_set_duty with the id this returns; to give it a schedule, call propose_schedule with that id as agent.",
+            "description": "Start an agent in the swarm, in this conversation's group, when work is waiting. An agent of the swarm and an assistant's own chat start it at once; from any other conversation, the person approves a card first. This conversation manages it, and the start goes on the swarm board. Agents started this way can start more, and they count against the swarm's daily token cap, and a start is refused once the cap is used up or the account's usage window is over the swarm's limit. Name a project of this group, or leave it out to start in this conversation's folder. From a chat that works in no folder, or in a private one such as an assistant's, an agent without a project gets a private, empty folder of its own. To give the new agent a duty, call swarm_set_duty with the id this returns; to give it a schedule, call propose_schedule with that id as agent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -161,6 +161,8 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             let nothing = |message: String| ToolReply::text(&format!("Nothing was started. {message}"), true);
             let (caller_node, caller_agent, caller_cwd, caller_project) = sqlx::query_as::<_, (Uuid, String, String, Option<Uuid>)>("select node_id, agent, cwd, project_id from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+            let in_private_folder = std::path::Path::new(&caller_cwd).starts_with(crate::assistants::FOLDER_ROOT);
+            let caller_cwd = if in_private_folder { String::new() } else { caller_cwd };
             let overseer = swarm::is_overseer(state, conversation_id).await?;
             let own_group = swarm::starting_group(state, conversation_id).await?;
             let named_group = match field("project").filter(|_| overseer) {
@@ -189,6 +191,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                     Some(node_id) => (node_id, caller_cwd, caller_project),
                     None => return Ok(nothing(format!("None of the person's nodes is {node_name}. List them with list_places."))),
                 },
+                (None, None) if caller_agent == crate::chats::CHAT_AGENT => return Ok(nothing("Name a node for the agent to work on, because this chat runs on none. List them with list_places.".to_string())),
                 (None, None) => (caller_node, caller_cwd, caller_project),
             };
             let Ok(agent) = crate::store::parse_enum::<AgentId>(field("agent").unwrap_or(&caller_agent)) else {
@@ -225,17 +228,21 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             if !swarm::is_swarm_agent(state, conversation_id).await? {
                 let place_group = sqlx::query_scalar::<_, Option<Uuid>>("select conversation_group($1, $2, $3, $4)").bind(&place.1).bind(place.0).bind(place.2).bind(owner).fetch_one(&state.pool).await?;
 
-                if place_group != Some(group_id) {
+                if place_group.is_some_and(|place_group| place_group != group_id) {
                     return Ok(nothing(format!("Name a project in the {group_name} group for the agent to work in.")));
                 }
 
-                let step = json!({"key": "conversation", "title": title, "prompt": format!("From {}:\n\n{prompt}", message_proposals::label(conversation_id, &caller_title)), "node": place.0, "agent": agent, "model": field("model"), "cwd": place.1, "project_id": place.2, "reason": reason});
-                let plan = json!({"title": title, "steps": [step]});
+                let from_an_assistant = sqlx::query_scalar::<_, bool>("select exists (select 1 from assistants where conversation_id = $1 and archived_at is null)").bind(conversation_id).fetch_one(&state.pool).await?;
 
-                return Ok(match crate::start_proposals::propose(state, owner, conversation_id, "conversation", plan, Some(group_id)).await? {
-                    Ok(proposal) => ToolReply::text(&format!("Waiting for the person to approve starting {} in {group_name} (proposal {}). Nothing has started.", proposal.title, proposal.id), false),
-                    Err(message) => ToolReply::text(&message, true),
-                });
+                if !from_an_assistant {
+                    let step = json!({"key": "conversation", "title": title, "prompt": format!("From {}:\n\n{prompt}", message_proposals::label(conversation_id, &caller_title)), "node": place.0, "agent": agent, "model": field("model"), "cwd": place.1, "project_id": place.2, "reason": reason});
+                    let plan = json!({"title": title, "steps": [step]});
+
+                    return Ok(match crate::start_proposals::propose(state, owner, conversation_id, "conversation", plan, Some(group_id)).await? {
+                        Ok(proposal) => ToolReply::text(&format!("Waiting for the person to approve starting {} in {group_name} (proposal {}). Nothing has started.", proposal.title, proposal.id), false),
+                        Err(message) => ToolReply::text(&message, true),
+                    });
+                }
             }
 
             let (agent, account, model) = match picked {
@@ -260,7 +267,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 routing,
                 client_id: None,
             };
-            let started = match super::conversations::start_managed(state, owner, conversation_id, request).await? {
+            let started = match super::conversations::start_managed(state, owner, conversation_id, request, group_id).await? {
                 Ok(started) => started,
                 Err(message) => return Ok(nothing(message)),
             };
