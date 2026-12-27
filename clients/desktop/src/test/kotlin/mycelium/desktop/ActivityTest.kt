@@ -94,7 +94,7 @@ class ActivityTest {
         runBlocking { store.refresh() }
         rule.setContent { MyceliumTheme(true) { Box(Modifier.width(width)) { Shell(store, ActivityPlatform, Me("u", "sam@example.com", "Sam"), onSignOut = {}, initialRoute = Route.New) } } }
         rule.onNodeWithContentDescription("Activity").performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { shown("4 turns, 3h 12m working") || shown("No turns in this range yet.") }
     }
 
     @Test
@@ -134,7 +134,7 @@ class ActivityTest {
         showSidebar(Reported)
 
         rule.onNodeWithText("30 days").performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { asked.last() != "range=7d" }
         assertEquals("range=30d", asked.last())
     }
 
@@ -143,7 +143,7 @@ class ActivityTest {
         showSidebar(Reported.replace("\"range\":\"7d\"", "\"range\":\"all\""))
 
         rule.onNodeWithText("All time").performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { shown("Peak 181M on 2 Oct, 182M in total.") }
 
         assertEquals("range=all", asked.last())
         rule.onNodeWithText("Peak 181M on 2 Oct, 182M in total.").assertExists()
