@@ -153,7 +153,7 @@ async fn tell_the_agent(state: &AppState, item: &RunningItem, status: &str, exit
     let shown = if shown.is_empty() { "It printed nothing.".to_string() } else { format!("Output, last {EVENT_OUTPUT_CHARACTERS} characters at most:\n{shown}") };
     let text = format!("The person ran the command of your action item \"{}\" on {} in {}.\nCommand: {}\n{result}\n{shown}", item.text, item.node_name, item.folder, item.command);
 
-    crate::watches::send_event(state, item.owner, item.conversation_id, chat, text).await
+    crate::watches::send_event(state, item.owner, item.conversation_id, chat, text, crate::watches::EVENT_ORIGIN).await
 }
 
 pub fn clean_terminal_output(bytes: &[u8]) -> String {

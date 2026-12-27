@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.209
+
+- A chat that wakes itself with a wake-up, or wakes because a release or pipeline it watches finished, now tells the chats watching it when that turn ends. Before, those turns ended without a notice, so a manager could hear nothing from a chat that works through wake-ups. A turn started by another chat's notice still tells nobody, so two chats that watch each other cannot wake each other for ever.
+
 ## v0.34.208
 
 - An assistant is told once when a chat it watches finishes its turn. After the assistant moved to a new session, a watch set from its earlier session could deliver every notice a second time.

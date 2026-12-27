@@ -219,7 +219,7 @@ pub async fn apply_pending_runner(state: &AppState, owner: Uuid, id: Uuid) {
     let title = sqlx::query_scalar::<_, String>("select title from conversations where id = $1").bind(id).fetch_one(&state.pool).await.unwrap_or_default();
     let text = format!("Mycelium could not switch {title} ({id}) to the runner this conversation asked for when its turn ended, so it stays on its current runner: {}", error.message());
 
-    if let Err(told) = crate::watches::tell(state, owner, manager, text).await {
+    if let Err(told) = crate::watches::tell(state, owner, manager, text, crate::watches::EVENT_ORIGIN).await {
         let cause = told.into_cause();
         tracing::warn!("could not tell {} that {id} did not switch runner: {}", manager, cause);
     }

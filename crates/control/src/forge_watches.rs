@@ -208,7 +208,7 @@ fn release_text(repository: &str, tag: &str, runs: &[Run], release: Option<&str>
 }
 
 async fn finish(state: &AppState, watch: &OpenWatch, text: String) -> ApiResult<()> {
-    watches::deliver(state, watch.owner, watch.id, watch.watcher_id, FINISHED_KEY, text).await?;
+    watches::deliver(state, watch.owner, watch.id, watch.watcher_id, FINISHED_KEY, text, watches::EVENT_ORIGIN).await?;
 
     watches::end(state, watch.owner, watch.id).await
 }
@@ -281,7 +281,7 @@ pub async fn poll(state: &AppState) -> ApiResult<()> {
             let cause = error.into_cause();
             tracing::warn!("could not check {} {} for watch {}: {}", watch.repository, watch.reference, watch.id, cause);
 
-            if let Err(error) = watches::deliver(state, watch.owner, watch.id, watch.watcher_id, CHECK_FAILED_KEY, text).await {
+            if let Err(error) = watches::deliver(state, watch.owner, watch.id, watch.watcher_id, CHECK_FAILED_KEY, text, watches::EVENT_ORIGIN).await {
                 let cause = error.into_cause();
                 tracing::warn!("could not tell {} that watch {} cannot be checked: {}", watch.watcher_id, watch.id, cause);
             }

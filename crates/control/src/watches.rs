@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub const EVENT_ORIGIN: &str = "event";
+pub const NOTICE_ORIGIN: &str = "notice";
 const DUE_BATCH: i64 = 50;
 const MOST_RESULT_CHARACTERS: usize = 4000;
 
@@ -38,14 +39,14 @@ impl Ending {
     }
 }
 
-pub async fn deliver(state: &AppState, owner: Uuid, watch: Uuid, watcher: Uuid, key: &str, text: String) -> ApiResult<bool> {
+pub async fn deliver(state: &AppState, owner: Uuid, watch: Uuid, watcher: Uuid, key: &str, text: String, origin: &str) -> ApiResult<bool> {
     let claimed = sqlx::query("insert into watch_notifications (watch_id, key) select id, $2 from watches where id = $1 and (ended_at is null or kind = 'timer') on conflict do nothing").bind(watch).bind(key).execute(&state.pool).await?;
 
     if claimed.rows_affected() == 0 {
         return Ok(false);
     }
 
-    let told = tell(state, owner, watcher, text).await;
+    let told = tell(state, owner, watcher, text, origin).await;
 
     match told {
         Ok(true) => Ok(true),
@@ -62,11 +63,11 @@ pub async fn deliver(state: &AppState, owner: Uuid, watch: Uuid, watcher: Uuid, 
     }
 }
 
-pub async fn tell(state: &AppState, owner: Uuid, conversation: Uuid, text: String) -> ApiResult<bool> {
+pub async fn tell(state: &AppState, owner: Uuid, conversation: Uuid, text: String, origin: &str) -> ApiResult<bool> {
     let conversation = match crate::assistants::earlier_session_of(state, conversation).await? {
         Some((_, Some(current))) => current,
         Some((assistant_id, None)) => {
-            crate::assistants::wake(state, owner, assistant_id, mycelium_proto::api::PromptRequest { text, origin: Some(EVENT_ORIGIN.to_string()), ..Default::default() }, &crate::assistants::StartOverrides::default()).await?;
+            crate::assistants::wake(state, owner, assistant_id, mycelium_proto::api::PromptRequest { text, origin: Some(origin.to_string()), ..Default::default() }, &crate::assistants::StartOverrides::default()).await?;
 
             return Ok(true);
         }
@@ -78,16 +79,16 @@ pub async fn tell(state: &AppState, owner: Uuid, conversation: Uuid, text: Strin
         return Ok(false);
     }
 
-    send_event(state, owner, conversation, chat, text).await?;
+    send_event(state, owner, conversation, chat, text, origin).await?;
 
     Ok(true)
 }
 
-pub async fn send_event(state: &AppState, owner: Uuid, watcher: Uuid, chat: bool, text: String) -> ApiResult<()> {
+pub async fn send_event(state: &AppState, owner: Uuid, watcher: Uuid, chat: bool, text: String, origin: &str) -> ApiResult<()> {
     if chat {
         crate::chats::send_or_queue(state, owner, watcher, &text).await
     } else {
-        crate::prompts::send_from(state, owner, watcher, mycelium_proto::api::PromptRequest { text, ..Default::default() }, Some(EVENT_ORIGIN)).await.map(|_| ())
+        crate::prompts::send_from(state, owner, watcher, mycelium_proto::api::PromptRequest { text, ..Default::default() }, Some(origin)).await.map(|_| ())
     }
 }
 
@@ -145,14 +146,14 @@ pub async fn latest_result(state: &AppState, conversation: Uuid) -> ApiResult<Op
     Ok(latest)
 }
 
-async fn turn_came_from_an_event(state: &AppState, conversation: Uuid) -> ApiResult<bool> {
+async fn turn_came_from_a_notice(state: &AppState, conversation: Uuid) -> ApiResult<bool> {
     let origin = sqlx::query_scalar::<_, Option<String>>("select payload->>'origin' from events where conversation_id = $1 and kind = 'user_message' order by seq desc limit 1").bind(conversation).fetch_optional(&state.pool).await?.flatten();
 
-    Ok(origin.as_deref() == Some(EVENT_ORIGIN))
+    Ok(origin.as_deref() == Some(NOTICE_ORIGIN))
 }
 
 pub async fn conversation_ended(state: &AppState, conversation: Uuid, ending: Ending) -> ApiResult<()> {
-    if turn_came_from_an_event(state, conversation).await? {
+    if turn_came_from_a_notice(state, conversation).await? {
         return Ok(());
     }
 
@@ -197,7 +198,7 @@ pub async fn conversation_ended(state: &AppState, conversation: Uuid, ending: En
             Ending::Done | Ending::Waiting => format!("{turn}:{}", ending.key()),
         };
 
-        match deliver(state, owner, watch, watcher, &key, text.clone()).await {
+        match deliver(state, owner, watch, watcher, &key, text.clone(), NOTICE_ORIGIN).await {
             Ok(true) => {
                 sqlx::query("update watches set last_notice = $2 where id = $1").bind(watch).bind(&text).execute(&state.pool).await?;
             }
@@ -238,7 +239,7 @@ async fn tick(state: &AppState) -> ApiResult<()> {
     for (watch, owner, watcher, note, set_at) in due {
         let text = format!("From the wake-up this conversation set at {}:\n\n{}", set_at.format("%Y-%m-%d %H:%M UTC"), note.unwrap_or_default());
 
-        if let Err(error) = deliver(state, owner, watch, watcher, "due", text).await {
+        if let Err(error) = deliver(state, owner, watch, watcher, "due", text, EVENT_ORIGIN).await {
             let cause = error.into_cause();
             tracing::warn!("could not wake {watcher}: {}", cause);
             sqlx::query("update watches set ended_at = null where id = $1").bind(watch).execute(&state.pool).await?;

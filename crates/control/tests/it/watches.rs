@@ -374,6 +374,56 @@ async fn a_turn_started_by_a_notification_does_not_notify_so_two_watchers_cannot
 }
 
 #[tokio::test]
+async fn a_turn_started_by_a_wake_up_tells_the_watcher_when_it_ends() {
+    let server = fast().await;
+    let mut link = server.online_node("atlas").await;
+    let watcher = begun(&server, &mut link, "Plan the release").await;
+    end_turn(&mut link, watcher, 1).await;
+    let target = begun(&server, &mut link, "Build the release").await;
+    connect(&server, watcher, target).await;
+    end_turn(&mut link, target, 1).await;
+    tool(&server, &link, watcher, "watch_conversation", json!({"conversation": target.to_string()})).await;
+
+    tool(&server, &link, target, "wake_at", json!({"in_minutes": 60, "note": "Check the build"})).await;
+    sqlx::query("update watches set due_at = now() where watcher_id = $1 and kind = 'timer'").bind(target).execute(&server.pool).await.unwrap();
+    prompt_for(&mut link, target).await;
+    say(&mut link, target, 3, "The build passed.").await;
+    end_turn(&mut link, target, 4).await;
+    let told = told(&server, watcher, 1).await;
+
+    assert!(told.contains("finished its turn") && told.contains("The build passed."), "{told}");
+    assert!(still(&server, watcher, 2).await, "the turn end must be told once: {:?}", messages(&server, watcher).await);
+}
+
+#[tokio::test]
+async fn a_turn_started_by_a_notification_and_a_wake_up_together_tells_the_watcher() {
+    let server = fast().await;
+    let mut link = server.online_node("atlas").await;
+    let manager = begun(&server, &mut link, "Plan the release").await;
+    end_turn(&mut link, manager, 1).await;
+    let owner = begun(&server, &mut link, "Build the release").await;
+    let helper = begun(&server, &mut link, "Write the notes").await;
+    connect(&server, manager, owner).await;
+    connect(&server, owner, helper).await;
+    tool(&server, &link, manager, "watch_conversation", json!({"conversation": owner.to_string()})).await;
+    tool(&server, &link, owner, "watch_conversation", json!({"conversation": helper.to_string()})).await;
+
+    end_turn(&mut link, helper, 1).await;
+    sqlx::query("insert into queued_prompts (conversation_id, position, text, origin) values ($1, 100, 'Check the build', 'event')").bind(owner).execute(&server.pool).await.unwrap();
+    assert_eq!(queued_texts(&server, owner).await.len(), 2);
+
+    end_turn(&mut link, owner, 1).await;
+    told(&server, manager, 1).await;
+    end_turn(&mut link, manager, 3).await;
+    let together = told(&server, owner, 1).await;
+    end_turn(&mut link, owner, 3).await;
+    let second = told(&server, manager, 2).await;
+
+    assert!(together.contains(&helper.to_string()) && together.contains("Check the build"), "{together}");
+    assert!(second.contains(&owner.to_string()) && second.contains("finished its turn"), "{second}");
+}
+
+#[tokio::test]
 async fn a_conversation_without_access_cannot_be_watched() {
     let server = fast().await;
     let mut link = server.online_node("laptop").await;

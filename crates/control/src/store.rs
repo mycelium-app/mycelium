@@ -426,7 +426,7 @@ pub async fn merge_queue(tx: &mut sqlx::PgConnection, conversation_id: Uuid) -> 
         let attachments: Vec<Attachment> = group.iter().flat_map(|(_, _, attachments, _)| attachments.0.clone()).collect();
         let merged: Vec<Uuid> = group.iter().map(|(id, _, _, _)| *id).collect();
 
-        sqlx::query("update queued_prompts set text = $2, attachments = $3, origin = case when exists (select 1 from queued_prompts where id = any($4) and origin is null) and exists (select 1 from queued_prompts where id = any($4) and origin = 'event') then null else (select origin from queued_prompts where id = any($4) and origin is not null order by position limit 1) end where id = $1")
+        sqlx::query("update queued_prompts set text = $2, attachments = $3, origin = case when exists (select 1 from queued_prompts where id = any($4) and origin is null) and exists (select 1 from queued_prompts where id = any($4) and origin in ('event', 'notice')) then null else (select origin from queued_prompts where id = any($4) and origin is not null order by origin = 'notice', position limit 1) end where id = $1")
             .bind(kept)
             .bind(text)
             .bind(sqlx::types::Json(attachments))

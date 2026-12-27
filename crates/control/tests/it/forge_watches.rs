@@ -1,5 +1,5 @@
 use crate::common::{NodeLink, Server, serve};
-use crate::watches::{begun, connect, end_turn, prompt_for, quiet_for, text, tool};
+use crate::watches::{begun, connect, end_turn, prompt_for, quiet_for, text, told, tool};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -188,6 +188,28 @@ async fn a_signed_workflow_run_tells_the_watcher_once() {
     assert_eq!((first, second), (204, 204));
     assert!(told.contains("From acme/app main:") && told.contains("succeeded") && told.contains("actions/runs/42"), "{told}");
     assert!(quiet_for(&mut link, watcher).await, "a finished watch must not notify again");
+}
+
+#[tokio::test]
+async fn a_turn_started_by_a_finished_pipeline_tells_the_conversation_that_watches_it() {
+    let fake = Fake::default();
+    let github = serve_connected_github(&fake).await;
+    let server = quick_server("http://127.0.0.1:1").await;
+    let (mut link, releaser) = idle_watcher(&server).await;
+    let manager = begun(&server, &mut link, "Plan the release").await;
+    end_turn(&mut link, manager, 1).await;
+    connect(&server, manager, releaser).await;
+    let forge = connect_forge(&server, "github", &github, FORGE_TOKEN).await;
+    tool(&server, &link, manager, "watch_conversation", json!({"conversation": releaser.to_string()})).await;
+    tool(&server, &link, releaser, "watch_pipeline", json!({"forge": forge.to_string(), "repository": "acme/app", "ref": "main"})).await;
+
+    let finished = json!({"action": "completed", "repository": {"full_name": "acme/app"}, "workflow_run": run(42, "main", "completed", Some("success"))});
+    github_webhook(&server, forge, "workflow_run", &finished, None).await;
+    prompt_for(&mut link, releaser).await;
+    end_turn(&mut link, releaser, 3).await;
+    let told = told(&server, manager, 1).await;
+
+    assert!(told.contains(&releaser.to_string()) && told.contains("finished its turn"), "{told}");
 }
 
 #[tokio::test]

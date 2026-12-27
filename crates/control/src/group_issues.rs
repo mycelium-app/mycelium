@@ -672,7 +672,7 @@ pub async fn open(state: &AppState, owner: Uuid, group_id: Uuid, actor: &Actor, 
         notify_assistants(state, owner, group_id, opened.project_id, format!("{opener} opened issue #{} \"{}\" in {group_name}. Read it with read_issue, and pick it up if it is yours.", opened.number, opened.title));
 
         if let Some(conversation_id) = request.owner_conversation_id {
-            crate::watches::tell(state, owner, conversation_id, format!("{opener} opened issue #{} \"{}\" in {group_name} and made you its owner. Read it with read_issue, and pick it up.", opened.number, opened.title)).await?;
+            crate::watches::tell(state, owner, conversation_id, format!("{opener} opened issue #{} \"{}\" in {group_name} and made you its owner. Read it with read_issue, and pick it up.", opened.number, opened.title), crate::watches::EVENT_ORIGIN).await?;
         }
     }
 

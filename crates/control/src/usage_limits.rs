@@ -367,7 +367,7 @@ pub async fn held_until(state: &AppState, row: &ConversationRow, origin: Option<
 
     Ok(match resets_at {
         Some(at) => (at > now).then_some(Some(at)),
-        None => (origin == Some(crate::watches::EVENT_ORIGIN)).then_some(None),
+        None => matches!(origin, Some(crate::watches::EVENT_ORIGIN | crate::watches::NOTICE_ORIGIN)).then_some(None),
     })
 }
 
