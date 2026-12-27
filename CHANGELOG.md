@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.207
+
+- Sending a message to a long conversation, and opening the Swarm's usage, no longer read the conversation's whole history. On a busy control plane those reads could hold database connections long enough for other requests to fail with "Something went wrong on the server".
+
 ## v0.34.206
 
 - A message or mention sent to a conversation whose last turn failed is kept in its queue while the node is offline, and the conversation starts again with it when the node reconnects. Before, it was refused.
