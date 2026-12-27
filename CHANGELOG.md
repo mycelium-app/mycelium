@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.208
+
+- An assistant is told once when a chat it watches finishes its turn. After the assistant moved to a new session, a watch set from its earlier session could deliver every notice a second time.
+- The Overseer's round shows each agent's latest result once, with its time, and any newer message to or from that agent.
+
 ## v0.34.207
 
 - Sending a message to a long conversation, and opening the Swarm's usage, no longer read the conversation's whole history. On a busy control plane those reads could hold database connections long enough for other requests to fail with "Something went wrong on the server".

@@ -615,6 +615,68 @@ async fn a_new_session_ends_the_earlier_one_mid_turn_and_takes_over_its_watches_
 }
 
 #[tokio::test]
+async fn a_watch_set_by_an_assistants_earlier_session_goes_to_its_current_one_so_a_turn_end_is_told_once() {
+    let server = crate::watches::fast().await;
+    let mut link = server.online_node("laptop").await;
+    let assistant = harness_assistant(&server, &mut link).await;
+    let id = assistant["id"].as_str().unwrap();
+    let first: Uuid = prompt_on_node(&server.user, id, "Run the daily review", link.id).await["id"].as_str().unwrap().parse().unwrap();
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    link.start_session(first, "acp-1").await;
+    link.expect_prompt().await;
+    crate::watches::end_turn(&mut link, first, 1).await;
+    server.user.json(server.user.post(&format!("/api/v1/assistants/{id}/clear"))).await;
+    let second: Uuid = prompt_on_node(&server.user, id, "Follow the release", link.id).await["id"].as_str().unwrap().parse().unwrap();
+    next_matching(&mut link, |message| matches!(message, ControlToNode::StartSession { .. }).then_some(())).await;
+    link.start_session(second, "acp-2").await;
+    link.expect_prompt().await;
+    crate::watches::end_turn(&mut link, second, 1).await;
+    let target = crate::watches::begun(&server, &mut link, "Build the release").await;
+
+    for session in [second, first] {
+        crate::watches::connect(&server, session, target).await;
+        let watched = crate::watches::tool(&server, &link, session, "watch_conversation", json!({"conversation": target.to_string()})).await;
+        assert_eq!(watched["isError"], false, "{watched}");
+    }
+
+    crate::watches::end_turn(&mut link, target, 1).await;
+    crate::watches::told(&server, second, 1).await;
+    crate::watches::end_turn(&mut link, second, 3).await;
+
+    assert!(crate::watches::still(&server, second, 2).await, "one turn end was told twice: {:?}", crate::watches::messages(&server, second).await);
+    assert_eq!(crate::watches::messages(&server, second).await[1].matches("finished its turn").count(), 1);
+}
+
+#[tokio::test]
+async fn the_upgrade_moves_watches_left_on_earlier_sessions_to_the_current_one_without_doubling_them() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let assistant = harness_assistant(&server, &mut link).await;
+    let assistant_id: Uuid = assistant["id"].as_str().unwrap().parse().unwrap();
+    let mut chats = Vec::new();
+
+    for _ in 0..6 {
+        chats.push(server.create_conversation(link.id, None).await.id);
+    }
+
+    let [older, earlier, current, watched_by_both, watched_by_earlier, plain] = chats[..] else { unreachable!() };
+    sqlx::query("update conversations set assistant_id = $1 where id = any($2)").bind(assistant_id).bind(vec![older, earlier, current]).execute(&server.pool).await.unwrap();
+    sqlx::query("update assistants set conversation_id = $2 where id = $1").bind(assistant_id).bind(current).execute(&server.pool).await.unwrap();
+
+    for (watcher, target) in [(current, watched_by_both), (earlier, watched_by_both), (older, watched_by_earlier), (earlier, watched_by_earlier), (earlier, current), (plain, watched_by_both)] {
+        sqlx::query("insert into watches (owner, watcher_id, kind, target_id) select owner, id, 'conversation', $2 from conversations where id = $1").bind(watcher).bind(target).execute(&server.pool).await.unwrap();
+    }
+
+    sqlx::raw_sql(include_str!("../../migrations/0249_watches_of_earlier_sessions.sql")).execute(&server.pool).await.unwrap();
+
+    let mut active = sqlx::query_as::<_, (Uuid, Uuid)>("select watcher_id, target_id from watches where ended_at is null").fetch_all(&server.pool).await.unwrap();
+    let mut expected = vec![(current, watched_by_both), (current, watched_by_earlier), (plain, watched_by_both)];
+    active.sort();
+    expected.sort();
+    assert_eq!(active, expected);
+}
+
+#[tokio::test]
 async fn a_wake_up_due_on_a_cleared_session_starts_the_assistants_next_session_instead_of_reopening_it() {
     let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
     let mut link = server.online_node("laptop").await;

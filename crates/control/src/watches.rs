@@ -103,7 +103,7 @@ pub async fn end(state: &AppState, owner: Uuid, watch: Uuid) -> ApiResult<()> {
 
 pub async fn watch_conversation(state: &AppState, owner: Uuid, watcher: Uuid, target: Uuid, skip_finished: bool) -> ApiResult<Uuid> {
     let mut tx = state.pool.begin().await?;
-    let (id, added) = record_conversation_watch(&mut tx, owner, watcher, target, skip_finished).await?;
+    let (id, watcher, added) = record_conversation_watch(&mut tx, owner, watcher, target, skip_finished).await?;
     tx.commit().await?;
 
     if added {
@@ -113,18 +113,20 @@ pub async fn watch_conversation(state: &AppState, owner: Uuid, watcher: Uuid, ta
     Ok(id)
 }
 
-pub async fn record_conversation_watch(tx: &mut sqlx::PgConnection, owner: Uuid, watcher: Uuid, target: Uuid, skip_finished: bool) -> sqlx::Result<(Uuid, bool)> {
+pub async fn record_conversation_watch(tx: &mut sqlx::PgConnection, owner: Uuid, watcher: Uuid, target: Uuid, skip_finished: bool) -> sqlx::Result<(Uuid, Uuid, bool)> {
+    let current_session = sqlx::query_scalar::<_, Uuid>("select a.conversation_id from conversations c join assistants a on a.id = c.assistant_id where c.id = $1 and c.parent_id is null and a.archived_at is null and a.conversation_id <> $2").bind(watcher).bind(target).fetch_optional(&mut *tx).await?;
+    let watcher = current_session.unwrap_or(watcher);
     let existing = sqlx::query_scalar::<_, Uuid>("select id from watches where watcher_id = $1 and target_id = $2 and kind = 'conversation' and ended_at is null").bind(watcher).bind(target).fetch_optional(&mut *tx).await?;
 
     if let Some(existing) = existing {
         sqlx::query("update watches set skip_finished = skip_finished and $2 where id = $1").bind(existing).bind(skip_finished).execute(&mut *tx).await?;
 
-        return Ok((existing, false));
+        return Ok((existing, watcher, false));
     }
 
     let id = sqlx::query_scalar::<_, Uuid>("insert into watches (owner, watcher_id, kind, target_id, skip_finished) values ($1, $2, 'conversation', $3, $4) returning id").bind(owner).bind(watcher).bind(target).bind(skip_finished).fetch_one(&mut *tx).await?;
 
-    Ok((id, true))
+    Ok((id, watcher, true))
 }
 
 pub async fn wake_at(state: &AppState, owner: Uuid, watcher: Uuid, due_at: chrono::DateTime<chrono::Utc>, note: &str) -> ApiResult<Uuid> {
