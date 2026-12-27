@@ -633,6 +633,32 @@ impl Server {
         serde_json::from_value(body).unwrap()
     }
 
+    pub async fn long_history(&self, conversation: Uuid) {
+        sqlx::query(
+            "insert into events (conversation_id, seq, kind, payload, created_at)
+             select $1, -n, 'acp_update', '{\"update\": {\"sessionUpdate\": \"agent_message_chunk\", \"content\": {\"type\": \"text\", \"text\": \"Watered.\"}}}', now() - interval '1 day' from generate_series(1, 20000) n",
+        )
+        .bind(conversation)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query("analyze events").execute(&self.pool).await.unwrap();
+    }
+
+    pub async fn event_rows_read(&self) -> i64 {
+        let mut reader = self.pool.acquire().await.unwrap();
+        let others: Vec<i32> = sqlx::query_scalar(
+            "with others as materialized (select pid from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid())
+             select pid from others where pg_terminate_backend(pid)",
+        ).fetch_all(&mut *reader).await.unwrap();
+
+        while sqlx::query_scalar::<_, bool>("select exists (select 1 from pg_stat_activity where pid = any($1))").bind(&others).fetch_one(&mut *reader).await.unwrap() {
+            tokio::task::yield_now().await;
+        }
+
+        sqlx::query_scalar("select coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) from pg_stat_user_tables where relname = 'events'").fetch_one(&mut *reader).await.unwrap()
+    }
+
     pub async fn node_conversation(&self, token: &str) -> Uuid {
         let node = sqlx::query_scalar::<_, Uuid>("select id from nodes where token_hash = $1").bind(hash(token.strip_prefix("myc_node_").unwrap())).fetch_one(&self.pool).await.unwrap();
 

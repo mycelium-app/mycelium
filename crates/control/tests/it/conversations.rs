@@ -512,6 +512,23 @@ async fn a_prompt_sent_while_a_turn_runs_is_queued_and_sent_when_the_turn_ends()
 }
 
 #[tokio::test]
+async fn sending_a_prompt_to_a_long_conversation_does_not_read_its_whole_history() {
+    let server = Server::start().await;
+    let mut link = server.online_node("atlas").await;
+    let id = started_conversation(&server, &mut link, Some("plan the garden")).await;
+    common::next_matching(&mut link, |message| matches!(message, ControlToNode::Prompt { conversation_id, .. } if *conversation_id == id).then_some(())).await;
+    server.long_history(id).await;
+    let before = server.event_rows_read().await;
+
+    assert_eq!(prompt(&server, id, "water the beans").await, 204);
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 1, stop_reason: "end_turn".into(), usage: None }).await;
+    common::next_matching(&mut link, |message| matches!(message, ControlToNode::Prompt { conversation_id, .. } if *conversation_id == id).then_some(())).await;
+
+    let read = server.event_rows_read().await - before;
+    assert!(read < 1000, "{read} events read");
+}
+
+#[tokio::test]
 async fn a_prompt_to_an_idle_conversation_is_sent_straight_away() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

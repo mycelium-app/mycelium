@@ -397,9 +397,13 @@ async fn flags_of(state: &AppState, agents: &[SwarmAgent], tokens: &HashMap<Uuid
     .collect();
     let busy: Vec<Uuid> = agents.iter().filter(|agent| tokens.get(&agent.id()).is_some_and(|used| used.quarter_hour > HOT_LOOP_TOKENS)).map(|agent| agent.conversation_id).collect();
     let hot_loops = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(format!(
-        "select agent.id from unnest($1::uuid[]) agent(id) where not exists (
-             select 1 from events e where e.conversation_id = agent.id and e.created_at > now() - interval '15 minutes' and e.kind = 'acp_update'
-               and (e.payload->'update'->>'kind' in ('edit', 'delete', 'move') or e.payload->'update'->'content' @> '[{{\"type\": \"diff\"}}]' or {TOOL_COMMAND} ~ '{BRANCH_COMMAND}'))"
+        "with recent as materialized (
+             select agent.id, coalesce((select older.seq from events older where older.conversation_id = agent.id and older.created_at <= now() - interval '15 minutes' order by older.seq desc limit 1), 0) as after
+             from unnest($1::uuid[]) agent(id)
+         )
+         select recent.id from recent where (
+             select true from events e where e.conversation_id = recent.id and e.seq > recent.after and e.kind = 'acp_update'
+               and (e.payload->'update'->>'kind' in ('edit', 'delete', 'move') or e.payload->'update'->'content' @> '[{{\"type\": \"diff\"}}]' or {TOOL_COMMAND} ~ '{BRANCH_COMMAND}') limit 1) is null"
     )))
     .bind(&busy)
     .fetch_all(&state.pool)

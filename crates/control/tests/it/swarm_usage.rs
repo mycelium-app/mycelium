@@ -296,6 +296,20 @@ async fn an_agent_that_uses_many_tokens_and_changes_no_file_or_branch_is_flagged
 }
 
 #[tokio::test]
+async fn the_hot_loop_check_reads_only_the_last_fifteen_minutes_of_a_long_conversation() {
+    let mut swarm = Swarm::start().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    swarm.used(billing, 5, 200_001).await;
+    swarm.server.long_history(billing).await;
+    let before = swarm.server.event_rows_read().await;
+
+    assert_eq!(flags(&swarm.row(billing).await), [flagged("hot_loop", "High tokens, no changes")]);
+
+    let read = swarm.server.event_rows_read().await - before;
+    assert!(read < 1000, "{read} events read");
+}
+
+#[tokio::test]
 async fn an_agent_with_messages_waiting_is_flagged_with_how_many() {
     let mut swarm = Swarm::start().await;
     let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
