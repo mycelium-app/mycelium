@@ -453,3 +453,145 @@ async fn repositories_of_every_forge_are_merged_newest_first_and_those_without_a
 
     assert_eq!(names, vec!["acme-org/newest", "slop/recent", "slop/middle", "acme-org/old", "acme-org/untimed"]);
 }
+
+const OLD_TOKEN: &str = "fixture-token-old-0001";
+const NEW_TOKEN: &str = "fixture-token-new-0002";
+const ALEX_TOKEN: &str = "fixture-token-alex-0003";
+
+fn token_of(headers: &HeaderMap) -> String {
+    let bearer = headers.get("authorization").or(headers.get("private-token")).and_then(|value| value.to_str().ok()).unwrap_or_default();
+
+    bearer.rsplit(' ').next().unwrap_or_default().to_string()
+}
+
+fn forge_of_two_accounts(mcp_refuses: &'static str) -> Router {
+    async fn user(headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+        match token_of(&headers).as_str() {
+            OLD_TOKEN | NEW_TOKEN => Ok(Json(json!({"login": "sam", "username": "sam"}))),
+            ALEX_TOKEN => Ok(Json(json!({"login": "alex", "username": "alex"}))),
+            _ => Err(StatusCode::UNAUTHORIZED),
+        }
+    }
+
+    let nothing = || async { Json(json!([])) };
+    let mcp = move |headers: HeaderMap, Json(body): Json<Value>| async move {
+        if token_of(&headers) == mcp_refuses {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+
+        if body.get("id").is_none() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+
+        let result = match body["method"].as_str().unwrap_or_default() {
+            "initialize" => json!({"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "gitlab", "version": "1"}}),
+            _ => json!({"tools": [{"name": "get_issue", "description": "Get an issue", "inputSchema": {"type": "object"}}]}),
+        };
+
+        Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result})).into_response()
+    };
+
+    Router::new()
+        .route("/api/v1/user", get(user))
+        .route("/api/v3/user", get(user))
+        .route("/api/v4/user", get(user))
+        .route("/api/v1/user/orgs", get(nothing))
+        .route("/api/v3/user/orgs", get(nothing))
+        .route("/api/v4/groups", get(nothing))
+        .route("/api/v4/mcp", post(mcp))
+}
+
+async fn replace_token(server: &Server, forge: &Value, token: &str) -> (u16, Value) {
+    server.user.json(server.user.put(&format!("/api/v1/forges/{}/token", forge["id"].as_str().unwrap())).json(&json!({"token": token}))).await
+}
+
+async fn stored_token(server: &Server, table: &str, forge: &Value) -> String {
+    let column = if table == "forges" { ("token", "id") } else { ("bearer_token", "forge_id") };
+    let sealed = sqlx::query_scalar::<_, mycelium_control::secrets::Sealed>(sqlx::AssertSqlSafe(format!("select {} from {table} where {} = $1::uuid", column.0, column.1))).bind(forge["id"].as_str().unwrap()).fetch_one(&server.pool).await.unwrap();
+
+    sealed.to_string()
+}
+
+#[tokio::test]
+async fn replacing_the_token_of_each_kind_of_forge_keeps_the_forge_and_its_projects_and_adds_no_integration() {
+    let server = Server::start().await;
+
+    for kind in ["github", "gitlab", "forgejo"] {
+        let address = serve(forge_of_two_accounts("")).await;
+        let (status, forge) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": kind, "base_url": address, "token": OLD_TOKEN, "add_mcp": false}))).await;
+        assert_eq!(status, 201, "{forge}");
+        let node: uuid::Uuid = sqlx::query_scalar("insert into nodes (created_by, name, hostname, os, arch, token_hash) select owner, $2, $2, 'linux', 'x86_64', convert_to($2, 'UTF8') from forges where id = $1::uuid returning id").bind(forge["id"].as_str().unwrap()).bind(format!("willow-{kind}")).fetch_one(&server.pool).await.unwrap();
+        sqlx::query("insert into projects (owner, node_id, name, path, forge_id, repository) select owner, $2, 'app', '/work/app', id, 'slop/app' from forges where id = $1::uuid").bind(forge["id"].as_str().unwrap()).bind(node).execute(&server.pool).await.unwrap();
+
+        let (status, replaced) = replace_token(&server, &forge, NEW_TOKEN).await;
+
+        assert_eq!((status, &replaced["id"], &replaced["token_hint"]), (200, &forge["id"], &json!("••••0002")), "{kind}: {replaced}");
+        assert!(!replaced.to_string().contains(NEW_TOKEN), "{kind}");
+        assert_eq!(stored_token(&server, "forges", &forge).await, NEW_TOKEN, "{kind}");
+        let linked: i64 = sqlx::query_scalar("select count(*) from projects where forge_id = $1::uuid").bind(forge["id"].as_str().unwrap()).fetch_one(&server.pool).await.unwrap();
+        assert_eq!(linked, 1, "{kind}");
+    }
+
+    assert!(mcp_servers(&server).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_token_for_another_account_or_one_the_forge_rejects_leaves_the_old_token_in_place() {
+    let server = Server::start().await;
+
+    for kind in ["github", "gitlab", "forgejo"] {
+        let address = serve(forge_of_two_accounts("")).await;
+        let (_, forge) = connect(&server, kind, &address, OLD_TOKEN).await;
+
+        let (differs, message) = replace_token(&server, &forge, ALEX_TOKEN).await;
+        let (rejected, reason) = replace_token(&server, &forge, "fixture-token-expired").await;
+        let (empty, required) = replace_token(&server, &forge, "  ").await;
+
+        assert_eq!((differs, &message["error"], &message["message"]), (400, &json!("forge_account_differs"), &json!("This token is for alex. Paste a token for sam.")), "{kind}");
+        assert_eq!((rejected, &reason["error"]), (400, &json!("forge_token_rejected")), "{kind}");
+        assert_eq!((empty, &required["error"]), (400, &json!("token_required")), "{kind}");
+        assert_eq!(stored_token(&server, "forges", &forge).await, OLD_TOKEN, "{kind}");
+    }
+
+    let (_, listed) = server.user.json(server.user.get("/api/v1/forges")).await;
+    assert_eq!(listed.as_array().unwrap().len(), 3, "{listed}");
+}
+
+#[tokio::test]
+async fn the_linked_integration_gets_the_new_token() {
+    let server = Server::start().await;
+    let gitlab = serve(forge_of_two_accounts("")).await;
+    let (_, forge) = connect(&server, "gitlab", &gitlab, OLD_TOKEN).await;
+
+    let (status, replaced) = replace_token(&server, &forge, NEW_TOKEN).await;
+
+    assert_eq!((status, &replaced["mcp_server_id"], replaced.get("mcp_error")), (200, &forge["mcp_server_id"], None), "{replaced}");
+    assert_eq!(stored_token(&server, "chat_tool_servers", &forge).await, NEW_TOKEN);
+    assert_eq!(mcp_servers(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_new_token_the_linked_integration_refuses_is_saved_for_the_forge_and_says_so() {
+    let server = Server::start().await;
+    let gitlab = serve(forge_of_two_accounts(NEW_TOKEN)).await;
+    let (_, forge) = connect(&server, "gitlab", &gitlab, OLD_TOKEN).await;
+
+    let (status, replaced) = replace_token(&server, &forge, NEW_TOKEN).await;
+
+    assert_eq!((status, &replaced["mcp_server_id"]), (200, &forge["mcp_server_id"]), "{replaced}");
+    assert!(replaced["mcp_error"].as_str().unwrap().starts_with("GitLab's MCP server refused this token."), "{replaced}");
+    assert_eq!(stored_token(&server, "forges", &forge).await, NEW_TOKEN);
+}
+
+#[tokio::test]
+async fn only_its_owner_can_replace_a_forges_token() {
+    let server = Server::start().await;
+    let gitlab = serve(forge_of_two_accounts("")).await;
+    let (_, forge) = connect(&server, "gitlab", &gitlab, OLD_TOKEN).await;
+    let other = server.second_user("alex@example.com").await;
+
+    let (status, _) = other.json(other.put(&format!("/api/v1/forges/{}/token", forge["id"].as_str().unwrap())).json(&json!({"token": NEW_TOKEN}))).await;
+
+    assert_eq!(status, 404);
+    assert_eq!(stored_token(&server, "forges", &forge).await, OLD_TOKEN);
+}

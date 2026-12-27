@@ -7,7 +7,7 @@ use base64::Engine;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use futures_util::future::join_all;
-use mycelium_proto::api::{ConnectForgeRequest, Forge, ForgeFailure, ForgeKind, ForgeOrganisation, ForgePerson, Issue, PullRequest, PullRequestComment, PullRequestItem, PullRequestState, Repositories, Repository};
+use mycelium_proto::api::{ConnectForgeRequest, Forge, ForgeFailure, ForgeKind, ForgeOrganisation, ForgePerson, Issue, PullRequest, PullRequestComment, PullRequestItem, PullRequestState, ReplaceForgeTokenRequest, Repositories, Repository};
 use mycelium_proto::link::GitCredentials;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1160,9 +1160,7 @@ pub async fn connect(State(state): State<AppState>, user: AuthUser, Json(request
     }
 
     let base_url = normalised_base_url(request.kind, request.base_url.as_deref())?;
-    let api = ForgeApi::new(Uuid::nil(), request.kind, base_url.clone(), token.clone());
-    let account = api.account(&state.http).await.map_err(|error| error.into_api(request.kind, &base_url))?;
-    let organisations = api.organisations(&state.http, &account).await.unwrap_or_else(|_| vec![account.clone()]);
+    let (account, organisations) = signed_in(&state, request.kind, &base_url, &token).await?;
 
     let row = sqlx::query_as::<_, ForgeRow>(sqlx::AssertSqlSafe(format!(
         "insert into forges (owner, kind, base_url, account, token, organisations) values ($1, $2, $3, $4, $5, $6)
@@ -1178,15 +1176,55 @@ pub async fn connect(State(state): State<AppState>, user: AuthUser, Json(request
     .fetch_one(&state.pool)
     .await?;
 
-    state.forge_cache.invalidate(row.id);
-
-    let mcp_error = link_mcp_server(&state, user.id, &row, request.kind, request.add_mcp != Some(false)).await?;
-    let linked = find_owned(&state, row.id, user.id).await?;
-    let mut forge = linked.to_proto()?;
-    forge.mcp_error = mcp_error;
-    crate::firewall::changed(&state, user.id).await?;
+    let forge = token_saved(&state, user.id, &row, request.kind, request.add_mcp != Some(false)).await?;
 
     Ok((StatusCode::CREATED, Json(forge)))
+}
+
+pub async fn replace_token(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<ReplaceForgeTokenRequest>) -> ApiResult<Json<Forge>> {
+    let token = request.token.trim().to_string();
+
+    if token.is_empty() {
+        return Err(ApiError::bad_request("token_required", "Enter a personal access token."));
+    }
+
+    let current = find_owned(&state, id, user.id).await?;
+    let kind = parse_kind(&current.kind)?;
+    let (account, organisations) = signed_in(&state, kind, &current.base_url, &token).await?;
+
+    if !account.eq_ignore_ascii_case(&current.account) {
+        return Err(ApiError::bad_request("forge_account_differs", format!("This token is for {account}. Paste a token for {}.", current.account)));
+    }
+
+    let row = sqlx::query_as::<_, ForgeRow>(sqlx::AssertSqlSafe(format!("update forges set token = $3, organisations = $4 where id = $1 and owner = $2 returning {FORGE_COLUMNS}")))
+        .bind(id)
+        .bind(user.id)
+        .bind(crate::secrets::Sealed::from(token.as_str()))
+        .bind(&organisations)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| ApiError::not_found("That forge"))?;
+
+    Ok(Json(token_saved(&state, user.id, &row, kind, false).await?))
+}
+
+async fn signed_in(state: &AppState, kind: ForgeKind, base_url: &str, token: &str) -> ApiResult<(String, Vec<String>)> {
+    let api = ForgeApi::new(Uuid::nil(), kind, base_url.to_string(), token.to_string());
+    let account = api.account(&state.http).await.map_err(|error| error.into_api(kind, base_url))?;
+    let organisations = api.organisations(&state.http, &account).await.unwrap_or_else(|_| vec![account.clone()]);
+
+    Ok((account, organisations))
+}
+
+async fn token_saved(state: &AppState, owner: Uuid, row: &ForgeRow, kind: ForgeKind, add_mcp: bool) -> ApiResult<Forge> {
+    state.forge_cache.invalidate(row.id);
+
+    let mcp_error = link_mcp_server(state, owner, row, kind, add_mcp).await?;
+    let mut forge = find_owned(state, row.id, owner).await?.to_proto()?;
+    forge.mcp_error = mcp_error;
+    crate::firewall::changed(state, owner).await?;
+
+    Ok(forge)
 }
 
 pub async fn link_mcp(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Forge>> {

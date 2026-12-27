@@ -427,6 +427,9 @@ class MyceliumApi(
     suspend fun connectForge(request: ConnectForgeRequest): Forge =
         call("/forges") { client.post(it) { authorise(); json(request) } }.body()
 
+    suspend fun replaceForgeToken(id: String, request: ReplaceForgeTokenRequest): Forge =
+        call("/forges/$id/token") { client.put(it) { authorise(); json(request) } }.body()
+
     suspend fun linkForgeMcp(id: String): Forge = call("/forges/$id/mcp") { client.post(it) { authorise() } }.body()
 
     suspend fun disconnectForge(id: String) {

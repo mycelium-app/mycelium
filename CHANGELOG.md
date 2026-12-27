@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.212
+
+- Replace a forge's token from its menu in Settings, Forges. The forge keeps its projects, watches and MCP integration, which gets the new token too. A token for another account, or one the forge does not accept, is refused and the old token stays.
+
 ## v0.34.211
 
 - An assistant can propose a standing duty for a swarm agent it manages. You still approve each duty on a card, and nothing changes before that. Before, only the Overseer could propose one.

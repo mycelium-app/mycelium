@@ -584,6 +584,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/mcp-session-tokens/revoke", post(mcp_tokens::revoke))
         .route("/api/v1/forges", get(forges::list).post(forges::connect))
         .route("/api/v1/forges/{id}", delete(forges::disconnect))
+        .route("/api/v1/forges/{id}/token", put(forges::replace_token))
         .route("/api/v1/forges/{id}/mcp", post(forges::link_mcp))
         .route("/api/v1/forges/{id}/webhook", post(forge_watches::webhook))
         .route("/api/v1/forges/{id}/avatar", get(forges::avatar))

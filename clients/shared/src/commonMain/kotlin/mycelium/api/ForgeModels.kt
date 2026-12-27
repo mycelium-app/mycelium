@@ -20,6 +20,9 @@ data class Forge(
 data class ConnectForgeRequest(val kind: String, @SerialName("base_url") val baseUrl: String? = null, val token: String, @SerialName("add_mcp") val addMcp: Boolean? = null)
 
 @Serializable
+data class ReplaceForgeTokenRequest(val token: String)
+
+@Serializable
 data class Issue(
     @SerialName("forge_id") val forgeId: String,
     val repository: String,

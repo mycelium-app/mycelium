@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -20,8 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import mycelium.api.ConnectForgeRequest
 import mycelium.api.Forge
+import mycelium.api.ReplaceForgeTokenRequest
 import mycelium.api.StartChatToolServerOAuthRequest
 import mycelium.state.Store
 
@@ -65,6 +69,7 @@ fun ForgesSettings(store: Store) {
     var token by remember { mutableStateOf("") }
     var addMcp by remember { mutableStateOf(true) }
     var refusedMcp by remember { mutableStateOf<Forge?>(null) }
+    var replacing by remember { mutableStateOf<Forge?>(null) }
     var disconnecting by remember { mutableStateOf<Forge?>(null) }
     val platform = LocalPlatform.current
     val runner = rememberAction()
@@ -141,6 +146,10 @@ fun ForgesSettings(store: Store) {
                             2 -> TableCell.Text(forge.organisations.joinToString(", "), color = colors.textMuted)
                             else -> TableCell.Slot {
                                 RowMenu("$name account ${forge.account} on $host") { close ->
+                                    MenuItem("Replace token", {
+                                        close()
+                                        replacing = forge
+                                    })
                                     MenuItem("Disconnect", {
                                         close()
 
@@ -159,6 +168,19 @@ fun ForgesSettings(store: Store) {
                     },
                 )
             }
+        }
+
+        replacing?.let { forge ->
+            ReplaceForgeTokenDialog(
+                forge,
+                store,
+                onReplaced = { replaced ->
+                    forges = forges.map { if (it.id == replaced.id) replaced else it }
+                    refusedMcp = replaced.takeIf { it.mcpError != null }
+                    replacing = null
+                },
+                onDismiss = { replacing = null },
+            )
         }
 
         disconnecting?.let { forge ->
@@ -217,6 +239,48 @@ fun ForgesSettings(store: Store) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReplaceForgeTokenDialog(forge: Forge, store: Store, onReplaced: (Forge) -> Unit, onDismiss: () -> Unit) {
+    var token by remember(forge.id) { mutableStateOf("") }
+    val runner = rememberAction(forge.id)
+
+    fun submit() {
+        if (runner.running) {
+            return
+        }
+
+        if (token.isBlank()) {
+            runner.failure = "Enter a personal access token"
+
+            return
+        }
+
+        runner { onReplaced(store.api.replaceForgeToken(forge.id, ReplaceForgeTokenRequest(token.trim()))) }
+    }
+
+    Dialog(onDismiss) {
+        Label("Replace token for ${forge.baseUrl.substringAfter("://").trimEnd('/')}", Modifier.semantics { heading() }, Tokens.Type.Title)
+
+        TextInput(
+            token,
+            { token = it; runner.failure = null },
+            label = "Personal access token",
+            placeholder = "Paste a token",
+            hint = ForgeTokenHints[forge.kind],
+            error = runner.failure,
+            mono = true,
+            masked = true,
+            onSubmit = ::submit,
+        )
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            MyButton(onDismiss, text = "Cancel", muted = true)
+            MyButton(::submit, text = if (runner.running) "Replacing" else "Replace token", icon = MyIcon.Key, variant = ButtonVariant.Primary, reserve = listOf("Replacing", "Replace token"))
         }
     }
 }

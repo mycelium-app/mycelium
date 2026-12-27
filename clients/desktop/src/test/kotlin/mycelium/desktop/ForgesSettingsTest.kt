@@ -44,6 +44,7 @@ class ForgesSettingsTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<HttpRequestData>()
     private val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var connectAnswer: Pair<HttpStatusCode, String> = HttpStatusCode.Created to GitLabJson
+    private var replaceAnswer: Pair<HttpStatusCode, String> = HttpStatusCode.OK to GitLabJson
 
     private fun store(initial: String = "[$GitHubJson]"): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -53,6 +54,7 @@ class ForgesSettingsTest {
 
             when {
                 request.method == HttpMethod.Post -> respond(connectAnswer.second, connectAnswer.first, json)
+                request.method == HttpMethod.Put -> respond(replaceAnswer.second, replaceAnswer.first, json)
                 request.method == HttpMethod.Delete -> respond("", HttpStatusCode.NoContent)
                 else -> respond(initial, HttpStatusCode.OK, json)
             }
@@ -149,6 +151,71 @@ class ForgesSettingsTest {
 
         rule.waitUntil(5_000) { rule.onAllNodesWithText("samexample").fetchSemanticsNodes().isEmpty() }
         assertEquals("/api/v1/forges/f1", requests.last { it.method == HttpMethod.Delete }.url.encodedPath)
+    }
+
+    private fun openReplaceToken(row: String) {
+        rule.onNodeWithContentDescription("More for $row").performClick()
+        rule.onNodeWithText("Replace token").performClick()
+    }
+
+    @Test
+    fun replacingATokenSendsItToThatForgeAndKeepsItsRow() {
+        showSettings(store("[$GitHubJson,$GitLabJson]"))
+
+        openReplaceToken("GitLab account sam on gitlab.example.com")
+        rule.onNodeWithText("Replace token for gitlab.example.com").assertExists()
+        rule.onNodeWithText("Use a token with the api scope. read_api is enough to browse only.").assertExists()
+        rule.onNodeWithContentDescription("Personal access token").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        rule.onNodeWithContentDescription("Personal access token").performTextInput(" glpat-new ")
+        rule.onNodeWithText("Replace token").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Replace token for gitlab.example.com").fetchSemanticsNodes().isEmpty() }
+        assertEquals("/api/v1/forges/f2/token", requests.last { it.method == HttpMethod.Put }.url.encodedPath)
+        assertEquals("""{"token":"glpat-new"}""", bodies.last { it.isNotEmpty() })
+        rule.onNodeWithText("sam, slop").assertExists()
+        rule.onNodeWithText("samexample, acme-org").assertExists()
+    }
+
+    @Test
+    fun anEmptyTokenIsAskedForUnderTheFieldAndNothingIsSent() {
+        showSettings(store())
+
+        openReplaceToken("GitHub account samexample on github.com")
+        rule.onNodeWithText("Replace token").performClick()
+
+        rule.onNodeWithText("Enter a personal access token").assertExists()
+        assertTrue(requests.none { it.method == HttpMethod.Put })
+    }
+
+    @Test
+    fun aTokenForAnotherAccountIsRefusedUnderTheFieldAndTheNextForgeStartsEmpty() {
+        replaceAnswer = HttpStatusCode.BadRequest to """{"error":"forge_account_differs","message":"This token is for alex. Paste a token for sam."}"""
+        showSettings(store("[$GitHubJson,$GitLabJson]"))
+
+        openReplaceToken("GitLab account sam on gitlab.example.com")
+        rule.onNodeWithContentDescription("Personal access token").performTextInput("glpat-alex")
+        rule.onNodeWithText("Replace token").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("This token is for alex. Paste a token for sam.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Cancel").performClick()
+
+        openReplaceToken("GitHub account samexample on github.com")
+
+        rule.onNodeWithText("Replace token for github.com").assertExists()
+        rule.onNodeWithContentDescription("Personal access token").assertTextEquals("Paste a token", "")
+        rule.onNodeWithText("This token is for alex. Paste a token for sam.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aNewTokenTheMcpServerRefusesShowsTheBanner() {
+        replaceAnswer = HttpStatusCode.OK to GitLabJson.replace("\"created_at\"", "\"mcp_server_id\":\"s1\",\"mcp_error\":\"GitLab's MCP server refused this token.\",\"created_at\"")
+        showSettings(store("[$GitHubJson,$GitLabJson]"))
+
+        openReplaceToken("GitLab account sam on gitlab.example.com")
+        rule.onNodeWithContentDescription("Personal access token").performTextInput("glpat-new")
+        rule.onNodeWithText("Replace token").performClick()
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Sign in to GitLab's MCP server").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Replace token for gitlab.example.com").assertDoesNotExist()
     }
 
     @Test

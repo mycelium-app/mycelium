@@ -696,6 +696,17 @@ impl std::fmt::Debug for ConnectForgeRequest {
     }
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplaceForgeTokenRequest {
+    pub token: String,
+}
+
+impl std::fmt::Debug for ReplaceForgeTokenRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ReplaceForgeTokenRequest { token: <hidden> }")
+    }
+}
+
 pub const ERROR_REPORTING_PARTS: [&str; 5] = ["server", "web", "desktop", "android", "node"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -229,6 +229,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/integrations/lastfm/callback", "OAuth callback"),
     ("GET", "/integrations/freeagent/callback", "OAuth callback"),
     ("POST", "/api/v1/forges", "connecting a forge takes the person's token"),
+    ("PUT", "/api/v1/forges/{id}/token", "replacing a forge's token takes the person's token"),
     ("GET", "/api/v1/forges/{id}/avatar", "image for the client"),
     ("POST", "/api/v1/forges/{id}/webhook", "receiver for the forge, authenticated by the forge's own secret"),
     ("GET", "/api/v1/error-reporting", "the operator sets up error reporting in Settings, Error reporting"),

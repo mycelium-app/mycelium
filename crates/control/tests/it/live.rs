@@ -231,6 +231,7 @@ const SILENT_ROUTES: &[&str] = &[
     "POST /api/v1/terminals/{terminal_id}/resize",
     "POST /api/v1/forges",
     "DELETE /api/v1/forges/{id}",
+    "PUT /api/v1/forges/{id}/token",
     "POST /api/v1/model-providers",
     "POST /api/v1/model-providers/{id}/refresh",
     "PATCH /api/v1/model-providers/{id}",
