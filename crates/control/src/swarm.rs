@@ -24,6 +24,7 @@ const LONGEST_POST: usize = 4000;
 const LONGEST_COMMAND: usize = 300;
 const TURN_EVENTS_READ: i64 = 500;
 const LATEST_RESULT_CHARACTERS: i32 = 1000;
+const HANDOFF_CHARACTERS: i32 = 300;
 const EDGE_MESSAGES_SENT: usize = 3;
 const CHANGE_INTERVAL: Duration = Duration::from_secs(2);
 const DEFAULT_DAILY_TOKEN_CAP: i64 = 5_000_000;
@@ -116,6 +117,8 @@ pub struct Agent {
     pub conversation_id: Option<Uuid>,
     pub status: &'static str,
     pub doing: Option<String>,
+    #[serde(skip)]
+    pub reason: Option<String>,
     pub assistant_id: Option<Uuid>,
     pub manager_id: Option<Uuid>,
     pub connection: Option<Connection>,
@@ -133,6 +136,7 @@ pub struct Stall {
     pub silent_seconds: Option<i64>,
     pub running_command: Option<String>,
     pub latest_result: Option<String>,
+    pub latest_result_at: Option<DateTime<Utc>>,
     pub has_wake: bool,
 }
 
@@ -153,12 +157,33 @@ impl Stall {
         .flatten()
         .collect();
 
-        let latest = self.latest_result.as_deref().map(|text| format!(" latest result: {}", text.split_whitespace().collect::<Vec<_>>().join(" "))).unwrap_or_default();
+        let latest = match (self.latest_result.as_deref(), self.latest_result_at) {
+            (Some(text), Some(at)) => format!(" latest result ({}): {}", at.format("%-d %b %H:%M UTC"), text.split_whitespace().collect::<Vec<_>>().join(" ")),
+            _ => String::new(),
+        };
 
         match known.is_empty() {
             true => latest,
             false => format!(" [{}]{latest}", known.join(", ")),
         }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Handoff {
+    id: Uuid,
+    at: DateTime<Utc>,
+    sent: bool,
+    other_id: Uuid,
+    other_title: String,
+    text: String,
+}
+
+impl Handoff {
+    fn described(&self) -> String {
+        let direction = if self.sent { "sent to" } else { "received from" };
+
+        format!(" newer message ({}, {direction} {}): {}", self.at.format("%-d %b %H:%M UTC"), crate::message_proposals::label(self.other_id, &self.other_title), self.text.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 }
 
@@ -439,7 +464,32 @@ pub async fn round_board(state: &AppState, owner: Uuid, assistant_id: Uuid, over
     }
 
     let graph = graph_of(state, owner).await?;
-    let agents: String = graph.agents.iter().map(|agent| format!("\n- {} ({}, {}): {}{}", agent.name, agent.kind, agent.status, agent.doing.as_deref().unwrap_or("nothing reported"), agent.stall.described())).collect();
+    let conversations: Vec<Uuid> = graph.agents.iter().filter_map(|agent| agent.conversation_id).collect();
+    let messages: HashMap<Uuid, Handoff> = sqlx::query_as::<_, Handoff>(
+        "select distinct on (agent.id) agent.id, m.decided_at as at, m.conversation_id = agent.id as sent, other.id as other_id, other.title as other_title, left(m.message, $3) as text
+         from unnest($2::uuid[]) agent(id) join message_proposals m on agent.id in (m.conversation_id, m.target_id)
+         join conversations other on other.id = case when m.conversation_id = agent.id then m.target_id else m.conversation_id end
+         where m.owner = $1 and m.state = 'sent' and m.created_at > now() - interval '24 hours' order by agent.id, m.decided_at desc",
+    )
+    .bind(owner)
+    .bind(&conversations)
+    .bind(HANDOFF_CHARACTERS)
+    .fetch_all(&state.pool)
+    .await?
+    .into_iter()
+    .map(|handoff| (handoff.id, handoff))
+    .collect();
+    let agents: String = graph
+        .agents
+        .iter()
+        .map(|agent| {
+            let newer = agent.conversation_id.and_then(|id| messages.get(&id)).filter(|handoff| agent.stall.latest_result_at.is_none_or(|at| handoff.at > at)).map(Handoff::described).unwrap_or_default();
+            let known = format!("{}{}{newer}", agent.reason.as_deref().unwrap_or_default(), agent.stall.described());
+            let known = if known.is_empty() { "nothing reported" } else { known.trim_start() };
+
+            format!("\n- {} ({}, {}): {known}", agent.name, agent.kind, agent.status)
+        })
+        .collect();
 
     Ok(Some(format!(
         "\n\nThe swarm: {} agents in {} groups, {} messages today, {} of the daily cap of {} tokens used. Start agents with swarm_start_agent and stop them with swarm_stop_agent. An agent idle 15 minutes or more, with work named in its latest result and no watch or wake-up, is resumed in this round with swarm_resume_agent, and the resume is posted on the board.{agents}{board}",
@@ -719,6 +769,7 @@ struct StallRow {
     uncommitted_files: Option<i64>,
     unmerged_commits: Option<i64>,
     latest_result: Option<String>,
+    latest_result_at: Option<DateTime<Utc>>,
     has_wake: bool,
 }
 
@@ -750,11 +801,12 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                     ) called where called.finished is not true and called.command is not null order by called.seq desc limit 1
                 ) end as command,
                 (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits,
-                (select left(s.text, $3) from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq where s.conversation_id = c.id and e.kind <> 'user_message' order by s.seq desc limit 1) as latest_result,
+                result.text as latest_result, result.created_at as latest_result_at,
                 exists (select 1 from watches w where w.watcher_id = c.id) as has_wake
          from conversations c
          left join lateral (select e.seq, e.created_at from events e where e.conversation_id = c.id and e.kind in ('turn_end', 'error') order by e.seq desc limit 1) ended on true
          cross join lateral (select c.agent_active or not ({turn_has_ended}) as running) turn
+         left join lateral (select left(s.text, $3) as text, e.created_at from search_entries s join events e on e.conversation_id = s.conversation_id and e.seq = s.seq where s.conversation_id = c.id and e.kind <> 'user_message' order by s.seq desc limit 1) result on true
          left join working_copies copy on copy.conversation_id = c.id and copy.node_id = c.node_id and not exists (select 1 from sync_pauses p where p.conversation_id = c.id)
          where c.id = any($1)"
     )))
@@ -777,6 +829,7 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                 silent_seconds: row.last_output_at.map(seconds_since),
                 running_command: row.command.as_ref().and_then(command_line),
                 latest_result: row.latest_result,
+                latest_result_at: row.latest_result_at,
                 has_wake: row.has_wake,
             };
 
@@ -880,11 +933,11 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         }
 
         let status = agent_status(duty_state.as_deref(), conversation_status.as_deref());
-        let doing = reason.or_else(|| conversation_id.and_then(|conversation_id| latest.remove(&conversation_id)));
+        let doing = reason.clone().or_else(|| conversation_id.and_then(|conversation_id| latest.remove(&conversation_id)));
         let mut stall = conversation_id.and_then(|conversation_id| stalls.remove(&conversation_id)).unwrap_or_default();
         let (running, last_run_failed) = runs.get(&id).copied().unwrap_or_default();
         stall.has_wake |= running;
-        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, assistant_id: Some(id), manager_id: None, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
+        agents.push(Agent { id, kind, name, group_id, project_id, project_name, conversation_id, status, doing, reason, assistant_id: Some(id), manager_id: None, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
     }
 
     for (id, title, group_id, project_id, project_name, status, manager, duty_state, reason) in conversations {
@@ -893,7 +946,7 @@ pub async fn graph_of(state: &AppState, owner: Uuid) -> ApiResult<Graph> {
         let mut stall = stalls.remove(&id).unwrap_or_default();
         let (running, last_run_failed) = runs.get(&id).copied().unwrap_or_default();
         stall.has_wake |= running;
-        agents.push(Agent { id, kind: agent_kind(false, connection), name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(duty_state.as_deref(), Some(&status)), doing: reason.or_else(|| latest.remove(&id)), assistant_id: None, manager_id, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
+        agents.push(Agent { id, kind: agent_kind(false, connection), name: crate::message_proposals::label(id, &title), group_id, project_id, project_name, conversation_id: Some(id), status: agent_status(duty_state.as_deref(), Some(&status)), doing: reason.clone().or_else(|| latest.remove(&id)), reason, assistant_id: None, manager_id, connection, on_duty: runs.contains_key(&id), last_run_failed, stall });
     }
 
     let counted = sqlx::query_as::<_, (Uuid, Uuid, i64, i64, Vec<Uuid>, Vec<DateTime<Utc>>)>(

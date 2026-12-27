@@ -1194,7 +1194,7 @@ async fn an_idle_agent_with_work_in_its_latest_result_and_no_wake_up_is_shown_to
     let round = team::next_prompt(&mut swarm.link, swarm.overseer.conversation).await;
     let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
 
-    assert!(line.contains("idle for 1200 s") && line.contains("no watch or wake-up") && line.contains("latest result: Merged the parser fix. Next is the atlas release notes."), "{line}");
+    assert!(line.contains("idle for 1200 s") && line.contains("no watch or wake-up") && line.contains("latest result (2 Mar 11:40 UTC): Merged the parser fix. Next is the atlas release notes."), "{line}");
     assert!(round.contains("idle 15 minutes or more") && round.contains("swarm_resume_agent"), "{round}");
 
     let resumed = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle with the release notes left"})).await;
@@ -1204,6 +1204,30 @@ async fn an_idle_agent_with_work_in_its_latest_result_and_no_wake_up_is_shown_to
     assert!(prompt.contains("Next is the atlas release notes"), "{prompt}");
     let (_, board) = swarm.server.user.json(swarm.server.user.get("/api/v1/swarm/posts")).await;
     assert!(board.to_string().contains("Resumed Triage atlas: Idle with the release notes left"), "{board}");
+}
+
+#[tokio::test]
+async fn the_overseers_round_shows_a_result_once_and_the_newest_message_since_it() {
+    let mut swarm = idle_agent_saying("Merged the parser fix. Next is the push.").await;
+
+    for (message, minutes_after) in [("Please push it", -5), ("The push is done", 10), ("I am pushing now", 5)] {
+        sqlx::query("insert into message_proposals (owner, conversation_id, target_id, message, reason, state, decided_at) select owner, $2, id, $3, 'handoff', 'sent', $4 from conversations where id = $1")
+            .bind(swarm.idle)
+            .bind(swarm.overseer.conversation)
+            .bind(message)
+            .bind(noon() - chrono::Duration::minutes(20) + chrono::Duration::minutes(minutes_after))
+            .execute(&swarm.server.pool)
+            .await
+            .unwrap();
+    }
+
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let round = team::next_prompt(&mut swarm.link, swarm.overseer.conversation).await;
+    let line = round.lines().find(|line| line.starts_with("- Triage atlas")).unwrap();
+
+    assert_eq!(line.matches("Merged the parser fix").count(), 1, "{line}");
+    assert!(line.contains("newer message (2 Mar 11:50 UTC, received from ") && line.ends_with(": The push is done"), "{line}");
+    assert!(!line.contains("Please push it") && !line.contains("I am pushing now"), "{line}");
 }
 
 #[tokio::test]
