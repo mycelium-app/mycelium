@@ -288,17 +288,53 @@ async fn a_declined_duty_changes_nothing_and_a_newer_proposal_replaces_the_one_w
 }
 
 #[tokio::test]
-async fn only_the_overseer_proposes_a_duty_and_only_for_an_agent_of_the_swarm() {
+async fn a_chat_that_is_no_assistant_proposes_no_duty_and_the_overseer_only_one_for_an_agent_of_the_swarm() {
     let mut rig = rig().await;
 
     let refused = rig.call(rig.starter, "swarm_set_duty", json!({"conversation": rig.scout.id, "duty": DUTY})).await;
-    assert_eq!((&refused["isError"], text(&refused).as_str()), (&json!(true), "Nothing was proposed. Only the overseer can give another agent a duty or a schedule."), "{refused}");
+    assert_eq!((&refused["isError"], text(&refused).as_str()), (&json!(true), "Nothing was proposed. Only the overseer, or an assistant's own chat, can give another agent a duty."), "{refused}");
 
     let overseer = rig.overseer().await;
     let outside = rig.call(overseer, "swarm_set_duty", json!({"conversation": rig.starter.to_string(), "duty": DUTY})).await;
     assert_eq!(outside["isError"], true, "{outside}");
     assert!(text(&outside).contains("is not an agent of the Swarm"), "{outside}");
     assert_eq!(rig.changes().await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn an_assistant_gives_an_agent_it_manages_a_duty_only_once_the_person_approves_it() {
+    let mut rig = rig().await;
+    let (_, triage) = rig.assistant("Work triage", "/work/slop/triage").await;
+    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(rig.scout.conversation).bind(triage).execute(&rig.server.pool).await.unwrap();
+
+    let proposed = rig.call(triage, "swarm_set_duty", json!({"conversation": rig.scout.id, "duty": DUTY})).await;
+
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    assert_eq!(team::duty_of(&rig.server, &rig.scout).await, Value::Null);
+    let changes = rig.changes().await;
+    assert_eq!((&changes[0]["state"], &changes[0]["agent_id"]), (&json!("proposed"), &json!(rig.scout.conversation)), "{changes:?}");
+
+    rig.decide(&changes[0], "approve").await;
+
+    assert_eq!(team::duty_of(&rig.server, &rig.scout).await["text"], DUTY);
+}
+
+#[tokio::test]
+async fn an_assistant_cannot_give_a_duty_to_an_agent_it_does_not_manage_or_a_schedule_to_one_it_does() {
+    let mut rig = rig().await;
+    let (_, triage) = rig.assistant("Work triage", "/work/slop/triage").await;
+
+    let refused = rig.call(triage, "swarm_set_duty", json!({"conversation": rig.scout.id, "duty": DUTY})).await;
+
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(text(&refused).contains("only to an agent it manages"), "{refused}");
+    assert_eq!(rig.changes().await, Vec::<Value>::new());
+
+    sqlx::query("update conversations set managed_by = $2 where id = $1").bind(rig.scout.conversation).bind(triage).execute(&rig.server.pool).await.unwrap();
+    let schedule = rig.call(triage, "propose_schedule", json!({"agent": rig.scout.id, "prompt": "Write the weekly digest", "cron": "0 9 * * 1"})).await;
+
+    assert_eq!(schedule["isError"], true, "{schedule}");
+    assert_eq!(rig.schedules().await, Vec::<Value>::new());
 }
 
 #[tokio::test]

@@ -48,7 +48,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_set_duty",
-            "description": "As the overseer, propose the standing duty of a swarm agent, when it starts or later. The agent works on it in rounds that start on their own, and a failed round never stops the next one. The person approves it on a card first and nothing changes before. An agent on duty runs in the sandbox, without Docker. It replaces the duty the agent holds.",
+            "description": "Propose the standing duty of a swarm agent, when it starts or later. The overseer can do this for any swarm agent, and an assistant's own chat for an agent it manages. The agent works on it in rounds that start on their own, and a failed round never stops the next one. The person approves it on a card first and nothing changes before. An agent on duty runs in the sandbox, without Docker. It replaces the duty the agent holds.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

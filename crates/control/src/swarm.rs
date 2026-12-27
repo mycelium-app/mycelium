@@ -374,12 +374,24 @@ pub struct ManagedAgent {
     pub name: String,
 }
 
-pub async fn agent_to_manage(state: &AppState, overseer: Uuid, target: &str) -> ApiResult<Result<ManagedAgent, String>> {
-    if !is_overseer(state, overseer).await? {
-        return Ok(Err("Only the overseer can give another agent a duty or a schedule.".to_string()));
+#[derive(Clone, Copy, PartialEq)]
+pub enum Assignment {
+    Duty,
+    Schedule,
+}
+
+pub async fn agent_to_manage(state: &AppState, caller: Uuid, target: &str, assignment: Assignment) -> ApiResult<Result<ManagedAgent, String>> {
+    let overseer = is_overseer(state, caller).await?;
+    let (owner, from_an_assistant) = sqlx::query_as::<_, (Uuid, bool)>("select owner, exists (select 1 from assistants a where a.conversation_id = c.id and a.archived_at is null) from conversations c where c.id = $1").bind(caller).fetch_one(&state.pool).await?;
+
+    if !overseer && assignment == Assignment::Schedule {
+        return Ok(Err("Only the overseer can give another agent a schedule.".to_string()));
     }
 
-    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(overseer).fetch_one(&state.pool).await?;
+    if !overseer && !from_an_assistant {
+        return Ok(Err("Only the overseer, or an assistant's own chat, can give another agent a duty.".to_string()));
+    }
+
     let conversation_id = match crate::message_proposals::resolve(state, owner, target).await? {
         Ok(conversation_id) => conversation_id,
         Err(reason) => return Ok(Err(reason)),
@@ -389,7 +401,11 @@ pub async fn agent_to_manage(state: &AppState, overseer: Uuid, target: &str) -> 
         return Ok(Err(format!("{target} is not an agent of the Swarm.")));
     }
 
-    let (id, name) = sqlx::query_as::<_, (Uuid, String)>("select coalesce(c.assistant_id, c.id), coalesce((select a.name from assistants a where a.id = c.assistant_id), c.title) from conversations c where c.id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+    let (id, name, manager) = sqlx::query_as::<_, (Uuid, String, Option<Uuid>)>("select coalesce(c.assistant_id, c.id), coalesce((select a.name from assistants a where a.id = c.assistant_id), c.title), c.managed_by from conversations c where c.id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+
+    if !overseer && manager != Some(caller) {
+        return Ok(Err(format!("This chat does not manage {target}. An assistant can give a duty only to an agent it manages.")));
+    }
 
     Ok(Ok(ManagedAgent { id, conversation_id, name: crate::message_proposals::label(conversation_id, &name) }))
 }

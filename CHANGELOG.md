@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.211
+
+- An assistant can propose a standing duty for a swarm agent it manages. You still approve each duty on a card, and nothing changes before that. Before, only the Overseer could propose one.
+
 ## v0.34.210
 
 - An assistant's own chat starts swarm agents in its own group at once, without an approval card. Other chats still show the card, and so do subagents, standing duties and starts in a group that is not connected. The swarm's token cap still applies.

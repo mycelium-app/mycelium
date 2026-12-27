@@ -142,7 +142,7 @@ pub async fn propose_create(state: &AppState, owner: Uuid, conversation_id: Opti
 }
 
 pub async fn propose_duty(state: &AppState, owner: Uuid, conversation_id: Uuid, target: &str, arguments: &Value) -> ApiResult<Result<AssistantChange, String>> {
-    let agent = match crate::swarm::agent_to_manage(state, conversation_id, target).await? {
+    let agent = match crate::swarm::agent_to_manage(state, conversation_id, target, crate::swarm::Assignment::Duty).await? {
         Ok(agent) => agent,
         Err(message) => return Ok(Err(message)),
     };

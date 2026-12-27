@@ -53,7 +53,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         return Ok(ToolReply::text("Nothing was proposed. A schedule belongs to a conversation, and this call did not come from one.", true));
     };
     let agent = match arguments.get("agent").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()) {
-        Some(named) => match crate::swarm::agent_to_manage(state, conversation_id, named).await? {
+        Some(named) => match crate::swarm::agent_to_manage(state, conversation_id, named, crate::swarm::Assignment::Schedule).await? {
             Ok(agent) => Some(agent.conversation_id),
             Err(message) => return Ok(ToolReply::text(&format!("Nothing was proposed. {message}"), true)),
         },
