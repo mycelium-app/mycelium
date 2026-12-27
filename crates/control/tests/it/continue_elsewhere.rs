@@ -287,7 +287,8 @@ async fn a_turn_error_after_an_account_switch_starts_a_fresh_session_and_redeliv
         other => panic!("expected a fresh start_session, got {other:?}"),
     }
     link.start_session(id, "acp-3").await;
-    assert_eq!(expect_prompt(&mut link).await, "Carry on");
+    let redelivered = expect_prompt(&mut link).await;
+    assert!(redelivered.starts_with("This conversation continues from Claude Code (work@example.org).") && redelivered.ends_with("\n\nCarry on"), "{redelivered}");
     link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 6, stop_reason: "end_turn".into(), usage: None }).await;
     assert_eq!(expect_prompt(&mut link).await, "Try again");
 
@@ -551,6 +552,84 @@ async fn read_earlier_turns_pages_back_and_searches_this_conversation_only() {
 
     let elsewhere = answer_text(&server.agent_mcp(&token, id, earlier_turns(json!({"query": "kumquat"}))).await);
     assert_eq!(elsewhere, "No earlier messages match.");
+}
+
+async fn failed(server: &Server, link: &mut NodeLink, id: Uuid, seq: i64, message: &str) {
+    link.send(NodeToControl::SessionFailed { conversation_id: id, seq, message: message.into() }).await;
+    common::eventually("the conversation to fail", || async { (server.conversation(id).await["status"] == "failed").then_some(()) }).await;
+}
+
+async fn says(link: &mut NodeLink, id: Uuid, seq: i64, text: &str) {
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq, update: json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}) }).await;
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_by_a_usage_limit_or_an_error_is_in_the_handoff_and_in_the_earlier_turns() {
+    for message in [limit_message(), "API Error: 500 internal server error".to_string()] {
+        let server = Server::start().await;
+        server.user.json(server.user.put("/api/v1/usage-limit").json(&json!({"on_usage_limit": "ask"}))).await;
+        let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn), LoginInfo { agent: AgentId::Codex, ..with_usage("alex@example.org", 90) }]).await;
+        let id = idle_conversation(&server, &mut link, "sam@example.com").await;
+        server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Find the race"}))).await;
+        expect_prompt(&mut link).await;
+        says(&mut link, id, 10, "The race is in the ").await;
+        says(&mut link, id, 11, "harbour queue").await;
+        failed(&server, &mut link, id, 12, &message).await;
+
+        let token = link.token.clone();
+        let earlier = answer_text(&server.agent_mcp(&token, id, earlier_turns(json!({}))).await);
+        assert_eq!(earlier.matches("Agent: The race is in the harbour queue").count(), 1, "{message}: {earlier}");
+
+        let (status, body) = continue_on(&server, id, json!({"agent": "codex", "account": "alex@example.org"})).await;
+        assert_eq!(status, 200, "{body}");
+        server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Carry on"}))).await;
+        let note = loop {
+            if let ControlToNode::Prompt { text, .. } = next_command(&mut link).await {
+                break text;
+            }
+        };
+        assert!(note.starts_with("This conversation continues from Claude Code (sam@example.com).") && note.contains("Agent: The race is in the harbour queue"), "{message}: {note}");
+    }
+}
+
+#[tokio::test]
+async fn a_reply_is_found_once_when_its_session_fails_after_the_turn_ended() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn)]).await;
+    let id = idle_conversation(&server, &mut link, "sam@example.com").await;
+    said(&server, &mut link, id, "Find the race", "It is in the harbour queue", 10).await;
+    failed(&server, &mut link, id, 20, "API Error: 500 internal server error").await;
+
+    let token = link.token.clone();
+    let earlier = answer_text(&server.agent_mcp(&token, id, earlier_turns(json!({}))).await);
+
+    assert_eq!(earlier.matches("It is in the harbour queue").count(), 1, "{earlier}");
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_resumed_is_followed_by_one_that_starts_with_the_handoff_once() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![login("sam@example.com", LoginState::SignedIn)]).await;
+    let id = idle_conversation(&server, &mut link, "sam@example.com").await;
+    said(&server, &mut link, id, "Find the race", "It is in the harbour queue", 10).await;
+    failed(&server, &mut link, id, 20, "The agent could not resume the session: no such session").await;
+    common::eventually("the session to be retired", || async { server.conversation(id).await["acp_session_id"].is_null().then_some(()) }).await;
+
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Carry on"}))).await;
+    match next_command(&mut link).await {
+        ControlToNode::StartSession { agent, resume, .. } => assert_eq!((agent, resume), (AgentId::Claude, None)),
+        other => panic!("expected start_session, got {other:?}"),
+    }
+    link.start_session(id, "acp-2").await;
+    let note = expect_prompt(&mut link).await;
+
+    assert!(note.starts_with("This conversation continues from Claude Code (sam@example.com).") && note.contains("Agent: It is in the harbour queue") && note.ends_with("Carry on"), "{note}");
+
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 30, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("the turn to end", || async { (server.conversation(id).await["status"] == "review").then_some(()) }).await;
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Again"}))).await;
+
+    assert_eq!(expect_prompt(&mut link).await, "Again");
 }
 
 #[tokio::test]

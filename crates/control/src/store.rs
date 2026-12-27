@@ -329,12 +329,12 @@ pub async fn append_event(tx: &mut Tx<'_>, conversation_id: Uuid, kind: EventKin
                 sqlx::query("insert into search_entries (conversation_id, seq, text) values ($1, $2, $3) on conflict do nothing").bind(conversation_id).bind(seq).bind(text).execute(&mut **tx).await?;
             }
         }
-        EventKind::TurnEnd => {
+        EventKind::TurnEnd | EventKind::Error => {
             sqlx::query(
                 "insert into search_entries (conversation_id, seq, text)
                  select $1, $2, string_agg(payload->'update'->'content'->>'text', '' order by seq) from events
                  where conversation_id = $1 and kind = 'acp_update' and payload->'update'->>'sessionUpdate' = 'agent_message_chunk'
-                   and seq < $2 and seq > coalesce((select max(seq) from events where conversation_id = $1 and kind = 'user_message' and seq < $2), 0)
+                   and seq < $2 and seq > coalesce((select max(seq) from events where conversation_id = $1 and kind in ('user_message', 'turn_end', 'error') and seq < $2), 0)
                  having string_agg(payload->'update'->'content'->>'text', '') <> ''
                  on conflict do nothing",
             )

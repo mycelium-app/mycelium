@@ -676,15 +676,25 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     }
 
     let sign_in_required = limit.is_none() && message.to_lowercase().contains("authentication required");
-    let payload = match limit {
+    let session_unusable = !hit_limit && ["could not resume the session", "turn is already running", "session not found"].iter().any(|needle| message.to_lowercase().contains(needle));
+    let mut payload = match limit {
         Some(limit) => limit.payload,
         None if sign_in_required => json!({"message": message, "sign_in_required": true}),
         None => json!({"message": message}),
     };
 
+    if session_unusable && owner.is_some() {
+        let retiring = sqlx::query_as::<_, (String, Option<String>, Option<String>)>("select agent, account, model from conversations where id = $1 and acp_session_id is not null").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+        if let Some((agent, account, model)) = retiring {
+            payload["from"] = json!({"agent": agent, "account": account, "model": model});
+        }
+    }
+
     if sign_in_required {
         reject_login(state, node_id, conversation_id).await?;
     }
+
     let recorded = record_requeuing(state, node_id, conversation_id, seq, EventKind::Error, payload, Some(ConversationStatus::Failed), owner.is_some()).await?;
 
     if recorded && let Err(error) = crate::watches::conversation_ended(state, conversation_id, crate::watches::Ending::Failed).await {
@@ -696,8 +706,6 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
         let cause = error.into_cause();
         tracing::warn!("could not withdraw the pending messages of {conversation_id} after it failed: {}", cause);
     }
-
-    let session_unusable = !hit_limit && ["could not resume the session", "turn is already running", "session not found"].iter().any(|needle| message.to_lowercase().contains(needle));
 
     if let Some(owner) = owner.filter(|_| recorded && session_unusable) {
         let retired = sqlx::query_as::<_, ConversationRow>(sqlx::AssertSqlSafe(format!(

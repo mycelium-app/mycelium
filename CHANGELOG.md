@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.213
+
+- A reply cut off by a usage limit or an error is kept for the next agent: it is in the note a new session starts with, and in `read_earlier_turns`. Before, only replies from turns that ended normally were. Replies cut off before this version are not added.
+- When an agent's session cannot be resumed, the next session starts with the usual note about the conversation so far. Before, it started knowing nothing.
+
 ## v0.34.212
 
 - Replace a forge's token from its menu in Settings, Forges. The forge keeps its projects, watches and MCP integration, which gets the new token too. A token for another account, or one the forge does not accept, is refused and the old token stays.

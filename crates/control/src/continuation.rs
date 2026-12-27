@@ -490,7 +490,7 @@ async fn earlier_workspace(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Option<Va
 }
 
 pub async fn last_handoff_marker(state: &AppState, id: Uuid) -> ApiResult<Option<i64>> {
-    let seq = sqlx::query_scalar::<_, i64>("select seq from events where conversation_id = $1 and kind = 'continued' and payload->>'kind' = 'handoff' order by seq desc limit 1").bind(id).fetch_optional(&state.pool).await?;
+    let seq = sqlx::query_scalar::<_, i64>("select seq from events where conversation_id = $1 and ((kind = 'continued' and payload->>'kind' = 'handoff') or (kind = 'error' and payload ? 'from')) order by seq desc limit 1").bind(id).fetch_optional(&state.pool).await?;
 
     Ok(seq)
 }
