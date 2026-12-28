@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.214
+
+- A chat that stopped at a usage limit and then moved to another agent or account sends its next message at once. Before, a move to an agent with no signed-in account still waited for the first account's reset.
+
 ## v0.34.213
 
 - A reply cut off by a usage limit or an error is kept for the next agent: it is in the note a new session starts with, and in `read_earlier_turns`. Before, only replies from turns that ended normally were. Replies cut off before this version are not added.

@@ -702,6 +702,52 @@ async fn a_pinned_account_waits_for_reset_even_when_another_account_has_usage_le
 }
 
 #[tokio::test]
+async fn a_chat_moved_off_a_used_up_account_sends_its_next_message_at_once_to_an_agent_with_no_signed_in_account() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 0)]).await;
+    let id = working_on(&server, &mut link, "sam@example.com").await;
+    failed(&server, &mut link, id, 3, &limit_message()).await;
+
+    let (status, body) = continue_on(&server, id, json!({"agent": "codex"})).await;
+    assert_eq!((status, body["account"].clone()), (200, Value::Null), "{body}");
+    let (status, sent) = server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Carry on"}))).await;
+    assert!(status < 300, "{sent}");
+    assert!(server.conversation(id).await["resume_at"].is_null());
+
+    let started = common::next_matching(&mut link, |message| match message {
+        ControlToNode::StartSession { agent, .. } => Some(*agent),
+        _ => None,
+    })
+    .await;
+    assert_eq!(started, AgentId::Codex);
+    link.start_session(id, "codex-1").await;
+    let stopped = expect_prompt(&mut link).await;
+    assert!(stopped.ends_with("Build it"), "{stopped}");
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 10, stop_reason: "end_turn".into(), usage: None }).await;
+    assert_eq!(expect_prompt(&mut link).await, "Carry on");
+}
+
+#[tokio::test]
+async fn a_change_of_model_on_the_agent_that_reached_its_limit_still_waits_for_the_reset() {
+    let server = Server::start().await;
+    let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("alex@example.org", 90)]).await;
+    let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "prompt": "Build it"}))).await;
+    let id: Uuid = serde_json::from_value(created["id"].clone()).unwrap();
+    next_command(&mut link).await;
+    link.start_session(id, "acp-1").await;
+    expect_prompt(&mut link).await;
+    sqlx::query("update conversations set account = null where id = $1").bind(id).execute(&server.pool).await.unwrap();
+    failed(&server, &mut link, id, 3, &limit_message()).await;
+
+    let (status, body) = continue_on(&server, id, json!({"agent": "claude", "model": "sonnet"})).await;
+    assert_eq!(status, 200, "{body}");
+    server.user.json(server.user.post(&format!("/api/v1/conversations/{id}/prompt")).json(&json!({"text": "Carry on"}))).await;
+
+    let conversation = server.conversation(id).await;
+    assert_eq!((conversation["status"].clone(), conversation["resume_at"].is_null()), (json!("failed"), false), "{conversation}");
+}
+
+#[tokio::test]
 async fn a_used_reset_resumes_the_chat_paused_on_that_account_at_once() {
     let server = Server::start_with(|config| config.scheduler_tick = std::time::Duration::from_millis(50)).await;
     let mut link = node_with_accounts(&server, "v0.11.0", vec![with_usage("sam@example.com", 0), with_usage("work@example.org", 80)]).await;

@@ -359,10 +359,24 @@ pub async fn held_until(state: &AppState, row: &ConversationRow, origin: Option<
         return Ok(None);
     }
 
-    let failure = sqlx::query_scalar::<_, Value>("select payload from events where conversation_id = $1 and kind = 'error' order by seq desc limit 1").bind(row.id).fetch_optional(&state.pool).await?;
-    let Some(limit) = failure.as_ref().and_then(|failure| failure.get("usage_limit")) else {
+    let failure = sqlx::query_as::<_, (Value, Option<Value>)>(
+        "select failure.payload, (select moved.payload->'from' from events moved where moved.conversation_id = $1 and moved.kind = 'continued' and moved.seq > failure.seq and moved.payload ? 'from' order by moved.seq limit 1)
+         from events failure where failure.conversation_id = $1 and failure.kind = 'error' order by failure.seq desc limit 1",
+    )
+    .bind(row.id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((failure, moved_from)) = failure else {
         return Ok(None);
     };
+    let Some(limit) = failure.get("usage_limit") else {
+        return Ok(None);
+    };
+
+    if moved_from.is_some_and(|from| from["agent"].as_str() != Some(row.agent.as_str()) || from["account"].as_str() != row.account.as_deref()) {
+        return Ok(None);
+    }
+
     let resets_at = limit["resets_at"].as_str().and_then(|at| at.parse::<DateTime<Utc>>().ok());
 
     Ok(match resets_at {
