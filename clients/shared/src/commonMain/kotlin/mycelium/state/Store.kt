@@ -168,6 +168,7 @@ class Store(
     private val previewCache = LinkedHashMap<String, ByteArray>()
     private val experimentsLock = Mutex()
     private val swarmSettingsLock = Mutex()
+    private val issueDraftLock = Mutex()
 
     val wellness = WellnessStore(api, scope, platform)
     val speech = SpeechStore(api, platform)
@@ -1132,11 +1133,17 @@ class Store(
             return
         }
 
-        issueDraftEdits++
+        val edit = ++issueDraftEdits
         issueDraftSave?.cancel()
         issueDraftSave = scope.launch {
             delay(IssueDraftSaveDelay)
-            act { api.saveGroupIssueDraft(draft) }
+            act {
+                issueDraftLock.withLock {
+                    if (edit == issueDraftEdits) {
+                        api.saveGroupIssueDraft(draft)
+                    }
+                }
+            }
         }
     }
 
@@ -1144,7 +1151,7 @@ class Store(
         issueDraftEdits++
         issueDraftSave?.cancel()
         mutableState.update { it.copy(issueDraft = GroupIssueDraft()) }
-        act { api.discardGroupIssueDraft() }
+        act { issueDraftLock.withLock { api.discardGroupIssueDraft() } }
     }
 
     fun showIssueComposer(view: IssueComposerView) {
@@ -1177,7 +1184,7 @@ class Store(
                 val following = mutableState.value.issueDraft
 
                 if (following != GroupIssueDraft()) {
-                    act { api.saveGroupIssueDraft(following) }
+                    act { issueDraftLock.withLock { api.saveGroupIssueDraft(following) } }
                 }
             } catch (failure: Exception) {
                 mutableState.update { it.copy(groupIssues = it.groupIssues - key, issueEntries = it.issueEntries - key) }

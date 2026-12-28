@@ -48,7 +48,11 @@ import kotlin.test.assertTrue
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import mycelium.Connection
 import mycelium.DeviceInfo
 import mycelium.Platform
@@ -145,6 +149,7 @@ class GroupIssuesTest {
     private var viewsJson = """[{"id":"v1","name":"Calendar bugs","query":"is:open label:UX","position":0}]"""
     private val fetched = CopyOnWriteArrayList<String>()
     private var draftJson = "{}"
+    private var draftGate = CompletableDeferred(Unit)
     private var projectsJson = "[]"
     private var groupsJson = IssueGroups
     private var entriesJson = Entries
@@ -155,7 +160,7 @@ class GroupIssuesTest {
     private var movedTo: String? = null
     private var uploadGate = CompletableDeferred(Unit)
 
-    private fun store(): Store {
+    private fun store(scope: CoroutineScope = scopes.create()): Store {
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val engine = MockEngine { request ->
             val path = request.url.encodedPath
@@ -180,6 +185,7 @@ class GroupIssuesTest {
 
             when {
                 path.endsWith("/group-issue-draft") && request.method == HttpMethod.Put -> {
+                    draftGate.await()
                     draftJson = String(request.body.toByteArray())
 
                     return@MockEngine respond("", HttpStatusCode.NoContent)
@@ -273,7 +279,7 @@ class GroupIssuesTest {
 
             respond(body, HttpStatusCode.OK, json)
         }
-        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scopes.create())
+        val store = Store(MyceliumApi("https://mycelium.test", "token", engine), scope)
 
         runBlocking { store.refresh() }
 
@@ -664,6 +670,27 @@ class GroupIssuesTest {
 
         rule.onNodeWithText("New issue").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("On the 360 the chips clip.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun whileADraftSaveIsRunningOnlyTheNewestTextIsSentAfterIt() {
+        val clock = TestCoroutineScheduler()
+        val store = store(scopes.create() + StandardTestDispatcher(clock))
+        val saves = { sent.filter { it.first == "PUT /api/v1/group-issue-draft" }.map { it.second } }
+        val type = { title: String ->
+            store.editIssueDraft { it.copy(groupId = "g2", title = title) }
+            clock.advanceTimeBy(1_000)
+        }
+        draftGate = CompletableDeferred()
+
+        type("Chips")
+        rule.waitUntil(5_000) { clock.runCurrent(); saves().size == 1 }
+        type("Chips clip")
+        type("Chips clip on the phone")
+        draftGate.complete(Unit)
+        rule.waitUntil(5_000) { clock.runCurrent(); saves().any { "Chips clip on the phone" in it } }
+
+        assertEquals(listOf("Chips", "Chips clip on the phone"), saves().map { Regex("\"title\":\"([^\"]*)\"").find(it)!!.groupValues[1] })
     }
 
     @Test

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.215
+
+- While a draft of a new issue is being saved, the app waits for that save and then sends only the newest text. Before, it sent every change at once, so on a slow server the saves piled up, some failed with "Something went wrong on the server", and an older text could replace a newer one.
+
 ## v0.34.214
 
 - A chat that stopped at a usage limit and then moved to another agent or account sends its next message at once. Before, a move to an agent with no signed-in account still waited for the first account's reset.
