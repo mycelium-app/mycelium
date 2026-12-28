@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.216
+
+- A node stays online while the database is slow. The control plane keeps answering and pinging it while its events wait to be saved, and still saves them in order. Before, a database that stalled for a minute and a half could show nodes as offline.
+
 ## v0.34.215
 
 - While a draft of a new issue is being saved, the app waits for that save and then sends only the newest text. Before, it sent every change at once, so on a slow server the saves piled up, some failed with "Something went wrong on the server", and an older text could replace a newer one.

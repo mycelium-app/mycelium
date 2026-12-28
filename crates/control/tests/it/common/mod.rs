@@ -364,6 +364,18 @@ impl NodeLink {
         }
     }
 
+    pub async fn answers_a_ping(&mut self) -> bool {
+        self.socket.send(Message::Ping(Vec::new().into())).await.unwrap();
+
+        loop {
+            match tokio::time::timeout(WAIT, self.socket.next()).await {
+                Ok(Some(Ok(Message::Pong(_)))) => return true,
+                Ok(Some(Ok(_))) => {}
+                Ok(None) | Ok(Some(Err(_))) | Err(_) => return false,
+            }
+        }
+    }
+
     pub async fn closed(&mut self) -> bool {
         loop {
             match tokio::time::timeout(WAIT, self.socket.next()).await {

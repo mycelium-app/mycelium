@@ -51,6 +51,7 @@ const FRAMES_PER_WINDOW: u32 = 20_000;
 
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+const MESSAGES_READ_AHEAD: usize = 64;
 
 pub async fn connect(State(state): State<AppState>, node: AuthNode, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let address = client_address(&state, &headers, peer).to_string();
@@ -65,70 +66,46 @@ pub async fn connect(State(state): State<AppState>, node: AuthNode, ConnectInfo(
 
 async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgoing: mpsc::UnboundedReceiver<ControlToNode>, socket: WebSocket) {
     let (mut sink, mut source) = socket.split();
-    let _ = publish_node(&state, node_id).await;
+    let (messages, mut received) = mpsc::channel::<NodeToControl>(MESSAGES_READ_AHEAD);
 
     let mut ping = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     let mut last_frame = Instant::now();
-    let mut events = EventQueue::default();
-    let mut icons_checked = false;
     let mut window_started = Instant::now();
     let mut frames_in_window = 0u32;
-    let mut copies = WorkingCopyQueue::start(&state, node_id);
 
     let connected = Instant::now();
-    let ended: String = loop {
-        let save_at = events.save_at;
-        let save_due = async move {
-            match save_at {
-                Some(at) => sleep_until(at).await,
-                None => std::future::pending().await,
-            }
-        };
+    let saving_state = state.clone();
+    let saving = tokio::spawn(async move {
+        let state = saving_state;
+        let mut events = EventQueue::default();
+        let mut icons_checked = false;
+        let mut copies = WorkingCopyQueue::start(&state, node_id);
+        let _ = publish_node(&state, node_id).await;
 
-        tokio::select! {
-            _ = save_due => {
-                events.save(&state, node_id).await;
-
-                if events.left_some_with_the_node && events.waiting.is_empty() {
-                    break "more events waited for the database than the server holds, so the node connects again and sends the rest".to_string();
+        let stopped = loop {
+            let save_at = events.save_at;
+            let save_due = async move {
+                match save_at {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
                 }
-            }
-            message = outgoing.recv() => {
-                let Some(message) = message else {
-                    if state.hub.is_replaced(node_id, connection_id) {
-                        let close = CloseFrame { code: REPLACED_CLOSE_CODE, reason: "replaced by a newer connection for this node".into() };
-                        let _ = sink.send(Message::Close(Some(close))).await;
+            };
+
+            tokio::select! {
+                _ = save_due => {
+                    events.save(&state, node_id).await;
+
+                    if events.left_some_with_the_node && events.waiting.is_empty() {
+                        break Some("more events waited for the database than the server holds, so the node connects again and sends the rest".to_string());
                     }
-
-                    break "the control plane dropped its side of the link".to_string();
-                };
-                let Ok(text) = serde_json::to_string(&message) else {
-                    continue;
-                };
-
-                if let Err(cause) = sink.send(Message::Text(text.into())).await {
-                    break format!("sending to it failed: {cause}");
                 }
-            }
-            incoming = source.next() => match incoming {
-                Some(Ok(Message::Text(text))) => {
-                    last_frame = Instant::now();
+                message = received.recv() => {
+                    let Some(message) = message else {
+                        break None;
+                    };
 
-                    if window_started.elapsed() > FRAME_WINDOW {
-                        window_started = last_frame;
-                        frames_in_window = 0;
-                    }
-
-                    frames_in_window += 1;
-
-                    if frames_in_window > FRAMES_PER_WINDOW {
-                        tracing::warn!("node {node_id} sent more than {FRAMES_PER_WINDOW} messages in {} seconds, so its link is closed", FRAME_WINDOW.as_secs());
-
-                        break "it sent too many messages".to_string();
-                    }
-
-                    match serde_json::from_str::<NodeToControl>(&text) {
-                        Ok(message) if Event::of(&message).is_some() => {
+                    match message {
+                        message if Event::of(&message).is_some() => {
                             let batched = matches!(message, NodeToControl::AcpUpdate { .. });
                             events.push(message);
 
@@ -136,9 +113,9 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                                 events.save(&state, node_id).await;
                             }
                         }
-                        Ok(NodeToControl::WorkingCopy { conversation_id, copy }) => copies.push(conversation_id, copy),
-                        Ok(NodeToControl::WorkingCopyPart { conversation_id, first, last, data }) => copies.push_part(conversation_id, first, last, &data),
-                        Ok(message) => {
+                        NodeToControl::WorkingCopy { conversation_id, copy } => copies.push(conversation_id, copy),
+                        NodeToControl::WorkingCopyPart { conversation_id, first, last, data } => copies.push_part(conversation_id, first, last, &data),
+                        message => {
                             if !events.retrying() {
                                 events.save(&state, node_id).await;
                             }
@@ -172,6 +149,67 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                                 });
                             }
                         }
+                    }
+                }
+            }
+        };
+
+        drop(received);
+
+        if !events.retrying() {
+            events.save(&state, node_id).await;
+        }
+
+        copies.finish().await;
+
+        stopped
+    });
+
+    let link_ended = loop {
+        let incoming = async {
+            let room = messages.reserve().await.ok()?;
+
+            Some((room, source.next().await))
+        };
+
+        tokio::select! {
+            _ = messages.closed() => break "the control plane stopped saving what it sent".to_string(),
+            message = outgoing.recv() => {
+                let Some(message) = message else {
+                    if state.hub.is_replaced(node_id, connection_id) {
+                        let close = CloseFrame { code: REPLACED_CLOSE_CODE, reason: "replaced by a newer connection for this node".into() };
+                        let _ = sink.send(Message::Close(Some(close))).await;
+                    }
+
+                    break "the control plane dropped its side of the link".to_string();
+                };
+                let Ok(text) = serde_json::to_string(&message) else {
+                    continue;
+                };
+
+                if let Err(cause) = sink.send(Message::Text(text.into())).await {
+                    break format!("sending to it failed: {cause}");
+                }
+            }
+            Some((room, frame)) = incoming => match frame {
+                Some(Ok(Message::Text(text))) => {
+                    last_frame = Instant::now();
+
+                    if window_started.elapsed() > FRAME_WINDOW {
+                        window_started = last_frame;
+                        frames_in_window = 0;
+                    }
+
+                    frames_in_window += 1;
+
+                    if frames_in_window > FRAMES_PER_WINDOW {
+                        tracing::warn!("node {node_id} sent more than {FRAMES_PER_WINDOW} messages in {} seconds, so its link is closed", FRAME_WINDOW.as_secs());
+
+                        break "it sent too many messages".to_string();
+                    }
+
+                    match serde_json::from_str::<NodeToControl>(&text) {
+                        Ok(message) => room.send(message),
                         Err(cause) => tracing::warn!("node {node_id} sent an unreadable frame: {cause}"),
                     }
                 }
@@ -181,6 +219,10 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
                 Some(Ok(_)) => last_frame = Instant::now(),
             },
             _ = ping.tick() => {
+                if messages.capacity() == 0 {
+                    last_frame = Instant::now();
+                }
+
                 if last_frame.elapsed() > SILENCE_LIMIT {
                     break format!("it sent nothing for {} seconds", SILENCE_LIMIT.as_secs());
                 }
@@ -195,14 +237,16 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
             }
         }
     };
+    let lasted = connected.elapsed();
+    let quiet = last_frame.elapsed();
+    drop(messages);
 
-    tracing::warn!("the link to node {node_id} ended after {} seconds: {ended}. Its last frame came {} ms before.", connected.elapsed().as_secs(), last_frame.elapsed().as_millis());
+    let ended = match saving.await {
+        Ok(stopped) => stopped.unwrap_or(link_ended),
+        Err(cause) => format!("saving what it sent failed: {cause}"),
+    };
 
-    if !events.retrying() {
-        events.save(&state, node_id).await;
-    }
-
-    copies.finish().await;
+    tracing::warn!("the link to node {node_id} ended after {} seconds: {ended}. Its last frame came {} ms before.", lasted.as_secs(), quiet.as_millis());
 
     if state.hub.unregister(node_id, connection_id) {
         state.finish_logins_of_node(node_id);
@@ -1313,7 +1357,6 @@ impl EventQueue {
         }
 
         let highest = highest_node_seq(&state.pool, conversation_id).await?;
-        state.hub.send(node_id, ControlToNode::Ack { conversation_id, seq: highest.max(newest) });
 
         if let Some(active) = active.filter(|active| !row.agent_active || active.status != row.status) {
             state.publish(Some(row.owner), StreamMessage::Conversation(active.to_proto()?));
@@ -1338,8 +1381,10 @@ impl EventQueue {
         }
 
         if text_finished && let Some((message, limit)) = crate::usage_limits::inspect_reply_after_turn(state, node_id, conversation_id).await? {
-            return stop_at_limit(state, node_id, conversation_id, &message, limit).await;
+            stop_at_limit(state, node_id, conversation_id, &message, limit).await?;
         }
+
+        state.hub.send(node_id, ControlToNode::Ack { conversation_id, seq: highest.max(newest) });
 
         Ok(())
     }

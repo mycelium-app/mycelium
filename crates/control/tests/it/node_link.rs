@@ -167,6 +167,28 @@ async fn events_wait_for_a_database_that_is_away_longer_than_five_tries_and_are_
 }
 
 #[tokio::test]
+async fn the_link_stays_answered_while_saving_an_event_waits_on_the_database() {
+    let server = Server::start().await;
+    let (mut link, conversation) = running_session(&server).await;
+    let mut stalled = server.pool.begin().await.unwrap();
+    sqlx::query("lock table events in share mode").execute(&mut *stalled).await.unwrap();
+
+    link.send(step(conversation, 1)).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: conversation, seq: 2, stop_reason: "end_turn".into(), usage: None }).await;
+    common::eventually("a save to wait on the database", || async {
+        sqlx::query_scalar::<_, bool>("select exists (select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock')").fetch_one(&server.pool).await.unwrap().then_some(())
+    })
+    .await;
+    link.send(step(conversation, 3)).await;
+
+    assert!(link.answers_a_ping().await);
+
+    stalled.rollback().await.unwrap();
+    until_acknowledged(&mut link, conversation, 3).await;
+    assert_eq!(steps_stored(&server, conversation).await, ["step-1", "turn_end", "step-3"]);
+}
+
+#[tokio::test]
 async fn a_turn_end_lost_to_a_deadlock_is_saved_on_the_next_try() {
     let server = Server::start().await;
     let (mut link, conversation) = running_session(&server).await;
