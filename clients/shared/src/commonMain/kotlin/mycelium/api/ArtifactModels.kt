@@ -30,6 +30,7 @@ data class Artifact(
     @SerialName("thumbnail_version") val thumbnailVersion: Int? = null,
     @SerialName("media_type") val mediaType: String? = null,
     val url: String? = null,
+    @SerialName("open_url") val openUrl: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
 )

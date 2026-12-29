@@ -209,6 +209,15 @@ class ArtifactsTest {
     }
 
     @Test
+    fun createArtifactReadsTheOutputOfArtefacts() {
+        val output = """Created design "Pricing page" (artefact 11111111-1111-1111-1111-111111111111, version 1)."""
+        val parsed = assertIs<MyceliumCall.CreateArtifact>(myceliumCall(call("mcp__mycelium__create_artifact", """{"kind":"design","title":"Pricing page"}""", output)))
+
+        assertEquals("11111111-1111-1111-1111-111111111111", parsed.artifactId)
+        assertEquals(1, parsed.version)
+    }
+
+    @Test
     fun createArtifactWhileRunningHasTheTitleButNoIdYet() {
         val parsed = assertIs<MyceliumCall.CreateArtifact>(myceliumCall(call("mcp__mycelium__create_artifact", """{"kind":"page","title":"Board"}""", null, ToolStatus.Running)))
 
@@ -224,6 +233,14 @@ class ArtifactsTest {
         assertEquals("Pricing page", parsed.title)
         assertEquals(4, parsed.version)
         assertEquals("Tighter copy", parsed.note)
+    }
+
+    @Test
+    fun updateArtifactReadsTheOutputOfArtefacts() {
+        val parsed = assertIs<MyceliumCall.UpdateArtifact>(myceliumCall(call("mycelium.update_artifact", """{"artifact":"a1"}""", """Saved "Pricing page" as version 4.""")))
+
+        assertEquals("Pricing page", parsed.title)
+        assertEquals(4, parsed.version)
     }
 
     @Test

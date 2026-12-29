@@ -105,6 +105,8 @@ sealed interface StreamMessage {
 
     data object IntegrationsChanged : StreamMessage
 
+    data object ArtefactsAppChanged : StreamMessage
+
     data class WatchesChanged(val conversationId: String) : StreamMessage
 
     data object ForgeChanged : StreamMessage
@@ -208,6 +210,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "node" -> StreamMessage.NodeChanged(MyceliumJson.decodeFromJsonElement(NodeSummary.serializer(), element))
         "node_removed" -> StreamMessage.NodeRemoved(element.requireString("node_id"))
         "integrations_changed" -> StreamMessage.IntegrationsChanged
+        "artefacts_app_changed" -> StreamMessage.ArtefactsAppChanged
         "watches_changed" -> StreamMessage.WatchesChanged(element.requireString("conversation_id"))
         "forge_changed" -> StreamMessage.ForgeChanged
         "error_reporting_changed" -> StreamMessage.ErrorReportingChanged

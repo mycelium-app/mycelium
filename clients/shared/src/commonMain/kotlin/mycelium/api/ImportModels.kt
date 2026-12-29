@@ -32,16 +32,6 @@ data class ImportJob(
 }
 
 @Serializable
-data class ArtefactsReadOnly(
-    @SerialName("read_only") val readOnly: Boolean,
-    val since: String? = null,
-    val host: String? = null,
-)
-
-@Serializable
-data class ArtefactsReadOnlyRequest(@SerialName("read_only") val readOnly: Boolean)
-
-@Serializable
 data class NodeIndexing(
     @SerialName("node_id") val nodeId: String,
     val transcripts: Int,

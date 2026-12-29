@@ -282,6 +282,7 @@ private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (
     var pages by remember(assistant.id) { mutableStateOf<List<KnowledgePageRef>>(emptyList()) }
     val runner = rememberAction(assistant.id)
     val layer = instructionsLayerOf(assistant)
+    val open = artefactsOpener()
 
     LaunchedEffect(assistant.id) {
         runner { pages = instructionsPages(store.api.knowledgeCollections()) }
@@ -305,8 +306,11 @@ private fun InstructionsSection(store: Store, assistant: Assistant, onChanged: (
             runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
             val page = pages.firstOrNull { it.id == layer }
+            val artefactsUrl = assistant.instructionsUrl
 
-            if (page != null) {
+            if (artefactsUrl != null) {
+                InstructionsPageCard(page ?: KnowledgePageRef(layer, title = assistant.name), onOpen = { open(artefactsUrl) }, inArtefacts = true)
+            } else if (page != null) {
                 InstructionsPageCard(page, onOpen = { store.openScreen("instructions/${page.id}") }, change = changeMenu)
             } else if (pages.isNotEmpty()) {
                 Label("The page ${assistant.name} used was deleted. Choose another page.", color = MyTheme.colors.textMuted)

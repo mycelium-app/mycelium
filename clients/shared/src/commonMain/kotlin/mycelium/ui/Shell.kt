@@ -199,6 +199,8 @@ sealed interface Route {
 
     data class Artefact(val id: String) : Route
 
+    data class ArtefactsPage(val url: String) : Route
+
     data class KnowledgePage(val id: String) : Route
 
     data class InstructionsPage(val layerKey: String) : Route
@@ -275,7 +277,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
     @Composable
     fun ChatWindow(id: String) {
         Box(Modifier.fillMaxSize().background(MyTheme.colors.bgContent)) {
-            RouteContent(store, state, platform, me, Route.Chat(id), shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, onRoute = { route = it }, onSignOut = onSignOut, phone = false, window = id)
+            RouteContent(store, state, platform, me, Route.Chat(id), shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, navigate = { route = it }, onSignOut = onSignOut, phone = false, window = id)
         }
     }
 
@@ -409,7 +411,7 @@ private fun ShellFor(store: Store, platform: Platform, me: Me, onSignOut: () -> 
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     CompositionLocalProvider(LocalOpenList provides null, LocalPanelDemand provides demand) {
-                        RouteContent(store, state, platform, me, route, shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, onRoute = { route = it }, onSignOut = onSignOut, phone = false)
+                        RouteContent(store, state, platform, me, route, shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, navigate = { route = it }, onSignOut = onSignOut, phone = false)
                     }
                 }
             }
@@ -579,8 +581,8 @@ fun PhoneShell(store: Store, platform: Platform, me: Me, onSignOut: () -> Unit, 
                     ReconnectingBanner()
                 }
 
-                Box(Modifier.weight(1f).fillMaxWidth().then(if (route is Route.Artefact) Modifier else openDrag)) {
-                    RouteContent(store, state, platform, me, route, shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, onRoute = { route = it }, onSignOut = onSignOut, phone = true)
+                Box(Modifier.weight(1f).fillMaxWidth().then(if (route is Route.Artefact || route is Route.ArtefactsPage) Modifier else openDrag)) {
+                    RouteContent(store, state, platform, me, route, shownScope, hours, groupFilter.choose, onOpenOutOfHours = { openRequest = OpenRequest(it) }, navigate = { route = it }, onSignOut = onSignOut, phone = true)
                 }
             }
         }
@@ -639,13 +641,29 @@ private fun NothingOpen(onNew: () -> Unit) {
 }
 
 @Composable
-private fun RouteContent(store: Store, state: AppState, platform: Platform, me: Me, route: Route, groupFilter: String, hours: HoursView, onChooseGroup: (String) -> Unit, onOpenOutOfHours: (String?) -> Unit, onRoute: (Route) -> Unit, onSignOut: () -> Unit, phone: Boolean, window: String? = null) {
+private fun RouteContent(store: Store, state: AppState, platform: Platform, me: Me, route: Route, groupFilter: String, hours: HoursView, onChooseGroup: (String) -> Unit, onOpenOutOfHours: (String?) -> Unit, navigate: (Route) -> Unit, onSignOut: () -> Unit, phone: Boolean, window: String? = null) {
     var settingsStart by remember { mutableStateOf<SettingsSection?>(null) }
     var settingsGroup by remember { mutableStateOf<String?>(null) }
     var settingsGroupTab by remember { mutableStateOf<String?>(null) }
     var settingsRequest by remember { mutableStateOf(0) }
     var settingsIntegration by remember { mutableStateOf<IntegrationStart?>(null) }
     var settingsNode by remember { mutableStateOf<String?>(null) }
+    val onRoute: (Route) -> Unit = { target ->
+        val openUrl = (target as? Route.Artefact)?.let { store.state.value.artifacts[it.id]?.openUrl }
+
+        if (openUrl != null && !platform.embedsOtherSites) {
+            platform.openUrl(openUrl)
+        } else {
+            navigate(target)
+        }
+    }
+    val openInArtefacts: (String) -> Unit = { url ->
+        if (platform.embedsOtherSites) {
+            onRoute(Route.ArtefactsPage(url))
+        } else {
+            platform.openUrl(url)
+        }
+    }
 
     LaunchedEffect(store) {
         store.screenRequests.collect { path ->
@@ -689,10 +707,11 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
         attempt { store.refreshChatToolServers() }
     }
 
-    CompositionLocalProvider(LocalPlatform provides platform, LocalBrowserTasks provides browserTasks(store, state), LocalMessageProposals provides messageProposals(store, state), LocalStartProposals provides startProposals(store, state), LocalApiAccessRequests provides apiAccessRequests(store, state), LocalArtifactAccessControls provides ArtifactAccessControls(store, state), LocalSshAccessRequests provides sshAccessRequests(store, state), LocalArtifactOpener provides artifactOpener(state) { onRoute(Route.Artefact(it)) }, LocalReviewInstructions provides reviewInstructions, LocalOpenIntegrationSettings provides { start -> settingsStart = SettingsSection.ChatTools; settingsIntegration = start; onRoute(Route.Settings) }, LocalGroupFilter provides groupFilter, LocalHoursView provides hours, LocalIdes provides ides, LocalAppsOpener provides { onRoute(Route.Apps) }, LocalAppOpener provides { uuid, deployment -> onRoute(Route.App(uuid, if (deployment != null) AppLogsTab else AppOverviewTab, deployment)) }, LocalAppViewer provides { uuid -> onRoute(Route.App(uuid, viewing = true)) }, LocalAppDeployments provides appDeployments) {
+    CompositionLocalProvider(LocalPlatform provides platform, LocalBrowserTasks provides browserTasks(store, state), LocalMessageProposals provides messageProposals(store, state), LocalStartProposals provides startProposals(store, state), LocalApiAccessRequests provides apiAccessRequests(store, state), LocalArtifactAccessControls provides ArtifactAccessControls(store, state), LocalSshAccessRequests provides sshAccessRequests(store, state), LocalArtifactOpener provides artifactOpener(state) { onRoute(Route.Artefact(it)) }, LocalReviewInstructions provides reviewInstructions, LocalOpenIntegrationSettings provides { start -> settingsStart = SettingsSection.ChatTools; settingsIntegration = start; onRoute(Route.Settings) }, LocalGroupFilter provides groupFilter, LocalHoursView provides hours, LocalIdes provides ides, LocalAppsOpener provides { onRoute(Route.Apps) }, LocalAppOpener provides { uuid, deployment -> onRoute(Route.App(uuid, if (deployment != null) AppLogsTab else AppOverviewTab, deployment)) }, LocalAppViewer provides { uuid -> onRoute(Route.App(uuid, viewing = true)) }, LocalAppDeployments provides appDeployments, LocalOpenInArtefacts provides openInArtefacts) {
         val selected = routeGroup(route, state, groupFilter)
         val closed = closedNotice(hours, selected, workingBehindClosedDoors(state.conversations.values, hours, selected), platform).takeIf { route.opensBehindHours() }
         val notice = hoursNotice(hours, groupChoiceOf(groupFilter), platform)
+        val artefactsHome = state.artefactsApp?.homeUrl
 
         Column(Modifier.fillMaxSize()) {
             notice?.let { shown ->
@@ -711,6 +730,8 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (closed != null) {
                     ClosedScreen(closed, onSelect = onChooseGroup, onOpenOutOfHours = { onOpenOutOfHours(closed.groupId) })
+                } else if (artefactsHome != null && (route is Route.Artifacts || route is Route.KnowledgePage || route == Route.KnowledgeSearch)) {
+                    ArtefactsPage(platform, artefactsHome)
                 } else when (route) {
                     Route.Inbox -> InboxScreen(store, state, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenNodes = { openNodes(null) })
                     Route.Issues -> IssuesScreen(store, state, onOpen = { onRoute(Route.Issue(it)) }, onNew = { onRoute(Route.NewIssue) })
@@ -747,8 +768,17 @@ private fun RouteContent(store: Store, state: AppState, platform: Platform, me: 
                     Route.Apps -> AppsScreen(store, state, platform, onOpenApp = { onRoute(Route.App(it)) }, onViewApp = { onRoute(Route.App(it, viewing = true)) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onNewConversation = { onRoute(Route.New) })
                     is Route.App -> AppPage(store, state, platform, route.uuid, route.tab, route.deployment, onBack = { onRoute(Route.Apps) }, onOpenConversation = { onRoute(Route.Chat(it)) }, startViewing = route.viewing, onOpenNodes = { openNodes(null) })
                     is Route.Artifacts -> ArtifactsScreen(store, state, me, platform, route.filter, onOpen = { onRoute(Route.Artefact(it)) })
+                    is Route.ArtefactsPage -> ArtefactsPage(platform, route.url)
                     is Route.KnowledgePage -> KnowledgePageScreen(store, state, route.id, onRoute)
-                    is Route.InstructionsPage -> InstructionsPage(store, state, route.layerKey, onOpenConversation = { onRoute(Route.Chat(it)) }, onRoute)
+                    is Route.InstructionsPage -> if (artefactsHome != null) {
+                        LaunchedEffect(route) {
+                            settingsStart = SettingsSection.Instructions
+                            settingsRequest += 1
+                            onRoute(Route.Settings)
+                        }
+                    } else {
+                        InstructionsPage(store, state, route.layerKey, onOpenConversation = { onRoute(Route.Chat(it)) }, onRoute)
+                    }
                     Route.KnowledgeSearch -> KnowledgeSearchScreen(store, state, onOpenPage = { onRoute(Route.KnowledgePage(it)) }, onOpenArtefact = { onRoute(Route.Artefact(it)) }, onOpenMemories = { settingsStart = SettingsSection.Memories; onRoute(Route.Settings) })
                     is Route.Artefact -> ArtefactFullView(store, state, platform, route.id, onBack = { onRoute(Route.Artifacts()) }, onOpenNodes = { openNodes(null) }, onOpenConversation = { onRoute(Route.Chat(it)) }, onOpenProjects = { onRoute(Route.Archive) })
                     Route.Assistants, Route.NewAssistant -> AssistantsScreen(store, state, onOpen = { onRoute(Route.Assistant(it.id)) }, onSettings = { onRoute(Route.AssistantSettings(it.id)) }, onNew = { onRoute(Route.NewAssistant) }, creating = route == Route.NewAssistant, onCloseNew = { onRoute(Route.Assistants) })
@@ -878,7 +908,7 @@ internal fun pageTabOf(route: Route): String? = when (route) {
     Route.Inbox -> InboxTab
     Route.Issues, is Route.Issue, Route.NewIssue -> IssuesTab
     Route.Archive -> HistoryTab
-    is Route.Artifacts, is Route.Artefact, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsTab
+    is Route.Artifacts, is Route.Artefact, is Route.ArtefactsPage, is Route.KnowledgePage, is Route.InstructionsPage, Route.KnowledgeSearch -> ArtefactsTab
     is Route.Firewall -> FirewallTab
     Route.Apps, is Route.App -> AppsTab
     is Route.UsageHistory -> UsageTab

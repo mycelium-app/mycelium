@@ -61,6 +61,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon) {
     Forges("Forges", MyIcon.Forge),
     ErrorReporting("Error reporting", MyIcon.Alert),
     Indexing("Indexing", MyIcon.Search),
+    MyceliumNext("Mycelium Next Migration", MyIcon.Move),
     Swarm("Swarm", MyIcon.Swarm),
     Account("Account", MyIcon.Settings),
 }
@@ -68,7 +69,7 @@ enum class SettingsSection(val label: String, val icon: MyIcon) {
 internal val SettingsGroups = listOf(
     "General" to listOf(SettingsSection.Appearance, SettingsSection.TimeAndFocus, SettingsSection.Dictation, SettingsSection.Experiments, SettingsSection.Ides, SettingsSection.Shortcuts),
     "Agents and models" to listOf(SettingsSection.AccountsAndNodes, SettingsSection.ChatModels, SettingsSection.Agents, SettingsSection.Swarm, SettingsSection.Schedules, SettingsSection.Connections),
-    "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing),
+    "Knowledge" to listOf(SettingsSection.Groups, SettingsSection.Instructions, SettingsSection.Memories, SettingsSection.Import, SettingsSection.Indexing, SettingsSection.MyceliumNext),
     "Services" to listOf(SettingsSection.ChatTools, SettingsSection.Forges, SettingsSection.ErrorReporting),
     "Your account" to listOf(SettingsSection.Sessions, SettingsSection.Account),
 )
@@ -134,7 +135,7 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                             ) {
                                 Icon(entry.icon, MyTheme.colors.textMuted)
 
-                                Label(entry.label, Modifier.weight(1f), maxLines = 1)
+                                Label(entry.label, Modifier.weight(1f))
 
                                 if (entry == SettingsSection.Instructions && waitingProposals > 0) {
                                     CountBadge(waitingProposals, "$waitingProposals proposed instruction edits waiting")
@@ -170,7 +171,7 @@ fun SettingsScreen(store: Store, me: Me, controlPlane: String, startOn: Settings
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(entry.icon, MyTheme.colors.textMuted)
-                                Label(entry.label, maxLines = 1)
+                                Label(entry.label, Modifier.weight(1f, fill = false))
 
                                 if (entry == SettingsSection.Instructions && waitingProposals > 0) {
                                     CountBadge(waitingProposals, "$waitingProposals proposed instruction edits waiting")
@@ -244,6 +245,7 @@ private fun SettingsContent(section: SettingsSection, store: Store, me: Me, cont
             SettingsSection.Forges -> ForgesSettings(store)
             SettingsSection.ErrorReporting -> ErrorReportingSettings(store)
             SettingsSection.Indexing -> IndexingSettings(store)
+            SettingsSection.MyceliumNext -> MyceliumNextSettings(store)
             SettingsSection.Account -> AccountSettings(store, me, controlPlane, onSignOut)
         }
     }

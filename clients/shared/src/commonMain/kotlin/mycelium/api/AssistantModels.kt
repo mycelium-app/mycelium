@@ -25,6 +25,7 @@ data class Assistant(
     @SerialName("pinned_at") val pinnedAt: String? = null,
     @SerialName("archived_at") val archivedAt: String? = null,
     val instructions: String? = null,
+    @SerialName("instructions_url") val instructionsUrl: String? = null,
     @SerialName("instructions_layer") val instructionsLayer: String? = null,
     val secrets: List<AssistantSecret> = emptyList(),
     val backup: AssistantBackup? = null,

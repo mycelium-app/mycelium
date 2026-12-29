@@ -84,7 +84,7 @@ private fun SingleImage(ref: InlineImageRef) {
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
         when (val state = loaded) {
             ImageState.Loading -> LoadingTile(framed)
-            is ImageState.Shown -> OpensViewer(image, focus, framed) {
+            is ImageState.Shown -> OpensViewer(image, focus, framed, openInArtefacts(ref.url)) {
                 Image(state.bitmap, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             is ImageState.NeedsClick -> LoadPlaceholder(ref, compact = false, onLoad = { pressed = true }, modifier = frame)
@@ -166,14 +166,31 @@ private fun GalleryTile(ref: InlineImageRef, tileWidth: Dp) {
     }
 
     if (loaded is ImageState.Shown) {
-        OpensViewer(image, focus, tile, content)
+        OpensViewer(image, focus, tile, openInArtefacts(ref.url), content)
     } else {
         Box(tile) { content() }
     }
 }
 
 @Composable
-private fun OpensViewer(image: ThreadImage, focus: FocusRequester, modifier: Modifier, content: @Composable () -> Unit) {
+private fun openInArtefacts(url: String): (() -> Unit)? {
+    val opener = LocalArtifactOpener.current ?: return null
+
+    if (!url.startsWith(ArtefactImagePrefix)) {
+        return null
+    }
+
+    val id = url.removePrefix(ArtefactImagePrefix).substringBefore('#')
+
+    if (opener.artifacts[id]?.openUrl == null) {
+        return null
+    }
+
+    return { opener.open(id) }
+}
+
+@Composable
+private fun OpensViewer(image: ThreadImage, focus: FocusRequester, modifier: Modifier, elsewhere: (() -> Unit)?, content: @Composable () -> Unit) {
     var enlarged by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf(false) }
 
@@ -187,10 +204,18 @@ private fun OpensViewer(image: ThreadImage, focus: FocusRequester, modifier: Mod
         modifier
             .focusRequester(focus)
             .clickable(role = Role.Button) {
-                opened = true
-                enlarged = true
+                if (elsewhere != null) {
+                    elsewhere()
+                } else {
+                    opened = true
+                    enlarged = true
+                }
             }
-            .semantics { contentDescription = if (image.host.isNullOrEmpty()) "${image.name}. Open larger" else "${image.name}, from ${image.host}. Open larger" },
+            .semantics {
+                val action = if (elsewhere != null) "Open in Artefacts" else "Open larger"
+
+                contentDescription = if (image.host.isNullOrEmpty()) "${image.name}. $action" else "${image.name}, from ${image.host}. $action"
+            },
     ) {
         content()
     }

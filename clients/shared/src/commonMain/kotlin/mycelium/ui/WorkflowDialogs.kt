@@ -30,7 +30,7 @@ fun StopWorkflowDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Un
         "Steps that are running stop where they are and the rest do not run. Their conversations stay, and you can re-run the workflow later.",
         "Stop workflow",
         onDismiss,
-        onConfirm,
+        onConfirm = onConfirm,
     )
 }
 

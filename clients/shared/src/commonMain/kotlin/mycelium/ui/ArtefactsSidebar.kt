@@ -2,6 +2,7 @@ package mycelium.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -85,6 +86,15 @@ internal fun pageRoute(collection: KnowledgeCollection, pageId: String): Route =
 @Composable
 internal fun ArtefactsSidebar(store: Store, state: AppState, groupFilter: String, route: Route, onRoute: (Route) -> Unit, modifier: Modifier = Modifier) {
     val colors = MyTheme.colors
+
+    if (state.artefactsApp?.homeUrl != null) {
+        Column(modifier.padding(horizontal = Tokens.Space.S1_5, vertical = Tokens.Space.S2)) {
+            SidebarLink("All artefacts", selected = route == Route.Artifacts(), onClick = { onRoute(Route.Artifacts()) })
+        }
+
+        return
+    }
+
     val knowledge by store.knowledge.state.collectAsState()
     val colours = collectionGroupColours(store, state)
     val list = rememberLazyListState()

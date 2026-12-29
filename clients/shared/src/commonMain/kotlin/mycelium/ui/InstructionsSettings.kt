@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import mycelium.api.ApiException
@@ -43,6 +44,8 @@ import mycelium.state.heldVersion
 import mycelium.state.instructionsPages
 import mycelium.state.olderSessions
 import mycelium.state.shortVersion
+import mycelium.state.utcClock
+import mycelium.state.utcDate
 import mycelium.state.utcStamp
 
 private fun forgeLabel(forge: Forge): String = "${if (forge.kind == "github") "GitHub" else "GitLab"} ${forge.account}"
@@ -60,7 +63,7 @@ private fun ExtensionSwitch(name: String, hint: String, on: Boolean, onToggle: (
 }
 
 @Composable
-internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel: String, onSave: (String) -> Unit, actions: @Composable () -> Unit = {}, editLabel: String = "Edit ${layer.name} instructions") {
+internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel: String, onSave: (String) -> Unit, actions: @Composable () -> Unit = {}, editLabel: String = "Edit ${layer.name} instructions", readOnly: Boolean = false) {
     val colors = MyTheme.colors
     var draft by remember { mutableStateOf(layer.text) }
     val viewportHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -77,13 +80,22 @@ internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Label(file, Modifier.weight(1f), Tokens.Type.Code, maxLines = 1)
-            Label(layer.version?.let { "${shortVersion(it.id)} · ${timestamp(it.createdAt)}" } ?: "No version yet", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
+            val written = layer.version?.let {
+                if (readOnly) {
+                    "edited ${utcDate(Instant.parse(it.createdAt))}, ${utcClock(it.createdAt)} UTC"
+                } else {
+                    "${shortVersion(it.id)} · ${timestamp(it.createdAt)}"
+                }
+            }
+
+            Label(written ?: "No version yet", style = Tokens.Type.Meta, color = colors.textFaint, maxLines = 1)
         }
 
         Box(Modifier.fillMaxWidth().heightIn(max = editorCap).verticalScrollWithBar()) {
             BasicTextField(
                 value = draft,
                 onValueChange = { draft = it },
+                readOnly = readOnly,
                 textStyle = Tokens.Type.Code.themed().copy(color = colors.text),
                 cursorBrush = SolidColor(colors.text),
                 modifier = Modifier.keepsEscapeWhileFilled(draft.isNotEmpty())
@@ -96,7 +108,10 @@ internal fun InstructionsEditor(layer: InstructionLayer, file: String, saveLabel
     }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
-        MyButton({ onSave(draft) }, text = saveLabel, variant = ButtonVariant.Outline)
+        if (!readOnly) {
+            MyButton({ onSave(draft) }, text = saveLabel, variant = ButtonVariant.Outline)
+        }
+
         actions()
     }
 }
@@ -116,7 +131,9 @@ fun InstructionsSettings(store: Store) {
     var sourcePath by remember { mutableStateOf("") }
     var forgeMenu by remember { mutableStateOf(false) }
 
+    val followsArtefacts = document?.followsArtefacts == true
     val source = document?.source
+    val open = artefactsOpener()
 
     val runner = rememberAction()
 
@@ -134,7 +151,7 @@ fun InstructionsSettings(store: Store) {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(state.artefactsApp?.inUseSince) {
         load()
     }
 
@@ -142,7 +159,7 @@ fun InstructionsSettings(store: Store) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Instructions", Modifier.weight(1f))
 
-            if (document != null) {
+            if (document != null && !followsArtefacts) {
                 RowMenu("instructions") { close ->
                     if (source != null) {
                         MenuItem("Pull from ${source.repository}", onClick = {
@@ -168,7 +185,7 @@ fun InstructionsSettings(store: Store) {
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
         if (document != null) {
-            if (choosingSource) {
+            if (choosingSource && !followsArtefacts) {
                 Box(Modifier.widthIn(max = Tokens.Size.FormColumn)) {
                     if (forges.isEmpty()) {
                         Label("Connect GitHub or GitLab in Settings, Forges, first.", color = colors.textMuted)
@@ -237,7 +254,27 @@ fun InstructionsSettings(store: Store) {
             }
         }
 
-        if (pages.isNotEmpty()) {
+        if (followsArtefacts) {
+            for (layer in document?.layers.orEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
+                    Label("${layer.name} instructions", Modifier.semantics { heading() }, Tokens.Type.Title)
+
+                    InstructionsEditor(
+                        layer = layer,
+                        file = "${layer.name} instructions",
+                        saveLabel = "",
+                        onSave = {},
+                        actions = {
+                            layer.artefactsUrl?.let { url ->
+                                MyButton({ open(url) }, text = "Open in Artefacts", icon = MyIcon.External, variant = ButtonVariant.Outline, description = "Open the ${layer.name} instructions in Artefacts")
+                            }
+                        },
+                        editLabel = "${layer.name} instructions",
+                        readOnly = true,
+                    )
+                }
+            }
+        } else if (pages.isNotEmpty()) {
             Table(
                 listOf(Col("Page", 140.dp, weight = 1f), Col("Edited (UTC)", 120.dp, max = 200.dp), Col("Proposals", 72.dp, preferred = 88.dp, priority = 1)),
                 pages.size,
@@ -289,7 +326,11 @@ fun InstructionsSettings(store: Store) {
 
                 when (column) {
                     0 -> TableCell.Text(node.name)
-                    1 -> TableCell.Text(heldVersion(node), Tokens.Type.Code, colors.textMuted)
+                    1 -> {
+                        val received = document?.receivedAt?.takeIf { followsArtefacts && node.instructionsRevision == document?.revision }
+
+                        TableCell.Text(received?.let { "${utcClock(it)} UTC" } ?: heldVersion(node), Tokens.Type.Code, colors.textMuted)
+                    }
                     2 -> TableCell.Text(olderSessions(node), color = colors.textMuted)
                     else -> if (node.instructionsUnmanaged.isEmpty()) {
                         TableCell.Text("")

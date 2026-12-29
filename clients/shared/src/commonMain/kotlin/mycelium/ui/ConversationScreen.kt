@@ -549,7 +549,9 @@ fun ConversationScreen(store: Store, state: AppState, id: String, onArchived: ()
     val outerOpener = LocalArtifactOpener.current
     val artefactOpener = outerOpener?.let { outer ->
         ArtifactOpener(outer.artifacts) { artifactId ->
-            if (panels && conversation.hasSession && conversationArtefacts(state, id).any { it.id == artifactId }) {
+            val opensInBrowser = platform?.embedsOtherSites == false && state.artifacts[artifactId]?.openUrl != null
+
+            if (panels && conversation.hasSession && !opensInBrowser && conversationArtefacts(state, id).any { it.id == artifactId }) {
                 viewedArtefact = artifactId
                 openPanel(SidePanel.Artefacts)
             } else {

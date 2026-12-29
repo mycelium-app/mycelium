@@ -1295,10 +1295,25 @@ class MyceliumApi(
     suspend fun startImport(request: ImportRequest): ImportJob =
         call("/imports") { client.post(it) { authorise(); json(request) } }.body()
 
-    suspend fun artefactsReadOnly(): ArtefactsReadOnly = call("/export/read-only") { client.get(it) { authorise() } }.body()
+    suspend fun artefactsApp(): ArtefactsApp = call("/artefacts-app") { client.get(it) { authorise() } }.body()
 
-    suspend fun allowArtefactChanges() {
-        call("/export/read-only") { client.put(it) { authorise(); json(ArtefactsReadOnlyRequest(false)) } }
+    suspend fun connectArtefacts(origin: String): OAuthStart =
+        call("/artefacts-app/connect") { client.post(it) { authorise(); json(ConnectArtefactsRequest(origin)) } }.body()
+
+    suspend fun disconnectArtefacts() {
+        call("/artefacts-app") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun startArtefactsMove() {
+        call("/artefacts-app/move") { client.post(it) { authorise() } }
+    }
+
+    suspend fun cancelArtefactsMove() {
+        call("/artefacts-app/move") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun goBackToMyceliumCopies() {
+        call("/artefacts-app/go-back") { client.post(it) { authorise() } }
     }
 
     suspend fun indexing(): Indexing = call("/indexing") { client.get(it) { authorise() } }.body()

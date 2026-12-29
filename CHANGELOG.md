@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can move your artefacts, knowledge, instructions and public links to Mycelium Artefacts in Settings, Mycelium Next Migration, and go back to Mycelium's copies. While Artefacts is in use, the Artefacts tab and artefacts open there, and Instructions are read-only in Mycelium.
+
 ## v0.34.221
 
 - A server whose certificate Mycelium does not trust is no longer reported to GlitchTip as an error in Mycelium. The request still fails with the reason, as before.

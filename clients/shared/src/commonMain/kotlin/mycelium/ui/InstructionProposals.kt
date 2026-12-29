@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,8 @@ fun CountBadge(count: Int, description: String, modifier: Modifier = Modifier) {
 internal fun ProposalCard(store: Store, proposal: InstructionProposal) {
     val colors = MyTheme.colors
     val openConversation = LocalOpenConversation.current
+    val state by store.state.collectAsState()
+    val inArtefacts = state.artefactsApp?.inUse == true
     var declining by remember(proposal.id) { mutableStateOf(false) }
     var note by remember(proposal.id) { mutableStateOf("") }
     val entries = remember(proposal.id, proposal.baseText, proposal.text) { proposalDiff(proposal.baseText, proposal.text) }
@@ -100,7 +103,7 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal) {
 
             ProposalDiff(entries)
 
-            if (proposal.outOfDate) {
+            if (proposal.outOfDate && !inArtefacts) {
                 Label(
                     "The instructions changed after this edit was proposed, so it cannot be approved as it is. Decline it, or ask the agent to propose it again on the current text.",
                     style = Tokens.Type.Meta,
@@ -109,9 +112,9 @@ internal fun ProposalCard(store: Store, proposal: InstructionProposal) {
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
-                if (proposal.outOfDate) {
+                if (proposal.outOfDate && !inArtefacts) {
                     MyButton({ store.act { store.declineInstructionProposal(proposal, null, redo = true) } }, text = "Ask the agent to redo", variant = ButtonVariant.Primary, description = "Decline the out of date edit and ask the agent to propose it again")
-                } else {
+                } else if (!inArtefacts) {
                     MyButton({ store.act { store.approveInstructionProposal(proposal) } }, text = "Approve", icon = MyIcon.Check, variant = ButtonVariant.Primary, description = "Approve the proposed edit to the ${proposal.layerName} instructions")
                 }
 

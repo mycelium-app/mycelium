@@ -53,7 +53,8 @@ fun ArtefactViewer(
     val colors = MyTheme.colors
     val appearance = LocalAppearance.current
     val accent = if (appearance.accent == Accent.System) "neutral" else appearance.accent.name.lowercase()
-    val url = artifactOpenUrl(store.api.baseUrl, artifact, dark = appearance.dark, accent = accent)
+    val inArtefacts = artifact.openUrl
+    val url = inArtefacts ?: artifactOpenUrl(store.api.baseUrl, artifact, dark = appearance.dark, accent = accent)
     val token = platform.loadConnection()?.token
     val allArtifacts by store.state.map { it.artifacts }.collectAsState(emptyMap())
     var choosingDesignSystem by remember(artifact.id) { mutableStateOf(false) }
@@ -90,7 +91,7 @@ fun ArtefactViewer(
 
             Label(artifactKindName(artifact.kind), style = Tokens.Type.Meta, color = colors.textMuted, maxLines = 1)
 
-            if (artifact.kind == ArtifactKinds.Design) {
+            if (artifact.kind == ArtifactKinds.Design && inArtefacts == null) {
                 val systemName = allArtifacts.values.firstOrNull { it.id == artifact.designSystemId }?.title ?: "None"
 
                 MyButton({ choosingDesignSystem = true }, text = systemName, icon = MyIcon.Palette, description = "Design system: $systemName", size = ButtonSize.Sm, muted = true)
@@ -104,7 +105,9 @@ fun ArtefactViewer(
             }
         }
 
-        if (artifact.kind == ArtifactKinds.Markdown) {
+        if (inArtefacts != null) {
+            ArtefactsView(platform, inArtefacts, Modifier.weight(1f).fillMaxWidth())
+        } else if (artifact.kind == ArtifactKinds.Markdown) {
             val blocks by produceState<List<MarkdownBlock>?>(null, artifact.id, artifact.latestVersion) {
                 value = store.artifactContent(artifact)?.let { parsedMarkdown(it.decodeToString()) }
             }

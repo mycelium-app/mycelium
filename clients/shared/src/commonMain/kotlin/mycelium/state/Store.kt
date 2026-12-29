@@ -63,6 +63,7 @@ import mycelium.api.newClientId
 import mycelium.api.reusingIdAfterDroppedConnection
 import mycelium.api.RemoteImageResult
 import mycelium.api.Artifact
+import mycelium.api.ArtefactsApp
 import mycelium.api.ArtifactAccessRequest
 import mycelium.api.CreateArtifactRequest
 import mycelium.api.PatchArtifactRequest
@@ -324,6 +325,7 @@ class Store(
 
     private suspend fun refreshOverStream() = coroutineScope {
         launch { refreshExperiments() }
+        launch { loadArtefactsApp() }
         launch { wellness.load() }
         launch { speech.load() }
 
@@ -426,6 +428,16 @@ class Store(
 
         if (message is StreamMessage.ErrorReportingChanged) {
             act { refreshErrorReporting() }
+        }
+
+        if (message is StreamMessage.ArtefactsAppChanged) {
+            act {
+                refreshArtefactsApp()
+
+                if (state.value.artefactsApp?.moving != true) {
+                    refreshArtifacts()
+                }
+            }
         }
 
         announceFinished(before, message)
@@ -1790,6 +1802,40 @@ class Store(
         }
 
         mutableState.update { it.copy(pendingJoins = it.pendingJoins - userCode) }
+    }
+
+    private suspend fun loadArtefactsApp() {
+        try {
+            refreshArtefactsApp()
+
+            if (state.value.artefactsApp?.inUse == true) {
+                refreshArtifacts()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun refreshArtefactsApp() {
+        val app = api.artefactsApp()
+
+        mutableState.update { it.copy(artefactsApp = app) }
+    }
+
+    suspend fun changeArtefactsApp(shown: (ArtefactsApp) -> ArtefactsApp, send: suspend () -> Unit) {
+        val before = state.value.artefactsApp ?: return
+        val after = shown(before)
+
+        mutableState.update { it.copy(artefactsApp = after) }
+
+        try {
+            send()
+        } catch (failure: Exception) {
+            mutableState.update { if (it.artefactsApp == after) it.copy(artefactsApp = before) else it }
+
+            throw failure
+        }
     }
 
     suspend fun refreshArtifacts() {

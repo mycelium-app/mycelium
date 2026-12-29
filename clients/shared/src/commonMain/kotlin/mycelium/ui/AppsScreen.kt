@@ -67,7 +67,7 @@ internal fun DeleteAppDialog(name: String, address: String?, repository: String?
     val stops = address?.let { " ${addressLabel(it)} stops answering." }.orEmpty()
     val code = repository?.let { " The code in ${addressLabel(it)} stays." } ?: " The code stays in git."
 
-    ConfirmDialog("Delete $name?", "Stops it and removes it, its deployments and its environment from Coolify.$stops$code", "Delete app", onDismiss, onConfirm)
+    ConfirmDialog("Delete $name?", "Stops it and removes it, its deployments and its environment from Coolify.$stops$code", "Delete app", onDismiss, onConfirm = onConfirm)
 }
 
 @Composable

@@ -108,8 +108,8 @@ private val waitingToSend = Regex("^Waiting for the person to approve sending th
 private val waitingToStart = Regex("^Waiting for the person to approve starting .+ \\(proposal ([0-9a-fA-F-]{36})\\)\\.")
 private val waitingForApiAccess = Regex("^Waiting for the person to approve API access \\(request ([0-9a-fA-F-]{36})\\)\\.$")
 private val waitingForSshAccess = Regex("^Waiting for the person to approve SSH access to (.+?) \\(request ([0-9a-fA-F-]{36})\\)\\.$")
-private val createdArtifact = Regex("^Created (\\S+) \"(.*)\" \\(artifact ([^,)\\s]+), version (\\d+)\\)\\.$")
-private val updatedArtifact = Regex("^Updated \"(.*)\" to version (\\d+)\\.$")
+private val createdArtifact = Regex("^Created (\\S+) \"(.*)\" \\((?:artifact|artefact) ([^,)\\s]+), version (\\d+)\\)\\.$")
+private val updatedArtifact = Regex("^(?:Updated|Saved) \"(.*)\" (?:to|as) version (\\d+)\\.$")
 private val savedVersion = Regex("version (\\d+)")
 private val proposedSchedule = Regex("proposed \\((.+), ([^,]+)\\)\\.")
 

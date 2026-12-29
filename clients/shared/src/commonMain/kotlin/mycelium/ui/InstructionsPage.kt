@@ -306,7 +306,7 @@ private fun PageProposal(store: Store, state: AppState, layer: String, proposal:
 }
 
 @Composable
-internal fun InstructionsPageCard(page: KnowledgePageRef, onOpen: () -> Unit, change: (@Composable () -> Unit)? = null) {
+internal fun InstructionsPageCard(page: KnowledgePageRef, onOpen: () -> Unit, change: (@Composable () -> Unit)? = null, inArtefacts: Boolean = false) {
     val colors = MyTheme.colors
 
     FlowRow(Modifier.fillMaxWidth().background(colors.bgPanel, ControlShape).padding(horizontal = Tokens.Space.S3, vertical = Tokens.Space.S2), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -320,7 +320,12 @@ internal fun InstructionsPageCard(page: KnowledgePageRef, onOpen: () -> Unit, ch
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.CenterVertically) {
-            MyButton(onOpen, text = "Open", muted = true, description = "Open the ${page.title} instructions")
+            if (inArtefacts) {
+                MyButton(onOpen, text = "Open in Artefacts", icon = MyIcon.External, variant = ButtonVariant.Outline, description = "Open the ${page.title} instructions in Artefacts")
+            } else {
+                MyButton(onOpen, text = "Open", muted = true, description = "Open the ${page.title} instructions")
+            }
+
             change?.invoke()
         }
     }

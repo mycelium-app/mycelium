@@ -4,6 +4,10 @@ Design proposal, 2026-10-23. Covers the PLAN.md items "Sovereign artefacts" and 
 
 An artefact is something an agent makes for a person to look at, keep and come back to: a page, a document, a deck, an image, a file. Mycelium stores it, versions it and serves it from its own origin. Nothing depends on a third-party host. The guidance agents read and the page runtime are written for Mycelium. Neither copies Anthropic's artefact skills or prompts.
 
+## Moving to Mycelium Artefacts
+
+Settings, Mycelium Next Migration connects Mycelium to an Artefacts server and moves your artefacts, knowledge pages, instructions and public links there. While it is in use, agents and the Artefacts tab use Artefacts, and Mycelium's own copies are read-only. "Go back to Mycelium's copies" returns to them. Changes made in Artefacts since the move stay there.
+
 ## Decisions (operator, 2026-10-23)
 
 These override anything below that disagrees.

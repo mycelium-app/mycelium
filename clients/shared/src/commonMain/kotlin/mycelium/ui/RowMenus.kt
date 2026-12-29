@@ -90,14 +90,14 @@ fun BackButton(to: String, onClick: () -> Unit, modifier: Modifier = Modifier, s
 }
 
 @Composable
-fun ConfirmDialog(title: String, detail: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun ConfirmDialog(title: String, detail: String, confirm: String, onDismiss: () -> Unit, variant: ButtonVariant = ButtonVariant.Danger, onConfirm: () -> Unit) {
     Dialog(onDismiss = onDismiss) {
         Label(title, Modifier.semantics { heading() }, Tokens.Type.Title)
         Label(detail, style = Tokens.Type.Meta, color = MyTheme.colors.textMuted)
 
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2, Alignment.End), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S2)) {
             MyButton(onDismiss, text = "Cancel", muted = true)
-            MyButton(onConfirm, text = confirm, variant = ButtonVariant.Danger)
+            MyButton(onConfirm, text = confirm, variant = variant)
         }
     }
 }

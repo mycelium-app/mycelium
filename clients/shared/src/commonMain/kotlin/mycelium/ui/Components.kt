@@ -1288,7 +1288,7 @@ fun ErrorSummary(modifier: Modifier = Modifier, content: @Composable ColumnScope
 }
 
 @Composable
-fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, actions: (@Composable RowScope.() -> Unit)? = null) {
+fun ErrorBanner(message: String, onDismiss: (() -> Unit)?, modifier: Modifier = Modifier, detail: String? = null, actions: (@Composable RowScope.() -> Unit)? = null) {
     val colors = MyTheme.colors
 
     Column(
@@ -1308,7 +1308,10 @@ fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modifier = Mod
                 Label(message, style = Tokens.Type.Meta)
                 detail?.let { Label(it, style = Tokens.Type.Meta, color = colors.textMuted) }
             }
-            MyButton(onDismiss, icon = MyIcon.Close, description = "Dismiss", size = ButtonSize.Sm, muted = true)
+
+            if (onDismiss != null) {
+                MyButton(onDismiss, icon = MyIcon.Close, description = "Dismiss", size = ButtonSize.Sm, muted = true)
+            }
         }
 
         if (actions != null) {

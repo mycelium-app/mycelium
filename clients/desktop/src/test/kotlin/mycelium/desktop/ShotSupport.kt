@@ -17,13 +17,13 @@ import kotlin.test.assertTrue
 private val ShotsFolder = File("/tmp/mycelium-build-flag-adopt/shots")
 
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.saveShot(name: String) {
+internal fun ComposeUiTest.saveShot(name: String, folder: File = ShotsFolder) {
     waitForIdle()
     val bitmap = onAllNodes(isRoot()).onLast().captureToImage().asSkiaBitmap()
     val bytes = org.jetbrains.skia.Image.makeFromBitmap(bitmap).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes
 
-    ShotsFolder.mkdirs()
-    File(ShotsFolder, "$name.png").writeBytes(bytes)
+    folder.mkdirs()
+    File(folder, "$name.png").writeBytes(bytes)
 }
 
 @OptIn(ExperimentalTestApi::class)

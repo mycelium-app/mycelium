@@ -51,6 +51,7 @@ enum class ArtifactPreview { Snapshot, Text, Picture, Icon }
 const val PreviewLines = 12
 
 fun artifactPreview(artifact: Artifact): ArtifactPreview = when {
+    artifact.openUrl != null -> if (artifact.thumbnailVersion != null) ArtifactPreview.Snapshot else ArtifactPreview.Icon
     artifact.kind == ArtifactKinds.Markdown -> ArtifactPreview.Text
     artifact.kind == ArtifactKinds.File && artifact.mediaType?.startsWith("image/") == true -> ArtifactPreview.Picture
     artifact.thumbnailVersion != null -> ArtifactPreview.Snapshot

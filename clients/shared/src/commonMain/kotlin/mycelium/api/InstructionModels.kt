@@ -36,6 +36,7 @@ data class InstructionLayer(
     val path: String? = null,
     val text: String = "",
     val version: InstructionVersion? = null,
+    @SerialName("artefacts_url") val artefactsUrl: String? = null,
 )
 
 @Serializable
@@ -50,6 +51,8 @@ data class Instructions(
     val source: InstructionSource? = null,
     val revision: String? = null,
     val layers: List<InstructionLayer> = emptyList(),
+    @SerialName("follows_artefacts") val followsArtefacts: Boolean = false,
+    @SerialName("received_at") val receivedAt: String? = null,
 )
 
 @Serializable

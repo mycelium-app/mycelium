@@ -99,6 +99,7 @@ data class AppState(
     val removedMemories: Set<String> = emptySet(),
     val memoryRevision: Int = 0,
     val integrationsRevision: Int = 0,
+    val artefactsApp: mycelium.api.ArtefactsApp? = null,
     val watchesRevision: Map<String, Int> = emptyMap(),
     val forgeRevision: Int = 0,
     val errorReportingRevision: Int = 0,
@@ -212,6 +213,8 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.WalkthroughChanged -> state.copy(walkthroughs = state.walkthroughs + (message.walkthrough.conversationId to message.walkthrough))
 
     is StreamMessage.WalkthroughNotesChanged -> state
+
+    is StreamMessage.ArtefactsAppChanged -> state
 
     is StreamMessage.MoveChanged -> state.copy(moves = state.moves + (message.progress.conversationId to message.progress))
 
