@@ -963,13 +963,23 @@ async fn fail_conversations_without_a_session(state: &AppState, node_id: Uuid, a
     Ok(())
 }
 
+fn model_option(config_options: Option<&Value>) -> Option<&Value> {
+    config_options.and_then(Value::as_array).into_iter().flatten().find(|option| option["id"] == "model" || option["category"] == "model")
+}
+
+fn running_model<'a>(models: Option<&'a Value>, config_options: Option<&'a Value>) -> Option<&'a str> {
+    match models {
+        Some(models) => models["currentModelId"].as_str(),
+        None => model_option(config_options).and_then(|option| option["currentValue"].as_str()),
+    }
+}
+
 fn reported_models(models: Option<&Value>, config_options: Option<&Value>) -> Vec<HarnessModel> {
     let advertised = models.and_then(|models| models["availableModels"].as_array()).into_iter().flatten().filter_map(|model| Some(HarnessModel { id: model["modelId"].as_str()?.to_string(), name: model["name"].as_str().unwrap_or_else(|| model["modelId"].as_str().unwrap_or_default()).to_string() }));
     let mut found: Vec<HarnessModel> = advertised.collect();
 
     if found.is_empty() {
-        let option = config_options.and_then(Value::as_array).into_iter().flatten().find(|option| option["id"] == "model" || option["category"] == "model");
-        let choices = option.and_then(|option| option["options"].as_array()).into_iter().flatten();
+        let choices = model_option(config_options).and_then(|option| option["options"].as_array()).into_iter().flatten();
         found = choices.filter_map(|choice| Some(HarnessModel { id: choice["value"].as_str()?.to_string(), name: choice["name"].as_str().unwrap_or_else(|| choice["value"].as_str().unwrap_or_default()).to_string() })).collect();
     }
 
@@ -1038,7 +1048,7 @@ async fn session_started(state: &AppState, node_id: Uuid, conversation_id: Uuid,
     };
 
     let mode = modes.as_ref().and_then(|modes| modes["currentModeId"].as_str()).map(str::to_string);
-    let model = models.as_ref().and_then(|models| models["currentModelId"].as_str()).map(str::to_string);
+    let model = running_model(models.as_ref(), config_options.as_ref()).map(str::to_string);
     let models_value = models.clone();
     let config_value = config_options.clone();
     let options = json!({"modes": modes, "models": models, "config_options": config_options});

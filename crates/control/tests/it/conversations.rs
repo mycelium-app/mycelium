@@ -2813,6 +2813,23 @@ async fn a_resumed_session_on_another_model_is_changed_back_without_stopping_the
 }
 
 #[tokio::test]
+async fn an_agent_that_offers_models_as_a_setting_is_asked_again_for_the_chosen_model_when_it_starts_on_another() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "model": "sonnet"}))).await;
+    let id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    link.expect_start_session().await;
+
+    let options = json!([{"id": "model", "category": "model", "currentValue": "opus", "options": [{"value": "opus", "name": "Opus"}, {"value": "sonnet", "name": "Sonnet"}]}]);
+    link.send(NodeToControl::SessionStarted { conversation_id: id, acp_session_id: "acp-1".into(), modes: None, models: None, config_options: Some(options) }).await;
+
+    match link.next().await {
+        ControlToNode::SetConfig { model, .. } => assert_eq!(model.as_deref(), Some("sonnet")),
+        other => panic!("expected set_config, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn a_chat_closed_to_make_room_is_told_only_when_background_work_stopped_with_it() {
     let server = Server::start().await;
     let mut link = server.online_node("laptop").await;

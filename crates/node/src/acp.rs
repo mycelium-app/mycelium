@@ -81,6 +81,8 @@ pub struct SessionSnapshot {
     modes_advertised: bool,
     models_advertised: bool,
     config_advertised: bool,
+    #[serde(default)]
+    model_option: Option<String>,
     history_loading: bool,
     unanswered_requests: HashMap<String, Value>,
     permissions: HashMap<String, Value>,
@@ -120,6 +122,7 @@ pub struct SessionState {
     modes_advertised: bool,
     models_advertised: bool,
     config_advertised: bool,
+    model_option: Option<String>,
     history_loading: bool,
     requested_session_id: Option<String>,
     queued_prompts: VecDeque<(Uuid, String, Vec<PromptAttachment>)>,
@@ -208,6 +211,7 @@ impl SessionState {
             modes_advertised: false,
             models_advertised: false,
             config_advertised: false,
+            model_option: None,
             history_loading: false,
             requested_session_id: None,
             queued_prompts: VecDeque::new(),
@@ -234,6 +238,7 @@ impl SessionState {
         state.modes_advertised = snapshot.modes_advertised;
         state.models_advertised = snapshot.models_advertised;
         state.config_advertised = snapshot.config_advertised;
+        state.model_option = snapshot.model_option;
         state.history_loading = snapshot.history_loading;
         state.unanswered_requests = snapshot.unanswered_requests;
         state.permissions = snapshot.permissions;
@@ -259,6 +264,7 @@ impl SessionState {
             modes_advertised: self.modes_advertised,
             models_advertised: self.models_advertised,
             config_advertised: self.config_advertised,
+            model_option: self.model_option.clone(),
             history_loading: self.history_loading,
             unanswered_requests: self.unanswered_requests.clone(),
             permissions: self.permissions.clone(),
@@ -473,9 +479,9 @@ impl SessionState {
         }
 
         if let Some(model) = model
-            && self.models_advertised
+            && (self.models_advertised || self.model_option.is_some())
         {
-            actions.push(self.outgoing_request("session/set_model", json!({"sessionId": session_id, "modelId": model})));
+            actions.push(self.model_request(&session_id, &model));
         }
 
         if let Some(options) = config
@@ -487,6 +493,13 @@ impl SessionState {
         }
 
         actions
+    }
+
+    fn model_request(&mut self, session_id: &str, model: &str) -> Action {
+        match self.model_option.clone() {
+            Some(config_id) => self.outgoing_request("session/set_config_option", json!({"sessionId": session_id, "configId": config_id, "value": model})),
+            None => self.outgoing_request("session/set_model", json!({"sessionId": session_id, "modelId": model})),
+        }
     }
 
     fn advance(&mut self) -> Vec<Action> {
@@ -511,7 +524,7 @@ impl SessionState {
 
         if let Some(session_id) = self.session_id.clone() {
             if let Some(model) = self.wanted_model.take() {
-                actions.push(self.outgoing_request("session/set_model", json!({"sessionId": session_id, "modelId": model})));
+                actions.push(self.model_request(&session_id, &model));
             }
 
             while !self.has_open_turn() && !self.pending.values().any(|pending| matches!(pending, Pending::SetModel(_))) && let Some((prompt_id, text, attachments)) = self.queued_prompts.pop_front() {
@@ -624,7 +637,7 @@ impl SessionState {
                 "session/set_config_option" => {
                     let config_id = frame.pointer("/params/configId").and_then(Value::as_str).unwrap_or_default().to_string();
                     let value = frame.pointer("/params/value").map(|value| value.as_str().map_or_else(|| value.to_string(), str::to_string)).unwrap_or_default();
-                    Pending::SetConfig(config_id, value)
+                    if self.model_option.as_ref() == Some(&config_id) { Pending::SetModel(value) } else { Pending::SetConfig(config_id, value) }
                 }
                 _ => Pending::Other,
             };
@@ -820,25 +833,38 @@ impl SessionState {
     fn session_ready(&mut self, session_id: String, result: &Value) -> Vec<Action> {
         let modes = result.get("modes").and_then(non_empty);
         let mut models = result.get("models").and_then(non_empty);
-        let config_options = result.get("configOptions").and_then(non_empty);
+        let mut config_options = result.get("configOptions").and_then(non_empty);
+        let config_advertised = config_options.is_some();
+        let mut model_option = config_options.as_mut().filter(|_| models.is_none()).and_then(model_option_of);
 
         self.modes_advertised = modes.is_some();
         self.models_advertised = models.is_some();
-        self.config_advertised = config_options.is_some();
+        self.config_advertised = config_advertised;
+        self.model_option = model_option.as_ref().and_then(|option| option["id"].as_str()).map(str::to_string);
         self.session_id = Some(session_id.clone());
-        self.current_model = models.as_ref().and_then(|models| models.get("currentModelId")).and_then(Value::as_str).map(str::to_string);
+        self.current_model = models.as_ref().and_then(|models| models.get("currentModelId")).or_else(|| model_option.as_ref().and_then(|option| option.get("currentValue"))).and_then(Value::as_str).map(str::to_string);
         self.current_mode = modes.as_ref().and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).map(str::to_string);
 
-        if let (Some(models), Some(wanted)) = (models.as_mut(), self.plan.as_ref().and_then(|plan| plan.model.clone()))
-            && self.current_model.as_ref() != Some(&wanted)
-            && models["availableModels"].as_array().is_some_and(|offered| offered.iter().any(|model| model["modelId"] == wanted))
-        {
-            models["currentModelId"] = json!(wanted);
-            self.wanted_model = Some(wanted);
+        if let Some(wanted) = self.plan.as_ref().and_then(|plan| plan.model.clone()).filter(|wanted| self.current_model.as_ref() != Some(wanted)) {
+            if let Some(models) = models.as_mut().filter(|models| models["availableModels"].as_array().is_some_and(|offered| offered.iter().any(|model| model["modelId"] == wanted))) {
+                models["currentModelId"] = json!(wanted);
+                self.wanted_model = Some(wanted);
+            } else if let Some(option) = model_option.as_mut().filter(|option| offers_value(&option["options"], &wanted)) {
+                option["currentValue"] = json!(wanted);
+                self.wanted_model = Some(wanted);
+            }
         }
 
         vec![Action::Started(NodeToControl::SessionStarted { conversation_id: self.conversation_id, acp_session_id: session_id, modes, models, config_options })]
     }
+}
+
+fn model_option_of(config_options: &mut Value) -> Option<&mut Value> {
+    config_options.as_array_mut()?.iter_mut().find(|option| option["id"] == "model" || option["category"] == "model")
+}
+
+fn offers_value(options: &Value, wanted: &str) -> bool {
+    options.as_array().is_some_and(|options| options.iter().any(|option| option["value"] == wanted || offers_value(&option["options"], wanted)))
 }
 
 fn without_full_stop(message: &str) -> &str {
@@ -1127,6 +1153,40 @@ mod tests {
         assert!(ready.iter().any(|action| matches!(action, Action::Started(NodeToControl::SessionStarted { models: Some(models), .. }) if models["currentModelId"] == "fable")));
         assert_eq!((chosen.len(), &chosen[0]["method"], &chosen[0]["params"]["modelId"]), (1, &json!("session/set_model"), &json!("fable")));
         assert_eq!((answered.len(), &answered[0]["method"]), (1, &json!("session/prompt")));
+    }
+
+    #[test]
+    fn the_first_prompt_waits_for_the_chosen_model_when_the_agent_offers_models_as_a_setting() {
+        let start = plan(None).map(|plan| StartPlan { model: Some("sonnet".into()), ..plan });
+        let mut state = SessionState::new(conversation(), start, 0);
+        state.on_live();
+        state.on_command(Command::Prompt { prompt_id: Uuid::from_u128(1), text: "go".into(), attachments: vec![] });
+        state.on_entry(1, Direction::In, json!({"jsonrpc": "2.0", "id": 1, "result": {}}));
+
+        let ready = state.on_entry(2, Direction::In, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": [{"id": "model", "category": "model", "currentValue": "opus", "options": [{"value": "opus"}, {"value": "sonnet"}]}]}}));
+        let chosen = sent_frames(&ready);
+        let answered = sent_frames(&state.on_entry(3, Direction::In, json!({"jsonrpc": "2.0", "id": 3, "result": {}})));
+
+        assert!(ready.iter().any(|action| matches!(action, Action::Started(NodeToControl::SessionStarted { config_options: Some(options), .. }) if options[0]["currentValue"] == "sonnet")));
+        assert_eq!(chosen.len(), 1);
+        assert_eq!(chosen[0]["method"], "session/set_config_option");
+        assert_eq!(chosen[0]["params"], json!({"sessionId": "s1", "configId": "model", "value": "sonnet"}));
+        assert_eq!((answered.len(), &answered[0]["method"]), (1, &json!("session/prompt")));
+    }
+
+    #[test]
+    fn a_model_switched_mid_chat_uses_the_agents_model_setting_and_a_refusal_names_the_model() {
+        let mut state = SessionState::new(conversation(), plan(None), 0);
+        started(&mut state, json!({"sessionId": "s1", "configOptions": [{"id": "model", "category": "model", "currentValue": "opus", "options": [{"value": "opus"}]}]}));
+
+        let frames = sent_frames(&state.on_command(Command::SetConfig { mode: None, model: Some("sonnet".into()), config: None }));
+        let refused = state.on_entry(4, Direction::In, refusal(3));
+
+        assert_eq!(frames[0]["params"], json!({"sessionId": "s1", "configId": "model", "value": "sonnet"}));
+        let [NodeToControl::SessionNotice { setting, requested, current, .. }] = &notices(&refused)[..] else {
+            panic!("expected one notice, got {refused:?}");
+        };
+        assert_eq!((setting.as_str(), requested.as_str(), current.as_deref()), ("model", "sonnet", Some("opus")));
     }
 
     #[test]
