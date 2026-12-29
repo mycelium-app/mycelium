@@ -974,7 +974,7 @@ async fn a_subagent_the_overseer_starts_in_a_folder_without_a_group_takes_the_gr
 }
 
 #[tokio::test]
-async fn a_chat_model_subagent_the_overseer_starts_takes_the_group_of_the_overseers_folder_and_is_on_the_graph() {
+async fn a_chat_model_subagent_the_overseer_starts_takes_the_group_of_the_overseers_folder_and_can_be_resumed() {
     let mut swarm = swarm().await;
     let (_, overseer_chat) = swarm.overseer("Overseer").await;
     let provider = add_openai(&swarm.server, &serve(fake_openai(None).0).await, None).await;
@@ -990,6 +990,11 @@ async fn a_chat_model_subagent_the_overseer_starts_takes_the_group_of_the_overse
         graph["agents"].as_array().unwrap().iter().any(|agent| agent["id"] == json!(subagent) && agent["group_id"] == json!(swarm.slop)).then_some(())
     })
     .await;
+    eventually("the subagent to finish its turn", || async { (swarm.server.conversation(subagent).await["status"] == "review").then_some(()) }).await;
+
+    let resumed = swarm.call(overseer_chat, "swarm_resume_agent", json!({"conversation": subagent.to_string(), "message": "Add yesterday as well", "reason": "Idle with work left"})).await;
+
+    assert_eq!((resumed["isError"].clone(), text(&resumed).as_str()), (json!(false), "Resumed Summarise the board. The resume is on the swarm board."), "{resumed}");
 }
 
 #[tokio::test]
@@ -1345,4 +1350,41 @@ async fn only_the_overseer_resumes_and_never_an_agent_in_a_group_that_is_off() {
     let off = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
 
     assert_eq!((off["isError"].clone(), text(&off).as_str()), (json!(true), "Nothing changed. Triage atlas is not in a group that is on in the Swarm."), "{off}");
+}
+
+#[tokio::test]
+async fn resuming_an_agent_whose_node_is_offline_says_so_and_queues_nothing() {
+    let swarm = idle_agent_saying("Next is the atlas release notes.").await;
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let node = swarm.link.id;
+    drop(swarm.link);
+    eventually("the node to go offline", || async {
+        let (_, nodes) = swarm.server.user.json(swarm.server.user.get("/api/v1/nodes")).await;
+
+        nodes.as_array().unwrap().iter().any(|listed| listed["id"] == json!(node) && listed["online"] == false).then_some(())
+    })
+    .await;
+
+    let refused = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), "Nothing changed. This node is offline. Start it, then try again."), "{refused}");
+    assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 0);
+    let (_, board) = swarm.server.user.json(swarm.server.user.get("/api/v1/swarm/posts")).await;
+    assert!(!board.to_string().contains("Resumed Triage atlas"), "{board}");
+}
+
+#[tokio::test]
+async fn a_resume_that_still_waits_in_the_agents_queue_is_not_queued_again() {
+    let swarm = idle_agent_saying("Next is the atlas release notes.").await;
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let paused = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_pause_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Budget"})).await;
+    assert_eq!(paused["isError"], json!(false), "{paused}");
+    let first = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
+    assert_eq!(first["isError"], json!(false), "{first}");
+    assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 1);
+
+    let second = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "message": "Write the notes", "reason": "Still idle"})).await;
+
+    assert_eq!((second["isError"].clone(), text(&second).as_str()), (json!(true), "Nothing changed. A message from you to Triage atlas is already waiting."), "{second}");
+    assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 1);
 }

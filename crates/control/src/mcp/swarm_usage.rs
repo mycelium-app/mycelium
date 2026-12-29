@@ -147,6 +147,11 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
                 return Ok(nothing(&format!("{title} is not in a group that is on in the Swarm.")));
             };
+            let needs_node = sqlx::query_scalar::<_, Option<Uuid>>("select case when agent <> $2 then node_id end from conversations where id = $1").bind(target_id).bind(crate::chats::CHAT_AGENT).fetch_one(&state.pool).await?;
+
+            if needs_node.is_some_and(|node_id| !state.hub.is_online(node_id)) {
+                return Ok(nothing(crate::nodes::node_offline().message()));
+            }
 
             match agent.status {
                 "working" => return Ok(nothing(&format!("{} is working.", agent.name))),
@@ -156,6 +161,23 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                     }
                 }
                 _ => {
+                    let already_waiting = sqlx::query_scalar::<_, bool>(
+                        "select exists (
+                             select 1 from message_proposals p join conversations sender on sender.id = p.conversation_id
+                             where p.target_id = $2 and sender.assistant_id = (select assistant_id from conversations where id = $1)
+                               and ((p.state = 'proposed' and p.messenger_id is not null)
+                                 or (p.state = 'sent' and exists (select 1 from queued_prompts q where q.conversation_id = p.target_id and position(':\n\n' || p.message in q.text) > 0)))
+                         )",
+                    )
+                    .bind(overseer)
+                    .bind(target_id)
+                    .fetch_one(&state.pool)
+                    .await?;
+
+                    if already_waiting {
+                        return Ok(nothing(&format!("A message from you to {} is already waiting.", agent.name)));
+                    }
+
                     let message = match (field("message"), agent.stall.latest_result.as_deref()) {
                         (Some(message), _) => message.to_string(),
                         (None, Some(latest)) => format!("Carry on with the work named in your latest result:\n\n{latest}"),
