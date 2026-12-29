@@ -11,6 +11,7 @@ mod action_items;
 mod activity;
 mod activity_sweep;
 mod api_access;
+mod artefacts_export;
 mod artifacts;
 mod artifact_kinds;
 mod dashboards;
@@ -817,6 +818,9 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/projects/{id}/pulls/{number}/workspace", post(pulls::start_workspace))
         .route("/api/v1/imports", get(imports::list).post(imports::create))
         .route("/api/v1/imports/jobs", get(imports::jobs))
+        .route("/api/v1/export", get(artefacts_export::export))
+        .route("/api/v1/export/files/{sha256}", get(artefacts_export::export_file))
+        .route("/api/v1/export/read-only", get(artefacts_export::read_only).put(artefacts_export::set_read_only))
         .route("/api/v1/indexing", get(search::indexing))
         .route("/api/v1/search", get(search::search))
         .route("/api/v1/stream", get(stream::connect))

@@ -109,9 +109,10 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
                 return Ok(ToolReply::text("Nothing was proposed. A proposal belongs to a conversation, and this call did not come from one.", true));
             };
 
-            match instruction_proposals::propose(state, conversation_id, field("layer"), base_revision, text, reason).await? {
-                Ok(proposal) => ToolReply::text(&format!("Proposal {} made for the {} instructions. It waits for the person to approve it in Settings, Instructions. If they decline it, the reason arrives here as a message.", proposal.id, proposal.layer_name), false),
-                Err(message) => ToolReply::text(&message, true),
+            match instruction_proposals::propose(state, conversation_id, field("layer"), base_revision, text, reason).await {
+                Ok(Ok(proposal)) => ToolReply::text(&format!("Proposal {} made for the {} instructions. It waits for the person to approve it in Settings, Instructions. If they decline it, the reason arrives here as a message.", proposal.id, proposal.layer_name), false),
+                Ok(Err(message)) => ToolReply::text(&message, true),
+                Err(error) => ToolReply::text(error.message(), true),
             }
         }
     })

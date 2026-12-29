@@ -175,8 +175,12 @@ fun ApproveScreen(api: MyceliumApi, code: String, returnTo: String?, onReturn: (
             error = attempt {
                 if (approve) api.approveDevice(code) else api.denyDevice(code)
                 val signingInApp = pending?.kind == DeviceKind.Client
+                val exporting = pending?.kind == DeviceKind.Export
+                val label = pending?.label.orEmpty()
                 outcome = when {
+                    !approve && exporting -> "Denied. $label cannot read your data."
                     !approve -> "Denied. The machine will not be connected."
+                    exporting -> "Approved. You can close this page and go back to $label."
                     signingInApp -> "You can close this tab and return to Mycelium."
                     else -> "Approved. You can close this page and go back to the machine."
                 }
@@ -210,19 +214,27 @@ fun ApproveScreen(api: MyceliumApi, code: String, returnTo: String?, onReturn: (
                 device == null -> Label("Loading the request", color = colors.textMuted)
 
                 else -> {
-                    val subject = if (device.kind == DeviceKind.Node) device.label else "${device.label} (desktop app)"
+                    val exporting = device.kind == DeviceKind.Export
+                    val subject = if (device.kind == DeviceKind.Node || exporting) device.label else "${device.label} (desktop app)"
 
-                    Label("Approve $subject?", Modifier.semantics { heading() }, Tokens.Type.Display)
+                    if (exporting) {
+                        Label("Let $subject read your data?", Modifier.semantics { heading() }, Tokens.Type.Display)
+                        Label("The app at ${device.hostname} will be able to read all your artefacts, knowledge pages and instructions, and make them read-only in Mycelium. Its access ends after 24 hours.")
+                    } else {
+                        Label("Approve $subject?", Modifier.semantics { heading() }, Tokens.Type.Display)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
-                        Label("Check this code matches the one on the machine", style = Tokens.Type.MetaStrong, color = colors.textMuted)
-                        Label(device.userCode, style = Tokens.Type.CodeLarge)
+                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                            Label("Check this code matches the one on the machine", style = Tokens.Type.MetaStrong, color = colors.textMuted)
+                            Label(device.userCode, style = Tokens.Type.CodeLarge)
+                        }
                     }
 
                     Column(Modifier.fillMaxWidth()) {
                         Hairline()
 
-                        for ((name, value) in listOf("Host" to device.hostname, "System" to "${device.os} ${device.arch}", "Address" to device.ip)) {
+                        val rows = if (exporting) listOf("Host" to device.hostname, "Address" to device.ip) else listOf("Host" to device.hostname, "System" to "${device.os} ${device.arch}", "Address" to device.ip)
+
+                        for ((name, value) in rows) {
                             Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), verticalAlignment = Alignment.CenterVertically) {
                                 Label(name, Modifier.width(Tokens.Size.ActionColumn / 2), color = colors.textMuted)
                                 Label(value)

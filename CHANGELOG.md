@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.217
+
+- The Artefacts app can import your artefacts, knowledge pages and instructions. You approve it on a screen that names the app's host, its access ends after 24 hours, and it can read nothing else.
+- Once Artefacts has imported them, artefacts, knowledge pages and instructions can be read-only in Mycelium. Settings, Import shows since when, and Allow changes here ends it. A change made while they are read-only is refused with "This has moved to Artefacts. Change it there."
+
 ## v0.34.216
 
 - A node stays online while the database is slow. The control plane keeps answering and pinging it while its events wait to be saved, and still saves them in order. Before, a database that stalled for a minute and a half could show nodes as offline.

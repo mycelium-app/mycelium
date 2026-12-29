@@ -20,7 +20,7 @@ pub async fn run_regularly(state: AppState) {
 }
 
 async fn copy_waiting(state: &AppState) -> ApiResult<()> {
-    let waiting = sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>("select owner, integration_id, collection_id from team_role_copies where retry_at <= now()").fetch_all(&state.pool).await?;
+    let waiting = sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>("select owner, integration_id, collection_id from team_role_copies where retry_at <= now() and not exists (select 1 from moved_to_artefacts where owner = team_role_copies.owner)").fetch_all(&state.pool).await?;
 
     for (owner, integration_id, collection_id) in waiting {
         if let Err(failure) = copy(state, owner, integration_id, &collection_id).await {

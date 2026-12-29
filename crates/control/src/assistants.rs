@@ -915,7 +915,9 @@ pub async fn copy_up(state: &AppState, owner: Uuid, node_id: Uuid, assistant_id:
         let removed_by_the_agent = stored.iter().filter(|(path, current, given)| !kept.contains(path) && given.as_deref() == Some(current.as_str()));
 
         for (path, _, _) in removed_by_the_agent {
-            sqlx::query("delete from assistant_files where assistant_id = $1 and path = $2").bind(assistant_id).bind(path).execute(&state.pool).await?;
+            if let Err(error) = sqlx::query("delete from assistant_files where assistant_id = $1 and path = $2").bind(assistant_id).bind(path).execute(&state.pool).await {
+                tracing::warn!("could not remove {path} from assistant {assistant_id}: {error}");
+            }
         }
     }
 

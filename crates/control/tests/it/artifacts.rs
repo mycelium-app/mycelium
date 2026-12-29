@@ -5,11 +5,11 @@ use mycelium_proto::link::{ControlToNode, GitCommand, NodeToControl};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const TOKEN: &str = "host-secret-0123456789abcdef";
+pub(crate) const TOKEN: &str = "host-secret-0123456789abcdef";
 const ISSUER: &str = "https://id.example.com";
 const PDF: [u8; 8] = [37, 80, 68, 70, 45, 49, 46, 55];
 
-async fn hosted() -> Server {
+pub(crate) async fn hosted() -> Server {
     Server::start_with(|config| {
         config.artifact_host_token = Some(TOKEN.into());
         config.oidc = Some(mycelium_control::OidcConfig { issuer: ISSUER.into(), client_id: "mycelium".into(), client_secret: None });
@@ -21,7 +21,7 @@ async fn create(client: &Client, body: Value) -> (u16, Value) {
     client.json(client.post("/api/v1/artifacts").json(&body)).await
 }
 
-async fn created(client: &Client, kind: &str, title: &str, content: &str) -> Value {
+pub(crate) async fn created(client: &Client, kind: &str, title: &str, content: &str) -> Value {
     let (status, artifact) = create(client, json!({"kind": kind, "title": title, "content": content})).await;
     assert_eq!(status, 201, "{artifact}");
 

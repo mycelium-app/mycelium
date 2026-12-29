@@ -20,6 +20,7 @@ use uuid::Uuid;
 pub const SCOPES: [&str; 6] = ["conversations:read", "conversations:write", "nodes:read", "settings:read", "assistants", FULL_SCOPE];
 
 const FULL_SCOPE: &str = "full";
+pub const EXPORT_SCOPE: &str = "artefacts:export";
 
 const DEFAULT_HOURS: i64 = 4;
 const MIN_HOURS: i64 = 1;
@@ -150,6 +151,8 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
     let method = request.method().clone();
     let path = request.uri().path().to_string();
     let route = request.extensions().get::<MatchedPath>().map(|matched| matched.as_str().to_string()).unwrap_or_else(|| request.uri().path().to_string());
+    let on_export_route = path == "/api/v1/export" || path.starts_with("/api/v1/export/");
+    let holds_export = scopes.iter().any(|granted| granted == EXPORT_SCOPE);
     let unreachable = match (bound_conversation, conversation_in(&path)) {
         (Some(bound), Some(asked)) if asked != bound => {
             let linked = conversation_connections::active(&state, owner, bound, asked).await.unwrap_or(false);
@@ -160,6 +163,9 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         _ => None,
     };
     let refusal = match unreachable {
+        _ if holds_export && !on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only export to Artefacts.")),
+        _ if holds_export => None,
+        _ if on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export to Artefacts.")),
         Some((bound, asked)) => {
             let reached = group_name(&state, bound).await;
             let target = group_name(&state, asked).await;

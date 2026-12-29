@@ -17,12 +17,12 @@ const GITHUB_TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
 const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
 
 #[derive(Default)]
-struct Repository {
-    files: HashMap<String, (String, String)>,
-    commits: u32,
+pub(crate) struct Repository {
+    pub(crate) files: HashMap<String, (String, String)>,
+    pub(crate) commits: u32,
     refuse_writes: bool,
     edit_before_next_write: Option<(String, String)>,
-    writes: u32,
+    pub(crate) writes: u32,
 }
 
 impl Repository {
@@ -35,7 +35,7 @@ impl Repository {
     }
 }
 
-type Shared = Arc<Mutex<Repository>>;
+pub(crate) type Shared = Arc<Mutex<Repository>>;
 
 fn commit_id(number: u32) -> String {
     format!("{number:040x}")
@@ -45,7 +45,7 @@ fn encode(text: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(text)
 }
 
-fn fake_github(shared: Shared) -> Router {
+pub(crate) fn fake_github(shared: Shared) -> Router {
     async fn read(State(shared): State<Shared>, Path((_, _, path)): Path<(String, String, String)>) -> Result<Json<Value>, StatusCode> {
         let repository = shared.lock().unwrap();
         let (text, commit) = repository.files.get(&path).ok_or(StatusCode::NOT_FOUND)?;
@@ -126,14 +126,14 @@ fn fake_gitlab(shared: Shared) -> Router {
         .with_state(shared)
 }
 
-async fn connect_forge(server: &Server, kind: &str, base: &str, token: &str) -> Uuid {
+pub(crate) async fn connect_forge(server: &Server, kind: &str, base: &str, token: &str) -> Uuid {
     let (status, forge) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": kind, "base_url": base, "token": token}))).await;
     assert_eq!(status, 201, "{forge}");
 
     forge["id"].as_str().unwrap().parse().unwrap()
 }
 
-async fn github_source(server: &Server, shared: Shared) -> Uuid {
+pub(crate) async fn github_source(server: &Server, shared: Shared) -> Uuid {
     let base = serve(fake_github(shared)).await;
     let forge_id = connect_forge(server, "github", &base, GITHUB_TOKEN).await;
     let (status, body) = server.user.json(server.user.put("/api/v1/instruction-source").json(&json!({"forge_id": forge_id, "repository": "slop/agents-md"}))).await;
@@ -156,7 +156,7 @@ async fn create_group(server: &Server, name: &str) -> Uuid {
     group["id"].as_str().unwrap().parse().unwrap()
 }
 
-async fn save(server: &Server, layer: &str, text: &str) -> (u16, Value) {
+pub(crate) async fn save(server: &Server, layer: &str, text: &str) -> (u16, Value) {
     server.user.json(server.user.put(&format!("/api/v1/instructions/{layer}")).json(&json!({"text": text}))).await
 }
 

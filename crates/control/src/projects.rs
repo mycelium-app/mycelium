@@ -605,7 +605,10 @@ pub async fn join_known_repositories(state: &AppState, node_id: Uuid) {
             let checkouts = sqlx::query_scalar::<_, i64>("select count(*) from project_checkouts where project_id = $1").bind(project_id).fetch_one(&state.pool).await?;
 
             if let Some(target) = target && checkouts == 1 {
-                sqlx::query("select merge_project($1, $2)").bind(project_id).bind(target.id).execute(&state.pool).await?;
+                let mut tx = state.pool.begin().await?;
+                sqlx::query("select set_config('mycelium.keeps_content', 'on', true)").execute(&mut *tx).await?;
+                sqlx::query("select merge_project($1, $2)").bind(project_id).bind(target.id).execute(&mut *tx).await?;
+                tx.commit().await?;
                 state.publish(Some(owner), StreamMessage::ProjectRemoved { project_id });
 
                 return publish_project(state, owner, target.id).await;

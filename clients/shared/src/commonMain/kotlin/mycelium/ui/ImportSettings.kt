@@ -3,6 +3,9 @@ package mycelium.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -12,16 +15,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import mycelium.api.ArtefactsReadOnly
 import mycelium.api.ImportJob
 import mycelium.api.ImportRequest
 import mycelium.api.ImportStatus
 import mycelium.state.Store
 import mycelium.state.agentName
+import mycelium.state.dateWords
+import mycelium.state.utcClock
 
 private val ImportableAgents = listOf("claude", "codex")
 
@@ -51,11 +59,30 @@ fun ImportSettings(store: Store) {
     var statuses by remember { mutableStateOf<List<ImportStatus>>(emptyList()) }
     var jobs by remember { mutableStateOf<Map<Pair<String, String>, ImportJob>>(emptyMap()) }
     var showingProblems by remember { mutableStateOf<Set<Pair<String, String>>>(emptySet()) }
+    var readOnly by remember { mutableStateOf<ArtefactsReadOnly?>(null) }
     val anyRunning = jobs.values.any { it.running }
+
+    fun allowChanges() {
+        val current = readOnly ?: return
+
+        store.act {
+            readOnly = null
+
+            try {
+                store.api.allowArtefactChanges()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                readOnly = current
+                throw failure
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         store.act { statuses = store.api.imports() }
         store.act { jobs = store.api.importJobs().associateBy { it.nodeId to it.agent } }
+        store.act { readOnly = store.api.artefactsReadOnly() }
     }
 
     LaunchedEffect(anyRunning) {
@@ -73,6 +100,24 @@ fun ImportSettings(store: Store) {
     }
 
     Column(Modifier.widthIn(max = Tokens.Size.Page), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S6)) {
+        val readOnlyState = readOnly
+
+        if (readOnlyState?.readOnly == true && readOnlyState.since != null && readOnlyState.host != null) {
+            val since = readOnlyState.since
+            val host = readOnlyState.host
+
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
+                Label("Artefacts, knowledge and instructions", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
+
+                Row(Modifier.fillMaxWidth().heightIn(min = rowHeight()), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S4), verticalAlignment = Alignment.CenterVertically) {
+                    Label("Read-only since ${utcClock(since)} UTC, ${dateWords(since.take(10))} ${since.take(4)}. Changes go in Artefacts at $host.", Modifier.weight(1f))
+                    MyButton({ allowChanges() }, text = "Allow changes here", variant = ButtonVariant.Outline)
+                }
+
+                Label("If you allow changes here, Artefacts gets them only when you import again.", color = colors.textMuted)
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
             Label("Claude chats", Modifier.semantics { heading() }, Tokens.Type.UiStrong)
             ImportFromClaude(store)

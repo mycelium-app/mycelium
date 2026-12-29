@@ -231,6 +231,17 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
                 .execute(&mut *tx)
                 .await?;
         }
+        DeviceKind::Export => {
+            sqlx::query("insert into client_tokens (id, user_id, label, hostname, token_hash, scopes, expires_at) values ($1, $2, $3, $4, $5, $6, now() + interval '24 hours')")
+                .bind(id)
+                .bind(approver)
+                .bind(&row.identity.label)
+                .bind(&row.identity.hostname)
+                .bind(hash_token(&secret))
+                .bind(vec![crate::api_access::EXPORT_SCOPE.to_string()])
+                .execute(&mut *tx)
+                .await?;
+        }
     }
 
     sqlx::query("update device_codes set consumed_at = now(), result_id = $2 where id = $1").bind(row.id).bind(id).execute(&mut *tx).await?;
@@ -244,7 +255,7 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
 
     let prefix = match kind {
         DeviceKind::Node => "myc_node_",
-        DeviceKind::Client => "myc_client_",
+        DeviceKind::Client | DeviceKind::Export => "myc_client_",
     };
 
     Ok(Json(DeviceTokenResponse { kind, id, token: format!("{prefix}{secret}") }))

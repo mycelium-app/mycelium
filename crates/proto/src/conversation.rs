@@ -125,6 +125,7 @@ impl LoginState {
 pub enum DeviceKind {
     Node,
     Client,
+    Export,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

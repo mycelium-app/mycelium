@@ -5,6 +5,7 @@ use mycelium_proto::api::ErrorBody;
 
 const UNAVAILABLE_CLASSES: [&str; 6] = ["08", "40", "53", "55", "57", "58"];
 const READ_ONLY_TRANSACTION: &str = "25006";
+const MOVED_TO_ARTEFACTS: &str = "MYC01";
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -55,6 +56,10 @@ impl ApiError {
         ApiError::new(StatusCode::CONFLICT, error, message)
     }
 
+    pub fn moved_to_artefacts() -> ApiError {
+        ApiError::conflict("moved_to_artefacts", "This has moved to Artefacts. Change it there.")
+    }
+
     pub fn internal(cause: impl std::fmt::Display) -> ApiError {
         let mut error = ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Something went wrong on the server. Try again in a moment.");
         error.cause = Some(cause.to_string());
@@ -78,6 +83,9 @@ impl Drop for ApiError {
 impl From<sqlx::Error> for ApiError {
     fn from(cause: sqlx::Error) -> ApiError {
         let database_code = cause.as_database_error().and_then(|error| error.code()).map(|code| code.to_string());
+        if database_code.as_deref() == Some(MOVED_TO_ARTEFACTS) {
+            return ApiError::moved_to_artefacts();
+        }
         let database_unavailable = match (&cause, database_code.as_deref()) {
             (_, Some(code)) => code == READ_ONLY_TRANSACTION || UNAVAILABLE_CLASSES.iter().any(|class| code.starts_with(class)),
             (sqlx::Error::Io(_) | sqlx::Error::Tls(_) | sqlx::Error::Protocol(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::WorkerCrashed, None) => true,

@@ -375,6 +375,7 @@ fn overlapping_edit(layer: &Layer) -> ApiError {
 }
 
 pub async fn apply(state: &AppState, user: &AuthUser, layer: &Layer, base: &str, text: &str) -> ApiResult<()> {
+    crate::artefacts_export::refuse_if_moved(state, user.id).await?;
     let current = latest(state, &layer.key).await?.map(|version| version.text).unwrap_or_default();
 
     if let Some(assistant_id) = layer.assistant_id {

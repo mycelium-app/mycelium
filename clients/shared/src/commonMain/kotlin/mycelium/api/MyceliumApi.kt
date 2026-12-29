@@ -1295,6 +1295,12 @@ class MyceliumApi(
     suspend fun startImport(request: ImportRequest): ImportJob =
         call("/imports") { client.post(it) { authorise(); json(request) } }.body()
 
+    suspend fun artefactsReadOnly(): ArtefactsReadOnly = call("/export/read-only") { client.get(it) { authorise() } }.body()
+
+    suspend fun allowArtefactChanges() {
+        call("/export/read-only") { client.put(it) { authorise(); json(ArtefactsReadOnlyRequest(false)) } }
+    }
+
     suspend fun indexing(): Indexing = call("/indexing") { client.get(it) { authorise() } }.body()
 
     suspend fun search(query: String, limit: Int = 20): List<SearchHit> =

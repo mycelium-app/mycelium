@@ -10,6 +10,9 @@ enum class DeviceKind {
 
     @SerialName("client")
     Client,
+
+    @SerialName("export")
+    Export,
 }
 
 @Serializable

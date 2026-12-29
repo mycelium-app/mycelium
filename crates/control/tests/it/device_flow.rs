@@ -4,7 +4,7 @@ use mycelium_control::Cidr;
 use mycelium_proto::stream::StreamMessage;
 use serde_json::{Value, json};
 
-async fn start_device(server: &Server, kind: &str, label: &str) -> Value {
+pub(crate) async fn start_device(server: &Server, kind: &str, label: &str) -> Value {
     let anonymous = server.anonymous();
     let (status, body) = anonymous.json(anonymous.post("/api/v1/device").json(&json!({"kind": kind, "label": label, "hostname": "box", "os": "linux", "arch": "x86_64"}))).await;
     assert_eq!(status, 200, "{body}");
@@ -12,7 +12,7 @@ async fn start_device(server: &Server, kind: &str, label: &str) -> Value {
     body
 }
 
-async fn poll(server: &Server, started: &Value) -> (u16, Value) {
+pub(crate) async fn poll(server: &Server, started: &Value) -> (u16, Value) {
     let anonymous = server.anonymous();
 
     anonymous.json(anonymous.post("/api/v1/device/token").json(&json!({"device_code": started["device_code"]}))).await

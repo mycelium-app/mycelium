@@ -12,17 +12,17 @@ use uuid::Uuid;
 
 type Seen = Arc<Mutex<Vec<(String, Value)>>>;
 
-const GITHUB_TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+pub(crate) const GITHUB_TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
 const GITLAB_TOKEN: &str = "glpat-0123456789abcdefghij";
 
-async fn connect_forge(server: &Server, kind: &str, base: &str, token: &str) -> Uuid {
+pub(crate) async fn connect_forge(server: &Server, kind: &str, base: &str, token: &str) -> Uuid {
     let (status, forge) = server.user.json(server.user.post("/api/v1/forges").json(&json!({"kind": kind, "base_url": base, "token": token}))).await;
     assert_eq!(status, 201, "{forge}");
 
     forge["id"].as_str().unwrap().parse().unwrap()
 }
 
-async fn fake_forge(kind: &str) -> String {
+pub(crate) async fn fake_forge(kind: &str) -> String {
     let router = if kind == "github" {
         Router::new().route("/api/v3/user", get(|| async { Json(json!({"login": "samexample"})) })).route("/api/v3/user/orgs", get(|| async { Json(json!([])) }))
     } else {
@@ -79,7 +79,7 @@ async fn fake_creating_forge(kind: &str, seen: Seen) -> String {
     serve(router.with_state(seen)).await
 }
 
-async fn answer_next(link: &mut NodeLink, outcome: Result<Value, &str>) -> (String, GitCommand) {
+pub(crate) async fn answer_next(link: &mut NodeLink, outcome: Result<Value, &str>) -> (String, GitCommand) {
     let (request_id, cwd, command) = loop {
         match link.next().await {
             ControlToNode::Git { request_id, cwd, command } => break (request_id, cwd, command),
@@ -97,7 +97,7 @@ async fn answer_next(link: &mut NodeLink, outcome: Result<Value, &str>) -> (Stri
     (cwd, command)
 }
 
-async fn create_project(server: &Server, link: &mut NodeLink, body: Value, outcome: Result<Value, &str>) -> ((u16, Value), (String, GitCommand)) {
+pub(crate) async fn create_project(server: &Server, link: &mut NodeLink, body: Value, outcome: Result<Value, &str>) -> ((u16, Value), (String, GitCommand)) {
     let user = server.user.clone();
     let node_id = link.id;
     let mut body = body;
