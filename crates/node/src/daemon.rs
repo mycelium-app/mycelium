@@ -1766,7 +1766,7 @@ pub async fn run() -> Result<()> {
         use tracing_subscriber::util::SubscriberInitExt;
 
         let logs = tracing_subscriber::fmt::layer().with_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")));
-        let _ = tracing_subscriber::registry().with(logs).with(sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR)).try_init();
+        let _ = tracing_subscriber::registry().with(logs).with(mycelium_reporting::errors()).try_init();
         mycelium_reporting::bind(None);
     }
 

@@ -340,7 +340,7 @@ fn install_tracing() {
     use tracing_subscriber::util::SubscriberInitExt;
 
     let logs = tracing_subscriber::fmt::layer().with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")));
-    let _ = tracing_subscriber::registry().with(logs).with(traces::recorder()).with(sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR)).try_init();
+    let _ = tracing_subscriber::registry().with(logs).with(traces::recorder()).with(mycelium_reporting::errors()).try_init();
     mycelium_reporting::bind(None);
 }
 

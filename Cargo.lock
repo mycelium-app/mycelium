@@ -3123,6 +3123,8 @@ version = "0.1.0"
 dependencies = [
  "sentry",
  "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

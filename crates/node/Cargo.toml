@@ -54,6 +54,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Security", "Win32_Securit
 windows-service = "0.8.1"
 
 [dev-dependencies]
+sentry = { workspace = true, features = ["test"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 tower = { version = "0.5.3", features = ["util"] }

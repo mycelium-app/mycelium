@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A server whose certificate Mycelium does not trust is no longer reported to GlitchTip as an error in Mycelium. The request still fails with the reason, as before.
+
 ## v0.34.220
 
 - A Claude chat runs on the model you chose for it. Before, a chat or subagent started on another model than the account's default ran on the default, while Mycelium showed your choice. Changing the model during a chat works again too. This works once the node has this version.

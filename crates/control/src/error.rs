@@ -109,11 +109,10 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 pub(crate) fn errors_reported_by(run: impl FnOnce()) -> Vec<String> {
-    use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt;
 
     let events = sentry::test::with_captured_events(|| {
-        let reporting = sentry::integrations::tracing::ErrorLayer::new().with_filter(tracing_subscriber::filter::LevelFilter::ERROR);
+        let reporting = mycelium_reporting::errors();
         let _reporting = tracing::subscriber::set_default(tracing_subscriber::registry().with(reporting));
 
         run();

@@ -2,10 +2,14 @@ use sentry::protocol::{Event, Value};
 use sentry::{ClientOptions, Envelope, Transport, TransportFactory, TransportOptions};
 use std::sync::{Arc, Once, OnceLock, RwLock};
 use std::time::Duration;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::Layer;
 
 const REDACTED: &str = "[redacted]";
 const SECRET_PREFIXES: [&str; 10] = ["myc_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "glpat-", "sk-", "xoxb-", "xoxp-"];
 const SECRET_NAMES: [&str; 10] = ["token", "access_token", "refresh_token", "code", "state", "key", "secret", "password", "authorization", "cookie"];
+const CERTIFICATE_CHECKS: &str = "rustls_platform_verifier";
 const UNSET_DSN: &str = "https://unset@reporting.invalid/0";
 
 pub struct Reporting {
@@ -106,6 +110,12 @@ pub fn bind(reporting: Option<&Reporting>) {
     if let Ok(mut current) = switch().bound.write() {
         *current = bound;
     }
+}
+
+pub fn errors<S: tracing::Subscriber + for<'a> LookupSpan<'a>>() -> impl Layer<S> {
+    let left_to_the_caller = Targets::new().with_default(LevelFilter::ERROR).with_target(CERTIFICATE_CHECKS, LevelFilter::OFF);
+
+    sentry::integrations::tracing::ErrorLayer::new().with_filter(left_to_the_caller)
 }
 
 pub fn scrubbed_event(mut event: Event<'static>) -> Event<'static> {

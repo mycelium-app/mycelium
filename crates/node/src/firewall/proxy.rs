@@ -1422,6 +1422,39 @@ mod tests {
         assert!(setup.received.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn a_server_whose_certificate_the_node_does_not_trust_answers_502_and_is_not_reported_as_an_error() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+
+        let reported = sentry::test::with_captured_events(|| {
+            let _reporting = tracing_subscriber::registry().with(mycelium_reporting::errors()).set_default();
+
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                let setup = setup("https", vec![], vec![], plain()).await;
+                let folder = tempfile::tempdir().unwrap();
+                let port = setup.address.rsplit(':').next().unwrap().parse().unwrap();
+                let http = reqwest::Client::builder().no_proxy().resolve(HOST, (Ipv4Addr::LOCALHOST, port).into());
+                let firewall = setup.proxy.firewall.clone();
+                let token = firewall.start_session(CONVERSATION, vec![], None);
+                let proxy = Proxy::start(firewall, Authority::open(folder.path(), None).unwrap(), http, &format!("https://{CONTROL_HOST}"), false).await.unwrap();
+                let through = reqwest::Proxy::all(proxy.url("127.0.0.1", &token)).unwrap();
+                let node = reqwest::Certificate::from_pem(proxy.certificate().as_bytes()).unwrap();
+                let client = reqwest::Client::builder().proxy(through).tls_certs_only([node]).build().unwrap();
+                let answer = client.get(&setup.address).send().await.unwrap();
+
+                assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
+                assert!(answer.text().await.unwrap().contains("UnknownIssuer"));
+                assert!(setup.received.lock().unwrap().is_empty());
+
+                tracing::error!("the firewall relay stopped");
+            });
+        });
+        let reported: Vec<String> = reported.into_iter().map(|event| event.message.unwrap_or_default()).collect();
+
+        assert_eq!(reported, ["the firewall relay stopped"]);
+    }
+
     #[tokio::test]
     async fn the_agents_own_sign_in_reaches_its_provider_and_nobody_else() {
         let setup = setup("http", vec![], vec![], plain()).await;
