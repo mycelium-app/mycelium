@@ -59,6 +59,40 @@ async fn the_chats_token_reads_groups_chats_archived_chats_and_messages() {
 }
 
 #[tokio::test]
+async fn a_chat_says_how_many_messages_wait_but_not_what_they_say() {
+    let Chats { server, chat, token, .. } = chats().await;
+    let path = format!("/api/v1/conversations/{chat}");
+    let (_, before) = call(&server, "GET", &path, &token).await;
+    assert_eq!(before["queued_messages"], json!(0), "{before}");
+
+    sqlx::query("insert into queued_prompts (conversation_id, position, text) values ($1, 1, 'Water the tomatoes'), ($1, 2, 'Then the beans')").bind(chat).execute(&server.pool).await.unwrap();
+    sqlx::query("insert into queued_prompts (conversation_id, position, text, returned_event) select $1, 3, 'Plan the release', min(id) from events where conversation_id = $1 and kind = 'user_message'").bind(chat).execute(&server.pool).await.unwrap();
+
+    let (status, read) = call(&server, "GET", &path, &token).await;
+
+    assert_eq!((status, &read["queued_messages"]), (200, &json!(2)));
+    assert!(!read.to_string().contains("tomatoes"), "{read}");
+}
+
+#[tokio::test]
+async fn the_chats_token_ends_itself_and_no_other_sign_in() {
+    let Chats { server, token, .. } = chats().await;
+    let (other, _) = approved_token(&server, "chats").await;
+
+    let ended = server.anonymous().http.post(format!("{}/auth/logout", server.base)).bearer_auth(&token).send().await.unwrap();
+    assert_eq!(ended.status().as_u16(), 204);
+
+    let (status, body) = call(&server, "GET", "/api/v1/conversations", &token).await;
+    assert_eq!((status, body["error"].as_str()), (401, Some("unauthorised")), "{body}");
+
+    let (status, body) = call(&server, "GET", "/api/v1/conversations", &other).await;
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body) = server.user.json(server.user.get("/api/v1/me")).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+#[tokio::test]
 async fn the_chats_token_reads_pictures_but_no_other_file() {
     let Chats { server, chat, token, .. } = chats().await;
     let (_, picture) = upload(&server.user, chat, "shot.png", "image/png", PNG.to_vec()).await;

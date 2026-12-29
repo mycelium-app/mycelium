@@ -260,6 +260,13 @@ pub struct Conversation {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConversationWithQueue {
+    #[serde(flatten)]
+    pub conversation: Conversation,
+    pub queued_messages: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub conversation_id: Uuid,
     pub seq: i64,

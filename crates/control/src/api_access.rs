@@ -24,6 +24,7 @@ pub const EXPORT_SCOPE: &str = "artefacts:export";
 pub const MEMORIES_EXPORT_SCOPE: &str = "memories:export";
 pub const CHATS_EXPORT_SCOPE: &str = "chats:export";
 const PICTURE_ROUTE: &str = "/api/v1/attachments/{sha256}";
+const SIGN_OUT_ROUTE: &str = "/auth/logout";
 const CHATS_EXPORT_ROUTES: [&str; 5] = ["/api/v1/groups", "/api/v1/conversations", "/api/v1/conversations/{id}", "/api/v1/conversations/{id}/events", PICTURE_ROUTE];
 
 const DEFAULT_HOURS: i64 = 4;
@@ -168,6 +169,7 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         }
         opens => opens,
     };
+    let ends_itself = method == Method::POST && route == SIGN_OUT_ROUTE;
     let unreachable = match (bound_conversation, conversation_in(&path)) {
         (Some(bound), Some(asked)) if asked != bound => {
             let linked = conversation_connections::active(&state, owner, bound, asked).await.unwrap_or(false);
@@ -182,7 +184,7 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         _ if holds_export => None,
         _ if holds_memories_export && !on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read memories for the Memories app.")),
         _ if holds_memories_export => None,
-        _ if holds_chats_export && !reads_chats => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
+        _ if holds_chats_export && !reads_chats && !ends_itself => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
         _ if holds_chats_export => None,
         _ if on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export of memories.")),
         _ if on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export to Artefacts.")),

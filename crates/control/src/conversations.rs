@@ -18,7 +18,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use mycelium_proto::api::{CreateChatRequest, CreateConversationRequest, EventsQuery, FindQuery, FoundMessage, FoundMessages, PatchConversationRequest, StartSideChatRequest};
-use mycelium_proto::conversation::{AgentId, Conversation, ConversationStatus, Event, EventKind, SideKind};
+use mycelium_proto::conversation::{AgentId, Conversation, ConversationStatus, ConversationWithQueue, Event, EventKind, SideKind};
 use mycelium_proto::link::{ControlToNode, GitCommand};
 use mycelium_proto::routing::ANY_NODE;
 use mycelium_proto::stream::StreamMessage;
@@ -581,10 +581,11 @@ pub async fn require_signed_in_account(state: &AppState, node_id: Uuid, agent: A
     Ok(())
 }
 
-pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Conversation>> {
+pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<ConversationWithQueue>> {
     let row = find_owned(&state.pool, id, user.id).await?;
+    let queued_messages = crate::store::queued_messages(&state.pool, id).await?;
 
-    Ok(Json(chats::with_url(&state, row.to_proto()?)))
+    Ok(Json(ConversationWithQueue { conversation: chats::with_url(&state, row.to_proto()?), queued_messages }))
 }
 
 pub async fn resolve_action_item(State(state): State<AppState>, user: AuthUser, Path((id, item_id)): Path<(Uuid, Uuid)>) -> ApiResult<Json<Conversation>> {

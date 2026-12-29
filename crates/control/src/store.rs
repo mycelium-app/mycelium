@@ -385,6 +385,10 @@ pub async fn queue_of(pool: &PgPool, conversation_id: Uuid) -> sqlx::Result<Vec<
     Ok(rows.into_iter().map(|(id, position, text, attachments, editing, origin, returned_seq, created_at)| QueuedPrompt { id, conversation_id, position, text, attachments: attachments.0, editing, origin, returned_seq, created_at }).collect())
 }
 
+pub async fn queued_messages(pool: &PgPool, conversation_id: Uuid) -> sqlx::Result<i64> {
+    sqlx::query_scalar("select count(*) from queued_prompts where conversation_id = $1 and returned_event is null").bind(conversation_id).fetch_one(pool).await
+}
+
 pub async fn publish_queue(state: &AppState, owner: Uuid, conversation_id: Uuid) -> ApiResult<()> {
     let queue = queue_of(&state.pool, conversation_id).await?;
     state.publish(Some(owner), StreamMessage::Queue { conversation_id, queue });
