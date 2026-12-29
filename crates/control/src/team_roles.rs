@@ -1,3 +1,4 @@
+use crate::artefacts_app;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -8,6 +9,14 @@ use uuid::Uuid;
 
 const ROLE_PAGES: &str = "select p.id, p.title, c.name || '/' || coalesce(above.title || '/', '') || p.title as path, p.body
     from knowledge_pages p join knowledge_collections c on c.id = p.collection_id left join knowledge_pages above on above.id = p.parent_id";
+
+const COPIED_ROLE_PAGES: &str = "select (page ->> 'id')::uuid as id, page ->> 'title' as title, 'Swarm/Team/' || (page ->> 'title') as path, page ->> 'text' as body
+    from artefacts_copies k
+    cross join jsonb_array_elements(k.swarm) page
+    join knowledge_pages team on team.id = (page ->> 'parentId')::uuid and team.builtin_key = 'team'
+    join knowledge_collections c on c.id = team.collection_id and c.owner = k.owner
+    where k.owner = $1
+    order by (page ->> 'position')::bigint, lower(page ->> 'title')";
 
 #[derive(sqlx::FromRow)]
 pub struct RolePage {
@@ -46,12 +55,26 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
 }
 
 pub async fn pages_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<RolePage>> {
+    if artefacts_app::in_use(state, owner).await?.is_some() {
+        let copied = sqlx::query_as::<_, RolePage>(COPIED_ROLE_PAGES).bind(owner).fetch_all(&state.pool).await?;
+
+        return Ok(copied);
+    }
+
     let pages = sqlx::query_as::<_, RolePage>(sqlx::AssertSqlSafe(format!("{ROLE_PAGES} where c.owner = $1 and above.builtin_key = 'team' order by p.position, p.created_at, p.id"))).bind(owner).fetch_all(&state.pool).await?;
 
     Ok(pages)
 }
 
 pub async fn page_of_duty(state: &AppState, holder_id: Uuid) -> ApiResult<Option<RolePage>> {
+    let held = sqlx::query_as::<_, (Uuid, Uuid)>("select owner, role_page_id from duties where holder_id = $1 and role_page_id is not null").bind(holder_id).fetch_optional(&state.pool).await?;
+
+    if let Some((owner, page_id)) = held
+        && artefacts_app::in_use(state, owner).await?.is_some()
+    {
+        return Ok(pages_of(state, owner).await?.into_iter().find(|page| page.id == page_id));
+    }
+
     let page = sqlx::query_as::<_, RolePage>(sqlx::AssertSqlSafe(format!("{ROLE_PAGES} join duties d on d.role_page_id = p.id where d.holder_id = $1"))).bind(holder_id).fetch_optional(&state.pool).await?;
 
     Ok(page)

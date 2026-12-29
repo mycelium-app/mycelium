@@ -15,6 +15,7 @@ mod artefacts_app;
 mod artefacts_cards;
 mod artefacts_client;
 mod artefacts_export;
+mod artefacts_live;
 mod artefacts_move;
 mod artefacts_tools;
 mod artifacts;

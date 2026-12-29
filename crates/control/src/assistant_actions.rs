@@ -573,8 +573,8 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path((assist
 
 pub async fn ensure_wellness(state: &AppState, owner: Uuid) -> ApiResult<Uuid> {
     let existing = sqlx::query_scalar::<_, Uuid>("select id from assistants where owner = $1 and builtin_key = $2").bind(owner).bind(WELLNESS).fetch_optional(&state.pool).await?;
-    let id = match existing {
-        Some(id) => id,
+    let (id, added) = match existing {
+        Some(id) => (id, false),
         None => {
             let mut created = None;
 
@@ -594,21 +594,24 @@ pub async fn ensure_wellness(state: &AppState, owner: Uuid) -> ApiResult<Uuid> {
                 }
             }
 
-            if created.is_some() {
-                crate::artefacts_app::sync_later(state, owner);
-            }
-
-            match created {
+            let added = created.is_some();
+            let id = match created {
                 Some(id) => id,
                 None => sqlx::query_scalar::<_, Uuid>("select id from assistants where owner = $1 and builtin_key = $2").bind(owner).bind(WELLNESS).fetch_one(&state.pool).await?,
-            }
+            };
+
+            (id, added)
         }
     };
 
-    let instructions = assistants::instructions_of(state, id).await?;
+    let instructions = assistants::stored_instructions(state, id).await?;
 
     if instructions.trim().is_empty() {
         assistants::store_file(state, id, assistants::INSTRUCTIONS_PATH, WELLNESS_INSTRUCTIONS.as_bytes()).await?;
+    }
+
+    if added {
+        crate::artefacts_app::sync_later(state, owner);
     }
 
     for builtin in &BUILTINS {
@@ -660,6 +663,8 @@ pub async fn wellness_assistant(State(state): State<AppState>, user: AuthUser) -
 
 pub async fn reset_instructions(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<mycelium_proto::api::Assistant>> {
     user.require_full_access()?;
+
+    crate::artefacts_export::refuse_if_moved(&state, user.id).await?;
 
     let mut assistant = assistants::find_owned(&state, id, user.id).await?;
     let Some(WELLNESS) = assistant.builtin_key.as_deref() else {

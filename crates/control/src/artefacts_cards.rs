@@ -1,5 +1,6 @@
 use crate::artefacts_app::{StoredConnection, in_use, refused};
 use crate::artefacts_client::{ArtefactsError, RemoteArtefact, host_of};
+use crate::artefacts_live;
 use crate::artifacts::{kind_text, parse_kind};
 use crate::attachments::hex_digest;
 use crate::error::{ApiError, ApiResult};
@@ -25,6 +26,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 const REVOKED_CLOSE_CODE: u16 = 4401;
+const SWARM_READ_EVERY: Duration = Duration::from_secs(2);
+const SWARM_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub(crate) struct CardFeed {
@@ -95,9 +98,21 @@ async fn follow(state: AppState, owner: Uuid) {
 
                     let mut ping = tokio::time::interval(PING_EVERY);
                     let mut heard = Instant::now();
+                    let mut swarm_due = true;
+                    let mut swarm_next = Instant::now();
 
                     loop {
                         tokio::select! {
+                            () = tokio::time::sleep_until(swarm_next), if swarm_due => {
+                                let read = artefacts_live::read_swarm(&state, owner, &client).await;
+
+                                swarm_due = read.is_err();
+                                swarm_next = Instant::now() + if swarm_due { SWARM_RETRY_AFTER } else { SWARM_READ_EVERY };
+
+                                if let Err(error) = read {
+                                    tracing::warn!("could not read the Swarm pages in Artefacts: {}", error.message());
+                                }
+                            }
                             _ = ping.tick() => {
                                 if heard.elapsed() >= LIST_KEPT_FOR || socket.send(Message::Ping(Default::default())).await.is_err() {
                                     break;
@@ -118,13 +133,19 @@ async fn follow(state: AppState, owner: Uuid) {
 
                                 match message {
                                     Message::Text(text) => {
-                                        let Ok(LiveChange { kind, id: Some(id), deleted }) = serde_json::from_str::<LiveChange>(&text) else {
+                                        let Ok(LiveChange { kind, id, deleted }) = serde_json::from_str::<LiveChange>(&text) else {
                                             continue;
                                         };
 
-                                        if kind != "artefact" {
+                                        if kind == "page" || kind == "collection" {
+                                            swarm_due = true;
+
                                             continue;
                                         }
+
+                                        let Some(id) = id.filter(|_| kind == "artefact") else {
+                                            continue;
+                                        };
 
                                         if deleted {
                                             removed(&state, owner, stored, id).await;

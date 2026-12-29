@@ -519,15 +519,24 @@ pub async fn node_summaries(state: &AppState, only: Option<Uuid>) -> ApiResult<V
     .fetch_all(&state.pool)
     .await?;
 
-    let current_revision = crate::instructions::current_revision(state).await?;
+    let mut current_revisions = std::collections::HashMap::new();
     let mut summaries = Vec::new();
 
     for node in nodes {
         let sessions = state.hub.sessions_of(node.id);
-        let older = match &current_revision {
-            Some(revision) => sqlx::query_scalar::<_, i64>("select count(*) from conversations where id = any($1) and instructions_revision is distinct from $2").bind(&sessions).bind(revision).fetch_one(&state.pool).await?,
-            None => 0,
-        };
+        let held = sqlx::query_as::<_, (Uuid, Option<String>)>("select owner, instructions_revision from conversations where id = any($1)").bind(&sessions).fetch_all(&state.pool).await?;
+        let mut older = 0;
+
+        for (owner, revision) in held {
+            let current = match current_revisions.entry(owner) {
+                std::collections::hash_map::Entry::Occupied(known) => known.into_mut(),
+                std::collections::hash_map::Entry::Vacant(unknown) => unknown.insert(crate::instructions::current_revision(state, owner).await?),
+            };
+
+            if current.is_some() && *current != revision {
+                older += 1;
+            }
+        }
 
         let mut node_agents = Vec::new();
 

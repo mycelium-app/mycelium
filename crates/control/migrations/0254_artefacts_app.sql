@@ -20,6 +20,7 @@ create table artefacts_suggestions (
     owner uuid not null references users(id) on delete cascade,
     conversation_id uuid not null references conversations(id) on delete cascade,
     layer_name text not null,
+    role boolean not null default false,
     created_at timestamptz not null default now(),
     told_at timestamptz
 );
@@ -30,3 +31,15 @@ create table artefacts_copies (
     swarm jsonb not null default '[]',
     received_at timestamptz
 );
+
+alter table duties drop constraint duties_role_page_id_fkey;
+
+create function forget_role_page() returns trigger language plpgsql as $$
+begin
+    update duties set role_page_id = null where role_page_id = old.id;
+
+    return null;
+end;
+$$;
+
+create trigger knowledge_pages_forget_role after delete on knowledge_pages for each row execute function forget_role_page();

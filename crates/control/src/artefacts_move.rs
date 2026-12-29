@@ -1,9 +1,10 @@
 use crate::api_access::EXPORT_SCOPE;
-use crate::artefacts_app::{refused, stored_connection, sync_groups};
-use crate::artefacts_cards;
+use crate::artefacts_app::{follow_again, refused, stored_connection, sync_groups};
 use crate::artefacts_client::{ArtefactsError, host_of};
+use crate::artefacts_live::{self, Closed};
 use crate::device::insert_scoped_token;
 use crate::error::{ApiError, ApiResult};
+use crate::instructions;
 use crate::state::{AppState, new_token};
 use axum::http::StatusCode;
 use mycelium_proto::stream::StreamMessage;
@@ -18,6 +19,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(200);
 const STALLED_AFTER: Duration = Duration::from_secs(300);
 const UNREACHABLE_PATIENCE: Duration = Duration::from_secs(30);
+const FIRST_INSTRUCTIONS_WITHIN: Duration = Duration::from_secs(60);
+const NO_INSTRUCTIONS: &str = "Artefacts did not send the instructions within 60 seconds. Nothing changed in Mycelium. Try again.";
 const RESTARTED_HERE: &str = "Mycelium restarted during the import. Nothing changed. Try again.";
 const RESTARTED_THERE: &str = "Artefacts restarted during the import. Nothing changed in Mycelium. Try again.";
 const STALLED: &str = "The import made no progress for 5 minutes. Nothing changed in Mycelium. Try again.";
@@ -63,7 +66,8 @@ fn import_failed(message: impl Into<String>) -> ApiError {
 }
 
 async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
-    let client = stored_connection(state, owner).await?.and_then(|stored| stored.client(state)).ok_or_else(|| import_failed("Artefacts is not connected. Connect it and try again."))?;
+    let connected = stored_connection(state, owner).await?.and_then(|stored| Some((stored.client(state)?, stored.network_token?)));
+    let (client, network_token) = connected.ok_or_else(|| import_failed("Artefacts is not connected. Connect it and try again."))?;
     let secret = new_token();
     let mut connection = state.pool.acquire().await?;
 
@@ -125,7 +129,16 @@ async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
         }
     }
 
-    sync_groups(state, owner).await
+    sync_groups(state, owner).await?;
+    artefacts_live::read_swarm(state, owner, &client).await?;
+
+    let received = tokio::time::timeout(FIRST_INSTRUCTIONS_WITHIN, artefacts_live::first_message(&client.origin, &network_token)).await;
+
+    match received {
+        Ok(Ok(message)) => artefacts_live::keep(state, owner, message).await,
+        Ok(Err(Closed::Revoked)) => Err(refused(state, owner, ArtefactsError::Disconnected(host_of(&client.origin))).await),
+        _ => Err(import_failed(NO_INSTRUCTIONS)),
+    }
 }
 
 async fn delete_export_token(state: &AppState, owner: Uuid) -> ApiResult<()> {
@@ -154,7 +167,14 @@ async fn switch(state: &AppState, owner: Uuid) -> ApiResult<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    artefacts_cards::follow_again(state, owner);
+    follow_again(state, owner);
+
+    let switched = instructions::source_changed(state, owner).await;
+
+    if let Err(error) = switched {
+        tracing::warn!("could not send the instructions from Artefacts to the nodes: {}", error.into_cause());
+    }
+
     state.publish(Some(owner), StreamMessage::ArtefactsAppChanged);
 
     Ok(())

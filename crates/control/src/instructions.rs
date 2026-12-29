@@ -1,3 +1,4 @@
+use crate::artefacts_live::{self, InstructionEntry, revision_of};
 use crate::assistants::{self, INSTRUCTIONS_PATH};
 use crate::auth::AuthUser;
 use crate::chats::{RICH_MARKDOWN_INSTRUCTIONS, generated_ui_instructions};
@@ -19,7 +20,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-const GLOBAL: &str = "global";
+pub const GLOBAL: &str = "global";
 const DEFAULT_PATH: &str = "AGENTS.md";
 const ASSISTANT_PREFIX: &str = "assistant:";
 const WRITE_ATTEMPTS: usize = 3;
@@ -36,10 +37,10 @@ struct SourceRow {
 }
 
 #[derive(sqlx::FromRow)]
-struct VersionRow {
-    id: String,
-    text: String,
-    created_at: chrono::DateTime<chrono::Utc>,
+pub struct VersionRow {
+    pub id: String,
+    pub text: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 pub struct Layer {
@@ -98,6 +99,17 @@ async fn latest(state: &AppState, layer: &str) -> ApiResult<Option<VersionRow>> 
     Ok(sqlx::query_as::<_, VersionRow>("select id, text, created_at from instruction_versions where layer = $1 order by seq desc limit 1").bind(layer).fetch_optional(&state.pool).await?)
 }
 
+fn copied_version(entry: &InstructionEntry) -> VersionRow {
+    VersionRow { id: revision_of([entry]), text: entry.text.clone(), created_at: entry.edited_at }
+}
+
+pub async fn current(state: &AppState, owner: Uuid, layer: &str) -> ApiResult<Option<VersionRow>> {
+    match artefacts_live::copy_in_use(state, owner).await? {
+        Some(copy) => Ok(copy.entry(layer).map(copied_version)),
+        None => latest(state, layer).await,
+    }
+}
+
 pub async fn extensions_of(state: &AppState, owner: Uuid) -> ApiResult<Extensions> {
     let stored = sqlx::query_as::<_, (bool, bool, bool)>("select generated_ui, rich_markdown, mycelium_tools from user_settings where owner = $1").bind(owner).fetch_optional(&state.pool).await?;
     let (generated_ui, rich_markdown, mycelium_tools) = stored.unwrap_or((true, true, true));
@@ -105,15 +117,22 @@ pub async fn extensions_of(state: &AppState, owner: Uuid) -> ApiResult<Extension
     Ok(Extensions { generated_ui, rich_markdown, mycelium_tools })
 }
 
-pub async fn current_revision(state: &AppState) -> ApiResult<Option<String>> {
+pub async fn current_revision(state: &AppState, owner: Uuid) -> ApiResult<Option<String>> {
+    if let Some(copy) = artefacts_live::copy_in_use(state, owner).await? {
+        return Ok(Some(revision_of(&copy.entries)));
+    }
+
     Ok(sqlx::query_scalar::<_, String>("select id from instruction_versions order by seq desc limit 1").fetch_optional(&state.pool).await?)
 }
 
 pub async fn on_older_revision(state: &AppState, conversation_id: Uuid) -> ApiResult<bool> {
-    let Some(current) = current_revision(state).await? else {
+    let conversation = sqlx::query_as::<_, (Uuid, Option<String>)>("select owner, instructions_revision from conversations where id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+    let Some((owner, held)) = conversation else {
         return Ok(false);
     };
-    let held = sqlx::query_scalar::<_, Option<String>>("select instructions_revision from conversations where id = $1").bind(conversation_id).fetch_optional(&state.pool).await?.flatten();
+    let Some(current) = current_revision(state, owner).await? else {
+        return Ok(false);
+    };
 
     Ok(held.as_deref() != Some(current.as_str()))
 }
@@ -147,15 +166,17 @@ pub async fn pages_of(state: &AppState, user: &AuthUser) -> ApiResult<Vec<LayerS
     let assistants = sqlx::query_as::<_, (Uuid, String)>("select id, name from assistants where owner = $1 and archived_at is null order by lower(name), id").bind(user.id).fetch_all(&state.pool).await?;
     let layers: Vec<Layer> = layers_of(state, user).await?.into_iter().chain(assistants.into_iter().map(|(id, name)| Layer::of_assistant(id, name))).collect();
     let keys: Vec<String> = layers.iter().map(|layer| layer.key.clone()).collect();
-    let edited: HashMap<String, chrono::DateTime<chrono::Utc>> =
-        sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>("select layer, max(created_at) from instruction_versions where layer = any($1) group by layer").bind(keys).fetch_all(&state.pool).await?.into_iter().collect();
+    let edited: HashMap<String, chrono::DateTime<chrono::Utc>> = match artefacts_live::copy_in_use(state, user.id).await? {
+        Some(copy) => keys.into_iter().filter_map(|key| copy.entry(&key).map(|entry| entry.edited_at).map(|edited_at| (key, edited_at))).collect(),
+        None => sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>("select layer, max(created_at) from instruction_versions where layer = any($1) group by layer").bind(keys).fetch_all(&state.pool).await?.into_iter().collect(),
+    };
 
     Ok(layers.into_iter().map(|layer| LayerSummary { edited_at: edited.get(&layer.key).copied(), key: layer.key, name: layer.name }).collect())
 }
 
 pub async fn page_of(state: &AppState, user: &AuthUser, key: &str) -> ApiResult<LayerPage> {
     let layer = find_layer(state, user, key).await?;
-    let version = latest(state, &layer.key).await?;
+    let version = current(state, user.id, &layer.key).await?;
     let edited_by = sqlx::query_scalar::<_, String>("select u.name from instruction_versions v join users u on u.id = v.author where v.id = $1").bind(version.as_ref().map(|version| version.id.as_str())).fetch_optional(&state.pool).await?;
     let edited_at = version.as_ref().map(|version| version.created_at);
     let text = match layer.assistant_id {
@@ -167,6 +188,7 @@ pub async fn page_of(state: &AppState, user: &AuthUser, key: &str) -> ApiResult<
 }
 
 pub async fn save_page(state: &AppState, user: &AuthUser, key: &str, base: &str, text: &str) -> ApiResult<()> {
+    crate::artefacts_export::refuse_if_moved(state, user.id).await?;
     let layer = find_layer(state, user, key).await?;
 
     if let Some(assistant_id) = layer.assistant_id {
@@ -178,12 +200,15 @@ pub async fn save_page(state: &AppState, user: &AuthUser, key: &str, base: &str,
 
 async fn describe(state: &AppState, user: &AuthUser) -> ApiResult<Instructions> {
     let source = source(state).await?;
+    let copy = artefacts_live::copy_in_use(state, user.id).await?;
     let mut layers = Vec::new();
 
     for layer in layers_of(state, user).await? {
-        let version = latest(state, &layer.key).await?;
+        let version = current(state, user.id, &layer.key).await?;
+        let artefacts_url = copy.as_ref().and_then(|copy| copy.entry(&layer.key).map(|entry| format!("{}/pages/{}", copy.origin, entry.id)));
 
         layers.push(InstructionLayer {
+            artefacts_url,
             path: source.as_ref().map(|source| layer.path(&source.path)),
             text: version.as_ref().map(|version| version.text.clone()).unwrap_or_default(),
             version: version.map(|version| InstructionVersion { id: version.id, created_at: version.created_at }),
@@ -194,7 +219,9 @@ async fn describe(state: &AppState, user: &AuthUser) -> ApiResult<Instructions> 
 
     Ok(Instructions {
         source: source.map(|source| InstructionSource { forge_id: source.forge_id, repository: source.repository, path: source.path }),
-        revision: current_revision(state).await?,
+        revision: current_revision(state, user.id).await?,
+        follows_artefacts: copy.is_some(),
+        received_at: copy.and_then(|copy| copy.received_at),
         layers,
     })
 }
@@ -228,10 +255,14 @@ async fn record(state: &AppState, owner: Uuid, layer: &Layer, text: &str, forge_
 }
 
 pub async fn push_to(state: &AppState, node_id: Uuid, take_over: bool) -> ApiResult<()> {
-    let Some(revision) = current_revision(state).await? else {
+    let owner = sqlx::query_scalar::<_, Uuid>("select created_by from nodes where id = $1").bind(node_id).fetch_optional(&state.pool).await?;
+    let Some(owner) = owner else {
         return Ok(());
     };
-    let global = latest(state, GLOBAL).await?.map(|version| version.text);
+    let Some(revision) = current_revision(state, owner).await? else {
+        return Ok(());
+    };
+    let global = current(state, owner, GLOBAL).await?.map(|version| version.text);
 
     state.hub.send(node_id, ControlToNode::Instructions { revision, global, take_over });
 
@@ -254,7 +285,7 @@ pub async fn take_over(State(state): State<AppState>, _user: AuthUser, Path(node
     Ok(StatusCode::ACCEPTED)
 }
 
-async fn push_to_every_node(state: &AppState) -> ApiResult<()> {
+pub async fn push_to_every_node(state: &AppState) -> ApiResult<()> {
     let nodes = sqlx::query_scalar::<_, Uuid>("select id from nodes where revoked_at is null").fetch_all(&state.pool).await?;
 
     for node_id in nodes {
@@ -265,6 +296,40 @@ async fn push_to_every_node(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
+pub(crate) async fn source_changed(state: &AppState, owner: Uuid) -> ApiResult<()> {
+    let entries = artefacts_live::stored_entries(state, owner).await?;
+
+    copy_changed(state, owner, &[], &entries).await
+}
+
+pub(crate) async fn copy_changed(state: &AppState, owner: Uuid, before: &[InstructionEntry], after: &[InstructionEntry]) -> ApiResult<()> {
+    let changed = before.iter().filter(|entry| !after.contains(entry)).chain(after.iter().filter(|entry| !before.contains(entry)));
+    let mut keys: Vec<String> = changed.flat_map(InstructionEntry::layers).collect();
+
+    keys.sort();
+    keys.dedup();
+    push_to_every_node(state).await?;
+
+    for key in keys {
+        instruction_proposals::republish_layer(state, &key).await?;
+        knowledge::announce_instructions(state, owner, &key);
+    }
+
+    Ok(())
+}
+
+pub async fn went_back(state: &AppState, owner: Uuid) -> ApiResult<()> {
+    if current_revision(state, owner).await?.is_none() {
+        let nodes = sqlx::query_scalar::<_, Uuid>("select id from nodes where created_by = $1 and revoked_at is null").bind(owner).fetch_all(&state.pool).await?;
+
+        for node_id in nodes {
+            state.hub.send(node_id, ControlToNode::Instructions { revision: instruction_proposals::NO_REVISION.to_string(), global: Some(String::new()), take_over: false });
+        }
+    }
+
+    source_changed(state, owner).await
+}
+
 pub async fn reload_assistant(state: &AppState, assistant_id: Uuid) -> ApiResult<()> {
     sqlx::query("update conversations set instructions_revision = null where assistant_id = $1").bind(assistant_id).execute(&state.pool).await?;
 
@@ -272,13 +337,14 @@ pub async fn reload_assistant(state: &AppState, assistant_id: Uuid) -> ApiResult
 }
 
 async fn conversation_layers(state: &AppState, conversation_id: Uuid, with_global: bool) -> ApiResult<Vec<String>> {
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
     let global = match with_global {
-        true => latest(state, GLOBAL).await?.map(|version| version.text),
+        true => current(state, owner, GLOBAL).await?.map(|version| version.text),
         false => None,
     };
     let group = crate::group_connections::group_of(state, conversation_id).await?.map(|group_id| group_id.to_string());
     let group_text = match &group {
-        Some(key) => latest(state, key).await?.map(|version| version.text),
+        Some(key) => current(state, owner, key).await?.map(|version| version.text),
         None => None,
     };
     let assistant = sqlx::query_as::<_, (Uuid, Option<String>)>("select a.id, a.instructions_layer from conversations c join assistants a on a.id = c.assistant_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
@@ -286,7 +352,7 @@ async fn conversation_layers(state: &AppState, conversation_id: Uuid, with_globa
     let assistant_id = assistant_key.as_deref().and_then(|key| key.strip_prefix(ASSISTANT_PREFIX)).and_then(|id| id.parse::<Uuid>().ok());
     let assistant_text = match (&assistant_key, assistant_id) {
         (_, Some(id)) => Some(assistants::instructions_of(state, id).await?),
-        (Some(key), None) => latest(state, key).await?.map(|version| version.text),
+        (Some(key), None) => current(state, owner, key).await?.map(|version| version.text),
         (None, None) => None,
     };
 
@@ -308,11 +374,11 @@ pub async fn system_layer(state: &AppState, conversation_id: Uuid) -> ApiResult<
 }
 
 pub async fn session_layer(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<String>> {
-    let revision = current_revision(state).await?;
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
+    let revision = current_revision(state, owner).await?;
 
     sqlx::query("update conversations set instructions_revision = $2 where id = $1").bind(conversation_id).bind(revision).execute(&state.pool).await?;
 
-    let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
     let extensions = extensions_of(state, owner).await?;
     let teach_me = teach_me_layer(state, conversation_id).await?;
     let system = system_layer(state, conversation_id).await?;
@@ -470,6 +536,7 @@ async fn layer_of(state: &AppState, user: &AuthUser, layer: Layer) -> ApiResult<
 }
 
 pub async fn pull(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Instructions>> {
+    crate::artefacts_export::refuse_if_moved(&state, user.id).await?;
     let Some(source) = source(&state).await? else {
         return Err(ApiError::conflict("no_source", "Connect a repository for the instructions before pulling."));
     };
@@ -494,6 +561,7 @@ pub async fn pull(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
 
 pub async fn set_source(State(state): State<AppState>, user: AuthUser, Json(request): Json<SetInstructionSourceRequest>) -> ApiResult<Json<Instructions>> {
     user.require_operator(&state)?;
+    crate::artefacts_export::refuse_if_moved(&state, user.id).await?;
 
     let repository = request.repository.trim();
     let path = request.path.as_deref().map(str::trim).filter(|path| !path.is_empty()).unwrap_or(DEFAULT_PATH);

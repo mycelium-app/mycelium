@@ -1,6 +1,7 @@
 use crate::artefacts_app::{StoredConnection, refused, sync_groups};
 use crate::artefacts_cards;
 use crate::artefacts_client::{Access, ArtefactsError, ListedCollection, ListedGroup, PageNow, ToolAnswer, host_of};
+use crate::artefacts_live;
 use crate::artifacts::{content_from, media_type_of_path};
 use crate::error::{ApiError, ApiResult};
 use crate::mcp::knowledge::INSTRUCTIONS_REFUSAL;
@@ -8,6 +9,7 @@ use crate::secrets::Sealed;
 use crate::signed_calls::{self, Call};
 use crate::state::AppState;
 use crate::swarm;
+use crate::team_roles;
 use aws_lc_rs::signature::Ed25519KeyPair;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -147,6 +149,10 @@ fn open_to_every_group(groups: Option<&[ListedGroup]>, access: Option<&Access>) 
     !groups.is_empty() && groups.iter().all(|group| access.readers.iter().any(|held| held.reader.kind == "group" && held.reader.id == group.id && OPENING_LEVELS.contains(&held.level.as_str())))
 }
 
+pub(crate) fn suggestion_in(text: &str) -> Option<&str> {
+    text.split_once(WAITING_SUGGESTION)?.1.split(')').next()
+}
+
 pub(crate) async fn send(state: &AppState, stored: &StoredConnection, owner: Uuid, signer: &Signer, tool: &str, arguments: &Value) -> ApiResult<ToolAnswer> {
     let (Some(client), Some(network_token)) = (stored.client(state), stored.network_token.as_deref()) else {
         return Err(ApiError::from(ArtefactsError::Disconnected(host_of(stored.origin.as_deref().unwrap_or_default()))));
@@ -246,6 +252,14 @@ pub(crate) async fn call(state: &AppState, stored: &StoredConnection, owner: Uui
 
     if answer.is_error {
         return Ok(answer);
+    }
+
+    let role_suggestion = suggestion_in(&answer.text).zip(edited.filter(|_| tool == "knowledge_write"));
+
+    if let Some((suggestion, page_id)) = role_suggestion
+        && let Some(role) = team_roles::pages_of(state, owner).await?.into_iter().find(|role| role.id == page_id)
+    {
+        artefacts_live::expect_decision(state, suggestion, owner, conversation_id, &format!("{} role", role.title), true).await?;
     }
 
     let saved_title = title.filter(|_| !answer.text.contains(WAITING_SUGGESTION));

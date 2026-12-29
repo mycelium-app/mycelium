@@ -2,9 +2,10 @@
 mod artefacts_server;
 
 use crate::artifacts::created;
+use crate::assistants::create;
 use artefacts_server::Artefacts;
 use crate::common::{NodeLink, Server, call_tool, eventually};
-use crate::group_connections::{group, text, working_conversation};
+use crate::group_connections::{group, queue, text, working_conversation};
 use crate::{swarm_duties, team};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -448,4 +449,99 @@ async fn a_round_gets_its_knowledge_extracts_from_artefacts() {
     let round = rig.round().await;
 
     assert!(round.text.contains("Extracts of knowledge base pages") && round.text.contains("Atlas upkeep in Artefacts"), "{}", round.text);
+}
+
+impl Rig {
+    async fn propose(&self, wanted: &str) {
+        let read = self.answer("get_instructions", json!({"layer": "global"})).await;
+        let revision = read.lines().find_map(|line| line.strip_prefix("Revision: ")).unwrap();
+        let answer = self.answer("propose_instructions_edit", json!({"layer": "global", "text": wanted, "base_revision": revision, "reason": "Sam asked"})).await;
+        assert!(answer.starts_with("Proposed for the Global instructions."), "{answer}");
+    }
+
+    async fn decide(&self, decision: &str) {
+        let suggestion: String = sqlx::query_scalar("select suggestion_id from artefacts_suggestions where told_at is null").fetch_one(&self.server.pool).await.unwrap();
+        let (status, body) = self.artefacts.send(Method::POST, &format!("/api/suggestions/{suggestion}/decision"), json!({"decision": decision})).await;
+        assert_eq!(status, 204, "{body}");
+        eventually("the decision to arrive", || async {
+            let waiting: i64 = sqlx::query_scalar("select count(*) from artefacts_suggestions where told_at is null").fetch_one(&self.server.pool).await.unwrap();
+
+            (waiting == 0).then_some(())
+        })
+        .await;
+    }
+
+    async fn told(&self, wanted: &[&str]) {
+        eventually("the chat to be told", || async {
+            let waiting = queue(&self.server, self.chat).await;
+            let told: Vec<&str> = waiting.iter().filter_map(|prompt| prompt["text"].as_str()).collect();
+
+            (told == wanted).then_some(())
+        })
+        .await;
+    }
+}
+
+const DECLINED_GLOBAL: &str = "I declined the edit you proposed to the Global instructions. Do not edit the instruction files another way.";
+
+#[tokio::test]
+#[ignore = "needs MYCELIUM_TEST_ARTEFACTS"]
+async fn a_declined_instructions_edit_is_told_to_the_chat_once_and_an_accepted_one_changes_its_text() {
+    let moved = connected().await.moved().await;
+
+    moved.propose("Be brief.").await;
+    moved.decide("decline").await;
+    moved.told(&[DECLINED_GLOBAL]).await;
+
+    moved.propose("Be kind.").await;
+    moved.decide("accept").await;
+    eventually("the accepted text", || async { moved.answer("get_instructions", json!({"layer": "global"})).await.ends_with("Be kind.").then_some(()) }).await;
+    moved.told(&[DECLINED_GLOBAL]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs MYCELIUM_TEST_ARTEFACTS"]
+async fn a_change_to_a_role_waits_and_its_decline_is_told_to_the_chat() {
+    let moved = connected().await.moved().await;
+    let (status, roles) = moved.server.user.json(moved.server.user.get("/api/v1/team-roles")).await;
+    assert_eq!(status, 200, "{roles}");
+    let page = roles[0]["page_id"].as_str().unwrap();
+    let title = roles[0]["name"].as_str().unwrap();
+
+    let answer = moved.answer("knowledge_write", json!({"collection": "Swarm", "page": page, "title": title, "body": "Watches the tide.", "reason": "Sam asked"})).await;
+    assert!(answer.contains("(suggestion "), "{answer}");
+    moved.decide("decline").await;
+
+    moved.told(&[&format!("I declined the edit you proposed to the {title} role instructions. Do not change the role another way.")]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs MYCELIUM_TEST_ARTEFACTS"]
+async fn an_assistant_made_after_the_move_has_its_instructions_as_the_text_of_its_page() {
+    let moved = connected().await.moved().await;
+    let made = create(&moved.server.user, json!({"name": "Keeper", "instructions": "Keep the harbour tidy."})).await;
+    let id = made["id"].as_str().unwrap();
+
+    let page = eventually("the assistant's page", || async {
+        let (_, shown) = moved.server.user.json(moved.server.user.get(&format!("/api/v1/assistants/{id}"))).await;
+
+        shown["instructions_url"].as_str().map(|url| url.rsplit_once('/').unwrap().1.to_string())
+    })
+    .await;
+
+    assert_eq!(moved.artefacts.read(&format!("/api/pages/{page}")).await["body"], "Keep the harbour tidy.");
+}
+
+#[tokio::test]
+#[ignore = "needs MYCELIUM_TEST_ARTEFACTS"]
+async fn a_chat_of_a_group_made_after_the_move_and_a_chat_in_no_group_can_propose_an_instructions_edit() {
+    let mut moved = connected().await.moved().await;
+    group(&moved.server, "Orion", "/work/orion").await;
+
+    for (title, folder) in [("Orion chat", "/work/orion/app"), ("Loose chat", "/elsewhere/app")] {
+        moved.chat = working_conversation(&moved.server, &mut moved.link, title, folder).await;
+        moved.propose("Be brief.").await;
+        moved.decide("decline").await;
+        moved.told(&[DECLINED_GLOBAL]).await;
+    }
 }

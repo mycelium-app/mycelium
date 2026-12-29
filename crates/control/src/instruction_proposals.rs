@@ -1,3 +1,6 @@
+use crate::artefacts_app;
+use crate::artefacts_live;
+use crate::artefacts_tools::{self, Signer};
 use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
@@ -7,10 +10,12 @@ use crate::knowledge;
 use crate::prompts;
 use crate::state::AppState;
 use crate::store::CONVERSATION_GROUP_SQL;
+use crate::swarm;
 use axum::Json;
 use axum::extract::{Path, State};
 use mycelium_proto::api::{DeclineInstructionProposalRequest, InstructionProposal, InstructionProposalState, KnowledgePage, KnowledgeProposal};
 use mycelium_proto::stream::StreamMessage;
+use serde_json::json;
 use uuid::Uuid;
 
 const LISTED: i64 = 100;
@@ -173,8 +178,7 @@ pub async fn layer_text(state: &AppState, conversation_id: Uuid, requested: Opti
             }
         }
     };
-    let latest = sqlx::query_as::<_, (String, String)>("select id, text from instruction_versions where layer = $1 order by seq desc limit 1").bind(&key).fetch_optional(&state.pool).await?;
-    let (revision, text) = latest.unwrap_or_default();
+    let (revision, text) = instructions::current(state, owner, &key).await?.map(|version| (version.id, version.text)).unwrap_or_default();
 
     Ok(Ok(LayerText { key, name, revision: if revision.is_empty() { NO_REVISION.to_string() } else { revision }, text }))
 }
@@ -210,7 +214,36 @@ async fn supersede_from(state: &AppState, conversation_id: Uuid, layer: &str) ->
     Ok(superseded)
 }
 
-pub async fn propose(state: &AppState, conversation_id: Uuid, requested: Option<&str>, base_revision: &str, text: &str, reason: &str) -> ApiResult<Result<InstructionProposal, String>> {
+async fn suggest_in_artefacts(state: &AppState, owner: Uuid, conversation_id: Uuid, layer: &str, name: &str, text: &str, reason: &str) -> ApiResult<Result<String, String>> {
+    let stored = artefacts_app::in_use(state, owner).await?;
+    let copy = artefacts_live::copy_in_use(state, owner).await?;
+    let entry = copy.as_ref().and_then(|copy| copy.entry(layer));
+    let (Some(stored), Some(entry)) = (stored, entry) else {
+        return Ok(Err(format!("Nothing was proposed. The {name} instructions have no page in Artefacts yet. Try again in a minute.")));
+    };
+    let author = swarm::author_of(state, conversation_id).await?;
+    let signer = Signer { chat: conversation_id, group: author.group_id, agent: author.name };
+    let arguments = json!({"page": entry.id, "title": entry.title, "body": text, "base_version": entry.version, "reason": reason});
+    let answered = artefacts_tools::send(state, &stored, owner, &signer, "knowledge_write", &arguments).await;
+    let answer = match answered {
+        Ok(answer) => answer,
+        Err(error) => return Ok(Err(error.message().to_string())),
+    };
+
+    if answer.is_error {
+        return Ok(Err(answer.text));
+    }
+
+    let Some(suggestion) = artefacts_tools::suggestion_in(&answer.text) else {
+        return Ok(Ok(format!("Changed the {name} instructions in Artefacts.")));
+    };
+
+    artefacts_live::expect_decision(state, suggestion, owner, conversation_id, name, false).await?;
+
+    Ok(Ok(format!("Proposed for the {name} instructions. It waits for the person to accept it in Artefacts. If they decline it, the reason arrives here as a message.")))
+}
+
+pub async fn propose(state: &AppState, conversation_id: Uuid, requested: Option<&str>, base_revision: &str, text: &str, reason: &str) -> ApiResult<Result<String, String>> {
     let layer = match layer_text(state, conversation_id, requested).await? {
         Ok(layer) => layer,
         Err(message) => return Ok(Err(format!("Nothing was proposed. {message}"))),
@@ -230,12 +263,18 @@ pub async fn propose(state: &AppState, conversation_id: Uuid, requested: Option<
     }
 
     let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
-    let superseded = supersede_from(state, conversation_id, &layer.key).await?;
 
-    Ok(Ok(record(state, owner, Some(conversation_id), layer, text, reason, superseded).await?))
+    if artefacts_app::in_use(state, owner).await?.is_some() {
+        return suggest_in_artefacts(state, owner, conversation_id, &layer.key, &layer.name, text, reason).await;
+    }
+
+    let superseded = supersede_from(state, conversation_id, &layer.key).await?;
+    let proposal = record(state, owner, Some(conversation_id), layer, text, reason, superseded).await?;
+
+    Ok(Ok(format!("Proposal {} made for the {} instructions. It waits for the person to approve it in Settings, Instructions. If they decline it, the reason arrives here as a message.", proposal.id, proposal.layer_name)))
 }
 
-pub async fn propose_for_assistant(state: &AppState, owner: Uuid, assistant_id: Uuid, conversation_id: Option<Uuid>, text: &str, reason: &str) -> ApiResult<Result<InstructionProposal, String>> {
+pub async fn propose_for_assistant(state: &AppState, owner: Uuid, assistant_id: Uuid, conversation_id: Option<Uuid>, text: &str, reason: &str) -> ApiResult<Result<String, String>> {
     let assistant = assistants::find_owned(state, assistant_id, owner).await?;
     let current = assistants::instructions_of(state, assistant_id).await?;
 
@@ -245,13 +284,23 @@ pub async fn propose_for_assistant(state: &AppState, owner: Uuid, assistant_id: 
 
     let key = instructions::assistant_layer(assistant_id);
 
+    if artefacts_app::in_use(state, owner).await?.is_some() {
+        let Some(conversation_id) = conversation_id else {
+            return Ok(Err("Nothing was proposed. A proposal belongs to a conversation, and this call did not come from one.".to_string()));
+        };
+
+        return suggest_in_artefacts(state, owner, conversation_id, &key, &assistant.name, text, reason).await;
+    }
+
     instructions::record_assistant_version(state, assistant_id, &current).await?;
 
     let revision = sqlx::query_scalar::<_, String>("select id from instruction_versions where layer = $1 order by seq desc limit 1").bind(&key).fetch_one(&state.pool).await?;
     let superseded = sqlx::query_scalar::<_, Uuid>("update instruction_proposals set state = 'superseded', decided_at = now() where layer = $1 and state = 'proposed' returning id").bind(&key).fetch_all(&state.pool).await?;
     let layer = LayerText { key, name: assistant.name, revision, text: current };
 
-    Ok(Ok(record(state, owner, conversation_id, layer, text, reason, superseded).await?))
+    record(state, owner, conversation_id, layer, text, reason, superseded).await?;
+
+    Ok(Ok("The instructions change waits for the person to approve it.".to_string()))
 }
 
 pub async fn propose_for_page(state: &AppState, owner: Uuid, conversation_id: Uuid, page: KnowledgePage, text: &str, reason: &str) -> ApiResult<InstructionProposal> {
@@ -272,6 +321,19 @@ pub async fn list(State(state): State<AppState>, user: AuthUser) -> ApiResult<Js
     .await?;
 
     Ok(Json(rows.into_iter().map(ProposalRow::to_proto).collect()))
+}
+
+fn with_note(text: String, note: Option<&str>) -> String {
+    match note {
+        Some(note) => format!("{text} My note: {note}"),
+        None => text,
+    }
+}
+
+pub(crate) fn declined(layer_name: &str, role: bool, note: Option<&str>) -> String {
+    let forbidden = if role { "Do not change the role another way." } else { "Do not edit the instruction files another way." };
+
+    with_note(format!("I declined the edit you proposed to the {layer_name} instructions. {forbidden}"), note)
 }
 
 fn already_decided() -> ApiError {
@@ -324,25 +386,19 @@ pub async fn decline(State(state): State<AppState>, user: AuthUser, Path(id): Pa
     sqlx::query("update instruction_proposals set state = 'declined', note = $2, decided_at = now() where id = $1").bind(id).bind(note).execute(&state.pool).await?;
 
     if let Some(conversation_id) = found.conversation_id.filter(|_| request.notify) {
-        let (read_with, forbidden) = match page_of_layer(&found.layer) {
-            Some(_) => ("knowledge_read", "Do not change the role another way."),
-            None => ("get_instructions", "Do not edit the instruction files another way."),
-        };
-        let mut text = if request.redo {
+        let role = page_of_layer(&found.layer).is_some();
+        let text = if request.redo {
+            let read_with = if role { "knowledge_read" } else { "get_instructions" };
             let mut text = format!("The {} instructions changed after you proposed your edit to them. Read them again with {read_with} and, if your edit still applies, propose it again on the current text.", found.layer_name);
 
             if let Some(overlap) = instructions::overlap(&found.base_text, &found.current_text, &found.text) {
                 text.push_str(&format!(" Your edit and the newer change touch the same lines; between the markers, the first part is the current text and the second is your edit:\n\n```text\n{overlap}\n```\n\nPropose one wording that settles both, and say in the reason what you changed."));
             }
 
-            text
+            with_note(text, note)
         } else {
-            format!("I declined the edit you proposed to the {} instructions. {forbidden}", found.layer_name)
+            declined(&found.layer_name, role, note)
         };
-
-        if let Some(note) = note {
-            text.push_str(&format!(" My note: {note}"));
-        }
 
         prompts::tell_agent(&state, user.id, conversation_id, text).await;
     }

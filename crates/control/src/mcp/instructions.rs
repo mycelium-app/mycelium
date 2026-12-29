@@ -1,6 +1,7 @@
 use super::call::{ToolCall, ToolReply};
 use crate::error::ApiResult;
 use crate::instruction_proposals;
+use crate::instructions;
 use serde_json::{Value, json};
 
 pub fn definitions() -> Value {
@@ -51,8 +52,8 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     Ok(match tool {
         "get_instructions" => {
             let Some((conversation_id, _)) = caller.conversation().await? else {
-                let latest = sqlx::query_as::<_, (String, String)>("select id, text from instruction_versions where layer = 'global' order by seq desc limit 1").fetch_optional(&state.pool).await?;
-                let (revision, text) = latest.unwrap_or_else(|| (instruction_proposals::NO_REVISION.to_string(), String::new()));
+                let latest = instructions::current(state, caller.owner().await?, instructions::GLOBAL).await?;
+                let (revision, text) = latest.map(|version| (version.id, version.text)).unwrap_or_else(|| (instruction_proposals::NO_REVISION.to_string(), String::new()));
 
                 return Ok(ToolReply::text(&format!("Layer: Global\nRevision: {revision}\n\n{text}"), false));
             };
@@ -110,7 +111,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
             };
 
             match instruction_proposals::propose(state, conversation_id, field("layer"), base_revision, text, reason).await {
-                Ok(Ok(proposal)) => ToolReply::text(&format!("Proposal {} made for the {} instructions. It waits for the person to approve it in Settings, Instructions. If they decline it, the reason arrives here as a message.", proposal.id, proposal.layer_name), false),
+                Ok(Ok(answer)) => ToolReply::text(&answer, false),
                 Ok(Err(message)) => ToolReply::text(&message, true),
                 Err(error) => ToolReply::text(error.message(), true),
             }

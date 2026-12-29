@@ -257,7 +257,7 @@ pub async fn update_from_agent(state: &AppState, owner: Uuid, conversation_id: O
 
     if let Some(instructions) = instructions {
         match instruction_proposals::propose_for_assistant(state, owner, id, conversation_id, instructions.trim(), text("reason").unwrap_or("Proposed by an agent.")).await? {
-            Ok(_) => said.push("The instructions change waits for the person to approve it.".to_string()),
+            Ok(answer) => said.push(answer),
             Err(message) => return Ok(Err(message)),
         }
     }

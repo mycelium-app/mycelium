@@ -282,6 +282,7 @@ pub struct Hub {
     oauth_sign_ins: Mutex<HashMap<String, PendingOAuth>>,
     artefacts_moves: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
     pub(crate) artefacts_feeds: Mutex<HashMap<Uuid, crate::artefacts_cards::CardFeed>>,
+    pub(crate) artefacts_instruction_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
     lastfm_sign_ins: Mutex<HashMap<String, PendingLastFm>>,
     freeagent_sign_ins: Mutex<HashMap<String, PendingFreeAgent>>,
     reset_requests: PendingRequests<ResetAnswer>,

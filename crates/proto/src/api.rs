@@ -1567,6 +1567,8 @@ pub struct InstructionLayer {
     pub path: Option<String>,
     pub text: String,
     pub version: Option<InstructionVersion>,
+    #[serde(default)]
+    pub artefacts_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1581,6 +1583,10 @@ pub struct Instructions {
     pub source: Option<InstructionSource>,
     pub revision: Option<String>,
     pub layers: Vec<InstructionLayer>,
+    #[serde(default)]
+    pub follows_artefacts: bool,
+    #[serde(default)]
+    pub received_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2942,6 +2948,8 @@ pub struct Assistant {
     pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_url: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<AssistantSecret>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

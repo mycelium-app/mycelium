@@ -40,6 +40,8 @@ pub(crate) struct ListedConnection {
 pub(crate) struct NamedItem {
     pub id: Uuid,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +100,25 @@ pub(crate) struct ListedGroup {
 pub(crate) struct ListedCollection {
     pub id: Uuid,
     pub name: String,
+    #[serde(default)]
+    pub builtin: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedPage {
+    pub id: Uuid,
+    pub collection_id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub title: String,
+    pub position: i64,
+    pub version: i64,
+    pub edited_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PageText {
+    pub body: String,
 }
 
 #[derive(Deserialize)]
@@ -233,6 +254,20 @@ impl ArtefactsClient {
             Err(McpError::Rejected) => Err(ArtefactsError::Disconnected(host_of(&self.origin))),
             Err(error) => Err(ArtefactsError::Refused { status: 502, code: "mcp".to_string(), message: error.describe(&format!("Artefacts at {}", host_of(&self.origin))) }),
         }
+    }
+
+    pub async fn pages(&self) -> Result<Vec<ListedPage>, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/pages", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn page_text(&self, id: Uuid) -> Result<PageText, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/pages/{id}", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
     }
 
     pub async fn page(&self, id: Uuid) -> Result<PageNow, ArtefactsError> {

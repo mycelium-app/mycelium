@@ -36,7 +36,7 @@ const DUE_BATCH: i64 = 20;
 const QUOTA_RECHECK_SECONDS: i64 = 60;
 const JOURNAL_LISTED: i64 = 50;
 const WAKE_KINDS: [&str; 4] = ["issue", "push", "ci_failure", "dependency_release"];
-const DUTY_COLUMNS: &str = "text, coalesce((select p.title from knowledge_pages p where p.id = duties.role_page_id), role) as role, role_page_id, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer, last_failed_at, last_failure, docker_approved_at is not null as docker";
+const DUTY_COLUMNS: &str = "text, coalesce(case when exists (select 1 from artefacts_connections a where a.owner = duties.owner and a.in_use_since is not null) then (select page ->> 'title' from artefacts_copies k cross join jsonb_array_elements(k.swarm) page where k.owner = duties.owner and page ->> 'id' = duties.role_page_id::text) else (select p.title from knowledge_pages p where p.id = duties.role_page_id) end, role) as role, role_page_id, state, paused, sleep_until, wake_reason, reason, wake_every_seconds, five_hour_limit, weekly_limit, daily_token_cap, wake_on, project_ids, branch_prefix, wake_detail, comment_write_up, post_digest, swarm_overseer, last_failed_at, last_failure, docker_approved_at is not null as docker";
 const HOLDERS: &str = "(select a.id, a.id as assistant_id, a.owner, a.conversation_id, a.name, a.archived_at from assistants a
      union all select c.id, null::uuid, c.owner, c.id, c.title, c.archived_at from conversations c where c.assistant_id is null and c.side_kind is distinct from 'subagent')";
 
@@ -188,7 +188,15 @@ async fn role_page_for(state: &AppState, owner: Uuid, holder_id: Uuid, request: 
     let mut offered = current.into_iter().chain(team_roles::pages_of(state, owner).await?);
 
     match (request.role_page_id, request.role.as_deref()) {
-        (Some(page_id), _) => offered.find(|page| page.id == page_id).map(Some).ok_or_else(|| ApiError::not_found("That role")),
+        (Some(page_id), _) => match offered.find(|page| page.id == page_id) {
+            Some(page) => Ok(Some(page)),
+            None => {
+                let held = load(state, holder_id).await?.filter(|duty| duty.role_page_id == Some(page_id)).and_then(|duty| duty.role);
+                let gone = held.map(|title| RolePage { id: page_id, title, path: String::new(), body: String::new() });
+
+                gone.map(Some).ok_or_else(|| ApiError::not_found("That role"))
+            }
+        },
         (None, Some(name)) => Ok(offered.find(|page| page.title.eq_ignore_ascii_case(name.trim()))),
         (None, None) => Ok(None),
     }

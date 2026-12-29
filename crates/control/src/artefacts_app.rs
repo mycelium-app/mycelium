@@ -1,8 +1,11 @@
 use crate::artefacts_cards;
 use crate::artefacts_client::{ArtefactsClient, ArtefactsError, CLIENT_ID, ImportKinds, NamedItem, host_of};
+use crate::artefacts_live;
 use crate::artefacts_move;
+use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::instructions;
 use crate::mcp_oauth::{CallbackQuery, ClientCredentials, authorised_code, page, refuse};
 use crate::secrets::Sealed;
 use crate::state::{AppState, OAuthOutcome, PendingOAuth, new_token};
@@ -25,6 +28,8 @@ use uuid::Uuid;
 
 const NAME: &str = "Artefacts";
 const URL_INVALID: &str = "Enter the address of Artefacts, for example https://artefacts.example.com.";
+const MOST_TEXT_UNITS: usize = 1_000_000;
+const MOST_SYNC_BYTES: usize = 30 * 1024 * 1024;
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct StoredConnection {
@@ -86,6 +91,20 @@ pub(crate) async fn refused(state: &AppState, owner: Uuid, error: ArtefactsError
     ApiError::from(error)
 }
 
+fn within_limits(groups: &[NamedItem], mut assistants: Vec<NamedItem>) -> Vec<NamedItem> {
+    for assistant in &mut assistants {
+        assistant.text.take_if(|text| text.encode_utf16().count() > MOST_TEXT_UNITS);
+    }
+
+    if json!({"groups": groups, "assistants": &assistants}).to_string().len() > MOST_SYNC_BYTES {
+        for assistant in &mut assistants {
+            assistant.text = None;
+        }
+    }
+
+    assistants
+}
+
 pub(crate) async fn sync_groups(state: &AppState, owner: Uuid) -> ApiResult<()> {
     let Some(stored) = stored_connection(state, owner).await? else {
         return Ok(());
@@ -98,15 +117,25 @@ pub(crate) async fn sync_groups(state: &AppState, owner: Uuid) -> ApiResult<()> 
         .fetch_all(&state.pool)
         .await?
         .into_iter()
-        .map(|(id, name)| NamedItem { id, name })
+        .map(|(id, name)| NamedItem { id, name, text: None })
         .collect();
-    let assistants: Vec<NamedItem> = sqlx::query_as::<_, (Uuid, String)>("select id, name from assistants where owner = $1 and archived_at is null order by lower(name), id")
+    let listed = sqlx::query_as::<_, (Uuid, String)>("select id, name from assistants where owner = $1 and archived_at is null order by lower(name), id")
         .bind(owner)
         .fetch_all(&state.pool)
-        .await?
-        .into_iter()
-        .map(|(id, name)| NamedItem { id, name })
-        .collect();
+        .await?;
+    let mut assistants = Vec::new();
+
+    for (id, name) in listed {
+        let text = match stored.in_use_since {
+            Some(_) => Some(assistants::stored_instructions(state, id).await?),
+            None => None,
+        };
+
+        assistants.push(NamedItem { id, name, text });
+    }
+
+    let assistants = within_limits(&groups, assistants);
+
     let replaced = client.replace_groups(network_token, &groups, &assistants).await;
 
     match replaced {
@@ -127,6 +156,11 @@ pub(crate) fn sync_later(state: &AppState, owner: Uuid) {
     });
 }
 
+pub(crate) fn follow_again(state: &AppState, owner: Uuid) {
+    artefacts_cards::follow_again(state, owner);
+    artefacts_live::follow_again(state, owner);
+}
+
 pub(crate) async fn resume(state: AppState) {
     let connected = sqlx::query_as::<_, (Uuid, bool)>("select owner, in_use_since is not null from artefacts_connections where network_token is not null").fetch_all(&state.pool).await;
     let connected = match connected {
@@ -142,7 +176,7 @@ pub(crate) async fn resume(state: AppState) {
         sync_later(&state, owner);
 
         if in_use {
-            artefacts_cards::follow_again(&state, owner);
+            follow_again(&state, owner);
         }
     }
 }
@@ -327,7 +361,7 @@ pub async fn callback(State(state): State<AppState>, Query(query): Query<Callbac
         tracing::warn!("could not send the groups to Artefacts after the sign-in: {}", error.message());
     }
 
-    artefacts_cards::follow_again(&state, pending.owner);
+    follow_again(&state, pending.owner);
     state.publish(Some(pending.owner), StreamMessage::ArtefactsAppChanged);
     state.hub.settle_oauth(sign_in, pending, OAuthOutcome::Connected);
 
@@ -369,7 +403,7 @@ pub async fn disconnect(State(state): State<AppState>, user: AuthUser) -> ApiRes
         .bind(user.id)
         .execute(&state.pool)
         .await?;
-    artefacts_cards::follow_again(&state, user.id);
+    follow_again(&state, user.id);
     state.publish(Some(user.id), StreamMessage::ArtefactsAppChanged);
 
     Ok(StatusCode::NO_CONTENT)
@@ -411,20 +445,52 @@ pub async fn go_back(State(state): State<AppState>, user: AuthUser) -> ApiResult
 
     let mut tx = state.pool.begin().await?;
     sqlx::query("select pg_advisory_xact_lock(artefact_changes_key($1))").bind(user.id).execute(&mut *tx).await?;
-    let move_state = sqlx::query_scalar::<_, String>("select move_state from artefacts_connections where owner = $1 for update")
+    let held = sqlx::query_as::<_, (String, bool)>("select move_state, in_use_since is not null from artefacts_connections where owner = $1 for update")
         .bind(user.id)
         .fetch_optional(&mut *tx)
         .await?;
 
-    if move_state.as_deref() == Some("moving") {
+    if held.as_ref().is_some_and(|(move_state, _)| move_state == "moving") {
         return Err(ApiError::conflict("move_running", "The move to Artefacts is running. Wait until it finishes, or cancel it."));
     }
 
     sqlx::query("update artefacts_connections set in_use_since = null, move_state = 'idle', move_error = null where owner = $1").bind(user.id).execute(&mut *tx).await?;
     sqlx::query("delete from moved_to_artefacts where owner = $1").bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
-    artefacts_cards::follow_again(&state, user.id);
+    follow_again(&state, user.id);
+
+    if held.is_some_and(|(_, was_in_use)| was_in_use) {
+        instructions::went_back(&state, user.id).await?;
+    }
+
     state.publish(Some(user.id), StreamMessage::ArtefactsAppChanged);
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assistant(text: String) -> NamedItem {
+        NamedItem { id: Uuid::nil(), name: "Keeper".to_string(), text: Some(text) }
+    }
+
+    fn texts_sent(assistants: Vec<NamedItem>) -> Vec<Option<usize>> {
+        within_limits(&[], assistants).into_iter().map(|assistant| assistant.text.map(|text| text.len())).collect()
+    }
+
+    #[test]
+    fn a_text_artefacts_would_refuse_is_left_out_and_the_others_are_sent() {
+        let sent = texts_sent(vec![assistant("a".repeat(MOST_TEXT_UNITS)), assistant("a".repeat(MOST_TEXT_UNITS + 1))]);
+
+        assert_eq!(sent, vec![Some(MOST_TEXT_UNITS), None]);
+    }
+
+    #[test]
+    fn every_text_is_left_out_of_a_request_that_would_be_too_large() {
+        let sent = texts_sent((0..32).map(|_| assistant("a".repeat(MOST_TEXT_UNITS))).collect());
+
+        assert_eq!(sent, vec![None; 32]);
+    }
 }

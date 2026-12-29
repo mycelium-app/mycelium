@@ -1,5 +1,6 @@
 use crate::agent_settings;
 use crate::artefacts_app;
+use crate::artefacts_live;
 use crate::attachments::hex_digest;
 use crate::auth::AuthUser;
 use crate::chats;
@@ -106,6 +107,7 @@ impl AssistantRow {
             pinned_at: self.pinned_at,
             archived_at: self.archived_at,
             instructions: None,
+            instructions_url: None,
             secrets: Vec::new(),
             backup: self.backup.map(|backup| backup.0),
             wakes: self.wake_cron.as_deref().map(|crons| crons.split('|').map(crate::schedules::describe_cron).collect::<Vec<_>>().join(", ")),
@@ -153,6 +155,21 @@ pub async fn publish(state: &AppState, owner: Uuid, id: Uuid) -> ApiResult<Assis
 }
 
 pub async fn instructions_of(state: &AppState, id: Uuid) -> ApiResult<String> {
+    let owner = sqlx::query_scalar::<_, Uuid>("select owner from assistants where id = $1").bind(id).fetch_optional(&state.pool).await?;
+    let copy = match owner {
+        Some(owner) => artefacts_live::copy_in_use(state, owner).await?,
+        None => None,
+    };
+
+    let layer = crate::instructions::assistant_layer(id);
+
+    match copy.as_ref().and_then(|copy| copy.entry(&layer)) {
+        Some(entry) => Ok(entry.text.clone()),
+        None => stored_instructions(state, id).await,
+    }
+}
+
+pub async fn stored_instructions(state: &AppState, id: Uuid) -> ApiResult<String> {
     let content = sqlx::query_scalar::<_, Vec<u8>>("select content from assistant_files where assistant_id = $1 and path = $2").bind(id).bind(INSTRUCTIONS_PATH).fetch_optional(&state.pool).await?;
 
     Ok(String::from_utf8_lossy(&content.unwrap_or_default()).into_owned())
@@ -306,6 +323,7 @@ pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<U
     let mut assistant = find_owned(&state, id, user.id).await?;
 
     assistant.instructions = Some(instructions_of(&state, id).await?);
+    assistant.instructions_url = artefacts_live::copy_in_use(&state, user.id).await?.and_then(|copy| copy.entry(&crate::instructions::assistant_layer(id)).map(|entry| format!("{}/pages/{}", copy.origin, entry.id)));
 
     Ok(Json(assistant))
 }
@@ -370,6 +388,15 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         return Err(ApiError::bad_request("unknown_colour", format!("{colour} is not a colour Mycelium offers. Choose one of {}.", NODE_COLOURS.join(", "))));
     }
 
+    let follows_artefacts = artefacts_app::in_use(&state, user.id).await?.is_some();
+
+    if follows_artefacts
+        && let Some(instructions) = &request.instructions
+        && *instructions != instructions_of(&state, id).await?
+    {
+        return Err(ApiError::moved_to_artefacts());
+    }
+
     let instructions_layer = match &request.instructions_layer {
         Some(Some(key)) => Some(crate::instructions::find_layer(&state, &user, key).await?.key).filter(|key| *key != crate::instructions::assistant_layer(id)),
         _ => None,
@@ -426,7 +453,7 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         crate::instructions::reload_assistant(&state, id).await?;
     }
 
-    if let Some(instructions) = &request.instructions {
+    if let Some(instructions) = request.instructions.as_ref().filter(|_| !follows_artefacts) {
         match user.scopes.is_some() {
             true => {
                 let proposed = crate::instruction_proposals::propose_for_assistant(&state, user.id, id, None, instructions, "Proposed through the API.").await?;
