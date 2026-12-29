@@ -1,4 +1,5 @@
 use crate::agent_settings;
+use crate::artefacts_app;
 use crate::attachments::hex_digest;
 use crate::auth::AuthUser;
 use crate::chats;
@@ -272,6 +273,7 @@ pub async fn create_for(state: &AppState, owner: Uuid, request: CreateAssistantR
     };
 
     store_file(state, id, INSTRUCTIONS_PATH, instructions.as_bytes()).await?;
+    artefacts_app::sync_later(state, owner);
 
     publish(state, owner, id).await
 }
@@ -414,6 +416,10 @@ pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path
         Ok(_) => {}
         Err(sqlx::Error::Database(cause)) if cause.is_unique_violation() => return Err(name_taken(name.as_deref().unwrap_or_default())),
         Err(cause) => return Err(cause.into()),
+    }
+
+    if name.is_some() || request.archived.is_some() {
+        artefacts_app::sync_later(&state, user.id);
     }
 
     if instructions_layer != current.instructions_layer && request.instructions_layer.is_some() {

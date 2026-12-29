@@ -594,6 +594,10 @@ pub async fn ensure_wellness(state: &AppState, owner: Uuid) -> ApiResult<Uuid> {
                 }
             }
 
+            if created.is_some() {
+                crate::artefacts_app::sync_later(state, owner);
+            }
+
             match created {
                 Some(id) => id,
                 None => sqlx::query_scalar::<_, Uuid>("select id from assistants where owner = $1 and builtin_key = $2").bind(owner).bind(WELLNESS).fetch_one(&state.pool).await?,

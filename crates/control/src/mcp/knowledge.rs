@@ -1,4 +1,6 @@
 use super::call::{ToolCall, ToolReply, data_block};
+use crate::artefacts_app;
+use crate::artefacts_tools::{self, Signer};
 use crate::error::{ApiError, ApiResult};
 use crate::instruction_proposals;
 use crate::knowledge::{collections_for, create_for, is_role, read_for, search_for, update_for};
@@ -9,13 +11,15 @@ use crate::swarm;
 use chrono::{DateTime, Utc};
 use mycelium_proto::api::{CreateKnowledgePageRequest, KnowledgeCollection, KnowledgeSearchKind, KnowledgeSearchQuery, PatchKnowledgePageRequest};
 use serde_json::{Value, json};
+use std::time::Duration;
 use uuid::Uuid;
 
 const SEARCH_LIMIT: i64 = 10;
 const ROUND_PAGES: i64 = 5;
 const ROUND_QUERY_LENGTH: usize = 2000;
+const ROUND_SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 const INSTRUCTIONS: &str = "instructions";
-const INSTRUCTIONS_REFUSAL: &str = "Nothing was written. Instructions pages change only through a proposal the person accepts: read the layer with get_instructions, then use propose_instructions_edit.";
+pub(crate) const INSTRUCTIONS_REFUSAL: &str = "Nothing was written. Instructions pages change only through a proposal the person accepts: read the layer with get_instructions, then use propose_instructions_edit.";
 
 pub fn definitions() -> Value {
     json!([
@@ -100,9 +104,30 @@ async fn matching_pages(state: &AppState, owner: Uuid, reader: Reader, words: &s
         .collect())
 }
 
-pub(crate) async fn round_pages(state: &AppState, owner: Uuid, reader: Reader, duty: &str) -> ApiResult<String> {
+pub(crate) async fn round_pages(state: &AppState, owner: Uuid, reader: Reader, signer: Signer, duty: &str) -> ApiResult<String> {
     let words: String = duty.chars().take(ROUND_QUERY_LENGTH).collect();
-    let blocks = matching_pages(state, owner, reader, &words, None, ROUND_PAGES).await?;
+    let blocks = match artefacts_app::in_use(state, owner).await? {
+        None => matching_pages(state, owner, reader, &words, None, ROUND_PAGES).await?,
+        Some(stored) => {
+            let arguments = json!({"query": words});
+            let searched = tokio::time::timeout(ROUND_SEARCH_TIMEOUT, artefacts_tools::send(state, &stored, owner, &signer, "knowledge_search", &arguments)).await;
+            let found = match searched {
+                Ok(Ok(answer)) if !answer.is_error => Ok(answer.text),
+                Ok(Ok(answer)) => Err(answer.text),
+                Ok(Err(error)) => Err(error.message().to_string()),
+                Err(_) => Err("Artefacts did not answer in 5 seconds.".to_string()),
+            };
+
+            match found {
+                Ok(text) => text.split_inclusive("</page>").filter_map(|block| block.find("<page ").map(|from| block[from..].to_string())).take(ROUND_PAGES as usize).collect(),
+                Err(reason) => {
+                    tracing::warn!("a round starts without knowledge extracts: {reason}");
+
+                    Vec::new()
+                }
+            }
+        }
+    };
 
     Ok(match blocks.is_empty() {
         true => String::new(),
@@ -118,6 +143,16 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
         return Ok(ToolReply::text("The knowledge base is open to the person's conversations, and this call did not come from one.", true));
     };
     let owner = caller.owner().await?;
+
+    if let Some(stored) = artefacts_app::in_use(state, owner).await? {
+        let answered = artefacts_tools::call(state, &stored, owner, conversation_id, tool, arguments.clone()).await;
+
+        return Ok(match answered {
+            Ok(answer) => ToolReply::text(&answer.text, answer.is_error),
+            Err(error) => ToolReply::text(error.message(), true),
+        });
+    }
+
     let reader = reader_of(state, conversation_id).await?;
 
     match tool {

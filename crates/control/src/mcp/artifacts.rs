@@ -1,4 +1,7 @@
 use super::call::{ToolCall, ToolReply};
+use crate::artefacts_app;
+use crate::artefacts_client::ToolAnswer;
+use crate::artefacts_tools;
 use crate::artifacts;
 use crate::error::ApiResult;
 use serde_json::{Value, json};
@@ -115,12 +118,17 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
     let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(conversation_id).fetch_one(&state.pool).await?;
     let save_to = if tool == "read_artifact" { crate::file_arguments::take_save_to(&mut arguments) } else { None };
 
-    Ok(match (artifacts::tool(state, owner, conversation_id, tool, &arguments).await, save_to) {
-        (Ok(text), Some(path)) => match crate::file_arguments::save(state, owner, conversation_id, &path, text.as_bytes()).await {
+    let answered = match artefacts_app::in_use(state, owner).await? {
+        Some(stored) => artefacts_tools::call(state, &stored, owner, conversation_id, tool, arguments).await,
+        None => artifacts::tool(state, owner, conversation_id, tool, &arguments).await.map(|text| ToolAnswer { first: text.clone(), text, is_error: false }),
+    };
+
+    Ok(match (answered, save_to) {
+        (Ok(answer), Some(path)) if !answer.is_error => match crate::file_arguments::save(state, owner, conversation_id, &path, answer.first.as_bytes()).await {
             Ok(saved) => ToolReply::text(&saved, false),
             Err(reason) => ToolReply::text(&format!("The artifact was read, but it could not be saved: {reason}"), true),
         },
-        (Ok(text), None) => ToolReply::text(&text, false),
+        (Ok(answer), _) => ToolReply::text(&answer.text, answer.is_error),
         (Err(error), _) => ToolReply::text(error.message(), true),
     })
 }

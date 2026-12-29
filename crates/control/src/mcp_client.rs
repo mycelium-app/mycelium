@@ -140,10 +140,22 @@ impl McpConnection {
     }
 
     pub async fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<ToolOutput, McpError> {
-        let result = self.request("tools/call", json!({"name": name, "arguments": arguments}), CALL_TIMEOUT).await?;
+        let (parts, is_error) = self.call_for_parts(name, arguments, None).await?;
+
+        Ok(ToolOutput { text: parts.join("\n"), is_error })
+    }
+
+    pub async fn call_for_parts(&mut self, name: &str, arguments: &Value, meta: Option<Value>) -> Result<(Vec<String>, bool), McpError> {
+        let mut params = json!({"name": name, "arguments": arguments});
+
+        if let Some(meta) = meta {
+            params["_meta"] = meta;
+        }
+
+        let result = self.request("tools/call", params, CALL_TIMEOUT).await?;
 
         if result.get("inputRequests").is_some() {
-            return Ok(ToolOutput { text: "This tool asked for more input than Mycelium can give it from a chat.".to_string(), is_error: true });
+            return Ok((vec!["This tool asked for more input than Mycelium can give it from a chat.".to_string()], true));
         }
 
         let parts: Vec<String> = result["content"]
@@ -157,12 +169,12 @@ impl McpConnection {
                 None => String::new(),
             })
             .collect();
-        let text = match (parts.is_empty(), result.get("structuredContent")) {
-            (true, Some(structured)) => structured.to_string(),
-            _ => parts.join("\n"),
+        let parts = match (parts.is_empty(), result.get("structuredContent")) {
+            (true, Some(structured)) => vec![structured.to_string()],
+            _ => parts,
         };
 
-        Ok(ToolOutput { text, is_error: result["isError"].as_bool().unwrap_or(false) })
+        Ok((parts, result["isError"].as_bool().unwrap_or(false)))
     }
 
     async fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, McpError> {
@@ -287,11 +299,9 @@ impl McpConnection {
         let mut params = params.clone();
 
         if matches!(self.era, Era::Modern) {
-            params["_meta"] = json!({
-                "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
-                "io.modelcontextprotocol/clientInfo": {"name": "mycelium", "version": env!("CARGO_PKG_VERSION")},
-                "io.modelcontextprotocol/clientCapabilities": {},
-            });
+            params["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!(MODERN_VERSION);
+            params["_meta"]["io.modelcontextprotocol/clientInfo"] = json!({"name": "mycelium", "version": env!("CARGO_PKG_VERSION")});
+            params["_meta"]["io.modelcontextprotocol/clientCapabilities"] = json!({});
         }
 
         let body = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});

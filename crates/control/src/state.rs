@@ -281,6 +281,7 @@ pub struct Hub {
     backups: Mutex<std::collections::HashMap<Uuid, bool>>,
     oauth_sign_ins: Mutex<HashMap<String, PendingOAuth>>,
     artefacts_moves: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
+    pub(crate) artefacts_feeds: Mutex<HashMap<Uuid, crate::artefacts_cards::CardFeed>>,
     lastfm_sign_ins: Mutex<HashMap<String, PendingLastFm>>,
     freeagent_sign_ins: Mutex<HashMap<String, PendingFreeAgent>>,
     reset_requests: PendingRequests<ResetAnswer>,

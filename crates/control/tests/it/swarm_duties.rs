@@ -1,3 +1,4 @@
+use crate::artefacts_app::use_unreachable_artefacts;
 use crate::common::{NodeLink, Server, call_tool, eventually};
 use crate::group_connections::{connect, group, queue, text, working_conversation};
 use crate::team::{self, DUTY, TeamAgent};
@@ -8,17 +9,17 @@ use uuid::Uuid;
 
 const DOCKER_NODE: &str = "0.34.202";
 
-struct Rig {
-    server: Server,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
     link: NodeLink,
     slop: Uuid,
     infrastructure: Uuid,
     starter: Uuid,
-    scout: TeamAgent,
+    pub(crate) scout: TeamAgent,
 }
 
-struct Round {
-    text: String,
+pub(crate) struct Round {
+    pub(crate) text: String,
     started: Option<(bool, bool)>,
 }
 
@@ -38,7 +39,7 @@ async fn rig_on(version: &str) -> Rig {
     Rig { server, link, slop, infrastructure, starter, scout }
 }
 
-async fn rig() -> Rig {
+pub(crate) async fn rig() -> Rig {
     rig_on(DOCKER_NODE).await
 }
 
@@ -49,7 +50,7 @@ impl Rig {
         self.end_round().await;
     }
 
-    async fn round(&mut self) -> Round {
+    pub(crate) async fn round(&mut self) -> Round {
         let mut started = None;
 
         loop {
@@ -144,6 +145,19 @@ impl Rig {
 
         reply
     }
+}
+
+#[tokio::test]
+async fn a_round_still_starts_without_extracts_when_artefacts_cannot_be_reached() {
+    let mut rig = rig().await;
+    let runbooks: Uuid = sqlx::query_scalar("insert into knowledge_collections (owner, name) select id, 'Runbooks' from users limit 1 returning id").fetch_one(&rig.server.pool).await.unwrap();
+    sqlx::query("insert into knowledge_pages (collection_id, title, body, edited_by) values ($1, 'Atlas upkeep', $2, 'sam')").bind(runbooks).bind(DUTY).execute(&rig.server.pool).await.unwrap();
+    use_unreachable_artefacts(&rig.server).await;
+
+    team::put_duty(&rig.server, &rig.scout, json!({"text": DUTY, "wake_every_seconds": 3600})).await;
+    let round = rig.round().await;
+
+    assert!(round.text.contains(DUTY) && !round.text.contains("Atlas upkeep"), "{}", round.text);
 }
 
 #[tokio::test]

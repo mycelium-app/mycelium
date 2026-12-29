@@ -1,5 +1,9 @@
 use crate::error::ApiError;
+use crate::mcp_client::{McpConnection, McpError};
+use crate::outbound::read_limited;
+use crate::remote_images::IMAGE_LIMIT;
 use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -67,6 +71,71 @@ pub(crate) struct KindProgress {
 pub(crate) struct ItemProblem {
     pub title: String,
     pub reason: String,
+}
+
+pub(crate) struct ToolAnswer {
+    pub text: String,
+    pub first: String,
+    pub is_error: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageNow {
+    pub collection_id: Uuid,
+    pub version: i64,
+    pub edited_at: DateTime<Utc>,
+    #[serde(default)]
+    pub is_instructions: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedGroup {
+    pub id: Uuid,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListedCollection {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Access {
+    pub readers: Vec<HeldAccess>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HeldAccess {
+    pub reader: Reader,
+    pub level: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Reader {
+    pub kind: String,
+    pub id: Uuid,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteArtefact {
+    pub id: Uuid,
+    pub kind: String,
+    pub title: String,
+    pub latest_version: i32,
+    #[serde(default)]
+    pub media_type: Option<String>,
+    #[serde(default)]
+    pub design_system_id: Option<Uuid>,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub has_thumbnail: bool,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 pub(crate) fn host_of(origin: &str) -> String {
@@ -152,6 +221,75 @@ impl ArtefactsClient {
         self.send(request).await?;
 
         Ok(())
+    }
+
+    pub async fn call_tool(&self, network_token: &str, signature: &str, name: &str, arguments: &Value) -> Result<ToolAnswer, ArtefactsError> {
+        let mut connection = McpConnection::new(&self.http, &format!("{}/mcp", self.origin), Some(network_token), "authorization");
+        let answered = connection.call_for_parts(name, arguments, Some(json!({"mycelium/call": signature}))).await;
+
+        match answered {
+            Ok((parts, is_error)) => Ok(ToolAnswer { text: parts.join("\n\n"), first: parts.into_iter().next().unwrap_or_default(), is_error }),
+            Err(McpError::Unreachable) => Err(ArtefactsError::Unreachable(host_of(&self.origin))),
+            Err(McpError::Rejected) => Err(ArtefactsError::Disconnected(host_of(&self.origin))),
+            Err(error) => Err(ArtefactsError::Refused { status: 502, code: "mcp".to_string(), message: error.describe(&format!("Artefacts at {}", host_of(&self.origin))) }),
+        }
+    }
+
+    pub async fn page(&self, id: Uuid) -> Result<PageNow, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/pages/{id}", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn collections(&self) -> Result<Vec<ListedCollection>, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/collections", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn groups(&self) -> Result<Vec<ListedGroup>, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/groups", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn access(&self, kind: &str, id: Uuid) -> Result<Access, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/access/{kind}/{id}", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn artefacts(&self) -> Result<Vec<RemoteArtefact>, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/artefacts", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn artefact(&self, id: Uuid) -> Result<RemoteArtefact, ArtefactsError> {
+        let request = self.http.get(format!("{}/api/artefacts/{id}", self.origin)).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+
+        self.read(response).await
+    }
+
+    pub async fn version_bytes(&self, id: Uuid, version: i32, rest: &[&str]) -> Result<Vec<u8>, ArtefactsError> {
+        let unreadable = |status: u16| ArtefactsError::Refused { status, code: "unreadable".to_string(), message: format!("Artefacts at {} sent an answer Mycelium cannot read.", host_of(&self.origin)) };
+        let mut address = url::Url::parse(&self.origin).map_err(|_| unreadable(502))?;
+        let id = id.to_string();
+        let version = version.to_string();
+
+        address.path_segments_mut().map_err(|()| unreadable(502))?.clear().extend(["api", "artefacts", id.as_str(), "versions", version.as_str()]).extend(rest);
+
+        let request = self.http.get(address).bearer_auth(&self.person_token);
+        let response = self.send(request).await?;
+        let status = response.status().as_u16();
+
+        read_limited(response, IMAGE_LIMIT).await.map_err(|_| unreadable(status))
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, ArtefactsError> {

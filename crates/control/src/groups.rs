@@ -1,3 +1,4 @@
+use crate::artefacts_app;
 use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
@@ -116,6 +117,7 @@ pub async fn create(State(state): State<AppState>, user: AuthUser, Json(request)
     match inserted {
         Ok(row) => {
             knowledge::announce_instructions(&state, user.id, &row.id.to_string());
+            artefacts_app::sync_later(&state, user.id);
 
             Ok((StatusCode::CREATED, Json(row.to_proto(&state, user.id, &[]).await?)))
         }
@@ -134,6 +136,7 @@ pub async fn rename(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     match updated {
         Ok(Some(row)) => {
             knowledge::announce_instructions(&state, user.id, &row.id.to_string());
+            artefacts_app::sync_later(&state, user.id);
 
             Ok(Json(row.to_proto(&state, user.id, &folders_of(&state, user.id).await?).await?))
         }
@@ -215,6 +218,7 @@ pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Pat
     }
 
     knowledge::announce_instructions(&state, user.id, &id.to_string());
+    artefacts_app::sync_later(&state, user.id);
 
     for assistant_id in pointed {
         instructions::reload_assistant(&state, assistant_id).await?;

@@ -1,8 +1,16 @@
 use crate::api_access::insert_token;
 use crate::artefacts_export::{export_token, set_read_only};
 use crate::artifacts::created;
-use crate::common::{self, Client, Server};
+use crate::common::{self, Client, Server, call_tool};
+use crate::group_connections::{text, working_conversation};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::Ed25519KeyPair;
+use base64::Engine;
+use mycelium_control::test_support::secrets::Sealed;
 use serde_json::{Value, json};
+
+const PERSON_TOKEN: &str = "atlas-person-token";
+const NETWORK_TOKEN: &str = "atlas-network-token";
 
 async fn status_of(client: &Client) -> Value {
     let (status, body) = client.json(client.get("/api/v1/artefacts-app")).await;
@@ -48,6 +56,84 @@ async fn record_connection(server: &Server, move_state: &str, in_use: bool) {
     .execute(&server.pool)
     .await
     .unwrap();
+}
+
+pub(crate) async fn use_unreachable_artefacts(server: &Server) {
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+
+    sqlx::query(
+        "insert into artefacts_connections (owner, origin, signing_key, public_key, person_token, network_token, connected_at, in_use_since, move_state)
+         values ((select id from users limit 1), 'http://127.0.0.1:1', $1, '{}', $2, $3, now(), now(), 'done')",
+    )
+    .bind(Sealed::from(base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref())))
+    .bind(Sealed::from(PERSON_TOKEN))
+    .bind(Sealed::from(NETWORK_TOKEN))
+    .execute(&server.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_artefact_tool_a_knowledge_tool_a_picture_and_the_list_say_that_artefacts_cannot_be_reached_until_going_back() {
+    let server = Server::start().await;
+    let mut link = server.online_node("willow").await;
+    let chat = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
+    let made = call_tool(&server, &link.token, chat, "create_artifact", json!({"kind": "page", "title": "Orion", "content": "<p>Orion</p>"})).await;
+    let own = text(&made).split_once("(artifact ").unwrap().1.split_once(',').unwrap().0.to_string();
+    let picture = || server.user.get("/api/v1/artifact-images").query(&[("url", format!("artifact:{own}"))]);
+    use_unreachable_artefacts(&server).await;
+
+    let unreachable = "Artefacts at 127.0.0.1 cannot be reached. Try again in a minute.";
+
+    for (tool, arguments) in [("read_artifact", json!({"artifact": own})), ("knowledge_search", json!({"query": "orion"}))] {
+        let reply = call_tool(&server, &link.token, chat, tool, arguments).await;
+
+        assert_eq!((&reply["isError"], text(&reply)), (&json!(true), unreachable.to_string()), "{reply}");
+    }
+
+    let (status, body) = server.user.json(picture()).await;
+    assert_eq!((status, body["message"].as_str()), (422, Some(unreachable)), "{body}");
+    let (status, listed) = server.user.json(server.user.get("/api/v1/artifacts")).await;
+    assert_eq!((status, listed["message"].as_str()), (502, Some(unreachable)), "{listed}");
+
+    for answer in [body.to_string(), listed.to_string()] {
+        assert!(!answer.contains(PERSON_TOKEN) && !answer.contains(NETWORK_TOKEN), "{answer}");
+    }
+
+    let (status, body) = server.user.json(server.user.post("/api/v1/artefacts-app/go-back")).await;
+    assert_eq!(status, 204, "{body}");
+
+    let reply = call_tool(&server, &link.token, chat, "read_artifact", json!({"artifact": own})).await;
+    assert_eq!((&reply["isError"], text(&reply)), (&json!(false), "<p>Orion</p>".to_string()), "{reply}");
+    let (status, listed) = server.user.json(server.user.get("/api/v1/artifacts")).await;
+    assert_eq!((status, listed.as_array().map(Vec::len)), (200, Some(1)), "{listed}");
+}
+
+#[tokio::test]
+async fn mycelium_does_not_show_its_old_copies_while_artefacts_is_in_use() {
+    let server = Server::start().await;
+    let artefact = created(&server.user, "page", "Atlas", "<p>Atlas</p>").await;
+    let id = artefact["id"].as_str().unwrap();
+    let paths = ["versions/1/content", "comments", "data", "links", "typst", "pdf", "panels/1/data"].map(|rest| format!("/api/v1/artifacts/{id}/{rest}"));
+    use_unreachable_artefacts(&server).await;
+
+    for path in &paths {
+        let (status, body) = server.user.json(server.user.get(path)).await;
+
+        assert_eq!((status, body["error"].as_str()), (409, Some("moved_to_artefacts")), "{path}: {body}");
+    }
+
+    let (status, body) = server.user.json(server.user.post("/api/v1/artefacts-app/go-back")).await;
+    assert_eq!(status, 204, "{body}");
+
+    for path in &paths {
+        let answered = server.user.get(path).send().await.unwrap();
+
+        assert_ne!(answered.status(), 409, "{path}");
+    }
+
+    let (status, body) = server.user.json(server.user.get(&paths[1])).await;
+    assert_eq!(status, 200, "{body}");
 }
 
 #[tokio::test]

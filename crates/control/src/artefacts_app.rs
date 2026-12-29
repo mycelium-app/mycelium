@@ -1,3 +1,4 @@
+use crate::artefacts_cards;
 use crate::artefacts_client::{ArtefactsClient, ArtefactsError, CLIENT_ID, ImportKinds, NamedItem, host_of};
 use crate::artefacts_move;
 use crate::auth::AuthUser;
@@ -8,8 +9,9 @@ use crate::state::{AppState, OAuthOutcome, PendingOAuth, new_token};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -58,6 +60,18 @@ pub(crate) async fn stored_connection(state: &AppState, owner: Uuid) -> ApiResul
     Ok(stored)
 }
 
+pub(crate) async fn in_use(state: &AppState, owner: Uuid) -> ApiResult<Option<StoredConnection>> {
+    Ok(stored_connection(state, owner).await?.filter(|stored| stored.in_use_since.is_some()))
+}
+
+pub(crate) async fn refuse_old_copies(State(state): State<AppState>, user: AuthUser, request: Request, next: Next) -> ApiResult<Response> {
+    if in_use(&state, user.id).await?.is_some() {
+        return Err(ApiError::moved_to_artefacts());
+    }
+
+    Ok(next.run(request).await)
+}
+
 pub(crate) async fn refused(state: &AppState, owner: Uuid, error: ArtefactsError) -> ApiError {
     if matches!(error, ArtefactsError::Disconnected(_)) {
         let marked = sqlx::query("update artefacts_connections set refused_at = now() where owner = $1").bind(owner).execute(&state.pool).await;
@@ -98,6 +112,38 @@ pub(crate) async fn sync_groups(state: &AppState, owner: Uuid) -> ApiResult<()> 
     match replaced {
         Ok(()) => Ok(()),
         Err(error) => Err(refused(state, owner, error).await),
+    }
+}
+
+pub(crate) fn sync_later(state: &AppState, owner: Uuid) {
+    let state = state.clone();
+
+    tokio::spawn(async move {
+        let synced = sync_groups(&state, owner).await;
+
+        if let Err(error) = synced {
+            tracing::warn!("could not send the groups to Artefacts, the next change sends them again: {}", error.message());
+        }
+    });
+}
+
+pub(crate) async fn resume(state: AppState) {
+    let connected = sqlx::query_as::<_, (Uuid, bool)>("select owner, in_use_since is not null from artefacts_connections where network_token is not null").fetch_all(&state.pool).await;
+    let connected = match connected {
+        Ok(connected) => connected,
+        Err(cause) => {
+            tracing::error!("could not find the connections to Artefacts: {cause}");
+
+            return;
+        }
+    };
+
+    for (owner, in_use) in connected {
+        sync_later(&state, owner);
+
+        if in_use {
+            artefacts_cards::follow_again(&state, owner);
+        }
     }
 }
 
@@ -281,6 +327,7 @@ pub async fn callback(State(state): State<AppState>, Query(query): Query<Callbac
         tracing::warn!("could not send the groups to Artefacts after the sign-in: {}", error.message());
     }
 
+    artefacts_cards::follow_again(&state, pending.owner);
     state.publish(Some(pending.owner), StreamMessage::ArtefactsAppChanged);
     state.hub.settle_oauth(sign_in, pending, OAuthOutcome::Connected);
 
@@ -322,6 +369,7 @@ pub async fn disconnect(State(state): State<AppState>, user: AuthUser) -> ApiRes
         .bind(user.id)
         .execute(&state.pool)
         .await?;
+    artefacts_cards::follow_again(&state, user.id);
     state.publish(Some(user.id), StreamMessage::ArtefactsAppChanged);
 
     Ok(StatusCode::NO_CONTENT)
@@ -375,6 +423,7 @@ pub async fn go_back(State(state): State<AppState>, user: AuthUser) -> ApiResult
     sqlx::query("update artefacts_connections set in_use_since = null, move_state = 'idle', move_error = null where owner = $1").bind(user.id).execute(&mut *tx).await?;
     sqlx::query("delete from moved_to_artefacts where owner = $1").bind(user.id).execute(&mut *tx).await?;
     tx.commit().await?;
+    artefacts_cards::follow_again(&state, user.id);
     state.publish(Some(user.id), StreamMessage::ArtefactsAppChanged);
 
     Ok(StatusCode::NO_CONTENT)

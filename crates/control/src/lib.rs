@@ -12,9 +12,11 @@ mod activity;
 mod activity_sweep;
 mod api_access;
 mod artefacts_app;
+mod artefacts_cards;
 mod artefacts_client;
 mod artefacts_export;
 mod artefacts_move;
+mod artefacts_tools;
 mod artifacts;
 mod artifact_kinds;
 mod dashboards;
@@ -115,6 +117,7 @@ mod response_filter;
 mod schedules;
 mod search;
 mod sessions;
+mod signed_calls;
 mod skills;
 mod snapshots;
 mod speech;
@@ -408,6 +411,7 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
 
 fn router(state: AppState) -> Router {
     let web_dir = state.config.web_dir.clone();
+    let old_copy = axum::middleware::from_fn_with_state(state.clone(), artefacts_app::refuse_old_copies);
 
     Router::new()
         .route("/healthz", get(boot::healthz))
@@ -538,21 +542,21 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/artifact-images", get(remote_images::artefact))
         .route("/api/v1/artifacts", get(artifacts::list).post(artifacts::create).layer(DefaultBodyLimit::max(artifacts::MAX_REQUEST_BYTES)))
         .route("/api/v1/artifacts/{id}", get(artifacts::get).patch(artifacts::patch).delete(artifacts::delete))
-        .route("/api/v1/artifacts/{id}/links", get(artifact_access::links).post(artifact_access::link))
+        .route("/api/v1/artifacts/{id}/links", get(artifact_access::links).route_layer(old_copy.clone()).post(artifact_access::link))
         .route("/api/v1/artifacts/{id}/links/{link_id}", delete(artifact_access::unlink))
         .route("/api/v1/artifact-access-requests", get(artifact_access::list_requests))
         .route("/api/v1/artifact-access-requests/{id}/approve", post(artifact_access::approve))
         .route("/api/v1/artifact-access-requests/{id}/decline", post(artifact_access::decline))
         .route("/api/v1/artifacts/{id}/versions", post(artifacts::create_version).layer(DefaultBodyLimit::max(artifacts::MAX_REQUEST_BYTES)))
-        .route("/api/v1/artifacts/{id}/versions/{version}/content", get(artifacts::content))
+        .route("/api/v1/artifacts/{id}/versions/{version}/content", get(artifacts::content).route_layer(old_copy.clone()))
         .route("/api/v1/artifacts/{id}/thumbnail", get(artifacts::thumbnail))
         .route("/api/v1/typst/compile", post(typst::preview))
-        .route("/api/v1/artifacts/{id}/typst", get(typst::latest))
-        .route("/api/v1/artifacts/{id}/pdf", get(typst::pdf))
-        .route("/api/v1/artifacts/{id}/panels/{panel}/data", get(dashboards::panel_data))
-        .route("/api/v1/artifacts/{id}/comments", get(artifacts::comments).post(artifacts::create_comment))
+        .route("/api/v1/artifacts/{id}/typst", get(typst::latest).route_layer(old_copy.clone()))
+        .route("/api/v1/artifacts/{id}/pdf", get(typst::pdf).route_layer(old_copy.clone()))
+        .route("/api/v1/artifacts/{id}/panels/{panel}/data", get(dashboards::panel_data).route_layer(old_copy.clone()))
+        .route("/api/v1/artifacts/{id}/comments", get(artifacts::comments).route_layer(old_copy.clone()).post(artifacts::create_comment))
         .route("/api/v1/artifacts/{id}/comments/{comment_id}", patch(artifacts::patch_comment))
-        .route("/api/v1/artifacts/{id}/data", get(artifacts::data))
+        .route("/api/v1/artifacts/{id}/data", get(artifacts::data).route_layer(old_copy))
         .route("/api/v1/artifacts/{id}/data/{key}", put(artifacts::replace_data))
         .route("/internal/artifacts/by-slug/{slug}", get(artifacts::host_artifact))
         .route("/internal/artifacts/by-slug/{slug}/content", get(artifacts::host_content))

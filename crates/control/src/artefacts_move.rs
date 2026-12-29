@@ -1,5 +1,6 @@
 use crate::api_access::EXPORT_SCOPE;
 use crate::artefacts_app::{refused, stored_connection, sync_groups};
+use crate::artefacts_cards;
 use crate::artefacts_client::{ArtefactsError, host_of};
 use crate::device::insert_scoped_token;
 use crate::error::{ApiError, ApiResult};
@@ -153,6 +154,7 @@ async fn switch(state: &AppState, owner: Uuid) -> ApiResult<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    artefacts_cards::follow_again(state, owner);
     state.publish(Some(owner), StreamMessage::ArtefactsAppChanged);
 
     Ok(())

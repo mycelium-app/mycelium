@@ -1,3 +1,5 @@
+use crate::artefacts_app;
+use crate::artefacts_cards;
 use crate::artifact_kinds;
 use crate::attachments::{self, MAX_ATTACHMENT_BYTES};
 use crate::auth::AuthUser;
@@ -138,7 +140,7 @@ impl FromRequestParts<AppState> for ArtifactHost {
     }
 }
 
-fn kind_text(kind: ArtifactKind) -> &'static str {
+pub(crate) fn kind_text(kind: ArtifactKind) -> &'static str {
     match kind {
         ArtifactKind::Design => "design",
         ArtifactKind::Page => "page",
@@ -154,7 +156,7 @@ fn kind_text(kind: ArtifactKind) -> &'static str {
     }
 }
 
-fn parse_kind(text: &str) -> ApiResult<ArtifactKind> {
+pub(crate) fn parse_kind(text: &str) -> ApiResult<ArtifactKind> {
     match text.trim() {
         "design" => Ok(ArtifactKind::Design),
         "page" => Ok(ArtifactKind::Page),
@@ -199,6 +201,7 @@ impl ArtifactRow {
             kind: parse_kind(&self.kind).map_err(|_| ApiError::internal(format!("unknown artefact kind {}", self.kind)))?,
             design_system_id: self.design_system_id,
             url: domain.map(|domain| format!("https://{}.{domain}", self.slug)),
+            open_url: None,
             title: self.title,
             slug: self.slug,
             public: self.public,
@@ -240,6 +243,11 @@ pub(crate) async fn republish(state: &AppState, id: Uuid) -> ApiResult<()> {
     let Some(row) = row else {
         return Ok(());
     };
+
+    if artefacts_app::in_use(state, row.owner).await?.is_some() {
+        return Ok(());
+    }
+
     let artifact = full(state, row).await?;
 
     announce(state, &artifact);
@@ -616,6 +624,11 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
         None => None,
     };
     let words = query.q.as_deref().map(str::trim).filter(|words| !words.is_empty());
+
+    if let Some(stored) = artefacts_app::in_use(&state, user.id).await? {
+        return Ok(Json(artefacts_cards::list(&state, user.id, &stored, kind, words, query.project).await?));
+    }
+
     let rows = sqlx::query_as::<_, ArtifactRow>(sqlx::AssertSqlSafe(format!(
         "select {COLUMNS} from artifacts
          where owner = $1 and ($2::text is null or kind = $2)
@@ -636,6 +649,10 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
 }
 
 pub async fn get(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Json<Artifact>> {
+    if let Some(stored) = artefacts_app::in_use(&state, user.id).await? {
+        return Ok(Json(artefacts_cards::get(&state, user.id, &stored, id).await?));
+    }
+
     let row = find_owned(&state, id, user.id).await?;
 
     Ok(Json(full(&state, row).await?))
@@ -674,15 +691,8 @@ pub async fn content(State(state): State<AppState>, user: AuthUser, Path((id, ve
     Ok(content_response(&row.kind, &media_type, &sha256, bytes))
 }
 
-pub async fn thumbnail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let row = find_owned(&state, id, user.id).await?;
-    let sha256 = sqlx::query_scalar::<_, String>("select thumbnail_sha256 from artifact_versions where artifact_id = $1 and thumbnail_sha256 is not null order by version desc limit 1").bind(row.id).fetch_optional(&state.pool).await?;
-    let Some(sha256) = sha256 else {
-        return Err(ApiError::not_found("That snapshot"));
-    };
-    let bytes = tokio::fs::read(attachments::path_of(&state, &sha256)).await.map_err(|_| ApiError::not_found("That snapshot"))?;
-
-    Ok((
+fn thumbnail_response(sha256: &str, bytes: Vec<u8>) -> Response {
+    (
         [
             (header::CONTENT_TYPE, "image/png".to_string()),
             (header::CACHE_CONTROL, "private, no-cache".to_string()),
@@ -692,7 +702,24 @@ pub async fn thumbnail(State(state): State<AppState>, user: AuthUser, Path(id): 
         ],
         bytes,
     )
-        .into_response())
+        .into_response()
+}
+
+pub async fn thumbnail(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    if let Some(stored) = artefacts_app::in_use(&state, user.id).await? {
+        let (sha256, bytes) = artefacts_cards::thumbnail(&state, user.id, &stored, id).await?;
+
+        return Ok(thumbnail_response(&sha256, bytes));
+    }
+
+    let row = find_owned(&state, id, user.id).await?;
+    let sha256 = sqlx::query_scalar::<_, String>("select thumbnail_sha256 from artifact_versions where artifact_id = $1 and thumbnail_sha256 is not null order by version desc limit 1").bind(row.id).fetch_optional(&state.pool).await?;
+    let Some(sha256) = sha256 else {
+        return Err(ApiError::not_found("That snapshot"));
+    };
+    let bytes = tokio::fs::read(attachments::path_of(&state, &sha256)).await.map_err(|_| ApiError::not_found("That snapshot"))?;
+
+    Ok(thumbnail_response(&sha256, bytes))
 }
 
 pub async fn patch(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<PatchArtifactRequest>) -> ApiResult<Json<Artifact>> {
@@ -983,7 +1010,7 @@ async fn resolve_named(state: &AppState, owner: Uuid, arguments: &Value, name: &
     }
 }
 
-async fn content_from(state: &AppState, owner: Uuid, conversation_id: Uuid, arguments: &Value, field: &str) -> ApiResult<Option<Vec<u8>>> {
+pub(crate) async fn content_from(state: &AppState, owner: Uuid, conversation_id: Uuid, arguments: &Value, field: &str) -> ApiResult<Option<Vec<u8>>> {
     let text = arguments.get(field).and_then(Value::as_str);
     let path = argument(arguments, "path");
 
@@ -1002,7 +1029,7 @@ async fn content_from(state: &AppState, owner: Uuid, conversation_id: Uuid, argu
     }
 }
 
-fn media_type_of_path(path: &str) -> &'static str {
+pub(crate) fn media_type_of_path(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
         "pdf" => "application/pdf",
         "png" => "image/png",

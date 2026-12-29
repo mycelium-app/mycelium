@@ -1,3 +1,4 @@
+use crate::artefacts_tools::Signer;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::mcp::knowledge::round_pages;
@@ -456,7 +457,9 @@ pub async fn managed_round_board(state: &AppState, owner: Uuid, conversation_id:
 
     let reader = reader_of(state, conversation_id).await?;
 
-    let pages = round_pages(state, owner, crate::knowledge_access::reader_of(state, conversation_id).await?, asked).await?;
+    let author = author_of(state, conversation_id).await?;
+    let signer = Signer { chat: conversation_id, group: author.group_id, agent: author.name };
+    let pages = round_pages(state, owner, crate::knowledge_access::reader_of(state, conversation_id).await?, signer, asked).await?;
     let board = board_section(state, owner, reader).await?;
 
     Ok(Some(format!("{pages}{}", board.trim_start())))

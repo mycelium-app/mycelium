@@ -1,4 +1,6 @@
-use crate::attachments::{path_of, store};
+use crate::artefacts_app::{self, refused};
+use crate::artefacts_client::{ArtefactsError, host_of};
+use crate::attachments::{hex_digest, path_of, store};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::outbound::{Stopped, Followed, Oversize, get_following_redirects, read_limited, refused_public_address, was_refused};
@@ -443,6 +445,38 @@ async fn artefact_image(state: &AppState, viewer: Uuid, address: &str) -> Result
     let Ok(id) = Uuid::parse_str(id) else {
         return Err(Refusal::artefact_not_viewable().into());
     };
+
+    if let Some(stored) = artefacts_app::in_use(state, viewer).await? {
+        let Some(client) = stored.client(state) else {
+            let disconnected = ApiError::from(ArtefactsError::Disconnected(host_of(stored.origin.as_deref().unwrap_or_default())));
+
+            return Err(Refusal::artefact_not_drawn(disconnected.message()).into());
+        };
+        let found = client.artefact(id).await;
+        let drawn = match found {
+            Ok(record) => match artboard {
+                Some(wanted) if record.kind == "design" => client.version_bytes(id, record.latest_version, &["artboards", wanted, "image"]).await,
+                None if record.kind == "file" => client.version_bytes(id, record.latest_version, &["content"]).await,
+                _ => return Err(Refusal::not_image(ARTEFACT).into()),
+            },
+            Err(error) => Err(error),
+        };
+        let bytes = match drawn {
+            Ok(bytes) => bytes,
+            Err(ArtefactsError::Refused { status: 404, .. }) => return Err(Refusal::artefact_not_viewable().into()),
+            Err(error) => {
+                let refusal = refused(state, viewer, error).await;
+
+                return Err(Refusal::artefact_not_drawn(refusal.message()).into());
+            }
+        };
+        let Some((media_type, _, _)) = sniff(&bytes) else {
+            return Err(Refusal::not_image(ARTEFACT).into());
+        };
+        let sha256 = hex_digest(&bytes);
+
+        return Ok(served(bytes, &sha256, media_type));
+    }
 
     if crate::artifacts::find_owned(state, id, viewer).await.is_err() {
         return Err(Refusal::artefact_not_viewable().into());

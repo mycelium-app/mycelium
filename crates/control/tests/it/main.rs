@@ -11,6 +11,7 @@ mod api_access;
 mod artefact_images;
 mod artefacts_app;
 mod artefacts_export;
+mod artefacts_live;
 mod artifacts;
 mod assistant_actions;
 mod assistants;

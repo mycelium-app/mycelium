@@ -1,4 +1,5 @@
 use crate::account_usage;
+use crate::artefacts_tools::Signer;
 use crate::assistants::{self, StartOverrides};
 use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
@@ -1114,8 +1115,8 @@ async fn start_round(state: &AppState, holder_id: Uuid, wake_reason: Option<&str
     let duty_text = format!("A round of your duty. {why}\n\nDuty: {}{role}", duty.text);
     let closing = "Work on it for this round, then end your turn. The next round starts on its own.";
     let prompt = |text: String| PromptRequest { text, origin: Some(DUTY_ORIGIN.to_string()), ..Default::default() };
-    let assistant = sqlx::query_as::<_, (Uuid, Option<Uuid>)>("select owner, group_id from assistants where id = $1").bind(holder_id).fetch_optional(&state.pool).await?;
-    let Some((owner, group_id)) = assistant else {
+    let assistant = sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, String)>("select owner, group_id, conversation_id, name from assistants where id = $1").bind(holder_id).fetch_optional(&state.pool).await?;
+    let Some((owner, group_id, chat, agent)) = assistant else {
         let owner = sqlx::query_scalar::<_, Uuid>("select owner from conversations where id = $1").bind(holder_id).fetch_one(&state.pool).await?;
         crate::prompts::send(state, owner, holder_id, prompt(format!("{duty_text}\n\n{closing}"))).await?;
 
@@ -1133,7 +1134,7 @@ async fn start_round(state: &AppState, holder_id: Uuid, wake_reason: Option<&str
     };
     let board = crate::swarm::round_board(state, owner, holder_id, duty.swarm_overseer).await?;
     let pages = match &board {
-        Some(_) => round_pages(state, owner, Reader { sees_all: false, group_id }, &duty.text).await?,
+        Some(_) => round_pages(state, owner, Reader { sees_all: false, group_id }, Signer { chat: chat.unwrap_or(holder_id), group: group_id, agent }, &duty.text).await?,
         None => String::new(),
     };
     let board = board.unwrap_or_default();
