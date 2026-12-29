@@ -14,7 +14,7 @@ The app uses the device sign-in with the kind `memories`.
 
 A Mycelium older than v0.34.219 refuses the first request with a 4xx status, because it does not know the kind.
 
-The token is sent as `Authorization: Bearer <token>`. It has one scope, `memories:export`, which opens the address below and nothing else. It belongs to the person who approved it and expires after 24 hours. Keep it in memory only.
+The token is sent as `Authorization: Bearer <token>`. It has one scope, `memories:export`, which opens the addresses below and nothing else. It belongs to the person who approved it and expires after 24 hours. Keep it in memory only.
 
 ## Reading
 
@@ -51,6 +51,10 @@ When `next` is a string, more memories follow: send the same request with `?afte
 - **`author`** is the agent that wrote it: only agents write memories in Mycelium, and a person can edit one. Each field can be `null`. `chat_id` and `chat` are the id and title of the conversation it was written in, and `chat_id` is `null` once that conversation is deleted.
 - Forgotten memories do not exist in Mycelium any more, so they are never listed.
 - The signed-in account that wrote a memory is an email address. It is not in the answer.
+
+## Ending the sign-in
+
+From Mycelium v0.34.220, the app can send `POST <Mycelium>/auth/logout` with its token when the import ends or is stopped. This address is not under `/api/v1`. The answer is 204, and the token stops working at once. The person's other sign-ins and other apps' tokens keep working. An older Mycelium answers 403, and the token then ends after 24 hours.
 
 ## Errors
 

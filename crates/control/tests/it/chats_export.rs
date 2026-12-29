@@ -75,18 +75,22 @@ async fn a_chat_says_how_many_messages_wait_but_not_what_they_say() {
 }
 
 #[tokio::test]
-async fn the_chats_token_ends_itself_and_no_other_sign_in() {
-    let Chats { server, token, .. } = chats().await;
-    let (other, _) = approved_token(&server, "chats").await;
+async fn each_apps_token_ends_itself_and_no_other_sign_in() {
+    let server = Server::start().await;
 
-    let ended = server.anonymous().http.post(format!("{}/auth/logout", server.base)).bearer_auth(&token).send().await.unwrap();
-    assert_eq!(ended.status().as_u16(), 204);
+    for (kind, path) in [("export", "/api/v1/export"), ("memories", "/api/v1/export/memories"), ("chats", "/api/v1/conversations")] {
+        let (token, _) = approved_token(&server, kind).await;
+        let (other, _) = approved_token(&server, kind).await;
 
-    let (status, body) = call(&server, "GET", "/api/v1/conversations", &token).await;
-    assert_eq!((status, body["error"].as_str()), (401, Some("unauthorised")), "{body}");
+        let ended = server.anonymous().http.post(format!("{}/auth/logout", server.base)).bearer_auth(&token).send().await.unwrap();
+        assert_eq!(ended.status().as_u16(), 204, "{kind}");
 
-    let (status, body) = call(&server, "GET", "/api/v1/conversations", &other).await;
-    assert_eq!(status, 200, "{body}");
+        let (status, body) = call(&server, "GET", path, &token).await;
+        assert_eq!((status, body["error"].as_str()), (401, Some("unauthorised")), "{kind}: {body}");
+
+        let (status, body) = call(&server, "GET", path, &other).await;
+        assert_eq!(status, 200, "{kind}: {body}");
+    }
 
     let (status, body) = server.user.json(server.user.get("/api/v1/me")).await;
     assert_eq!(status, 200, "{body}");

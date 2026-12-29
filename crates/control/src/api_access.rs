@@ -169,7 +169,7 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         }
         opens => opens,
     };
-    let ends_itself = method == Method::POST && route == SIGN_OUT_ROUTE;
+    let ends_itself = (holds_export || holds_memories_export || holds_chats_export) && method == Method::POST && route == SIGN_OUT_ROUTE;
     let unreachable = match (bound_conversation, conversation_in(&path)) {
         (Some(bound), Some(asked)) if asked != bound => {
             let linked = conversation_connections::active(&state, owner, bound, asked).await.unwrap_or(false);
@@ -180,11 +180,12 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         _ => None,
     };
     let refusal = match unreachable {
+        _ if ends_itself => None,
         _ if holds_export && !on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only export to Artefacts.")),
         _ if holds_export => None,
         _ if holds_memories_export && !on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read memories for the Memories app.")),
         _ if holds_memories_export => None,
-        _ if holds_chats_export && !reads_chats && !ends_itself => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
+        _ if holds_chats_export && !reads_chats => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
         _ if holds_chats_export => None,
         _ if on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export of memories.")),
         _ if on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export to Artefacts.")),
