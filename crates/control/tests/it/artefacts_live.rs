@@ -502,7 +502,9 @@ async fn a_declined_instructions_edit_is_told_to_the_chat_once_and_an_accepted_o
 #[tokio::test]
 #[ignore = "needs MYCELIUM_TEST_ARTEFACTS"]
 async fn a_change_to_a_role_waits_and_its_decline_is_told_to_the_chat() {
-    let moved = connected().await.moved().await;
+    let rig = connected().await;
+    sqlx::query("insert into knowledge_collection_groups (collection_id, group_id) select c.id, g.id from knowledge_collections c join groups g on g.owner = c.owner where c.builtin_key = 'swarm' and g.name = 'Slop'").execute(&rig.server.pool).await.unwrap();
+    let moved = rig.moved().await;
     let (status, roles) = moved.server.user.json(moved.server.user.get("/api/v1/team-roles")).await;
     assert_eq!(status, 200, "{roles}");
     let page = roles[0]["page_id"].as_str().unwrap();

@@ -70,7 +70,9 @@ impl Artefacts {
     }
 
     pub async fn send(&self, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
-        let response = self.http.request(method, format!("{}{path}", self.url)).header("cookie", &self.cookie).header("origin", &self.url).json(&body).send().await.unwrap();
+        let request = self.http.request(method, format!("{}{path}", self.url)).header("cookie", &self.cookie).header("origin", &self.url);
+        let request = if body.is_null() { request } else { request.json(&body) };
+        let response = request.send().await.unwrap();
         let status = response.status().as_u16();
 
         (status, response.json().await.unwrap_or(Value::Null))

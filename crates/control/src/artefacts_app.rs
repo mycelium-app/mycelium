@@ -434,7 +434,7 @@ pub async fn start_move(State(state): State<AppState>, user: AuthUser) -> ApiRes
 
     let stored = stored_connection(&state, user.id).await?;
 
-    if !stored.is_some_and(|stored| stored.client(&state).is_some()) {
+    if stored.is_none_or(|stored| stored.client(&state).is_none()) {
         return Err(ApiError::conflict("not_connected", "Connect Artefacts in Settings, Mycelium Next Migration first."));
     }
 
