@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.34.221
 
 - A server whose certificate Mycelium does not trust is no longer reported to GlitchTip as an error in Mycelium. The request still fails with the reason, as before.
 
