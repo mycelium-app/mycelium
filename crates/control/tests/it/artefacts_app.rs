@@ -1,6 +1,6 @@
 use crate::api_access::insert_token;
 use crate::artefacts_export::{export_token, set_read_only};
-use crate::artifacts::created;
+use crate::artifacts::{TOKEN, created};
 use crate::common::{self, Client, Server, call_tool};
 use crate::group_connections::{text, working_conversation};
 use aws_lc_rs::rand::SystemRandom;
@@ -269,4 +269,32 @@ async fn artefacts_cannot_be_disconnected_while_it_is_in_use() {
 
     assert_eq!((status, body["error"].as_str()), (409, Some("artefacts_in_use")), "{body}");
     assert_eq!(body["message"], "Go back to Mycelium's copies before you disconnect Artefacts.");
+}
+
+#[tokio::test]
+async fn the_artefact_host_is_told_to_forward_only_while_artefacts_is_in_use() {
+    let server = Server::start_with(|config| config.artifact_host_token = Some(TOKEN.into())).await;
+    let artefact = created(&server.user, "page", "Orion", "<p>Orion</p>").await;
+    let slug = artefact["slug"].as_str().unwrap();
+    let anonymous = server.anonymous();
+    let asked = |slug: &str| anonymous.get(&format!("/internal/artifacts/forward/{slug}")).header("authorization", format!("Bearer {TOKEN}"));
+    let before = asked(slug).send().await.unwrap().status().as_u16();
+
+    use_unreachable_artefacts(&server).await;
+
+    let connection = json!({"origin": "http://127.0.0.1:1", "token": NETWORK_TOKEN});
+    let known = anonymous.json(asked(slug)).await;
+    let unknown = anonymous.json(asked("made-after-the-move")).await;
+    let without_the_host_token = anonymous.get(&format!("/internal/artifacts/forward/{slug}")).send().await.unwrap().status().as_u16();
+    created(&server.second_user("alex@example.com").await, "page", "Willow", "<p>Willow</p>").await;
+    let sign_in_with_another_owner = asked("_apex").send().await.unwrap().status().as_u16();
+    let still_known = asked(slug).send().await.unwrap().status().as_u16();
+    let (went_back, body) = server.user.json(server.user.post("/api/v1/artefacts-app/go-back")).await;
+    assert_eq!(went_back, 204, "{body}");
+    let after = asked(slug).send().await.unwrap().status().as_u16();
+
+    assert_eq!(known, (200, connection.clone()));
+    assert_eq!(unknown, (200, connection));
+    assert_eq!((sign_in_with_another_owner, still_known), (204, 200));
+    assert_eq!((before, without_the_host_token, after), (204, 401, 204));
 }

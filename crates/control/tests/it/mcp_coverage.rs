@@ -261,6 +261,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("GET", "/api/v1/artifacts/{id}/thumbnail", "image for the client list"),
     ("POST", "/api/v1/typst/compile", "live editor preview render"),
     ("GET", "/api/v1/artifacts/{id}/pdf", "binary PDF download"),
+    ("GET", "/internal/artifacts/forward/{slug}", "internal artefact host"),
     ("GET", "/internal/artifacts/by-slug/{slug}", "internal artefact host"),
     ("GET", "/internal/artifacts/by-slug/{slug}/content", "internal artefact host"),
     ("POST", "/internal/artifacts/by-slug/{slug}/versions", "internal artefact host"),

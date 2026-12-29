@@ -156,6 +156,7 @@ impl Harness {
         let control = Arc::new(Control { artifacts, data: Mutex::new(HashMap::new()), saved: Mutex::new(Vec::new()) });
         let (control_listener, control_base) = listen().await;
         let control_app = Router::new()
+            .route("/internal/artifacts/forward/{slug}", get(|| async { StatusCode::NO_CONTENT }))
             .route("/internal/artifacts/by-slug/{slug}", get(control_artifact))
             .route("/internal/artifacts/by-slug/{slug}/content", get(control_content))
             .route("/internal/artifacts/by-slug/{slug}/versions", axum::routing::post(control_save_version))

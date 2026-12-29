@@ -1,6 +1,7 @@
 use crate::auth;
 use crate::config::Config;
 use crate::control::{Artifact, ControlClient, Denied, Viewer};
+use crate::forward::{self, Forwarder};
 use crate::render::{self, DOCUMENT_POLICY, EDITOR_POLICY, FILE_POLICY, PAGE_POLICY, PDF_VIEWER_POLICY, SHELL_POLICY, hardened, notice};
 use crate::session::{SESSION_COOKIE, Sessions, cookie};
 use anyhow::Result;
@@ -11,6 +12,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, put};
 use serde_json::{Value, json};
@@ -65,7 +67,7 @@ impl AppState {
 }
 
 pub struct Site {
-    host: String,
+    pub(crate) host: String,
 }
 
 impl Site {
@@ -73,7 +75,7 @@ impl Site {
         self.host == domain
     }
 
-    fn slug(&self, domain: &str) -> Option<&str> {
+    pub(crate) fn slug(&self, domain: &str) -> Option<&str> {
         let prefix = self.host.strip_suffix(domain)?.strip_suffix('.')?;
         let valid = !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
 
@@ -115,15 +117,16 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
 pub fn router(config: Config) -> Result<Router> {
     let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
     let secret = format!("{}:{}", config.host_token, config.oidc.as_ref().and_then(|oidc| oidc.client_secret.as_deref()).unwrap_or_default());
+    let control = ControlClient::new(http.clone(), config.control_url.clone(), config.host_token.clone());
+    let forwarder = Arc::new(Forwarder::new(control.clone(), config.domain.clone())?);
     let state = AppState(Arc::new(Inner {
-        control: ControlClient::new(http.clone(), config.control_url.clone(), config.host_token.clone()),
+        control,
         sessions: Sessions::new(&secret),
         http,
         config,
     }));
 
     Ok(Router::new()
-        .route("/healthz", get(healthz))
         .route("/_auth/login", get(auth::login))
         .route("/_auth/callback", get(auth::callback))
         .route("/_artifact.json", get(design_json))
@@ -135,6 +138,8 @@ pub fn router(config: Config) -> Result<Router> {
         .route("/_data/{key}", put(data_put))
         .route("/_content", put(content_put).layer(DefaultBodyLimit::max(MAX_SAVED_BYTES)))
         .fallback(content)
+        .layer(middleware::from_fn_with_state(forwarder, forward::forward))
+        .route("/healthz", get(healthz))
         .with_state(state))
 }
 
@@ -146,7 +151,7 @@ fn not_found() -> Response {
     notice(StatusCode::NOT_FOUND, "Artefact not found", "Nothing lives at this address. Check the link, or ask the person who shared it with you.")
 }
 
-fn bad_gateway() -> Response {
+pub(crate) fn bad_gateway() -> Response {
     notice(StatusCode::BAD_GATEWAY, "This artefact could not be loaded", "The artefact host could not reach the control plane. Try again in a minute.")
 }
 

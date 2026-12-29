@@ -2,6 +2,7 @@ use crate::artefacts_cards;
 use crate::artefacts_client::{ArtefactsClient, ArtefactsError, CLIENT_ID, ImportKinds, NamedItem, host_of};
 use crate::artefacts_live;
 use crate::artefacts_move;
+use crate::artifacts::ArtifactHost;
 use crate::assistants;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
@@ -12,10 +13,10 @@ use crate::state::{AppState, OAuthOutcome, PendingOAuth, new_token};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use axum::Json;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -179,6 +180,25 @@ pub(crate) async fn resume(state: AppState) {
             follow_again(&state, owner);
         }
     }
+}
+
+pub async fn host_forward(State(state): State<AppState>, _host: ArtifactHost, Path(slug): Path<String>) -> ApiResult<Response> {
+    let connection = sqlx::query_as::<_, (String, Sealed)>(
+        "select origin, network_token from artefacts_connections
+         where in_use_since is not null and origin is not null and network_token is not null
+           and (owner = (select owner from artifacts where slug = $1)
+                or (not exists (select 1 from artifacts where slug = $1)
+                    and (select count(*) from artefacts_connections where in_use_since is not null) = 1
+                    and not exists (select 1 from artifacts where owner <> artefacts_connections.owner)))",
+    )
+    .bind(slug)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    Ok(match connection {
+        Some((origin, token)) => Json(json!({"origin": origin, "token": &*token})).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
 fn redirect_uri(state: &AppState) -> String {

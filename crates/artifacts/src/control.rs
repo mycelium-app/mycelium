@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 use axum::body::Bytes;
 use reqwest::StatusCode;
 use reqwest::header::CONTENT_TYPE;
+use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
@@ -20,6 +21,12 @@ pub struct Content {
 pub struct Viewer {
     pub subject: Option<String>,
     pub issuer: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Connection {
+    pub origin: String,
+    pub token: String,
 }
 
 pub enum Denied {
@@ -41,15 +48,21 @@ impl ControlClient {
         ControlClient { http, base, token }
     }
 
-    fn url(&self, slug: &str, tail: &[&str], viewer: &Viewer) -> Result<Url> {
+    fn address(&self, path: &[&str]) -> Result<Url> {
         let mut url = Url::parse(&self.base)?;
 
         match url.path_segments_mut() {
             Ok(mut segments) => {
-                segments.pop_if_empty().extend(["internal", "artifacts", "by-slug", slug]).extend(tail);
+                segments.pop_if_empty().extend(["internal", "artifacts"]).extend(path);
             }
             Err(()) => bail!("MYCELIUM_CONTROL_URL is not a base URL."),
         }
+
+        Ok(url)
+    }
+
+    fn url(&self, slug: &str, tail: &[&str], viewer: &Viewer) -> Result<Url> {
+        let mut url = self.address(&[&["by-slug", slug], tail].concat())?;
 
         if let Some(subject) = &viewer.subject {
             url.query_pairs_mut().append_pair("subject", subject);
@@ -119,6 +132,23 @@ impl ControlClient {
             Err(denied) => Ok(Err(denied)),
             Ok(response) => Ok(Ok(response.json().await?)),
         }
+    }
+
+    pub async fn connection(&self, slug: &str) -> Result<Option<Connection>> {
+        let response = self.http.get(self.address(&["forward", slug])?).bearer_auth(&self.token).send().await?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+
+        let response = response.error_for_status()?;
+        let is_json = response.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+
+        if !is_json {
+            return Ok(None);
+        }
+
+        Ok(Some(response.json().await?))
     }
 
     pub async fn put_data(&self, slug: &str, key: &str, value: &Value, viewer: &Viewer) -> Result<(StatusCode, Value)> {
