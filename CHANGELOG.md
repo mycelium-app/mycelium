@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.220
+
+- A Claude chat runs on the model you chose for it. Before, a chat or subagent started on another model than the account's default ran on the default, while Mycelium showed your choice. Changing the model during a chat works again too. This works once the node has this version.
+- When the Overseer resumes an agent, it is told when nothing can happen: the agent's node is offline, an earlier message to it still waits, or the agent is paused until you write to it. Before, it was told the agent had resumed, and each try could add another message to the agent's queue.
+
 ## v0.34.219
 
 - The Memories app can import your memories. You approve it on a screen that names the app's host, its access ends after 24 hours, and it can read nothing else.
