@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.34.222
 
 - You can move your artefacts, knowledge, instructions and public links to Mycelium Artefacts in Settings, Mycelium Next Migration, and go back to Mycelium's copies. While Artefacts is in use, the Artefacts tab and artefacts open there, and Instructions are read-only in Mycelium.
+- While Artefacts is in use, a chat reaches a restricted collection, such as Swarm, only if its group is on it. Other chats have to ask you for access.
 
 ## v0.34.221
 
