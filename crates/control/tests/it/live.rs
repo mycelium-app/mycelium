@@ -183,6 +183,7 @@ const PUBLISHING_ROUTES: &[&str] = &[
 ];
 
 const SILENT_ROUTES: &[&str] = &[
+    "PUT /api/v1/export/read-only",
     "POST /api/v1/client-events",
     "POST /api/v1/group-issues/images",
     "PUT /api/v1/group-issue-draft",

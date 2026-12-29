@@ -499,7 +499,13 @@ impl Actor {
 
     fn interpret(&mut self, state: &mut SessionState, entry: Value) -> Vec<Action> {
         if entry.get("live").is_some() {
-            return state.on_live();
+            let mut actions = state.on_live();
+
+            if !self.handle.ended() {
+                actions.extend(state.end_if_never_started());
+            }
+
+            return actions;
         }
 
         if let Some(code) = entry.get("exit") {
@@ -950,6 +956,29 @@ mod tests {
         launch_keeper(session.path(), &fake_keeper(tools.path(), "true")).await.unwrap();
 
         tokio::time::timeout(Duration::from_secs(5), abandoned).await.expect("the abandoned keeper still runs").unwrap().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_agent_that_never_got_a_session_is_closed_when_the_node_restarts_so_the_next_message_starts_a_new_one() {
+        let session = tempfile::tempdir().unwrap();
+        let agent = r#"read request; echo '{"jsonrpc": "2.0", "id": 1, "result": {}}'; exec sleep 600"#;
+        let abandoned = tokio::spawn(mycelium_keeper::run(session.path().to_path_buf(), vec!["sh".into(), "-c".into(), agent.into()], None, None));
+        connect_socket(session.path()).await.unwrap();
+        let (out, mut sent) = mpsc::unbounded_channel();
+
+        let handle = spawn_session(SessionSpec { conversation_id: Uuid::from_u128(7), dir: session.path().to_path_buf(), launch: None, pods: None }, out);
+
+        let failure = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(NodeToControl::SessionFailed { message, .. }) = sent.recv().await {
+                    return message;
+                }
+            }
+        });
+        assert_eq!(failure.await.expect("the session waits for an agent that never starts"), "Mycelium restarted on this node before the agent had started. Send the message again.");
+        tokio::time::timeout(Duration::from_secs(5), abandoned).await.expect("the agent still runs").unwrap().unwrap();
+        drop(handle);
     }
 
     #[cfg(unix)]

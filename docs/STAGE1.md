@@ -604,7 +604,7 @@ only the person who owns the conversation or started the sign-in; the rest reach
 
 The Activity page is not pushed: it asks again whenever a `conversation` message changes any conversation, since a turn ending always changes one.
 
-Silent on purpose, because no client shows them: `PUT /privacy` (the client that saved it already holds the value and other clients read it on start), `POST /mcp-session-tokens/revoke` (no client lists session tokens), `POST /speech` (it returns audio and changes nothing), user, web session and client token rows (sign-in,
+Silent on purpose, because no client shows them: `PUT /privacy` (the client that saved it already holds the value and other clients read it on start), `POST /mcp-session-tokens/revoke` (no client lists session tokens), `PUT /export/read-only` (Settings, Import reads the state when it opens, and the client that lifts it already shows the change), `POST /speech` (it returns audio and changes nothing), user, web session and client token rows (sign-in,
 `last_used_at`), `nodes.last_seen_at` refreshed by `pong` (clients show `online`, which is published),
 transcript chunks (no client endpoint or message), the node's `ack`s and prompt acknowledgements,
 send-now and unacknowledged-prompt bookkeeping, and the routes `POST /auth/logout`,

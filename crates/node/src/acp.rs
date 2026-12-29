@@ -337,6 +337,17 @@ impl SessionState {
         actions
     }
 
+    pub fn end_if_never_started(&mut self) -> Vec<Action> {
+        if self.closing || self.plan.is_some() || self.session_requested {
+            return Vec::new();
+        }
+
+        self.closing = true;
+        let message = "Mycelium restarted on this node before the agent had started. Send the message again.".to_string();
+
+        vec![Action::Emit(self.head + 1, NodeToControl::SessionFailed { conversation_id: self.conversation_id, seq: self.head + 1, message }), Action::CloseKeeper]
+    }
+
     pub fn on_exit(&mut self, code: i64, reason: Option<&str>) -> Vec<Action> {
         if self.closing {
             return Vec::new();
