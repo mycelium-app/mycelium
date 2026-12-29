@@ -358,6 +358,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/mcp/integrations", "/mcp itself, for integration tools"),
     ("POST", "/api/v1/transcriptions", "audio upload"),
     ("GET", "/api/v1/stream", "client event stream/websocket"),
+    ("GET", "/api/v1/artefacts/callback", "OAuth callback"),
     ("ANY", "/api/{*unknown}", "404 fallback"),
 ];
 
@@ -618,4 +619,10 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("GET", "/api/v1/export/memories"),
     ("GET", "/api/v1/export/read-only"),
     ("PUT", "/api/v1/export/read-only"),
+    ("GET", "/api/v1/artefacts-app"),
+    ("DELETE", "/api/v1/artefacts-app"),
+    ("POST", "/api/v1/artefacts-app/connect"),
+    ("POST", "/api/v1/artefacts-app/move"),
+    ("DELETE", "/api/v1/artefacts-app/move"),
+    ("POST", "/api/v1/artefacts-app/go-back"),
 ];

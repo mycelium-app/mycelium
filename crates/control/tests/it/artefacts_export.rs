@@ -16,7 +16,7 @@ const MOVED: &str = "This has moved to Artefacts. Change it there.";
 const EXPORT_HOST: &str = "artefacts.example.com";
 const ISSUER: &str = "https://id.example.com";
 
-async fn export_token(server: &Server) -> (String, Uuid) {
+pub(crate) async fn export_token(server: &Server) -> (String, Uuid) {
     let anonymous = server.anonymous();
     let (status, started) = anonymous
         .json(anonymous.post("/api/v1/device").json(&json!({"kind": "export", "label": "Artefacts", "hostname": EXPORT_HOST, "os": "", "arch": ""})))
@@ -60,7 +60,7 @@ async fn get_export(server: &Server, token: &str) -> (u16, Value) {
         .await
 }
 
-async fn set_read_only(server: &Server, token: &str, read_only: bool) -> (u16, Value) {
+pub(crate) async fn set_read_only(server: &Server, token: &str, read_only: bool) -> (u16, Value) {
     let anonymous = server.anonymous();
 
     anonymous

@@ -9,6 +9,7 @@ use mycelium_proto::api::{DeviceRequest, DeviceResponse, DeviceTokenRequest, Dev
 use mycelium_proto::conversation::{DeviceKind, DeviceState};
 use mycelium_proto::stream::StreamMessage;
 use crate::rate_limit::Limited;
+use sqlx::PgConnection;
 use axum::response::{IntoResponse, Response};
 use std::net::{IpAddr, SocketAddr};
 use uuid::Uuid;
@@ -143,6 +144,20 @@ async fn start_allowed(state: AppState, address: IpAddr, request: DeviceRequest,
     Err(ApiError::internal("could not allocate a user code"))
 }
 
+pub(crate) async fn insert_scoped_token(connection: &mut PgConnection, id: Uuid, owner: Uuid, label: &str, hostname: &str, secret: &str, scope: &str) -> sqlx::Result<()> {
+    sqlx::query("insert into client_tokens (id, user_id, label, hostname, token_hash, scopes, expires_at) values ($1, $2, $3, $4, $5, $6, now() + interval '24 hours')")
+        .bind(id)
+        .bind(owner)
+        .bind(label)
+        .bind(hostname)
+        .bind(hash_token(secret))
+        .bind(vec![scope.to_string()])
+        .execute(connection)
+        .await?;
+
+    Ok(())
+}
+
 #[derive(sqlx::FromRow)]
 struct DeviceRow {
     id: Uuid,
@@ -238,15 +253,7 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
                 _ => crate::api_access::EXPORT_SCOPE,
             };
 
-            sqlx::query("insert into client_tokens (id, user_id, label, hostname, token_hash, scopes, expires_at) values ($1, $2, $3, $4, $5, $6, now() + interval '24 hours')")
-                .bind(id)
-                .bind(approver)
-                .bind(&row.identity.label)
-                .bind(&row.identity.hostname)
-                .bind(hash_token(&secret))
-                .bind(vec![scope.to_string()])
-                .execute(&mut *tx)
-                .await?;
+            insert_scoped_token(&mut tx, id, approver, &row.identity.label, &row.identity.hostname, &secret, scope).await?;
         }
     }
 

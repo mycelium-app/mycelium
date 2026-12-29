@@ -398,7 +398,7 @@ pub async fn start(State(state): State<AppState>, user: AuthUser, Json(request):
 
     state.hub.track_oauth(
         sign_in.clone(),
-        PendingOAuth { owner: user.id, name: name.to_string(), url: resource, settings, client, token_endpoint: authorisation.token_endpoint, verifier, forge_id: request.forge_id, server: request.server_id, issuer: authorisation.issuer, issuer_identified: authorisation.issuer_identified, host, outcome: OAuthOutcome::Waiting, created: std::time::Instant::now() },
+        PendingOAuth { owner: user.id, name: name.to_string(), url: resource, settings, client, token_endpoint: authorisation.token_endpoint, verifier, forge_id: request.forge_id, server: request.server_id, issuer: authorisation.issuer, issuer_identified: authorisation.issuer_identified, host, artefacts: false, outcome: OAuthOutcome::Waiting, created: std::time::Instant::now() },
     );
 
     Ok(Json(OAuthStart { authorize_url: authorize.to_string(), sign_in }))
@@ -417,7 +417,7 @@ pub async fn cancel(State(state): State<AppState>, user: AuthUser, Path(sign_in)
 #[derive(Deserialize)]
 pub struct CallbackQuery {
     code: Option<String>,
-    state: Option<String>,
+    pub(crate) state: Option<String>,
     error: Option<String>,
     error_description: Option<String>,
     iss: Option<String>,
@@ -429,29 +429,21 @@ pub(crate) fn page(status: StatusCode, message: &str) -> Response {
     (status, Html(format!("<!doctype html><html lang=\"en-GB\"><head><meta charset=\"utf-8\"><title>Mycelium</title></head><body><main><h1>Mycelium</h1><p>{escaped}</p></main></body></html>"))).into_response()
 }
 
-fn refuse(state: &AppState, sign_in: String, pending: PendingOAuth, reason: String, answer: Response) -> Response {
+pub(crate) fn refuse(state: &AppState, sign_in: String, pending: PendingOAuth, reason: String, answer: Response) -> Response {
     state.hub.settle_oauth(sign_in, pending, OAuthOutcome::Failed(reason));
 
     answer
 }
 
-pub async fn callback(State(state): State<AppState>, Query(query): Query<CallbackQuery>) -> Response {
-    let expired = || page(StatusCode::BAD_REQUEST, "This sign-in has expired. Start it again from Settings, Integrations.");
-    let Some(sign_in) = query.state.clone() else {
-        return expired();
-    };
-    let Some(pending) = state.hub.take_oauth(&sign_in) else {
-        return expired();
-    };
-    let host = pending.host.clone();
-    let not_signed_in = page(StatusCode::BAD_REQUEST, &format!("{} did not sign you in. Start it again from Settings, Integrations.", pending.name));
+pub(crate) fn authorised_code(pending: &PendingOAuth, query: CallbackQuery) -> Result<String, String> {
+    let host = &pending.host;
     let identified = match query.iss.as_deref() {
         Some(iss) => iss == pending.issuer,
         None => !pending.issuer_identified,
     };
 
     if !identified {
-        return refuse(&state, sign_in, pending, format!("{host} did not give Mycelium access: the answer did not come from the sign-in it was asked for"), not_signed_in);
+        return Err(format!("{host} did not give Mycelium access: the answer did not come from the sign-in it was asked for"));
     }
 
     if let Some(error) = &query.error {
@@ -463,11 +455,25 @@ pub async fn callback(State(state): State<AppState>, Query(query): Query<Callbac
             _ => query.error_description.clone().unwrap_or_else(|| "it gave no reason".to_string()),
         };
 
-        return refuse(&state, sign_in, pending, format!("{host} refused the sign-in: {plain}"), not_signed_in);
+        return Err(format!("{host} refused the sign-in: {plain}"));
     }
 
-    let Some(code) = query.code else {
-        return refuse(&state, sign_in, pending, format!("{host} refused the sign-in: it gave no reason"), not_signed_in);
+    query.code.ok_or_else(|| format!("{host} refused the sign-in: it gave no reason"))
+}
+
+pub async fn callback(State(state): State<AppState>, Query(query): Query<CallbackQuery>) -> Response {
+    let expired = || page(StatusCode::BAD_REQUEST, "This sign-in has expired. Start it again from Settings, Integrations.");
+    let Some(sign_in) = query.state.clone() else {
+        return expired();
+    };
+    let Some(pending) = state.hub.take_oauth(&sign_in, false) else {
+        return expired();
+    };
+    let host = pending.host.clone();
+    let not_signed_in = page(StatusCode::BAD_REQUEST, &format!("{} did not sign you in. Start it again from Settings, Integrations.", pending.name));
+    let code = match authorised_code(&pending, query) {
+        Ok(code) => code,
+        Err(reason) => return refuse(&state, sign_in, pending, reason, not_signed_in),
     };
 
     let redirect = redirect_uri(&state);

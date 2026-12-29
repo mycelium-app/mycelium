@@ -114,6 +114,8 @@ pub async fn migrate_until_ready(state: AppState) {
                     tracing::error!("could not end the chats that were replying when the control plane stopped: {cause:?}");
                 }
 
+                tokio::spawn(crate::artefacts_move::end_interrupted(state.clone()));
+
                 if let Err(cause) = crate::error_reporting::bind_server(&state).await {
                     let cause = cause.into_cause();
                     tracing::error!("could not start reporting errors to GlitchTip: {}", cause);

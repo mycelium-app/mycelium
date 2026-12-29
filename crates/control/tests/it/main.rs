@@ -9,6 +9,7 @@ mod activity_sweep;
 mod action_items;
 mod api_access;
 mod artefact_images;
+mod artefacts_app;
 mod artefacts_export;
 mod artifacts;
 mod assistant_actions;

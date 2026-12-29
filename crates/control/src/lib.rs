@@ -11,7 +11,10 @@ mod action_items;
 mod activity;
 mod activity_sweep;
 mod api_access;
+mod artefacts_app;
+mod artefacts_client;
 mod artefacts_export;
+mod artefacts_move;
 mod artifacts;
 mod artifact_kinds;
 mod dashboards;
@@ -823,6 +826,11 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/export/files/{sha256}", get(artefacts_export::export_file))
         .route("/api/v1/export/memories", get(memories_export::export))
         .route("/api/v1/export/read-only", get(artefacts_export::read_only).put(artefacts_export::set_read_only))
+        .route("/api/v1/artefacts/callback", get(artefacts_app::callback))
+        .route("/api/v1/artefacts-app", get(artefacts_app::get).delete(artefacts_app::disconnect))
+        .route("/api/v1/artefacts-app/connect", post(artefacts_app::connect))
+        .route("/api/v1/artefacts-app/move", post(artefacts_app::start_move).delete(artefacts_app::cancel_move))
+        .route("/api/v1/artefacts-app/go-back", post(artefacts_app::go_back))
         .route("/api/v1/indexing", get(search::indexing))
         .route("/api/v1/search", get(search::search))
         .route("/api/v1/stream", get(stream::connect))

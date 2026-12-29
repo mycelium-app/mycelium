@@ -102,6 +102,7 @@ pub struct PendingOAuth {
     pub issuer: String,
     pub issuer_identified: bool,
     pub host: String,
+    pub artefacts: bool,
     pub outcome: OAuthOutcome,
     pub created: std::time::Instant,
 }
@@ -279,6 +280,7 @@ pub struct Hub {
     workspace_asks: Mutex<std::collections::HashSet<Uuid>>,
     backups: Mutex<std::collections::HashMap<Uuid, bool>>,
     oauth_sign_ins: Mutex<HashMap<String, PendingOAuth>>,
+    artefacts_moves: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
     lastfm_sign_ins: Mutex<HashMap<String, PendingLastFm>>,
     freeagent_sign_ins: Mutex<HashMap<String, PendingFreeAgent>>,
     reset_requests: PendingRequests<ResetAnswer>,
@@ -730,9 +732,9 @@ impl Hub {
         }
     }
 
-    pub fn take_oauth(&self, sign_in: &str) -> Option<PendingOAuth> {
+    pub fn take_oauth(&self, sign_in: &str, artefacts: bool) -> Option<PendingOAuth> {
         let mut sign_ins = self.oauth_sign_ins.lock().ok()?;
-        let waiting = sign_ins.get(sign_in).is_some_and(|pending| matches!(pending.outcome, OAuthOutcome::Waiting) && pending.created.elapsed() < OAUTH_SIGN_IN_LIFETIME);
+        let waiting = sign_ins.get(sign_in).is_some_and(|pending| pending.artefacts == artefacts && matches!(pending.outcome, OAuthOutcome::Waiting) && pending.created.elapsed() < OAUTH_SIGN_IN_LIFETIME);
 
         if !waiting {
             return None;
@@ -776,6 +778,19 @@ impl Hub {
             && sign_ins.get(sign_in).is_some_and(|pending| pending.owner == owner)
         {
             sign_ins.remove(sign_in);
+        }
+    }
+
+    pub fn track_artefacts_move(&self, owner: Uuid) -> Arc<std::sync::atomic::AtomicBool> {
+        let cancel = Arc::<std::sync::atomic::AtomicBool>::default();
+        self.artefacts_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(owner, cancel.clone());
+
+        cancel
+    }
+
+    pub fn cancel_artefacts_move(&self, owner: Uuid) {
+        if let Some(cancel) = self.artefacts_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&owner) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

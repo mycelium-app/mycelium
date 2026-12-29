@@ -1208,6 +1208,36 @@ pub struct OAuthStart {
     pub sign_in: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtefactsApp {
+    pub origin: Option<String>,
+    pub host: Option<String>,
+    pub connected: bool,
+    pub sign_in_needed: bool,
+    pub read_only_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub in_use_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub move_state: String,
+    pub move_error: Option<String>,
+    pub rows: Vec<ArtefactsRow>,
+    pub problems: Vec<ArtefactsProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtefactsRow {
+    pub kind: String,
+    pub here: i64,
+    pub there: i64,
+    pub failed: i64,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtefactsProblem {
+    pub row: String,
+    pub title: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OAuthSignInState {

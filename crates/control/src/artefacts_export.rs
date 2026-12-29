@@ -930,6 +930,21 @@ pub async fn set_read_only(
         .execute(&mut *tx)
         .await?;
 
+    if !request.read_only {
+        let in_use = sqlx::query_scalar::<_, bool>("select exists (select 1 from artefacts_connections where owner = $1 and in_use_since is not null)")
+            .bind(user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        if in_use && export_token {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+
+        if in_use {
+            return Err(ApiError::conflict("artefacts_in_use", "Artefacts is in use. Go back to Mycelium's copies in Settings, Mycelium Next Migration."));
+        }
+    }
+
     if request.read_only {
         sqlx::query("insert into moved_to_artefacts (owner, host) values ($1, $2) on conflict (owner) do update set host = excluded.host").bind(user.id).bind(&host).execute(&mut *tx).await?;
     } else {
