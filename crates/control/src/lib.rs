@@ -83,6 +83,7 @@ mod mcp_client;
 mod mcp_oauth;
 mod mcp_tokens;
 mod memories;
+mod memories_export;
 mod message_proposals;
 mod conversation_connections;
 mod conversation_stream;
@@ -820,6 +821,7 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/imports/jobs", get(imports::jobs))
         .route("/api/v1/export", get(artefacts_export::export))
         .route("/api/v1/export/files/{sha256}", get(artefacts_export::export_file))
+        .route("/api/v1/export/memories", get(memories_export::export))
         .route("/api/v1/export/read-only", get(artefacts_export::read_only).put(artefacts_export::set_read_only))
         .route("/api/v1/indexing", get(search::indexing))
         .route("/api/v1/search", get(search::search))

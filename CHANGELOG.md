@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.219
+
+- The Memories app can import your memories. You approve it on a screen that names the app's host, its access ends after 24 hours, and it can read nothing else.
+
 ## v0.34.218
 
 - A chat no longer hangs as working after its node restarted while the agent was still starting. The agent is closed, and the chat says to send the message again. This also frees a chat that already hangs this way.

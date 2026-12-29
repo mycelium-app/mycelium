@@ -126,6 +126,7 @@ pub enum DeviceKind {
     Node,
     Client,
     Export,
+    Memories,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -88,19 +88,43 @@ class ApproveScreenTest {
     }
 
     @Test
-    fun theExportRequestRendersAt360And1280() {
-        for (width in listOf(360, 1280)) {
+    fun aMemoriesRequestAsksOnlyToReadMemories() {
+        show("memories", label = "Memories", hostname = "atlas", waitFor = "Let Memories read your memories?")
+
+        assertTrue(rule.onAllNodesWithText("The Memories app on atlas will be able to read the memories of all your groups. Its access ends after 24 hours.").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Host").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Address").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("ABCD-1234").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithText("System").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun approvingAMemoriesRequestSaysThePageCanBeClosed() {
+        show("memories", label = "Memories", hostname = "atlas", waitFor = "Let Memories read your memories?")
+        rule.onNodeWithText("Approve Memories").performClick()
+        rule.waitUntil(timeoutMillis = 5_000) { rule.onAllNodesWithText("Approved. You can close this page and go back to Memories.").fetchSemanticsNodes().isNotEmpty() }
+
+        assertEquals(0, closed)
+    }
+
+    @Test
+    fun theExportRequestsRenderAt360And1280() {
+        val requests = listOf(Triple("export", "Artefacts", "Let Artefacts read your data?"), Triple("memories", "Memories", "Let Memories read your memories?"))
+
+        for ((request, width) in requests.flatMap { listOf(it to 360, it to 1280) }) {
+            val (kind, label, heading) = request
+
             runDesktopComposeUiTest(width = width, height = 900) {
                 val json = headersOf(HttpHeaders.ContentType, "application/json")
                 val engine = MockEngine { request ->
-                    val body = if (request.url.encodedPath.endsWith("/approve")) "{}" else """{"user_code":"ABCD-1234","kind":"export","label":"Artefacts","hostname":"artefacts.example.com","os":"","arch":"","ip":"192.0.2.1","expires_at":"2026-10-23T10:00:00Z"}"""
+                    val body = if (request.url.encodedPath.endsWith("/approve")) "{}" else """{"user_code":"ABCD-1234","kind":"$kind","label":"$label","hostname":"atlas","os":"","arch":"","ip":"192.0.2.1","expires_at":"2026-10-23T10:00:00Z"}"""
 
                     respond(body, HttpStatusCode.OK, json)
                 }
                 val api = MyceliumApi("https://mycelium.test", "token", engine)
                 setContent { MyceliumTheme(true) { ApproveScreen(api, "ABCD-1234", null, onReturn = {}, onDone = {}, onClose = {}) } }
-                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Let Artefacts read your data?").fetchSemanticsNodes().isNotEmpty() }
-                saveShot("approve-export-$width")
+                waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(heading).fetchSemanticsNodes().isNotEmpty() }
+                saveShot("approve-$kind-$width")
             }
         }
     }

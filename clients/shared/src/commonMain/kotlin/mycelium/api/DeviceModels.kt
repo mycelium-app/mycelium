@@ -13,6 +13,9 @@ enum class DeviceKind {
 
     @SerialName("export")
     Export,
+
+    @SerialName("memories")
+    Memories,
 }
 
 @Serializable

@@ -175,7 +175,7 @@ fun ApproveScreen(api: MyceliumApi, code: String, returnTo: String?, onReturn: (
             error = attempt {
                 if (approve) api.approveDevice(code) else api.denyDevice(code)
                 val signingInApp = pending?.kind == DeviceKind.Client
-                val exporting = pending?.kind == DeviceKind.Export
+                val exporting = pending?.kind == DeviceKind.Export || pending?.kind == DeviceKind.Memories
                 val label = pending?.label.orEmpty()
                 outcome = when {
                     !approve && exporting -> "Denied. $label cannot read your data."
@@ -214,10 +214,13 @@ fun ApproveScreen(api: MyceliumApi, code: String, returnTo: String?, onReturn: (
                 device == null -> Label("Loading the request", color = colors.textMuted)
 
                 else -> {
-                    val exporting = device.kind == DeviceKind.Export
+                    val exporting = device.kind == DeviceKind.Export || device.kind == DeviceKind.Memories
                     val subject = if (device.kind == DeviceKind.Node || exporting) device.label else "${device.label} (desktop app)"
 
-                    if (exporting) {
+                    if (device.kind == DeviceKind.Memories) {
+                        Label("Let $subject read your memories?", Modifier.semantics { heading() }, Tokens.Type.Display)
+                        Label("The $subject app on ${device.hostname} will be able to read the memories of all your groups. Its access ends after 24 hours.")
+                    } else if (exporting) {
                         Label("Let $subject read your data?", Modifier.semantics { heading() }, Tokens.Type.Display)
                         Label("The app at ${device.hostname} will be able to read all your artefacts, knowledge pages and instructions, and make them read-only in Mycelium. Its access ends after 24 hours.")
                     } else {
