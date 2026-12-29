@@ -4,6 +4,7 @@
 
 - The Artefacts app can import your artefacts, knowledge pages and instructions. You approve it on a screen that names the app's host, its access ends after 24 hours, and it can read nothing else.
 - Once Artefacts has imported them, artefacts, knowledge pages and instructions can be read-only in Mycelium. Settings, Import shows since when, and Allow changes here ends it. A change made while they are read-only is refused with "This has moved to Artefacts. Change it there."
+- A chat no longer stays stuck on "The previous keeper for this conversation is still running and did not stop" after its agent was slow to start. A chat that is stuck now starts again with the next message, once its node has this version.
 
 ## v0.34.216
 

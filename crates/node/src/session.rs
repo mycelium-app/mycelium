@@ -24,6 +24,7 @@ use uuid::Uuid;
 const KEEPER_SOCKET_ATTEMPTS: usize = 250;
 const KEEPER_SOCKET_RETRY: Duration = Duration::from_millis(20);
 const PREVIOUS_KEEPER_ATTEMPTS: usize = 750;
+const CLOSE_PREVIOUS_KEEPER_AFTER: usize = 250;
 const CANCEL_GRACE: Duration = Duration::from_secs(3);
 const FULL_DISK_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -671,8 +672,7 @@ async fn connect(spec: &SessionSpec, after: usize) -> Result<Connection> {
     }
 
     if let Some(launch) = &spec.launch {
-        launch_keeper(&spec.dir, launch).await?;
-        let stream = connect_socket(&spec.dir).await?;
+        let stream = start_keeper(&spec.dir, launch).await?;
 
         return attach(stream, 0).await;
     }
@@ -762,6 +762,21 @@ fn replay_ended_journal(dir: &Path, after: usize) -> Result<Connection> {
     Ok(Connection { entries, writer: None })
 }
 
+async fn start_keeper(dir: &Path, launch: &Launch) -> Result<Client> {
+    let mut keeper = launch_keeper(dir, launch).await?;
+    let connected = connect_socket(dir).await;
+
+    if connected.is_err() {
+        let _ = keeper.kill().await;
+    }
+
+    tokio::spawn(async move {
+        let _ = keeper.wait().await;
+    });
+
+    connected
+}
+
 async fn connect_socket(dir: &Path) -> Result<Client> {
     for _ in 0..KEEPER_SOCKET_ATTEMPTS {
         if let Ok(stream) = connect_keeper(dir).await {
@@ -794,10 +809,16 @@ fn keeper_did_not_start(dir: &Path, free: Option<u64>) -> String {
 async fn wait_for_the_previous_keeper(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(lock_path(dir))?;
+    let mut asked_to_close = None;
 
-    for _ in 0..PREVIOUS_KEEPER_ATTEMPTS {
+    for attempt in 0..PREVIOUS_KEEPER_ATTEMPTS {
+        if attempt == CLOSE_PREVIOUS_KEEPER_AFTER {
+            asked_to_close = ask_keeper_to_close(dir).await.ok();
+        }
+
         match lock.try_lock() {
             Ok(()) => {
+                drop(asked_to_close);
                 lock.unlock()?;
 
                 return Ok(());
@@ -810,7 +831,14 @@ async fn wait_for_the_previous_keeper(dir: &Path) -> Result<()> {
     bail!("The previous keeper for this conversation is still running and did not stop. Stop it, then send the message again.");
 }
 
-async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
+async fn ask_keeper_to_close(dir: &Path) -> Result<Client> {
+    let mut keeper = connect_keeper(dir).await?;
+    keeper.write_all(format!("{}\n{}\n", json!({"attach": {"after": u64::MAX}}), json!({"close": true})).as_bytes()).await?;
+
+    Ok(keeper)
+}
+
+async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<tokio::process::Child> {
     #[cfg(unix)]
     let socket = socket_path(dir);
 
@@ -860,11 +888,7 @@ async fn launch_keeper(dir: &Path, launch: &Launch) -> Result<()> {
         stdin.write_all(&serde_json::to_vec(relay)?).await.context("give the keeper its model provider")?;
     }
 
-    tokio::spawn(async move {
-        let _ = child.wait().await;
-    });
-
-    Ok(())
+    Ok(child)
 }
 
 #[cfg(test)]
@@ -913,6 +937,33 @@ mod tests {
         launch_keeper(session.path(), &launch).await.unwrap();
 
         assert!(!previous_keeper.join().unwrap(), "the new keeper started while the previous one still held the session");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_previous_keeper_nobody_is_attached_to_is_closed_so_the_session_can_start() {
+        let tools = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let abandoned = tokio::spawn(mycelium_keeper::run(session.path().to_path_buf(), vec!["cat".into()], None, None));
+        connect_socket(session.path()).await.unwrap();
+
+        launch_keeper(session.path(), &fake_keeper(tools.path(), "true")).await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), abandoned).await.expect("the abandoned keeper still runs").unwrap().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_keeper_that_did_not_start_in_time_is_stopped_so_it_cannot_hold_the_session_later() {
+        let tools = tempfile::tempdir().unwrap();
+        let session = tempfile::tempdir().unwrap();
+        let pid_file = tools.path().join("pid");
+        let launch = fake_keeper(tools.path(), &format!("echo $$ > {}\nexec sleep 600", pid_file.display()));
+
+        start_keeper(session.path(), &launch).await.unwrap_err();
+
+        let pid: i32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the keeper still runs");
     }
 
     #[cfg(unix)]
