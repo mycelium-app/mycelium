@@ -4,9 +4,9 @@ use mycelium_proto::link::ControlToNode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const PNG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+pub(crate) const PNG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-async fn upload(client: &Client, conversation: Uuid, name: &str, media_type: &str, bytes: Vec<u8>) -> (u16, Value) {
+pub(crate) async fn upload(client: &Client, conversation: Uuid, name: &str, media_type: &str, bytes: Vec<u8>) -> (u16, Value) {
     client.json(client.post(&format!("/api/v1/conversations/{conversation}/attachments")).query(&[("name", name)]).header("content-type", media_type).body(bytes)).await
 }
 

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 const PAGE: usize = 500;
 
-async fn approved_token(server: &Server, kind: &str) -> (String, Uuid) {
+pub(crate) async fn approved_token(server: &Server, kind: &str) -> (String, Uuid) {
     let anonymous = server.anonymous();
     let request = json!({"kind": kind, "label": "Memories", "hostname": "atlas", "os": "", "arch": ""});
     let (status, started) = anonymous.json(anonymous.post("/api/v1/device").json(&request)).await;
@@ -24,7 +24,7 @@ async fn approved_token(server: &Server, kind: &str) -> (String, Uuid) {
     (token["token"].as_str().unwrap().to_string(), token["id"].as_str().unwrap().parse().unwrap())
 }
 
-async fn call(server: &Server, method: &str, path: &str, token: &str) -> (u16, Value) {
+pub(crate) async fn call(server: &Server, method: &str, path: &str, token: &str) -> (u16, Value) {
     let anonymous = server.anonymous();
     let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
     let request = anonymous.http.request(method, format!("{}{path}", server.base)).bearer_auth(token).json(&json!({}));
@@ -32,13 +32,13 @@ async fn call(server: &Server, method: &str, path: &str, token: &str) -> (u16, V
     anonymous.json(request).await
 }
 
-async fn owner_of(server: &Server) -> Uuid {
+pub(crate) async fn owner_of(server: &Server) -> Uuid {
     let (_, me) = server.user.json(server.user.get("/api/v1/me")).await;
 
     me["id"].as_str().unwrap().parse().unwrap()
 }
 
-async fn add_group(server: &Server, owner: Uuid, name: &str) -> Uuid {
+pub(crate) async fn add_group(server: &Server, owner: Uuid, name: &str) -> Uuid {
     sqlx::query_scalar("insert into groups (owner, name) values ($1, $2) returning id").bind(owner).bind(name).fetch_one(&server.pool).await.unwrap()
 }
 

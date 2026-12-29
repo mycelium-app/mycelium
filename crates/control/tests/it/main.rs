@@ -22,6 +22,7 @@ mod chat_tools;
 mod chat_agents;
 mod client_events;
 mod chats;
+mod chats_export;
 mod chats_api;
 mod continue_elsewhere;
 mod conversation_pages;

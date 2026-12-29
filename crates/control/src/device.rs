@@ -231,8 +231,12 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
                 .execute(&mut *tx)
                 .await?;
         }
-        DeviceKind::Export | DeviceKind::Memories => {
-            let scope = if kind == DeviceKind::Memories { crate::api_access::MEMORIES_EXPORT_SCOPE } else { crate::api_access::EXPORT_SCOPE };
+        DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats => {
+            let scope = match kind {
+                DeviceKind::Memories => crate::api_access::MEMORIES_EXPORT_SCOPE,
+                DeviceKind::Chats => crate::api_access::CHATS_EXPORT_SCOPE,
+                _ => crate::api_access::EXPORT_SCOPE,
+            };
 
             sqlx::query("insert into client_tokens (id, user_id, label, hostname, token_hash, scopes, expires_at) values ($1, $2, $3, $4, $5, $6, now() + interval '24 hours')")
                 .bind(id)
@@ -257,7 +261,7 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
 
     let prefix = match kind {
         DeviceKind::Node => "myc_node_",
-        DeviceKind::Client | DeviceKind::Export | DeviceKind::Memories => "myc_client_",
+        DeviceKind::Client | DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats => "myc_client_",
     };
 
     Ok(Json(DeviceTokenResponse { kind, id, token: format!("{prefix}{secret}") }))

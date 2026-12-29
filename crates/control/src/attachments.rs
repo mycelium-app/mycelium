@@ -116,7 +116,7 @@ fn too_large() -> ApiError {
     ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "attachment_too_large", "The file is larger than 20 MB. Choose a smaller file.")
 }
 
-async fn owned_media_type(state: &AppState, owner: Uuid, sha256: &str) -> ApiResult<String> {
+pub async fn owned_media_type(state: &AppState, owner: Uuid, sha256: &str) -> ApiResult<String> {
     let media_type = sqlx::query_scalar::<_, String>("select media_type from attachments where owner = $1 and sha256 = $2").bind(owner).bind(sha256).fetch_optional(&state.pool).await?;
 
     media_type.ok_or_else(|| ApiError::not_found("That attachment"))

@@ -22,6 +22,9 @@ pub const SCOPES: [&str; 6] = ["conversations:read", "conversations:write", "nod
 const FULL_SCOPE: &str = "full";
 pub const EXPORT_SCOPE: &str = "artefacts:export";
 pub const MEMORIES_EXPORT_SCOPE: &str = "memories:export";
+pub const CHATS_EXPORT_SCOPE: &str = "chats:export";
+const PICTURE_ROUTE: &str = "/api/v1/attachments/{sha256}";
+const CHATS_EXPORT_ROUTES: [&str; 5] = ["/api/v1/groups", "/api/v1/conversations", "/api/v1/conversations/{id}", "/api/v1/conversations/{id}/events", PICTURE_ROUTE];
 
 const DEFAULT_HOURS: i64 = 4;
 const MIN_HOURS: i64 = 1;
@@ -156,6 +159,15 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
     let on_export_route = !on_memories_route && (path == "/api/v1/export" || path.starts_with("/api/v1/export/"));
     let holds_export = scopes.iter().any(|granted| granted == EXPORT_SCOPE);
     let holds_memories_export = scopes.iter().any(|granted| granted == MEMORIES_EXPORT_SCOPE);
+    let holds_chats_export = scopes.iter().any(|granted| granted == CHATS_EXPORT_SCOPE);
+    let reads_chats = match method == Method::GET && CHATS_EXPORT_ROUTES.contains(&route.as_str()) {
+        true if holds_chats_export && route == PICTURE_ROUTE => {
+            let media_type = crate::attachments::owned_media_type(&state, owner, path.rsplit('/').next().unwrap_or_default()).await;
+
+            media_type.is_ok_and(|media_type| media_type.starts_with("image/"))
+        }
+        opens => opens,
+    };
     let unreachable = match (bound_conversation, conversation_in(&path)) {
         (Some(bound), Some(asked)) if asked != bound => {
             let linked = conversation_connections::active(&state, owner, bound, asked).await.unwrap_or(false);
@@ -170,6 +182,8 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         _ if holds_export => None,
         _ if holds_memories_export && !on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read memories for the Memories app.")),
         _ if holds_memories_export => None,
+        _ if holds_chats_export && !reads_chats => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
+        _ if holds_chats_export => None,
         _ if on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export of memories.")),
         _ if on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export to Artefacts.")),
         Some((bound, asked)) => {

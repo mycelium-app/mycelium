@@ -16,6 +16,9 @@ enum class DeviceKind {
 
     @SerialName("memories")
     Memories,
+
+    @SerialName("chats")
+    Chats,
 }
 
 @Serializable
