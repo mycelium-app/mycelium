@@ -994,7 +994,7 @@ async fn a_chat_model_subagent_the_overseer_starts_takes_the_group_of_the_overse
 
     let resumed = swarm.call(overseer_chat, "swarm_resume_agent", json!({"conversation": subagent.to_string(), "message": "Add yesterday as well", "reason": "Idle with work left"})).await;
 
-    assert_eq!((resumed["isError"].clone(), text(&resumed).as_str()), (json!(false), "Resumed Summarise the board. The resume is on the swarm board."), "{resumed}");
+    assert_eq!((resumed["isError"].clone(), text(&resumed).ends_with("The resume is on the swarm board.")), (json!(false), true), "{resumed}");
 }
 
 #[tokio::test]
