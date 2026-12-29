@@ -50,7 +50,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "swarm_resume_agent",
-            "description": "As the overseer, resume a swarm agent that has stalled: an idle one gets a message to carry on with the work named in its latest result, and a failed one restarts on its runner. Only agents in groups that are on in the Swarm, with messengers vetting as for any message. The board shows the resume with your reason.",
+            "description": "As the overseer, resume a swarm agent that has stalled: an idle one gets a message to carry on with the work named in its latest result, and a failed one restarts on its runner. A paused agent is not resumed: it waits until the person writes to it. Only agents in groups that are on in the Swarm, with messengers vetting as for any message. The board shows the resume with your reason.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -151,6 +151,14 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
             if needs_node.is_some_and(|node_id| !state.hub.is_online(node_id)) {
                 return Ok(nothing(crate::nodes::node_offline().message()));
+            }
+
+            let held = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>("select lifts_at from swarm_holds where conversation_id = $1 and holds_queue").bind(target_id).fetch_optional(&state.pool).await?;
+
+            if let Some(lifts_at) = held {
+                let until_reset = lifts_at.map(|at| format!(", or until the budget resets at {}", at.format("%-d %b %H:%M UTC"))).unwrap_or_default();
+
+                return Ok(nothing(&format!("{} is paused. Its messages wait until the person writes to it{until_reset}.", agent.name)));
             }
 
             match agent.status {

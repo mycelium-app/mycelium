@@ -1375,10 +1375,10 @@ async fn resuming_an_agent_whose_node_is_offline_says_so_and_queues_nothing() {
 
 #[tokio::test]
 async fn a_resume_that_still_waits_in_the_agents_queue_is_not_queued_again() {
-    let swarm = idle_agent_saying("Next is the atlas release notes.").await;
+    let mut swarm = idle_agent_saying("Next is the atlas release notes.").await;
     team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
-    let paused = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_pause_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Budget"})).await;
-    assert_eq!(paused["isError"], json!(false), "{paused}");
+    report_accounts(&swarm.server, &mut swarm.link, vec![account(AgentId::Claude, "work@example.com", 100.0, 10.0)]).await;
+    sqlx::query("update conversations set account = 'work@example.com' where id = $1").bind(swarm.idle).execute(&swarm.server.pool).await.unwrap();
     let first = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
     assert_eq!(first["isError"], json!(false), "{first}");
     assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 1);
@@ -1387,4 +1387,24 @@ async fn a_resume_that_still_waits_in_the_agents_queue_is_not_queued_again() {
 
     assert_eq!((second["isError"].clone(), text(&second).as_str()), (json!(true), "Nothing changed. A message from you to Triage atlas is already waiting."), "{second}");
     assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_the_overseer_paused_is_not_resumed_until_the_person_writes_to_it() {
+    let mut swarm = idle_agent_saying("Next is the atlas release notes.").await;
+    team::put_duty(&swarm.server, &swarm.overseer, json!({"text": "Keep the swarm running", "swarm_overseer": true})).await;
+    let paused = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_pause_agent", json!({"conversation": swarm.idle.to_string(), "reason": "It repeats the same error"})).await;
+    assert_eq!(paused["isError"], json!(false), "{paused}");
+
+    let refused = call_tool(&swarm.server, &swarm.overseer.token, swarm.overseer.conversation, "swarm_resume_agent", json!({"conversation": swarm.idle.to_string(), "reason": "Idle"})).await;
+
+    assert_eq!((refused["isError"].clone(), text(&refused).as_str()), (json!(true), "Nothing changed. Triage atlas is paused. Its messages wait until the person writes to it."), "{refused}");
+    assert_eq!(queue(&swarm.server, swarm.idle).await.len(), 0);
+    let (_, board) = swarm.server.user.json(swarm.server.user.get("/api/v1/swarm/posts")).await;
+    assert!(!board.to_string().contains("Resumed Triage atlas"), "{board}");
+
+    let (written, body) = swarm.server.user.json(swarm.server.user.post(&format!("/api/v1/conversations/{}/prompt", swarm.idle)).json(&json!({"text": "Write the notes"}))).await;
+    assert!((200..300).contains(&written), "{body}");
+    let prompt = team::next_prompt(&mut swarm.link, swarm.idle).await;
+    assert!(prompt.contains("Write the notes"), "{prompt}");
 }
