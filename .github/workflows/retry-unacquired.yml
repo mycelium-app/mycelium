@@ -4,14 +4,12 @@ on:
   workflow_run:
     workflows: [Release]
     types: [completed]
-  schedule:
-    - cron: "7,22,37,52 * * * *"
 
 permissions: {}
 
 jobs:
   retry:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && startsWith(github.event.workflow_run.head_branch, 'v')
+    if: github.event.workflow_run.conclusion == 'failure' && startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -40,36 +38,4 @@ jobs:
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
             sleep 30
             until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq .status)" = completed ]; do sleep 60; done
-          done
-
-  restart:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    concurrency:
-      group: restart-queued
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel and re-run each release whose jobs have all been queued for 15 minutes
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          runs="repos/$GITHUB_REPOSITORY/actions/runs"
-          queued=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?status=queued&per_page=20" \
-            --jq '.workflow_runs[] | select((now - (.run_started_at | fromdate)) > 900) | .id')
-
-          for run in $queued; do
-            taken=$(gh api "$runs/$run/jobs?filter=latest&per_page=100" --jq '[.jobs[] | select(.status != "queued")] | length')
-
-            if [ "$taken" != 0 ]; then
-              echo "Run $run has a job that a runner took, so it is left alone."
-              continue
-            fi
-
-            echo "Restarting run $run: every job is still queued."
-            gh api -X POST "$runs/$run/force-cancel"
-            timeout 300 bash -c 'until [ "$(gh api "$0" --jq .status)" = completed ]; do sleep 5; done' "$runs/$run"
-            gh api -X POST "$runs/$run/rerun"
           done
