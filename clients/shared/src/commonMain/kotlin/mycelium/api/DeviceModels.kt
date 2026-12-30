@@ -19,6 +19,9 @@ enum class DeviceKind {
 
     @SerialName("chats")
     Chats,
+
+    @SerialName("setup")
+    Setup,
 }
 
 @Serializable

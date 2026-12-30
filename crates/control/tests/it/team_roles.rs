@@ -74,7 +74,7 @@ async fn role_pages(server: &Server) -> Vec<(Uuid, String, String)> {
     sqlx::query_as("select p.id, p.title, p.body from knowledge_pages p join knowledge_pages team on team.id = p.parent_id where team.builtin_key = 'team' order by p.position").fetch_all(&server.pool).await.unwrap()
 }
 
-async fn role_page(server: &Server, title: &str) -> (Uuid, String) {
+pub(crate) async fn role_page(server: &Server, title: &str) -> (Uuid, String) {
     let (id, _, body) = role_pages(server).await.into_iter().find(|(_, name, _)| name == title).unwrap();
 
     (id, body)

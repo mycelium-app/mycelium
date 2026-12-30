@@ -126,6 +126,7 @@ mod response_filter;
 mod schedules;
 mod search;
 mod sessions;
+mod setup_export;
 mod signed_calls;
 mod skills;
 mod snapshots;
@@ -842,6 +843,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/export", get(artefacts_export::export))
         .route("/api/v1/export/files/{sha256}", get(artefacts_export::export_file))
         .route("/api/v1/export/memories", get(memories_export::export))
+        .route("/api/v1/export/setup", get(setup_export::export))
+        .route("/api/v1/export/setup/assistants/{id}/files/{*path}", get(assistants::read_file))
         .route("/api/v1/export/read-only", get(artefacts_export::read_only).put(artefacts_export::set_read_only))
         .route("/api/v1/artefacts/callback", get(artefacts_app::callback))
         .route("/api/v1/artefacts-app", get(artefacts_app::get).delete(artefacts_app::disconnect))

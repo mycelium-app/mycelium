@@ -128,6 +128,7 @@ pub enum DeviceKind {
     Export,
     Memories,
     Chats,
+    Setup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

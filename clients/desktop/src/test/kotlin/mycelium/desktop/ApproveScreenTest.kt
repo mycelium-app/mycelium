@@ -119,8 +119,18 @@ class ApproveScreenTest {
     }
 
     @Test
+    fun aSetupRequestNamesWhatItReadsAndWhatItCannot() {
+        show("setup", label = "Mycelium Runtime", hostname = "atlas", waitFor = "Let Mycelium Runtime read your chats and setup?")
+
+        assertTrue(rule.onAllNodesWithText("The Mycelium Runtime app on atlas will be able to read all your groups and chats with their pictures, your assistants with their files, schedules, agents on duty and projects, and your integrations with their rules. It cannot read saved passwords, keys or secrets. Its access ends after 24 hours.").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Host").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("ABCD-1234").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithText("System").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun theExportRequestsRenderAt360And1280() {
-        val requests = listOf(Triple("export", "Artefacts", "Let Artefacts read your data?"), Triple("memories", "Memories", "Let Memories read your memories?"), Triple("chats", "Mycelium Runtime", "Let Mycelium Runtime read your chats?"))
+        val requests = listOf(Triple("export", "Artefacts", "Let Artefacts read your data?"), Triple("memories", "Memories", "Let Memories read your memories?"), Triple("chats", "Mycelium Runtime", "Let Mycelium Runtime read your chats?"), Triple("setup", "Mycelium Runtime", "Let Mycelium Runtime read your chats and setup?"))
 
         for ((request, width) in requests.flatMap { listOf(it to 360, it to 1280) }) {
             val (kind, label, heading) = request

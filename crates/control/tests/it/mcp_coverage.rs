@@ -621,6 +621,8 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("GET", "/api/v1/export"),
     ("GET", "/api/v1/export/files/{sha256}"),
     ("GET", "/api/v1/export/memories"),
+    ("GET", "/api/v1/export/setup"),
+    ("GET", "/api/v1/export/setup/assistants/{id}/files/{*path}"),
     ("GET", "/api/v1/export/read-only"),
     ("PUT", "/api/v1/export/read-only"),
     ("GET", "/api/v1/artefacts-app"),

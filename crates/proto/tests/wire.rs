@@ -387,6 +387,9 @@ fn device_flow_bodies_use_the_documented_field_names() {
 
     let chats = round_trip(&DeviceTokenResponse { kind: DeviceKind::Chats, id: id(), token: "t".into() });
     assert_eq!(chats["kind"], "chats");
+
+    let setup = round_trip(&DeviceTokenResponse { kind: DeviceKind::Setup, id: id(), token: "t".into() });
+    assert_eq!(setup["kind"], "setup");
 }
 
 #[test]

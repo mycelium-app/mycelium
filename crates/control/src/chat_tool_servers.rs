@@ -121,7 +121,7 @@ pub fn slug(name: &str) -> String {
 }
 
 impl ServerRow {
-    fn known_app(&self) -> Option<&'static KnownApp> {
+    pub(crate) fn known_app(&self) -> Option<&'static KnownApp> {
         known_app(&self.kind).or_else(|| self.settings["app"].as_str().and_then(known_app)).or_else(|| self.offers_outline().then(|| known_app("outline")).flatten())
     }
 

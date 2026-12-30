@@ -3,6 +3,7 @@
 ## v0.34.225
 
 - An agent in the Swarm whose machine is offline says so, with the time since when, next to the number of messages waiting for it. When the machine is back after more than 2 minutes, the Overseer gets one message that names the agents on it with messages waiting.
+- An app such as Mycelium Runtime can ask to read your setup: assistants with their files, schedules, agents on duty, projects, and integrations with their rules, besides your chats. You approve it on a screen that names all of this. It reads no saved password, key or secret, changes nothing, and its access ends after 24 hours.
 
 ## v0.34.224
 

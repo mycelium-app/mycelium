@@ -23,9 +23,11 @@ const FULL_SCOPE: &str = "full";
 pub const EXPORT_SCOPE: &str = "artefacts:export";
 pub const MEMORIES_EXPORT_SCOPE: &str = "memories:export";
 pub const CHATS_EXPORT_SCOPE: &str = "chats:export";
+pub const SETUP_EXPORT_SCOPE: &str = "setup:export";
 const PICTURE_ROUTE: &str = "/api/v1/attachments/{sha256}";
 const SIGN_OUT_ROUTE: &str = "/auth/logout";
 const CHATS_EXPORT_ROUTES: [&str; 5] = ["/api/v1/groups", "/api/v1/conversations", "/api/v1/conversations/{id}", "/api/v1/conversations/{id}/events", PICTURE_ROUTE];
+const SETUP_EXPORT_ROUTES: [&str; 2] = ["/api/v1/export/setup", "/api/v1/export/setup/assistants/{id}/files/{*path}"];
 
 const DEFAULT_HOURS: i64 = 4;
 const MIN_HOURS: i64 = 1;
@@ -157,19 +159,23 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
     let path = request.uri().path().to_string();
     let route = request.extensions().get::<MatchedPath>().map(|matched| matched.as_str().to_string()).unwrap_or_else(|| request.uri().path().to_string());
     let on_memories_route = path == "/api/v1/export/memories";
-    let on_export_route = !on_memories_route && (path == "/api/v1/export" || path.starts_with("/api/v1/export/"));
+    let on_setup_route = path == "/api/v1/export/setup" || path.starts_with("/api/v1/export/setup/");
+    let on_export_route = !on_memories_route && !on_setup_route && (path == "/api/v1/export" || path.starts_with("/api/v1/export/"));
     let holds_export = scopes.iter().any(|granted| granted == EXPORT_SCOPE);
     let holds_memories_export = scopes.iter().any(|granted| granted == MEMORIES_EXPORT_SCOPE);
     let holds_chats_export = scopes.iter().any(|granted| granted == CHATS_EXPORT_SCOPE);
-    let reads_chats = match method == Method::GET && CHATS_EXPORT_ROUTES.contains(&route.as_str()) {
-        true if holds_chats_export && route == PICTURE_ROUTE => {
+    let holds_setup_export = scopes.iter().any(|granted| granted == SETUP_EXPORT_SCOPE);
+    let opens_chats = (holds_chats_export || holds_setup_export) && CHATS_EXPORT_ROUTES.contains(&route.as_str());
+    let opens_setup = holds_setup_export && SETUP_EXPORT_ROUTES.contains(&route.as_str());
+    let reads_opened = match method == Method::GET && (opens_chats || opens_setup) {
+        true if route == PICTURE_ROUTE => {
             let media_type = crate::attachments::owned_media_type(&state, owner, path.rsplit('/').next().unwrap_or_default()).await;
 
             media_type.is_ok_and(|media_type| media_type.starts_with("image/"))
         }
         opens => opens,
     };
-    let ends_itself = (holds_export || holds_memories_export || holds_chats_export) && method == Method::POST && route == SIGN_OUT_ROUTE;
+    let ends_itself = (holds_export || holds_memories_export || holds_chats_export || holds_setup_export) && method == Method::POST && route == SIGN_OUT_ROUTE;
     let unreachable = match (bound_conversation, conversation_in(&path)) {
         (Some(bound), Some(asked)) if asked != bound => {
             let linked = conversation_connections::active(&state, owner, bound, asked).await.unwrap_or(false);
@@ -185,8 +191,11 @@ pub async fn gate_scoped_tokens(State(state): State<AppState>, request: Request,
         _ if holds_export => None,
         _ if holds_memories_export && !on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read memories for the Memories app.")),
         _ if holds_memories_export => None,
-        _ if holds_chats_export && !reads_chats => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
+        _ if holds_chats_export && !reads_opened => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read groups, chats and their pictures.")),
         _ if holds_chats_export => None,
+        _ if holds_setup_export && !reads_opened => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token can only read chats, assistants, schedules, duties, projects and integrations.")),
+        _ if holds_setup_export => None,
+        _ if on_setup_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export of assistants, schedules, duties, projects and integrations.")),
         _ if on_memories_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export of memories.")),
         _ if on_export_route => Some(ApiError::new(StatusCode::FORBIDDEN, "scope_not_granted", "This token does not include the export to Artefacts.")),
         Some((bound, asked)) => {

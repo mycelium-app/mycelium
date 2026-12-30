@@ -102,6 +102,7 @@ mod routing;
 mod schedules;
 mod secrets;
 mod sessions;
+mod setup_export;
 mod sign_in;
 mod snapshots;
 mod ssh_access;

@@ -246,10 +246,11 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
                 .execute(&mut *tx)
                 .await?;
         }
-        DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats => {
+        DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats | DeviceKind::Setup => {
             let scope = match kind {
                 DeviceKind::Memories => crate::api_access::MEMORIES_EXPORT_SCOPE,
                 DeviceKind::Chats => crate::api_access::CHATS_EXPORT_SCOPE,
+                DeviceKind::Setup => crate::api_access::SETUP_EXPORT_SCOPE,
                 _ => crate::api_access::EXPORT_SCOPE,
             };
 
@@ -268,7 +269,7 @@ async fn token_allowed(state: AppState, request: DeviceTokenRequest) -> ApiResul
 
     let prefix = match kind {
         DeviceKind::Node => "myc_node_",
-        DeviceKind::Client | DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats => "myc_client_",
+        DeviceKind::Client | DeviceKind::Export | DeviceKind::Memories | DeviceKind::Chats | DeviceKind::Setup => "myc_client_",
     };
 
     Ok(Json(DeviceTokenResponse { kind, id, token: format!("{prefix}{secret}") }))
