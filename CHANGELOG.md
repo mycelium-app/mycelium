@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.34.223
+
+- You can move your memories to Mycelium Memories in Settings, Mycelium Next Migration. Choose the machine that has Memories, allow Mycelium in the Memories window, choose where each group's memories go, then press Move to Memories. Both the node on that machine and Mycelium Runtime need a version with this connection.
+- While Memories is in use, agents save and recall there, and only recall memories of the groups they may read. Mycelium keeps a copy, so recall also works while that machine is off. What agents learn meanwhile is sent when it is back.
+- When Memories wants your approval before every group may know a memory, the request appears in the chat and in the Inbox.
+- You can go back to Mycelium's copies, with what agents learned since the move.
+
 ## v0.34.222
 
 - You can move your artefacts, knowledge, instructions and public links to Mycelium Artefacts in Settings, Mycelium Next Migration, and go back to Mycelium's copies. While Artefacts is in use, the Artefacts tab and artefacts open there, and Instructions are read-only in Mycelium.
