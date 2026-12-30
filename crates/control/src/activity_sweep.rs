@@ -71,6 +71,7 @@ fn idle_managed() -> String {
            and not exists (select 1 from api_access_requests where conversation_id = c.id and state = 'requested')
            and not exists (select 1 from ssh_access_requests where conversation_id = c.id and state = 'requested')
            and not exists (select 1 from artifact_access_requests where conversation_id = c.id and state = 'requested')
+           and not exists (select 1 from memories_learned where conversation_id = c.id and state = 'asking')
            and not exists (select 1 from workflows where conversation_id = c.id and status not in ('done', 'failed', 'stopped'))
            and not exists (select 1 from conversations child where child.parent_id = c.id and child.archived_at is null and (child.status in ('working', 'input') or child.agent_active))
            and not exists (select 1 from duties d where d.conversation_id = c.id and not d.paused)

@@ -55,7 +55,12 @@ create table memories_learned (
     state text not null check (state in ('asking', 'declined', 'waiting', 'saved', 'refused')),
     saved_as uuid,
     reason text,
-    learned_at timestamptz not null
+    learned_at timestamptz not null,
+    decided_at timestamptz
 );
 
 create index memories_learned_state on memories_learned (owner, state);
+
+create table memories_stayed (
+    memory_id uuid primary key references memories(id) on delete cascade
+);

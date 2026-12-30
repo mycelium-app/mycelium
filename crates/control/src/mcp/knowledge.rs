@@ -95,7 +95,7 @@ async fn matching_pages(state: &AppState, owner: Uuid, reader: Reader, words: &s
     }
 
     let query = KnowledgeSearchQuery { q, kind: KnowledgeSearchKind::Pages, collection, limit, offset: 0 };
-    let found = search_for(state, owner, &reader, &query).await?;
+    let found = search_for(state, owner, &reader, None, &query).await?;
 
     Ok(found
         .results

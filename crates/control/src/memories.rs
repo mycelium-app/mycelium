@@ -1,7 +1,9 @@
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::memories_contract::{Rules, Standing, scopes_seen};
+use crate::memories_store::{Limit, MemoriesRepository, source_in_use};
 use crate::state::AppState;
-use crate::store::{enum_text, parse_enum};
+use crate::store::{CONVERSATION_GROUP_SQL, enum_text, parse_enum};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -102,11 +104,63 @@ pub fn any_word(query: &str) -> String {
     query.split(|character: char| !character.is_alphanumeric()).filter(|word| !word.is_empty() && !word.eq_ignore_ascii_case("or")).collect::<Vec<&str>>().join(" or ")
 }
 
-pub async fn search(pool: &PgPool, owner: Uuid, query: Option<&str>, visible_scopes: Option<&[String]>, banks: Option<&[Uuid]>, limit: i64) -> Result<Vec<MemoryRow>, sqlx::Error> {
+pub(crate) enum Asker {
+    Person,
+    Unnamed,
+    Chat { group: Option<(Uuid, String)>, banks: Option<Vec<Uuid>> },
+}
+
+pub(crate) struct Reading {
+    pub source: String,
+    pub own_scopes: Vec<String>,
+    pub groups: Vec<(String, String)>,
+    pub runtime_group: Option<Uuid>,
+    pub in_use: bool,
+}
+
+pub(crate) async fn group_of_chat(pool: &PgPool, conversation_id: Uuid) -> Result<Option<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, String)>(sqlx::AssertSqlSafe(format!("select g.id, g.name from groups g where g.id = (select {CONVERSATION_GROUP_SQL} from conversations where id = $1)"))).bind(conversation_id).fetch_optional(pool).await
+}
+
+pub(crate) async fn reading(pool: &PgPool, owner: Uuid, asker: Asker) -> Result<Reading, sqlx::Error> {
+    let (standing_group, banks) = match &asker {
+        Asker::Chat { group, banks } => (group.clone(), banks.clone()),
+        Asker::Person | Asker::Unnamed => (None, None),
+    };
+    let own_group = standing_group.as_ref().map(|(group_id, _)| format!("group:{group_id}"));
+    let mut own_scopes: Vec<String> = ["global".to_string()].into_iter().chain(own_group).collect();
+    let Some(in_use) = MemoriesRepository(pool).in_use(owner).await? else {
+        let groups = sqlx::query_as::<_, (String, String)>("select 'group:' || id, name from groups where owner = $1").bind(owner).fetch_all(pool).await?;
+
+        return Ok(Reading { source: "memories".to_string(), own_scopes, groups, runtime_group: None, in_use: false });
+    };
+
+    if matches!(asker, Asker::Person) {
+        return Ok(Reading { source: source_in_use(None), own_scopes, groups: Vec::new(), runtime_group: None, in_use: true });
+    }
+
+    let rules = in_use.rules.and_then(|rules| serde_json::from_value::<Rules>(rules.0).ok());
+    let group_places: HashMap<Uuid, Uuid> = serde_json::from_value(in_use.group_places.0).unwrap_or_default();
+    let standing = match (&asker, &standing_group) {
+        (Asker::Unnamed, _) => Standing::Unnamed,
+        (_, Some((group_id, _))) => Standing::Group(*group_id),
+        (_, None) => Standing::NoGroup,
+    };
+    let copied = scopes_seen(rules.as_ref(), &group_places, standing);
+    let runtime_group = standing_group.as_ref().and_then(|(group_id, _)| group_places.get(group_id).copied());
+    let mut groups: Vec<(String, String)> = standing_group.into_iter().map(|(group_id, name)| (format!("group:{group_id}"), name)).collect();
+    groups.extend(rules.into_iter().flat_map(|rules| rules.groups).map(|group| (format!("place:{}", group.id), group.name)).filter(|(scope, _)| copied.contains(scope)));
+    let source = source_in_use(Some(&Limit { copied, stayed: own_scopes.clone(), banks }));
+    own_scopes.extend(runtime_group.map(|group| format!("place:{group}")));
+
+    Ok(Reading { source, own_scopes, groups, runtime_group, in_use: true })
+}
+
+pub async fn search(pool: &PgPool, source: &str, owner: Uuid, query: Option<&str>, visible_scopes: Option<&[String]>, banks: Option<&[Uuid]>, limit: i64) -> Result<Vec<MemoryRow>, sqlx::Error> {
     let query = query.map(str::trim).filter(|query| !query.is_empty());
 
     sqlx::query_as::<_, MemoryRow>(sqlx::AssertSqlSafe(format!(
-        "select {MEMORY_COLUMNS} from memories
+        "select {MEMORY_COLUMNS} from {source} memories
          where owner = $5 and ($1::text is null or to_tsvector('english', text) @@ websearch_to_tsquery('english', $1))
            and ($2::text[] is null or bank_id is not null or scopes && $2)
            and ($4::uuid[] is null or bank_id is null or bank_id = any($4))
@@ -122,22 +176,28 @@ pub async fn search(pool: &PgPool, owner: Uuid, query: Option<&str>, visible_sco
     .await
 }
 
-pub async fn omitted_groups(pool: &PgPool, owner: Uuid, query: &str, visible_scopes: &[String]) -> Result<Vec<(String, i64)>, sqlx::Error> {
-    sqlx::query_as::<_, (String, i64)>(
-        "select g.name, count(distinct m.id) from memories m
-         join groups g on 'group:' || g.id = any(m.scopes)
+pub(crate) async fn omitted_groups(pool: &PgPool, reading: &Reading, owner: Uuid, query: &str, visible_scopes: &[String]) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    let (scopes, names): (Vec<&str>, Vec<&str>) = reading.groups.iter().map(|(scope, name)| (scope.as_str(), name.as_str())).unzip();
+
+    sqlx::query_as::<_, (String, i64)>(sqlx::AssertSqlSafe(format!(
+        "select g.name, count(distinct m.id) from {} m
+         join unnest($4::text[], $5::text[]) as g(scope, name) on g.scope = any(m.scopes)
          where to_tsvector('english', m.text) @@ websearch_to_tsquery('english', $1) and not (m.scopes && $2) and m.bank_id is null and m.owner = $3
          group by g.name order by g.name",
-    )
+        reading.source
+    )))
     .bind(query.trim())
     .bind(visible_scopes)
     .bind(owner)
+    .bind(scopes)
+    .bind(names)
     .fetch_all(pool)
     .await
 }
 
 pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Query<ListQuery>) -> ApiResult<Json<Vec<Memory>>> {
-    let rows = search(&state.pool, user.id, query.query.as_deref(), None, None, i64::MAX).await?;
+    let source = reading(&state.pool, user.id, Asker::Person).await?.source;
+    let rows = search(&state.pool, &source, user.id, query.query.as_deref(), None, None, i64::MAX).await?;
     let titles: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>("select id, title from conversations where id = any($1)")
         .bind(rows.iter().filter_map(|row| row.conversation_id).collect::<Vec<Uuid>>())
         .fetch_all(&state.pool)
@@ -454,12 +514,15 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
 
     let names: Vec<String> = subjects.iter().flat_map(|subject| words_of(subject)).collect();
     let candidates: Vec<String> = words_of(&error).into_iter().filter(|word| !FAILURE_GENERIC_WORDS.contains(&word.as_str()) && !names.contains(word)).take(FAILURE_ERROR_WORDS).collect();
-    let common = sqlx::query_scalar::<_, String>(
-        "with kept as (select text from memories where owner = $1 and bank_id is null)
+    let group = group_of_chat(&state.pool, conversation_id).await?;
+    let reading = reading(&state.pool, owner, Asker::Chat { group, banks: None }).await?;
+    let source = &reading.source;
+    let common = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
+        "with kept as (select text from {source} memories where owner = $1 and bank_id is null)
          select word from unnest($2::text[]) as word
          where (select count(*) from kept) >= $3
            and (select count(*) from kept where to_tsvector('english', text) @@ plainto_tsquery('english', word)) * 2 > (select count(*) from kept)",
-    )
+    )))
     .bind(owner)
     .bind(&candidates)
     .bind(FAILURE_RARITY_FROM)
@@ -472,17 +535,22 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
     }
 
     let needed = FAILURE_MATCHED_WORDS.min(error_words.len()) as i64;
-    let shown = sqlx::query_scalar::<_, Uuid>(
+    let mut shown = sqlx::query_scalar::<_, Uuid>(
         "select (jsonb_array_elements_text(payload->'memories'))::uuid from events where conversation_id = $1 and kind = 'user_message' and payload->>'origin' = $2",
     )
     .bind(conversation_id)
     .bind(MEMORY_ORIGIN)
     .fetch_all(&state.pool)
     .await?;
+    if reading.in_use {
+        let moved = MemoriesRepository(&state.pool).moved_from(owner, &shown).await?;
+        shown.extend(moved);
+    }
+
     let rows = sqlx::query_as::<_, MemoryRow>(sqlx::AssertSqlSafe(format!(
         "select {MEMORY_COLUMNS} from (
            select *, (select count(*) from unnest($2::text[]) as word where to_tsvector('english', text) @@ plainto_tsquery('english', word)) as matched
-           from memories
+           from {source} memories
            where owner = $1 and bank_id is null and not (id = any($4)) and not to_tsvector('english', text) @@ to_tsquery('english', 'identity')
          ) as candidates
          where matched >= $3 and matched::float8 / greatest(coalesce(array_length(tsvector_to_array(to_tsvector('english', text)), 1), 1), 1) >= $6
@@ -513,7 +581,7 @@ pub async fn after_failed_tool_call(state: &AppState, owner: Uuid, node_id: Uuid
     };
     let memory_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let names = subjects.iter().map(|subject| format!("`{subject}`")).collect::<Vec<String>>().join(", ");
-    let text = format!("Mycelium: that call to {names} failed. Earlier conversations remembered this about it. Use it to fix the failure before asking the person:\n{}", crate::mcp::memory::memory_blocks(state, rows).await?);
+    let text = format!("Mycelium: that call to {names} failed. Earlier conversations remembered this about it. Use it to fix the failure before asking the person:\n{}", crate::mcp::memory::memory_blocks(state, owner, rows).await?);
     let Some((request_id, answered)) = state.hub.begin_request::<crate::state::SteerAnswer>(node_id, |request_id| ControlToNode::Steer { conversation_id, request_id, text: text.clone(), attachments: Vec::new() }) else {
         return Ok(());
     };

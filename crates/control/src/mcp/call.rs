@@ -1,7 +1,7 @@
 use crate::error::{ApiError, ApiResult};
 use crate::integration_access::Audience;
 use crate::state::AppState;
-use crate::store::{CONVERSATION_GROUP_SQL, parse_enum};
+use crate::store::parse_enum;
 use axum::http::HeaderMap;
 use mycelium_proto::api::ModelClass;
 use serde_json::Value;
@@ -86,7 +86,7 @@ impl Caller<'_> {
             return Ok(None);
         };
 
-        Ok(sqlx::query_as::<_, (Uuid, String)>(sqlx::AssertSqlSafe(format!("select g.id, g.name from groups g where g.id = (select {CONVERSATION_GROUP_SQL} from conversations where id = $1)"))).bind(conversation_id).fetch_optional(&self.state.pool).await?)
+        Ok(crate::memories::group_of_chat(&self.state.pool, conversation_id).await?)
     }
 
     pub async fn audience(&self) -> ApiResult<Audience> {
@@ -103,11 +103,16 @@ impl Caller<'_> {
         let Some((conversation_id, _)) = self.conversation().await? else {
             return Ok(ModelClass::Cloud);
         };
-        let stored = sqlx::query_scalar::<_, String>("select p.model_class from conversations c join model_providers p on p.id = c.provider_id where c.id = $1").bind(conversation_id).fetch_optional(&self.state.pool).await?;
 
-        match stored {
-            Some(class) => parse_enum(&class),
-            None => Ok(ModelClass::Cloud),
-        }
+        model_class_of(self.state, conversation_id).await
+    }
+}
+
+pub(crate) async fn model_class_of(state: &AppState, conversation_id: Uuid) -> ApiResult<ModelClass> {
+    let stored = sqlx::query_scalar::<_, String>("select p.model_class from conversations c join model_providers p on p.id = c.provider_id where c.id = $1").bind(conversation_id).fetch_optional(&state.pool).await?;
+
+    match stored {
+        Some(class) => parse_enum(&class),
+        None => Ok(ModelClass::Cloud),
     }
 }

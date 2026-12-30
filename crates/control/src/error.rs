@@ -56,6 +56,10 @@ impl ApiError {
         ApiError::new(StatusCode::CONFLICT, error, message)
     }
 
+    pub fn moved_to_memories() -> ApiError {
+        ApiError::conflict("moved_to_memories", "Memories is in use. Change memories in the Memories window.")
+    }
+
     pub fn moved_to_artefacts() -> ApiError {
         ApiError::conflict("moved_to_artefacts", "This has moved to Artefacts. Change it there.")
     }

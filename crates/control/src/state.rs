@@ -284,6 +284,7 @@ pub struct Hub {
     pub(crate) artefacts_feeds: Mutex<HashMap<Uuid, crate::artefacts_cards::CardFeed>>,
     pub(crate) artefacts_instruction_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
     pub(crate) memories_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
+    pub(crate) memories_resends: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
     memories_sessions: Mutex<HashMap<Uuid, crate::memories_link::Session>>,
     memories_machines: Mutex<HashSet<Uuid>>,
     lastfm_sign_ins: Mutex<HashMap<String, PendingLastFm>>,

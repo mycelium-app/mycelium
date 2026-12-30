@@ -76,6 +76,7 @@ mod mcp_runner_switch;
 mod mcp_sessions;
 mod memories_app;
 mod memories_export;
+mod memories_tools;
 mod memory;
 mod mention_triggers;
 mod virtual_chats;

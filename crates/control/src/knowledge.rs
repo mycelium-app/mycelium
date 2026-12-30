@@ -5,6 +5,8 @@ use crate::groups;
 use crate::instruction_proposals;
 use crate::instructions;
 use crate::knowledge_access::{ROLE_PAGE, Reader, VISIBLE, reader_of};
+use crate::mcp::call::model_class_of;
+use crate::memories::{Asker, group_of_chat, reading, usable_banks};
 use crate::state::AppState;
 use crate::store::{parse_enum, text_without_nul};
 use axum::Json;
@@ -537,7 +539,7 @@ pub async fn decline_proposal(State(state): State<AppState>, user: AuthUser, Pat
     instruction_proposals::decline(State(state), user, Path(id), request).await
 }
 
-pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, query: &KnowledgeSearchQuery) -> ApiResult<KnowledgeSearchResults> {
+pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, chat: Option<Uuid>, query: &KnowledgeSearchQuery) -> ApiResult<KnowledgeSearchResults> {
     let text = text_without_nul(query.q.trim());
 
     if text.is_empty() {
@@ -552,6 +554,24 @@ pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, query: &
         artifacts::index_texts(state, owner).await?;
     }
 
+    let source = if memories {
+        let asker = match chat {
+            Some(conversation_id) => {
+                let group = group_of_chat(&state.pool, conversation_id).await?;
+                let group_id = group.as_ref().map(|(group_id, _)| *group_id);
+                let model_class = model_class_of(state, conversation_id).await?;
+                let banks = usable_banks(&state.pool, owner, model_class, group_id).await?.into_iter().map(|(bank_id, _)| bank_id).collect();
+
+                Asker::Chat { group, banks: Some(banks) }
+            }
+            None => Asker::Person,
+        };
+
+        reading(&state.pool, owner, asker).await?.source
+    } else {
+        "memories".to_string()
+    };
+
     let matches = format!(
         "with hits as (
              select 'page' as kind, p.id, ts_rank(p.search, websearch_to_tsquery('english', $4)) as rank, p.edited_at
@@ -563,7 +583,7 @@ pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, query: &
              where $6 and a.owner = $1 and (setweight(to_tsvector('english', a.title), 'A') || coalesce(t.search, '')) @@ websearch_to_tsquery('english', $4)
              union all
              select 'memory', m.id, ts_rank(to_tsvector('english', m.text), websearch_to_tsquery('english', $4)), m.updated_at
-             from memories m where $7 and m.owner = $1 and to_tsvector('english', m.text) @@ websearch_to_tsquery('english', $4)
+             from {source} m where $7 and m.owner = $1 and to_tsvector('english', m.text) @@ websearch_to_tsquery('english', $4)
          )"
     );
     let total = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("{matches} select count(*) from hits")))
@@ -595,7 +615,7 @@ pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, query: &
              from artifacts a left join artifact_texts t on t.artifact_id = a.id where shown.kind = 'artefact' and a.id = shown.id
              union all
              select 'Memory', m.text, null, null, 'Memories'::text || array(select g.name from groups g where 'group:' || g.id = any(m.scopes) order by lower(g.name))
-             from memories m where shown.kind = 'memory' and m.id = shown.id
+             from {source} m where shown.kind = 'memory' and m.id = shown.id
          ) found on true
          order by shown.rank desc, shown.edited_at desc, shown.id"
     )))
@@ -620,5 +640,7 @@ pub async fn search_for(state: &AppState, owner: Uuid, reader: &Reader, query: &
 pub async fn search(State(state): State<AppState>, user: AuthUser, Query(query): Query<KnowledgeSearchQuery>) -> ApiResult<Json<KnowledgeSearchResults>> {
     let reader = reader_for(&state, &user).await?;
 
-    Ok(Json(search_for(&state, user.id, &reader, &query).await?))
+    let chat = token_conversation(&state, &user).await?;
+
+    Ok(Json(search_for(&state, user.id, &reader, chat, &query).await?))
 }

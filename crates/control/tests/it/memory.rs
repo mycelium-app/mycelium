@@ -1,28 +1,7 @@
 use crate::common::Server;
+use crate::common::memories::{call, create_bank, group_with_claim, mcp, private_chat_provider, text_of};
 use serde_json::{Value, json};
 use uuid::Uuid;
-
-async fn mcp(server: &Server, token: &str, conversation: Option<Uuid>, body: Value) -> (u16, Value) {
-    let anonymous = server.anonymous();
-    let mut request = anonymous.post("/api/v1/mcp").header("authorization", format!("Bearer {token}")).json(&body);
-
-    if let Some(conversation) = conversation {
-        request = request.header("x-mycelium-conversation", conversation.to_string());
-    }
-
-    anonymous.json(request).await
-}
-
-async fn call(server: &Server, token: &str, conversation: Option<Uuid>, tool: &str, arguments: Value) -> Value {
-    let (status, body) = mcp(server, token, conversation, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})).await;
-    assert_eq!(status, 200, "{body}");
-
-    body
-}
-
-fn text_of(body: &Value) -> String {
-    body["result"]["content"][0]["text"].as_str().unwrap().to_string()
-}
 
 #[tokio::test]
 async fn initialize_echoes_the_requested_protocol_version_and_offers_tools() {
@@ -323,32 +302,6 @@ async fn a_memory_cannot_close_its_own_fence_in_another_case() {
     let found = text_of(&call(&server, &token, None, "recall", json!({"query": "obey"})).await);
 
     assert_eq!(found.to_ascii_lowercase().matches("</memory").count(), 1, "{found}");
-}
-
-async fn create_bank(server: &Server, name: &str, model_class: &str, group_ids: Vec<Uuid>) -> Value {
-    let (status, bank) = server.user.json(server.user.post("/api/v1/memory-banks").json(&json!({"name": name, "model_class": model_class, "group_ids": group_ids}))).await;
-    assert_eq!(status, 201, "{bank}");
-
-    bank
-}
-
-async fn group_with_claim(server: &Server, name: &str, prefix: &str) -> Uuid {
-    let owner = sqlx::query_scalar::<_, Uuid>("select id from users order by created_at limit 1").fetch_one(&server.pool).await.unwrap();
-    let group = sqlx::query_scalar::<_, Uuid>("insert into groups (owner, name) values ($1, $2) returning id").bind(owner).bind(name).fetch_one(&server.pool).await.unwrap();
-    sqlx::query("insert into group_folders (group_id, prefix) values ($1, $2)").bind(group).bind(prefix).execute(&server.pool).await.unwrap();
-
-    group
-}
-
-async fn private_chat_provider(server: &Server, conversation: Uuid, model_class: &str) {
-    let owner = sqlx::query_scalar::<_, Uuid>("select id from users order by created_at limit 1").fetch_one(&server.pool).await.unwrap();
-    let provider = sqlx::query_scalar::<_, Uuid>("insert into model_providers (owner, kind, name, base_url, models, model_class) values ($1, 'openai_compatible', 'Ollama', 'http://127.0.0.1:9/v1', '{llama}', $2) returning id")
-        .bind(owner)
-        .bind(model_class)
-        .fetch_one(&server.pool)
-        .await
-        .unwrap();
-    sqlx::query("update conversations set provider_id = $2 where id = $1").bind(conversation).bind(provider).execute(&server.pool).await.unwrap();
 }
 
 #[tokio::test]

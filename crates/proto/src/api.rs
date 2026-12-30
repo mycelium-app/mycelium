@@ -2021,6 +2021,24 @@ pub struct ApproveApiAccessRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum MemoryApprovalState {
+    Requested,
+    Approved,
+    Declined,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryApproval {
+    pub id: Uuid,
+    pub conversation_id: Uuid,
+    pub text: String,
+    pub state: MemoryApprovalState,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub decided_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SshAccessState {
     Requested,
     Approved,

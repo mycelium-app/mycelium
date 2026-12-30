@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod memories;
+
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;

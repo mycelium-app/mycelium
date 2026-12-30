@@ -1,6 +1,7 @@
 use crate::artefacts_live::{FIRST_RETRY, LAST_RETRY, next_wait};
 use crate::error::ApiResult;
 use crate::memories_contract::{self, AppAnswer, AppRequest, CONTRACT, Copied, FromApp, ToApp, Token};
+use crate::memories_saving;
 use crate::memories_store::{MemoriesRepository, StoredMemories};
 use crate::state::AppState;
 use mycelium_proto::link::ControlToNode;
@@ -264,6 +265,7 @@ async fn talk(state: &AppState, owner: Uuid, wait: &mut Duration) -> sqlx::Resul
 
                     collected.clear();
                     is_complete = true;
+                    memories_saving::send_waiting(state, owner, Duration::ZERO);
                 }
                 ToApp::InReach(is_in_reach) => tracing::debug!("Memories on node {node_id} is in reach: {is_in_reach}"),
                 ToApp::Answer { id, answer } => {

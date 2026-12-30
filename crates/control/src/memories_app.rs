@@ -6,8 +6,10 @@ use crate::memories_store::MemoriesRepository;
 use crate::secrets::Sealed;
 use crate::state::{AppState, new_token};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
+use axum::response::Response;
 use mycelium_proto::api::{MemoriesApp, MemoriesMachine};
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
@@ -25,6 +27,14 @@ async fn machines(state: &AppState, owner: Uuid) -> ApiResult<Vec<MemoriesMachin
     let nodes = sqlx::query_as::<_, (Uuid, String)>("select id, name from nodes where created_by = $1 and revoked_at is null order by lower(name), id").bind(owner).fetch_all(&state.pool).await?;
 
     Ok(nodes.into_iter().filter(|(id, _)| state.hub.is_online(*id) && state.hub.has_memories(*id)).map(|(id, name)| MemoriesMachine { id, name }).collect())
+}
+
+pub(crate) async fn refuse_moved(State(state): State<AppState>, user: AuthUser, request: Request, next: Next) -> ApiResult<Response> {
+    if MemoriesRepository(&state.pool).in_use(user.id).await?.is_some() {
+        return Err(ApiError::moved_to_memories());
+    }
+
+    Ok(next.run(request).await)
 }
 
 fn in_use() -> ApiError {
