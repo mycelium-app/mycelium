@@ -221,15 +221,15 @@ private fun MemoriesConnection(store: Store, app: MemoriesApp) {
             control = control.takeIf { choosing },
         )
     }
-    val learned = MigrationRow("learned", "Learned since then", app.waiting, 0, "Move when $machineName is back")
-    val refused = MigrationRow("refused", "Refused by Memories", app.refused.size.toLong(), 0, "", control = {
+    val learned = MigrationRow("learned", "Learned since then", app.waiting, null, "Move when $machineName is back")
+    val refused = MigrationRow("refused", "Refused by Memories", app.refused.size.toLong(), null, "", control = {
         MyButton({ showingRefused = true }, text = "Show", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
     })
 
     MigrationTable(
         "In Memories",
         if (choosing) "Goes to" else "Status",
-        if (choosing) 168.dp else 96.dp,
+        if (choosing) 124.dp else 96.dp,
         moved = app.inUse || app.rows.any { it.state != "none" },
         rows = rows + listOfNotNull(learned.takeIf { app.waiting > 0 }, refused.takeIf { app.refused.isNotEmpty() }),
     )

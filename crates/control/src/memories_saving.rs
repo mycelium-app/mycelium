@@ -51,7 +51,7 @@ pub(crate) async fn deliver(state: &AppState, owner: Uuid, id: Uuid) -> ApiResul
             Delivered::Asking
         }
         Ok(AppAnswer::Refused { message }) => Delivered::Refused(message),
-        Ok(AppAnswer::Unavailable {} | AppAnswer::Done) | Err(_) => Delivered::Kept,
+        Ok(AppAnswer::Unavailable {} | AppAnswer::Done | AppAnswer::Imported(_)) | Err(_) => Delivered::Kept,
     };
 
     Ok(Some(delivered))

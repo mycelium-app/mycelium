@@ -50,7 +50,7 @@ pub(crate) fn sort(memories: &[OwnMemory], groups: &HashMap<Uuid, String>, rules
         chosen(&group_id.to_string()).unwrap_or_else(|| {
             let named: Vec<&&KnownGroup> = here.iter().filter(|group| group.name.to_lowercase() == name.to_lowercase()).collect();
 
-            here.iter().find(|group| group.id == group_id).map(|group| group.id).or_else(|| match named.as_slice() {
+            here.iter().find(|group| group.id == group_id).map(|group| group.id).or(match named.as_slice() {
                 [only] => Some(only.id),
                 _ => None,
             })

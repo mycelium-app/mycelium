@@ -28,9 +28,9 @@ internal data class MigrationRow(
     val key: String,
     val name: String,
     val here: Long,
-    val there: Long,
+    val there: Long?,
     val status: String,
-    val handled: Long = there,
+    val handled: Long = there ?: 0,
     val importing: Boolean = false,
     val problems: List<String> = emptyList(),
     val control: (@Composable () -> Unit)? = null,
@@ -117,7 +117,7 @@ internal fun MigrationTable(destination: String, last: String, lastMin: Dp, move
             when (column) {
                 0 -> TableCell.Text(row.name)
                 1 -> TableCell.Text(row.here.toString(), color = colors.textMuted)
-                2 -> TableCell.Text(row.there.toString(), color = colors.textMuted)
+                2 -> TableCell.Text(row.there?.toString().orEmpty(), color = colors.textMuted)
                 else -> TableCell.Slot {
                     Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1)) {
                         row.control?.invoke()

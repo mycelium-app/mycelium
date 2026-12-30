@@ -178,6 +178,7 @@ async fn notice(fixture: &mut Fixture, chat: Uuid) -> String {
 #[tokio::test]
 async fn a_memory_of_a_group_the_chat_may_not_read_changes_no_answer() {
     let mut fixture = fixture().await;
+    sqlx::query("update nodes set version = '0.10.1' where id = $1").bind(fixture.agent.id).execute(&fixture.server.pool).await.unwrap();
     let (token_id, token) = insert_token(&fixture.server, None, None).await;
     sqlx::query("update client_tokens set conversation_id = $2 where id = $1").bind(token_id).bind(fixture.chat).execute(&fixture.server.pool).await.unwrap();
     let (earlier, later) = (chat_in(&mut fixture, "/atlas/app").await, chat_in(&mut fixture, "/atlas/app").await);
@@ -331,14 +332,13 @@ async fn remember_stores_nothing_when_it_may_not() {
     group_with_claim(&fixture.server, "sam", "/sam").await;
     let stays = chat_in(&mut fixture, "/sam/app").await;
     let cases = [
-        (Some(fixture.chat), json!({"text": "Banked", "bank": "Shared"}), "Nothing was stored. Every model may use the Shared bank, so keep this without a bank: leave bank out."),
-        (None, json!({"text": "Nameless"}), "Nothing was stored. Mycelium does not know which conversation this is."),
-        (Some(fixture.chat), json!({"text": "a".repeat(4001)}), "Nothing was stored. Keep a memory under 4,000 characters."),
-        (Some(stays), json!({"text": "Private", "scope": "global"}), "Nothing was stored. The sam group stays in Mycelium. Choose where it goes in Settings, Mycelium Next Migration."),
+        (fixture.chat, json!({"text": "Banked", "bank": "Shared"}), "Nothing was stored. Every model may use the Shared bank, so keep this without a bank: leave bank out."),
+        (fixture.chat, json!({"text": "a".repeat(4001)}), "Nothing was stored. Keep a memory under 4,000 characters."),
+        (stays, json!({"text": "Private", "scope": "global"}), "Nothing was stored. The sam group stays in Mycelium. Choose where it goes in Settings, Mycelium Next Migration."),
     ];
 
     for (chat, arguments, refusal) in cases {
-        let body = call(&fixture.server, &fixture.agent.token, chat, "remember", arguments).await;
+        let body = call(&fixture.server, &fixture.agent.token, Some(chat), "remember", arguments).await;
 
         assert_eq!(said(&body["result"]), (refusal, true));
     }

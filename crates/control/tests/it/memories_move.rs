@@ -264,9 +264,12 @@ async fn what_memories_refuses_stays_is_listed_and_private_ones_are_read_by_the_
     assert!(cloud.contains("rumour") && !cloud.contains("clinic"), "{cloud}");
     assert!(private.contains("rumour") && private.contains("clinic"), "{private}");
 
-    let answer = json!({"refused": {"message": "Too vague."}});
-    remember(&mut fixture, "The harbour whisper", Some(answer)).await;
-    let refused = status_of(&fixture.server.user).await["refused"].clone();
+    remember(&mut fixture, "The harbour whisper", Some(json!({"unavailable": {}}))).await;
+    says(&mut fixture.laptop, &fixture.session, json!("complete")).await;
+    let resent = asked(&mut fixture.laptop, &fixture.session, "remember").await;
+    answered(&mut fixture.laptop, &fixture.session, &resent, json!({"refused": {"message": "Too vague."}})).await;
+    let status = status_where(&fixture.server, "the refusal to be listed", |status| status["refused"] != json!([])).await;
+    let refused = &status["refused"];
     let path = format!("/api/v1/memories-app/refused/{}", refused[0]["id"].as_str().unwrap());
     let (deleted, _) = fixture.server.user.json(fixture.server.user.delete(&path)).await;
     let (again, _) = fixture.server.user.json(fixture.server.user.delete(&path)).await;
