@@ -61,7 +61,7 @@ Optional fields are null and lists are empty: no field is left out. Ignore field
     "preset": "ask_writes|ask_all|ask_all_edit|dont_ask",
     "ask": {"read": null, "write": true, "tools": {"send_message": false}},
     "edit": {"read": null, "write": null, "tools": {}},
-    "tools": [{"name": "send_message", "kind": "read|write", "asks": true, "edits": false}],
+    "tools": [{"name": "send_message", "kind": "read|write", "asks": true, "edits": false, "fields": ["channel", "text"]}],
     "blocks": {
       "cloud": false, "zero_retention": false, "eu": false, "local": false,
       "blocked_groups": ["uuid"], "only_groups": null,

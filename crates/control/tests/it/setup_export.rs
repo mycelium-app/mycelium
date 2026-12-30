@@ -55,7 +55,7 @@ impl Setup {
         .bind(json!({"encryption_password": SECRETS[4], "api_key": SECRETS[4]}))
         .bind(json!({"client_id": "mycelium", "client_secret": SECRETS[5]}))
         .bind(format!("Refused {}", SECRETS[1]))
-        .bind(json!([{"name": "read_page", "description": "Reads", "input_schema": {}, "read_only": true}, {"name": "send_page", "description": "Sends", "input_schema": {}}]))
+        .bind(json!([{"name": "read_page", "description": "Reads", "input_schema": {}, "read_only": true}, {"name": "send_page", "description": "Sends", "input_schema": {"type": "object", "properties": {"channel": {"type": "string", "default": SECRETS[1]}, "text": {"type": "string"}}}}]))
         .bind(json!({"preset": "ask_writes", "ask": {"tools": {"send_page": false}}, "edit": {"read": true}}))
         .fetch_one(&self.server.pool)
         .await
@@ -86,8 +86,9 @@ async fn an_assistant_comes_with_its_instructions_files_actions_and_the_names_of
     let path = format!("/api/v1/assistants/{assistant}");
     server.user.put(&format!("{path}/files/notes/standup.md")).body("Beans on Monday").send().await.unwrap();
     server.user.put(&format!("{path}/secrets/GITHUB_TOKEN")).json(&json!({"value": SECRETS[0]})).send().await.unwrap();
-    let (status, action) = server.user.json(server.user.post(&format!("{path}/actions")).json(&json!({"name": "Weekly report", "prompt": "Report on {topic}", "inputs": [{"name": "topic", "kind": "text", "required": true}], "model": {"agent": "claude", "model": "opus", "account": "sam@example.com"}}))).await;
+    let (status, action) = server.user.json(server.user.post(&format!("{path}/actions")).json(&json!({"name": "Weekly report", "prompt": "Report on {topic}", "inputs": [{"name": "topic", "kind": "text", "required": true}]}))).await;
     assert!(status < 300, "{action}");
+    sqlx::query("update assistant_actions set model = $2 where assistant_id = $1 and name = 'Weekly report'").bind(assistant).bind(json!({"agent": "claude", "model": "opus", "account": "sam@example.com"})).execute(&server.pool).await.unwrap();
 
     let body = setup.read().await;
     let planner = body["assistants"].as_array().unwrap().iter().find(|entry| entry["id"] == json!(assistant)).unwrap();
@@ -215,7 +216,7 @@ async fn an_integration_comes_with_its_rules_blocks_and_limits() {
 
     assert_eq!((&docs["name"], &docs["kind"], &docs["address"], &docs["address_shortened"], &docs["sign_in"]), (&json!("Harbour docs"), &json!("mcp"), &json!("https://mcp.example.com/mcp"), &json!(true), &json!("oauth")));
     assert_eq!((&docs["preset"], &docs["ask"], &docs["edit"]), (&json!("ask_writes"), &json!({"read": null, "write": null, "tools": {"send_page": false}}), &json!({"read": true, "write": null, "tools": {}})));
-    assert_eq!(docs["tools"], json!([{"name": "read_page", "kind": "read", "asks": false, "edits": true}, {"name": "send_page", "kind": "write", "asks": false, "edits": false}]));
+    assert_eq!(docs["tools"], json!([{"name": "read_page", "kind": "read", "asks": false, "edits": true, "fields": []}, {"name": "send_page", "kind": "write", "asks": false, "edits": false, "fields": ["channel", "text"]}]));
     assert_eq!(
         docs["blocks"],
         json!({"cloud": false, "zero_retention": false, "eu": false, "local": true, "blocked_groups": [shed], "only_groups": null, "limits": [{"group_id": setup.garden, "blocked_tools": ["send_page"], "fields": [{"field": "channel", "allowed": ["harbour"], "when_missing": "fill"}]}]})

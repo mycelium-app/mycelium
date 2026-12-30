@@ -290,6 +290,7 @@ struct ExportedTool {
     kind: ToolKind,
     asks: bool,
     edits: bool,
+    fields: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -330,7 +331,7 @@ impl From<ServerRow> for ExportedIntegration {
             .map(|tool| {
                 let effective = row.effective(&tool.name, &Value::Null);
 
-                ExportedTool { kind: row.tool_kind(&tool.name), name: tool.name, asks: effective.ask, edits: effective.edit }
+                ExportedTool { kind: row.tool_kind(&tool.name), fields: tool.fields(), name: tool.name, asks: effective.ask, edits: effective.edit }
             })
             .collect();
         let app = row.known_app().map(|app| app.id);

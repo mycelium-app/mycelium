@@ -114,6 +114,12 @@ pub struct StoredTool {
     pub read_only: Option<bool>,
 }
 
+impl StoredTool {
+    pub fn fields(&self) -> Vec<String> {
+        self.input_schema.get("properties").and_then(Value::as_object).map(|properties| properties.keys().cloned().collect()).unwrap_or_default()
+    }
+}
+
 pub fn slug(name: &str) -> String {
     let mapped: String = name.trim().to_lowercase().chars().map(|character| if character.is_ascii_alphanumeric() { character } else { '_' }).collect();
 
@@ -180,7 +186,7 @@ impl ServerRow {
                 .map(|tool| {
                     let effective = self.effective(&tool.name, &Value::Null);
 
-                    ChatToolInfo { name: tool.name.clone(), description: tool.description.clone(), kind: self.tool_kind(&tool.name), asks: effective.ask, edits: effective.edit, ask_source: effective.ask_source.name().to_string(), edit_source: effective.edit_source.name().to_string(), fields: tool.input_schema.get("properties").and_then(Value::as_object).map(|properties| properties.keys().cloned().collect()).unwrap_or_default() }
+                    ChatToolInfo { name: tool.name.clone(), description: tool.description.clone(), kind: self.tool_kind(&tool.name), asks: effective.ask, edits: effective.edit, ask_source: effective.ask_source.name().to_string(), edit_source: effective.edit_source.name().to_string(), fields: tool.fields() }
                 })
                 .collect(),
             created_at: self.created_at,
