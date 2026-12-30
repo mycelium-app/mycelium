@@ -556,6 +556,89 @@ async fn the_overseers_round_starts_with_what_the_swarm_is_using() {
     assert!(round.contains("Swarm usage") && round.contains("Fix billing export") && round.contains("1 h 4,200"), "{round}");
 }
 
+impl Swarm {
+    async fn overseer_with_two_agents_that_have_messages_waiting(&mut self) -> (Uuid, [Uuid; 2]) {
+        let agents = [self.agent("Fix billing export", "/work/slop/billing").await, self.agent("Write the notes", "/work/slop/notes").await];
+        let (_, overseer) = self.assistant("Overseer", "/work/slop/overseer", self.slop, true).await;
+        self.end_turn(overseer, "end_turn").await;
+
+        for agent in agents {
+            sqlx::query("insert into queued_prompts (conversation_id, position, text) values ($1, 1, 'Check the totals')").bind(agent).execute(&self.server.pool).await.unwrap();
+        }
+
+        (overseer, agents)
+    }
+
+    async fn go_offline(&mut self, last_seen: DateTime<Utc>) {
+        self.link = self.server.connect_node(self.link.id, &self.link.token).await;
+        crate::common::eventually("the node to be offline", || async {
+            let (_, nodes) = self.server.user.json(self.server.user.get("/api/v1/nodes")).await;
+
+            nodes.as_array().unwrap().iter().all(|node| node["online"] == false).then_some(())
+        })
+        .await;
+        sqlx::query("update nodes set last_seen_at = $1").bind(last_seen).execute(&self.server.pool).await.unwrap();
+    }
+
+    async fn come_back(&mut self, sessions: &[Uuid]) {
+        self.link.hello_as("0.34.170", sessions.iter().map(|session| (*session, 3)).collect()).await;
+    }
+
+    async fn told(&self, conversation: Uuid) -> Vec<String> {
+        sqlx::query_scalar(
+            "select text from (select payload->>'text' as text from events where conversation_id = $1 and kind = 'user_message' union all select text from queued_prompts where conversation_id = $1) said
+             where text like '%is online again%'",
+        )
+        .bind(conversation)
+        .fetch_all(&self.server.pool)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn agents_on_an_offline_machine_show_since_when_and_the_overseer_is_told_once_when_it_is_back() {
+    let mut swarm = Swarm::start().await;
+    let (overseer, [billing, notes]) = swarm.overseer_with_two_agents_that_have_messages_waiting().await;
+    let last_seen: DateTime<Utc> = "2026-03-02T14:05:00Z".parse().unwrap();
+
+    swarm.go_offline(last_seen).await;
+
+    for agent in [billing, notes] {
+        assert_eq!(flags(&swarm.row(agent).await), [flagged("offline", "Machine offline since 2 Mar 14:05 UTC"), flagged("queued", "1 message waiting")]);
+    }
+
+    let usage = swarm.call(overseer, "swarm_usage", json!({})).await;
+    assert!(usage.to_string().contains("Machine offline since 2 Mar 14:05 UTC. 1 message waiting"), "{usage}");
+
+    swarm.come_back(&[swarm.manager, overseer, billing, notes]).await;
+
+    let told = crate::common::eventually("the message to the Overseer", || async { Some(swarm.told(overseer).await).filter(|told| !told.is_empty()) }).await;
+    assert_eq!(
+        told,
+        [format!(
+            "willow is online again. It was offline since 2 Mar 14:05 UTC. These agents on it had messages waiting:\n- Fix billing export ({billing}): 1 message waiting\n- Write the notes ({notes}): 1 message waiting\n\nThe messages go out on their own. Check the status of these agents once with swarm_usage."
+        )]
+    );
+    assert_eq!(flags(&swarm.row(billing).await), [flagged("queued", "1 message waiting")]);
+}
+
+#[tokio::test]
+async fn a_machine_that_reconnects_at_once_sends_the_overseer_nothing() {
+    let mut swarm = Swarm::start().await;
+    let (overseer, [billing, notes]) = swarm.overseer_with_two_agents_that_have_messages_waiting().await;
+
+    swarm.go_offline(Utc::now() - chrono::Duration::minutes(1)).await;
+    swarm.come_back(&[swarm.manager, overseer, billing, notes]).await;
+    swarm.link.send(NodeToControl::InstructionsHeld { revision: "after-hello".into(), unmanaged: Vec::new() }).await;
+    crate::common::eventually("the greeting to be handled", || async {
+        sqlx::query_scalar::<_, bool>("select coalesce(instructions_revision = 'after-hello', false) from nodes").fetch_one(&swarm.server.pool).await.unwrap().then_some(())
+    })
+    .await;
+
+    assert_eq!(swarm.told(overseer).await, Vec::<String>::new());
+}
+
 const TEN_TO_MIDNIGHT: i64 = 1_772_495_400;
 const MIDNIGHT: i64 = TEN_TO_MIDNIGHT + 600;
 

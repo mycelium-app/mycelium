@@ -875,6 +875,7 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     crate::error_reporting::push_to(state, node_id).await?;
     crate::firewall::push_to(state, node_id, &sessions.iter().filter(|session| session.live).map(|session| session.conversation_id).collect::<Vec<_>>()).await?;
 
+    let offline_since = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("select last_seen_at from nodes where id = $1 and last_seen_at < now() - interval '2 minutes'").bind(node_id).fetch_optional(&state.pool).await?;
     let mut tx = state.pool.begin().await?;
     sqlx::query("update nodes set version = $2, hostname = $3, os = $4, arch = $5, kubernetes = $6, last_seen_at = now() where id = $1")
         .bind(node_id)
@@ -939,6 +940,14 @@ async fn hello(state: &AppState, node_id: Uuid, version: String, hostname: Strin
     .bind(node_id)
     .fetch_all(&state.pool)
     .await?;
+
+    if let Some(offline_since) = offline_since {
+        let agents: Vec<(Uuid, Uuid)> = waiting.iter().map(|(conversation_id, owner, _)| (*conversation_id, *owner)).collect();
+
+        if let Err(error) = crate::swarm_usage::tell_overseer_node_is_back(state, node_id, offline_since, &agents).await {
+            tracing::warn!("could not tell the Overseer that node {node_id} is online again: {}", error.into_cause());
+        }
+    }
 
     for (conversation_id, owner, sent_after_failing) in waiting {
         if !sent_after_failing {

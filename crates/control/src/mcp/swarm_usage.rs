@@ -12,7 +12,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "swarm_usage",
-            "description": "Read what every swarm agent is using now: tokens over the last 5 minutes, hour and day, cost, how long its turn has run, its queue, its runner and its flags (a long turn without a commit, the same tool error again and again, high tokens with no changes, messages waiting). Also the daily budgets and each account's usage windows.",
+            "description": "Read what every swarm agent is using now: tokens over the last 5 minutes, hour and day, cost, how long its turn has run, its queue, its runner and its flags (a long turn without a commit, the same tool error again and again, high tokens with no changes, its machine offline and since when, messages waiting). Also the daily budgets and each account's usage windows.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

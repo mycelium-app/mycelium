@@ -51,6 +51,7 @@ struct SwarmAgent {
     overseer: bool,
     messenger: bool,
     queued: i64,
+    node_last_seen_at: Option<DateTime<Utc>>,
     turn_seconds: Option<i64>,
     commits_1h: Option<i64>,
 }
@@ -216,6 +217,16 @@ impl SwarmAgent {
         }
     }
 
+    fn waiting_messages(&self) -> String {
+        format!("{} {} waiting", self.queued, if self.queued == 1 { "message" } else { "messages" })
+    }
+
+    fn offline_text(&self, now: DateTime<Utc>) -> String {
+        let since = self.node_last_seen_at.map(|seen| if seen.date_naive() == now.date_naive() { seen.format(" since %H:%M UTC").to_string() } else { seen.format(" since %-d %b %H:%M UTC").to_string() });
+
+        format!("Machine offline{}", since.unwrap_or_default())
+    }
+
     fn has_work(&self) -> bool {
         self.turn_seconds.is_some() || self.queued > 0 || self.duty_state.is_some()
     }
@@ -318,6 +329,7 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
                 coalesce(d.swarm_overseer, false) as overseer,
                 exists (select 1 from group_connections g where g.messenger_id = coalesce(a.id, c.id) and g.revoked_at is null) as messenger,
                 (select count(*) from queued_prompts q where q.conversation_id = c.id) as queued,
+                (select n.last_seen_at from nodes n where n.id = c.node_id) as node_last_seen_at,
                 case when c.status in ('working', 'input') and not {} then
                     (select extract(epoch from now() - e.created_at)::bigint from events e where e.conversation_id = c.id and e.kind = 'user_message' order by e.seq desc limit 1)
                 end as turn_seconds,
@@ -408,14 +420,16 @@ async fn flags_of(state: &AppState, agents: &[SwarmAgent], tokens: &HashMap<Uuid
     .bind(&busy)
     .fetch_all(&state.pool)
     .await?;
+    let now = (state.config.clock)();
     let flags = agents.iter().map(|agent| {
         let (committed, repeated) = turns.get(&agent.conversation_id).copied().unwrap_or_default();
         let long_turn = agent.turn_seconds.filter(|seconds| *seconds > LONG_TURN_SECONDS && !committed).map(|seconds| Flag { kind: "long_turn", text: format!("No commit in {} min", seconds / 60) });
         let repeated_error = (repeated >= REPEATED_ERRORS).then(|| Flag { kind: "repeated_error", text: format!("Same tool error {repeated} times") });
         let hot_loop = hot_loops.contains(&agent.conversation_id).then(|| Flag { kind: "hot_loop", text: "High tokens, no changes".to_string() });
-        let queued = (agent.queued > 0).then(|| Flag { kind: "queued", text: format!("{} {} waiting", agent.queued, if agent.queued == 1 { "message" } else { "messages" }) });
+        let offline = (agent.agent != crate::chats::CHAT_AGENT && !state.hub.is_online(agent.node_id)).then(|| Flag { kind: "offline", text: agent.offline_text(now) });
+        let queued = (agent.queued > 0).then(|| Flag { kind: "queued", text: agent.waiting_messages() });
 
-        (agent.conversation_id, [long_turn, repeated_error, hot_loop, queued].into_iter().flatten().collect())
+        (agent.conversation_id, [long_turn, repeated_error, hot_loop, offline, queued].into_iter().flatten().collect())
     });
 
     Ok(flags.collect())
@@ -809,6 +823,34 @@ pub async fn overseer_summary(state: &AppState, owner: Uuid) -> ApiResult<String
     let usage = usage_for(state, owner, None).await?;
 
     Ok(format!("\n\nSwarm usage, the {OVERSEER_AGENTS} agents that used the most in the last hour. Read the rest with swarm_usage, move an agent with swarm_move_agent and pause one with swarm_pause_agent.\n{}", usage.summary(OVERSEER_AGENTS)))
+}
+
+pub async fn tell_overseer_node_is_back(state: &AppState, node_id: Uuid, offline_since: DateTime<Utc>, waiting: &[(Uuid, Uuid)]) -> ApiResult<()> {
+    let owners: HashSet<Uuid> = waiting.iter().map(|(_, owner)| *owner).collect();
+    let node = sqlx::query_scalar::<_, String>("select name from nodes where id = $1").bind(node_id).fetch_one(&state.pool).await?;
+
+    for owner in owners {
+        let overseer = sqlx::query_scalar::<_, Uuid>("select a.id from duties d join assistants a on a.id = d.assistant_id where d.owner = $1 and d.swarm_overseer and not d.paused and a.archived_at is null").bind(owner).fetch_optional(&state.pool).await?;
+        let Some(overseer) = overseer else {
+            continue;
+        };
+        let agents: String = agents_of(state, owner)
+            .await?
+            .iter()
+            .filter(|agent| !agent.overseer && agent.queued > 0 && waiting.contains(&(agent.conversation_id, owner)))
+            .map(|agent| format!("\n- {} ({}): {}", agent.name(), agent.conversation_id, agent.waiting_messages()))
+            .collect();
+
+        if agents.is_empty() {
+            continue;
+        }
+
+        let text = format!("{node} is online again. It was offline since {}. These agents on it had messages waiting:{agents}\n\nThe messages go out on their own. Check the status of these agents once with swarm_usage.", offline_since.format("%-d %b %H:%M UTC"));
+        let request = mycelium_proto::api::PromptRequest { text, origin: Some(crate::watches::EVENT_ORIGIN.to_string()), ..Default::default() };
+        crate::assistants::wake(state, owner, overseer, request, &crate::assistants::StartOverrides::default()).await?;
+    }
+
+    Ok(())
 }
 
 pub async fn guard_regularly(state: AppState) {
