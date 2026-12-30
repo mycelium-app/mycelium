@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.34.224
+
+- An agent can write about usage limits in its reply without stopping its chat. Before, a last paragraph that mentioned a weekly, session or 5-hour limit made the chat fail and marked its account as used up.
+- When an agent refuses a turn because of a limit but the account's last reading still shows room, only that chat pauses. It goes on when a new reading shows room.
+- Mistral Vibe's message that its allowance is used up pauses the chat like the other agents' limits.
+
 ## v0.34.223
 
 - You can move your memories to Mycelium Memories in Settings, Mycelium Next Migration. Choose the machine that has Memories, allow Mycelium in the Memories window, choose where each group's memories go, then press Move to Memories. Both the node on that machine and Mycelium Runtime need a version with this connection.
