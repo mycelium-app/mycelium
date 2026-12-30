@@ -5,6 +5,7 @@
 - An agent can write about usage limits in its reply without stopping its chat. Before, a last paragraph that mentioned a weekly, session or 5-hour limit made the chat fail and marked its account as used up.
 - When an agent refuses a turn because of a limit but the account's last reading still shows room, only that chat pauses. It goes on when a new reading shows room.
 - Mistral Vibe's message that its allowance is used up pauses the chat like the other agents' limits.
+- A move to Artefacts goes on as long as Artefacts still reads files from Mycelium. Before, an artefact with many versions could stop the move after 5 minutes with "The import made no progress for 5 minutes".
 
 ## v0.34.223
 

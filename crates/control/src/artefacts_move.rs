@@ -7,6 +7,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::instructions;
 use crate::state::{AppState, MovedTo, new_token};
 use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
 use mycelium_proto::stream::StreamMessage;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,26 @@ const NO_INSTRUCTIONS: &str = "Artefacts did not send the instructions within 60
 const RESTARTED_HERE: &str = "Mycelium restarted during the import. Nothing changed. Try again.";
 const RESTARTED_THERE: &str = "Artefacts restarted during the import. Nothing changed in Mycelium. Try again.";
 const STALLED: &str = "The import made no progress for 5 minutes. Nothing changed in Mycelium. Try again.";
+
+struct Progress<Seen> {
+    seen: Option<Seen>,
+    changed_at: Instant,
+}
+
+impl<Seen: PartialEq> Progress<Seen> {
+    fn new() -> Self {
+        Progress { seen: None, changed_at: Instant::now() }
+    }
+
+    fn has_stalled(&mut self, seen: Seen) -> bool {
+        if self.seen.as_ref() != Some(&seen) {
+            self.seen = Some(seen);
+            self.changed_at = Instant::now();
+        }
+
+        self.changed_at.elapsed() >= STALLED_AFTER
+    }
+}
 
 pub fn start(state: AppState, owner: Uuid) {
     let cancel = state.hub.track_move(MovedTo::Artefacts, owner);
@@ -69,9 +90,10 @@ async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
     let connected = stored_connection(state, owner).await?.and_then(|stored| Some((stored.client(state)?, stored.network_token?)));
     let (client, network_token) = connected.ok_or_else(|| import_failed("Artefacts is not connected. Connect it and try again."))?;
     let secret = new_token();
+    let export_token = Uuid::new_v4();
     let mut connection = state.pool.acquire().await?;
 
-    insert_scoped_token(&mut connection, Uuid::new_v4(), owner, TOKEN_LABEL, &host_of(&client.origin), &secret, EXPORT_SCOPE).await?;
+    insert_scoped_token(&mut connection, export_token, owner, TOKEN_LABEL, &host_of(&client.origin), &secret, EXPORT_SCOPE).await?;
     drop(connection);
 
     let started = client.start_import(&format!("myc_client_{secret}")).await;
@@ -81,8 +103,7 @@ async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
     }
 
     let mut kinds = None;
-    let mut reached = None;
-    let mut changed_at = Instant::now();
+    let mut progress = Progress::new();
     let mut unreachable_since: Option<Instant> = None;
 
     loop {
@@ -104,7 +125,6 @@ async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
 
         if status.kinds.is_some() && status.kinds != kinds {
             kinds = status.kinds;
-            changed_at = Instant::now();
             sqlx::query("update artefacts_connections set move_progress = $2 where owner = $1").bind(owner).bind(sqlx::types::Json(&kinds)).execute(&state.pool).await?;
             state.publish(Some(owner), StreamMessage::ArtefactsAppChanged);
         }
@@ -119,12 +139,9 @@ async fn import(state: &AppState, owner: Uuid) -> ApiResult<()> {
             _ => {}
         }
 
-        if reached.as_ref() != Some(&status.state) {
-            reached = Some(status.state);
-            changed_at = Instant::now();
-        }
+        let last_read_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>("select last_used_at from client_tokens where id = $1").bind(export_token).fetch_optional(&state.pool).await?.flatten();
 
-        if changed_at.elapsed() >= STALLED_AFTER {
+        if progress.has_stalled((status.state, kinds.clone(), last_read_at)) {
             return Err(import_failed(STALLED));
         }
     }
@@ -234,5 +251,34 @@ pub async fn end_interrupted(state: AppState) {
         if let Err(error) = ended {
             tracing::error!("could not end a move to Artefacts that was running when the control plane stopped: {}", error.into_cause());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FOUR_MINUTES: Duration = Duration::from_secs(240);
+
+    #[tokio::test(start_paused = true)]
+    async fn a_move_whose_files_are_still_read_goes_on_while_no_artefact_finishes() {
+        let mut progress = Progress::new();
+        let finished_artefacts = 12;
+
+        for files_last_read_at in 0..5 {
+            assert!(!progress.has_stalled((finished_artefacts, files_last_read_at)));
+            tokio::time::advance(FOUR_MINUTES).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_move_in_which_nothing_changes_for_five_minutes_has_stalled() {
+        let mut progress = Progress::new();
+
+        assert!(!progress.has_stalled((12, 0)));
+        tokio::time::advance(FOUR_MINUTES).await;
+        assert!(!progress.has_stalled((12, 0)));
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(progress.has_stalled((12, 0)));
     }
 }

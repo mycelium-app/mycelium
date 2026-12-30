@@ -5,9 +5,16 @@ use crate::common::{self, Client, Server, call_tool};
 use crate::group_connections::{text, working_conversation};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::Ed25519KeyPair;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use base64::Engine;
 use mycelium_control::test_support::secrets::Sealed;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 const PERSON_TOKEN: &str = "atlas-person-token";
 const NETWORK_TOKEN: &str = "atlas-network-token";
@@ -231,6 +238,94 @@ async fn while_artefacts_is_in_use_an_import_that_lifts_read_only_is_answered_an
 
     assert_eq!(status, 204, "{body}");
     assert!(status_of(&server.user).await["read_only_since"].is_string());
+}
+
+#[derive(Default)]
+struct RunningImport {
+    export_token: tokio::sync::OnceCell<String>,
+    polls: AtomicUsize,
+}
+
+impl RunningImport {
+    async fn after_two_polls(&self) {
+        let seen = self.polls.load(Ordering::SeqCst);
+
+        common::eventually("Mycelium to ask twice how the import goes", || async { (self.polls.load(Ordering::SeqCst) >= seen + 2).then_some(()) }).await;
+    }
+
+    async fn pass(&self, time: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(time).await;
+        tokio::time::resume();
+        self.after_two_polls().await;
+    }
+
+    async fn read_a_version(&self, server: &Server, sha256: &str) {
+        sqlx::query("update client_tokens set last_used_at = now() - interval '4 minutes' where label = 'Artefacts move'").execute(&server.pool).await.unwrap();
+        let anonymous = server.anonymous();
+        let request = anonymous.get(&format!("/api/v1/export/files/{sha256}")).header("authorization", format!("Bearer {}", self.export_token.get().unwrap()));
+
+        assert_eq!(request.send().await.unwrap().status().as_u16(), 200);
+        self.after_two_polls().await;
+    }
+}
+
+async fn artefacts_that_finish_nothing() -> (String, Arc<RunningImport>) {
+    let import = Arc::new(RunningImport::default());
+    let router = Router::new()
+        .route(
+            "/api/import/mycelium",
+            post(|State(import): State<Arc<RunningImport>>, Json(body): Json<Value>| async move {
+                import.export_token.set(body["token"].as_str().unwrap().to_string()).unwrap();
+
+                StatusCode::ACCEPTED
+            }),
+        )
+        .route(
+            "/api/import",
+            get(|State(import): State<Arc<RunningImport>>| async move {
+                import.polls.fetch_add(1, Ordering::SeqCst);
+
+                Json(json!({"state": "importing", "error": null, "kinds": {"artefacts": {"total": 1, "done": 0, "problems": []}}}))
+            })
+            .delete(|| async { StatusCode::NO_CONTENT }),
+        )
+        .with_state(import.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    (origin, import)
+}
+
+#[tokio::test]
+async fn a_move_goes_on_while_an_artefact_with_many_versions_is_read_and_stops_five_minutes_after_the_last_one() {
+    let server = Server::start().await;
+    let artefact = created(&server.user, "page", "Orion board", "<p>Orion</p>").await;
+    let sha256 = sqlx::query_scalar::<_, String>("select sha256 from artifact_versions where artifact_id = $1").bind(artefact["id"].as_str().unwrap().parse::<uuid::Uuid>().unwrap()).fetch_one(&server.pool).await.unwrap();
+    let (origin, import) = artefacts_that_finish_nothing().await;
+    use_unreachable_artefacts(&server).await;
+    sqlx::query("update artefacts_connections set origin = $1, in_use_since = null, move_state = 'idle'").bind(&origin).execute(&server.pool).await.unwrap();
+
+    let (status, body) = server.user.json(server.user.post("/api/v1/artefacts-app/move")).await;
+    assert_eq!(status, 202, "{body}");
+    import.after_two_polls().await;
+    set_read_only(&server, import.export_token.get().unwrap(), true).await;
+
+    for _ in 0..3 {
+        import.pass(Duration::from_secs(240)).await;
+        assert_eq!(status_of(&server.user).await["move_state"], "moving");
+        import.read_a_version(&server, &sha256).await;
+    }
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(301)).await;
+    tokio::time::resume();
+
+    let ended = ended_move(&server).await;
+    assert_eq!(ended["move_state"], "failed", "{ended}");
+    assert_eq!(ended["move_error"], "The import made no progress for 5 minutes. Nothing changed in Mycelium. Try again.");
+    assert_eq!(ended["read_only_since"], Value::Null, "{ended}");
 }
 
 #[tokio::test]
