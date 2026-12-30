@@ -476,7 +476,7 @@ pub async fn before_chat_turn(state: &AppState, owner: Uuid, id: Uuid) -> ApiRes
     Ok(!crate::chats::is_chat(&after))
 }
 
-async fn record_limit(state: &AppState, owner: Uuid, id: Uuid, window: &str, until: Option<DateTime<Utc>>) -> ApiResult<()> {
+pub async fn record_limit(state: &AppState, owner: Uuid, id: Uuid, window: &str, until: Option<DateTime<Utc>>) -> ApiResult<()> {
     let row = find_owned(&state.pool, id, owner).await?;
 
     if let Some(account) = &row.account {
@@ -505,12 +505,7 @@ async fn record_limit(state: &AppState, owner: Uuid, id: Uuid, window: &str, unt
     Ok(())
 }
 
-pub async fn switch_after_limit(state: &AppState, owner: Uuid, conversation_id: Uuid, window: &str, until: Option<DateTime<Utc>>) -> bool {
-    if let Err(error) = record_limit(state, owner, conversation_id, window, until).await {
-        let cause = error.into_cause();
-        tracing::warn!("could not record the usage limit of {conversation_id}: {}", cause);
-    }
-
+pub async fn switch_after_limit(state: &AppState, owner: Uuid, conversation_id: Uuid, window: &str) -> bool {
     match rebalance(state, owner, conversation_id, Some(window)).await {
         Ok(moved) => moved,
         Err(error) => {

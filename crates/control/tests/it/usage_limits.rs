@@ -1035,3 +1035,91 @@ async fn send_now_on_a_chat_whose_account_is_still_at_its_limit_says_why_and_kee
     assert!(body["message"].as_str().unwrap().contains("Your messages stay in the queue"), "{body}");
     assert_eq!(queued(&server, id).await, ["Build it", "second"]);
 }
+
+async fn report_weekly_use(link: &mut NodeLink, used_percent: f64) {
+    let window = mycelium_proto::conversation::UsageWindow { name: "seven_day".into(), used_percent, resets_at: Some(Utc::now() + Duration::days(3)), rate_per_hour: None, runs_out_at: None };
+    let login = mycelium_proto::conversation::LoginInfo { windows: vec![window], usage_read_at: Some(Utc::now()), ..crate::continue_elsewhere::with_usage("sam@example.com", (100.0 - used_percent) as u8) };
+
+    link.send(NodeToControl::Logins { logins: vec![login] }).await;
+}
+
+async fn chat_on_an_account_with_weekly_use(server: &Server, used_percent: f64) -> (NodeLink, Uuid) {
+    let mut link = crate::continue_elsewhere::node_with_accounts(server, "v0.11.0", vec![crate::continue_elsewhere::with_usage("sam@example.com", 50)]).await;
+    report_weekly_use(&mut link, used_percent).await;
+    common::eventually("the reading to be stored", || async { (weekly_use(server).await == Some(used_percent)).then_some(()) }).await;
+    let (_, created) = server.user.json(server.user.post("/api/v1/conversations").json(&json!({"node_id": link.id, "agent": "claude", "cwd": "/work/app", "prompt": "Build it", "account": "sam@example.com"}))).await;
+    next_prompt(&mut link).await;
+
+    (link, created["id"].as_str().unwrap().parse().unwrap())
+}
+
+async fn weekly_use(server: &Server) -> Option<f64> {
+    sqlx::query_scalar::<_, Option<f64>>("select (usage_windows->0->>'used_percent')::float8 from logins where account = 'sam@example.com'").fetch_one(&server.pool).await.unwrap()
+}
+
+async fn limits_recorded(server: &Server) -> i64 {
+    sqlx::query_scalar("select count(*) from account_limits").fetch_one(&server.pool).await.unwrap()
+}
+
+fn weekly_refusal() -> String {
+    format!("You've hit your weekly limit · resets {} (UTC)", (Utc::now() + Duration::days(3)).format("%b %-d, %-I%P"))
+}
+
+#[tokio::test]
+async fn a_reply_that_ends_with_how_much_of_a_limit_is_used_ends_the_turn_normally() {
+    let server = Server::start().await;
+    let (mut link, id) = chat_on_an_account_with_weekly_use(&server, 74.0).await;
+    let report = format!("{}\n\nThe account has used 74% of its weekly limit.", "The release is published and every check passed. ".repeat(12));
+
+    link.send(NodeToControl::AcpUpdate { conversation_id: id, seq: 3, update: agent_text(&report) }).await;
+    link.send(NodeToControl::TurnEnd { conversation_id: id, seq: 4, stop_reason: "end_turn".into(), usage: None }).await;
+
+    let status = common::eventually("the turn to end", || async { server.conversation(id).await["status"].as_str().filter(|status| *status != "working").map(str::to_string) }).await;
+    assert_eq!(status, "review");
+    assert_eq!(weekly_use(&server).await, Some(74.0));
+    assert_eq!(limits_recorded(&server).await, 0);
+}
+
+#[tokio::test]
+async fn a_refusal_in_a_reply_does_not_mark_an_account_whose_reading_shows_room_and_the_chat_goes_on_with_the_next_reading() {
+    let server = ticking_server().await;
+    let (mut link, id) = chat_on_an_account_with_weekly_use(&server, 74.0).await;
+
+    reply_with_limit(&server, &mut link, id, 3, &weekly_refusal()).await;
+    let resumes = common::eventually("the resume to be scheduled", || async { resume_at(&server, id).await }).await;
+
+    assert!(resumes > Utc::now() + Duration::days(1));
+    assert_eq!(weekly_use(&server).await, Some(74.0));
+    assert_eq!(limits_recorded(&server).await, 0);
+
+    report_weekly_use(&mut link, 75.0).await;
+
+    assert!(next_prompt(&mut link).await.contains("Build it"));
+}
+
+#[tokio::test]
+async fn a_refusal_in_a_reply_marks_an_account_whose_reading_is_used_up_and_the_chat_waits_for_a_reading_with_room() {
+    let server = ticking_server().await;
+    let (mut link, id) = chat_on_an_account_with_weekly_use(&server, 100.0).await;
+
+    reply_with_limit(&server, &mut link, id, 3, &weekly_refusal()).await;
+    common::eventually("the resume to be scheduled", || async { resume_at(&server, id).await }).await;
+    common::eventually("the limit to be recorded", || async { (limits_recorded(&server).await == 1).then_some(()) }).await;
+
+    report_weekly_use(&mut link, 2.0).await;
+
+    assert!(next_prompt(&mut link).await.contains("Build it"));
+}
+
+#[tokio::test]
+async fn a_workflow_agent_whose_result_mentions_a_limit_does_not_pause_its_conversation() {
+    let server = Server::start().await;
+    let mut link = server.online_node("laptop").await;
+    let id = working_conversation(&server, &mut link).await;
+
+    link.send(NodeToControl::Workflow { conversation_id: id, run_id: "run-1".into(), line: json!({"type": "result", "key": "k1", "agentId": "aaa", "result": "The account has used 74% of its weekly limit."}) }).await;
+    let event = common::eventually("the workflow event", || async { server.events(id).await.into_iter().find(|event| event["kind"] == "workflow") }).await;
+
+    assert!(event["payload"].get("usage_limit").is_none());
+    assert_eq!(resume_at(&server, id).await, None);
+}

@@ -731,6 +731,7 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     let resume_at = limit.as_ref().and_then(|limit| limit.resume_at);
     let resumes_on_another_account = limit.as_ref().is_some_and(|limit| limit.resumes_on_another_account);
     let limited_account = limit.as_ref().and_then(|limit| limit.account.clone());
+    let account_has_room = limit.as_ref().is_some_and(|limit| limit.account_has_room);
     let limited_window = limit.as_ref().and_then(|limit| limit.payload["usage_limit"]["window"].as_str().map(str::to_string));
 
     let hit_limit = limit.is_some();
@@ -792,7 +793,12 @@ pub(crate) async fn stop_for_failure(state: &AppState, node_id: Uuid, conversati
     if let Some(owner) = owner.filter(|_| recorded && hit_limit) {
         let window = limited_window.as_deref().unwrap_or("usage");
 
-        if crate::routing::switch_after_limit(state, owner, conversation_id, window, resume_at).await {
+        if !account_has_room && let Err(error) = crate::routing::record_limit(state, owner, conversation_id, window, resume_at).await {
+            let cause = error.into_cause();
+            tracing::warn!("could not record the usage limit of {conversation_id}: {}", cause);
+        }
+
+        if crate::routing::switch_after_limit(state, owner, conversation_id, window).await {
             let text = format!("The usage limit was reached on {}. Continue from where you stopped.", limited_account.as_deref().unwrap_or("the account in use"));
 
             match crate::routing::carry_on(state, owner, conversation_id, &text).await {

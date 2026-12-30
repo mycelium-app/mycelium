@@ -1,4 +1,4 @@
-use crate::account_usage::windows_of;
+use crate::account_usage::{shows_room, windows_of};
 use crate::auth::AuthUser;
 use crate::boot::run_while_ready;
 use crate::error::{ApiError, ApiResult};
@@ -41,6 +41,36 @@ pub fn detect(message: &str, now: DateTime<Utc>, fallback_zone: Tz) -> Option<Us
     Some(UsageLimit { window: window.into(), resets_at })
 }
 
+const REFUSAL_PREFIXES: [&str; 2] = ["internal error: ", "api error: "];
+const REFUSALS_BY_OPENING: [&str; 3] = ["your workspace is out of credits", "this workspace is out of credits", "you're out of vibe allowance"];
+const REFUSALS_NAMING_A_LIMIT: [&str; 2] = ["you've hit your ", "you've reached your "];
+const LIMITS_REPORTED_AS_REACHED: [&str; 8] = ["claude ai usage", "claude usage", "usage", "session", "5-hour", "weekly", "opus weekly", "opus"];
+const LONGEST_LIMIT_NAME_IN_WORDS: usize = 3;
+
+pub fn is_refusal(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    let sentence = REFUSAL_PREFIXES.iter().find_map(|prefix| lower.strip_prefix(prefix)).unwrap_or(&lower);
+    let ends_or_goes_on_as_a_refusal = |rest: &str| rest.trim().is_empty() || rest.starts_with(['.', '|']) || rest.starts_with(" for ") || rest.trim_start().starts_with(['·', '∙']);
+
+    if REFUSALS_BY_OPENING.iter().any(|opening| sentence.starts_with(opening)) {
+        return true;
+    }
+
+    if let Some((name, rest)) = REFUSALS_NAMING_A_LIMIT.iter().find_map(|opening| sentence.strip_prefix(opening)).and_then(|named| named.split_once("limit")) {
+        return name.split_whitespace().count() <= LONGEST_LIMIT_NAME_IN_WORDS && ends_or_goes_on_as_a_refusal(rest);
+    }
+
+    sentence.split_once(" limit reached").is_some_and(|(name, rest)| LIMITS_REPORTED_AS_REACHED.contains(&name) && ends_or_goes_on_as_a_refusal(rest))
+}
+
+pub fn refusal_in_reply(reply: &str) -> Option<&str> {
+    let reply = reply.trim();
+    let last_line = reply.lines().next_back()?.trim();
+    let joined_to_earlier_text = last_line.char_indices().filter(|(_, character)| ['.', '!', '?', ':', ')'].contains(character)).map(|(index, character)| &last_line[index + character.len_utf8()..]);
+
+    [reply, last_line].into_iter().chain(joined_to_earlier_text).find(|text| text.chars().count() <= LIMIT_REPLY_LENGTH && is_refusal(text))
+}
+
 fn window_of(lower: &str) -> Option<&'static str> {
     if lower.contains("workspace is out of credits") {
         return Some("credits");
@@ -58,7 +88,7 @@ fn window_of(lower: &str) -> Option<&'static str> {
         return Some("seven_day");
     }
 
-    if lower.contains("hit your usage limit") || lower.contains("usage limit reached") || lower.contains("hit your limit") {
+    if lower.contains("hit your usage limit") || lower.contains("usage limit reached") || lower.contains("hit your limit") || lower.contains("out of vibe allowance") {
         return Some("usage");
     }
 
@@ -138,6 +168,7 @@ pub struct Detected {
     pub resume_at: Option<DateTime<Utc>>,
     pub resumes_on_another_account: bool,
     pub account: Option<String>,
+    pub account_has_room: bool,
 }
 
 pub fn limiting_reset(windows: &[UsageWindow], name: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
@@ -188,7 +219,7 @@ pub async fn inspect(state: &AppState, node_id: Uuid, conversation_id: Uuid, mes
     let automatic = resumes_on_another_account && !side_chat;
     let resume_at = limit.resets_at.filter(|_| automatic).map(|at| at + Duration::seconds(RESUME_DELAY_SECONDS));
 
-    Ok(Some(Detected { payload: json!({"message": message, "usage_limit": {"window": limit.window, "resets_at": limit.resets_at}}), resume_at, resumes_on_another_account, account }))
+    Ok(Some(Detected { payload: json!({"message": message, "usage_limit": {"window": limit.window, "resets_at": limit.resets_at}}), resume_at, resumes_on_another_account, account, account_has_room: false }))
 }
 
 pub async fn inspect_reply(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<Option<(String, Detected)>> {
@@ -206,13 +237,16 @@ pub async fn inspect_reply(state: &AppState, node_id: Uuid, conversation_id: Uui
     .fetch_optional(&state.pool)
     .await?
     .flatten();
-    let last_paragraph = |text: &str| text.trim().rsplit('\n').find(|line| !line.trim().is_empty()).unwrap_or_default().trim().to_string();
-    let Some(message) = reply.map(|text| if text.trim().chars().count() <= LIMIT_REPLY_LENGTH { text.trim().to_string() } else { last_paragraph(&text) }).filter(|text| !text.is_empty() && text.chars().count() <= LIMIT_REPLY_LENGTH) else {
+    let Some(message) = reply.as_deref().and_then(refusal_in_reply) else {
         return Ok(None);
     };
-    let limit = inspect(state, node_id, conversation_id, &message).await?;
+    let Some(limit) = inspect(state, node_id, conversation_id, message).await? else {
+        return Ok(None);
+    };
+    let window = limit.payload["usage_limit"]["window"].as_str().unwrap_or_default();
+    let account_has_room = shows_room(state, node_id, conversation_id, window).await?;
 
-    Ok(limit.map(|limit| (message, limit)))
+    Ok(Some((message.to_string(), Detected { account_has_room, ..limit })))
 }
 
 pub async fn inspect_reply_after_turn(state: &AppState, node_id: Uuid, conversation_id: Uuid) -> ApiResult<Option<(String, Detected)>> {
@@ -271,7 +305,8 @@ pub async fn inspect_workflow_line(state: &AppState, node_id: Uuid, conversation
         return Ok(None);
     }
 
-    let text = ["message", "reason", "result"].iter().find_map(|field| line[*field].as_str()).map(str::trim).filter(|text| text.chars().count() <= LIMIT_REPLY_LENGTH);
+    let failure = ["message", "reason"].iter().find_map(|field| line[*field].as_str()).map(str::trim).filter(|text| text.chars().count() <= LIMIT_REPLY_LENGTH);
+    let text = failure.or_else(|| line["result"].as_str().and_then(refusal_in_reply));
     let Some(text) = text else {
         return Ok(None);
     };
@@ -416,7 +451,7 @@ pub(crate) async fn requeue_unanswered(tx: &mut sqlx::Transaction<'_, sqlx::Post
     .bind(id)
     .fetch_one(&mut **tx)
     .await?;
-    let answered = said.unwrap_or_default().lines().map(str::trim).any(|line| !line.is_empty() && detect(line, Utc::now(), Tz::UTC).is_none());
+    let answered = said.unwrap_or_default().lines().map(str::trim).any(|line| !line.is_empty() && !is_refusal(line));
 
     if worked || answered {
         return Ok(0);

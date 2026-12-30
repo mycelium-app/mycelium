@@ -128,6 +128,36 @@ pub async fn windows_of(state: &AppState, node_id: Uuid, agent: AgentId, account
     Ok(windows.map(|windows| windows.0.into_iter().filter(|window| window.resets_at.is_none_or(|reset| reset > now)).collect()).unwrap_or_default())
 }
 
+pub async fn shows_room(state: &AppState, node_id: Uuid, conversation_id: Uuid, limit: &str) -> ApiResult<bool> {
+    let reading = sqlx::query_as::<_, (Json<Vec<UsageWindow>>, Option<i16>, Option<bool>)>(
+        "select l.usage_windows, l.usage_left, l.out_of_credits from logins l join conversations c on c.agent = l.agent and (c.account is null or c.account = l.account)
+         where l.node_id = $1 and c.id = $2 order by l.managed, jsonb_array_length(l.usage_windows) > 0 desc limit 1",
+    )
+    .bind(node_id)
+    .bind(conversation_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((Json(windows), usage_left, out_of_credits)) = reading else {
+        return Ok(false);
+    };
+
+    if limit == "credits" {
+        return Ok(out_of_credits == Some(false));
+    }
+
+    if windows.is_empty() {
+        return Ok(usage_left.is_some_and(|left| left > 0));
+    }
+
+    let now = Utc::now();
+    let current: Vec<&UsageWindow> = windows.iter().filter(|window| window.resets_at.is_none_or(|reset| reset > now)).collect();
+
+    Ok(match current.iter().find(|window| window.name == limit) {
+        Some(window) => window.used_percent < 100.0,
+        None => !current.is_empty() && current.iter().all(|window| window.used_percent < 100.0),
+    })
+}
+
 const RESET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub async fn use_reset(State(state): State<AppState>, user: AuthUser, AxumJson(request): AxumJson<UseResetRequest>) -> ApiResult<AxumJson<UseResetResponse>> {

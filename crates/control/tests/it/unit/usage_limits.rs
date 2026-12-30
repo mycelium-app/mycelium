@@ -111,3 +111,49 @@ fn other_failures_are_not_usage_limits() {
     assert_eq!(detected("Internal error: the keeper is unreachable", "2026-10-23T12:00:00Z"), None);
     assert_eq!(detected("The agent could not start: Method not found", "2026-10-23T12:00:00Z"), None);
 }
+
+#[test]
+fn the_refusals_of_each_agent_are_recognised_as_a_whole_reply() {
+    for refusal in [
+        "You've hit your session limit · resets 4:30pm (Europe/London)",
+        "You\u{2019}ve hit your weekly limit · resets Oct 28, 9am (Europe/London)",
+        "You've hit your Opus limit · resets 3pm (UTC)",
+        "You've hit your limit · resets 3pm (UTC)",
+        "Internal error: You've hit your session limit · resets 4:30pm (UTC)",
+        "Claude AI usage limit reached|1792000000",
+        "5-hour limit reached ∙ resets 3am",
+        "You've hit your usage limit. Upgrade to Pro or try again later.",
+        "You've hit your usage limit for GPT-6. Try again later.",
+        "Your workspace is out of credits. Add credits to keep going.",
+        "This workspace is out of credits. Refill the balance to continue.",
+        "You're out of Vibe allowance. It resets on January 3, 2027.",
+    ] {
+        assert_eq!(refusal_in_reply(refusal), Some(refusal));
+        assert!(detected(refusal, "2026-12-30T12:00:00Z").is_some(), "{refusal}");
+    }
+}
+
+#[test]
+fn a_refusal_after_other_text_is_found_on_its_own_line_and_joined_to_the_text_before_it() {
+    let refusal = "You've hit your session limit · resets 4:30pm (UTC)";
+
+    assert_eq!(refusal_in_reply(&format!("I will read the file.\n\n{refusal}\n")), Some(refusal));
+    assert_eq!(refusal_in_reply(&format!("I will read the file.{refusal}")), Some(refusal));
+}
+
+#[test]
+fn a_reply_that_writes_about_limits_is_not_a_refusal() {
+    for reply in [
+        "Claude 1 has used 74% of its weekly limit.",
+        "The build is done.\n\nThe account has used 74% of its weekly limit, so I start no new agents.",
+        "The chat stopped with \"You've hit your session limit · resets 3pm (UTC)\".",
+        "The chat said: You've hit your weekly limit · resets 3pm (UTC)",
+        "You've hit your weekly limit on Claude 1, so I moved the work to Claude 2.",
+        "Weekly limit: 60%",
+        "The 5-hour limit reached 80% at noon.",
+        "The review could not run because your workspace is out of credits.",
+        "- You've hit your usage limit",
+    ] {
+        assert_eq!(refusal_in_reply(reply), None, "{reply}");
+    }
+}
