@@ -115,6 +115,7 @@ pub async fn migrate_until_ready(state: AppState) {
                 }
 
                 tokio::spawn(crate::artefacts_move::end_interrupted(state.clone()));
+                tokio::spawn(crate::memories_move::end_interrupted(state.clone()));
                 tokio::spawn(crate::artefacts_app::resume(state.clone()));
                 tokio::spawn(crate::memories_link::resume(state.clone()));
 

@@ -151,3 +151,23 @@ pub async fn private_chat_provider(server: &Server, conversation: Uuid, model_cl
         .unwrap();
     sqlx::query("update conversations set provider_id = $2 where id = $1").bind(conversation).bind(provider).execute(&server.pool).await.unwrap();
 }
+
+pub async fn changed(link: &mut NodeLink, session: &Session, memories: Value) {
+    says(link, session, json!({"update": {"memories": memories}})).await;
+
+    while heard(link, session.id).await != json!("applied") {}
+}
+
+pub async fn asked(link: &mut NodeLink, session: &Session, kind: &str) -> Value {
+    loop {
+        let line = heard(link, session.id).await;
+
+        if !line["ask"]["request"][kind].is_null() {
+            return line["ask"].clone();
+        }
+    }
+}
+
+pub async fn answered(link: &mut NodeLink, session: &Session, ask: &Value, answer: Value) {
+    says(link, session, json!({"answer": {"id": ask["id"], "answer": answer}})).await;
+}

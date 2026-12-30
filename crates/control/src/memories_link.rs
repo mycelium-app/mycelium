@@ -1,9 +1,10 @@
 use crate::artefacts_live::{FIRST_RETRY, LAST_RETRY, next_wait};
 use crate::error::ApiResult;
+use crate::memories_app;
 use crate::memories_contract::{self, AppAnswer, AppRequest, CONTRACT, Copied, FromApp, ToApp, Token};
 use crate::memories_saving;
 use crate::memories_store::{MemoriesRepository, StoredMemories};
-use crate::state::AppState;
+use crate::state::{AppState, MovedTo};
 use mycelium_proto::link::ControlToNode;
 use mycelium_proto::stream::StreamMessage;
 use std::collections::{BTreeMap, HashMap};
@@ -25,6 +26,7 @@ pub(crate) struct Session {
     pub owner: Uuid,
     pub node_id: Uuid,
     pub heard: mpsc::UnboundedSender<Heard>,
+    pub is_complete: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -178,7 +180,7 @@ async fn talk(state: &AppState, owner: Uuid, wait: &mut Duration) -> sqlx::Resul
 
     let session_id = Uuid::new_v4();
     let (sender, mut heard) = mpsc::unbounded_channel();
-    state.hub.open_memories(session_id, Session { owner, node_id, heard: sender });
+    state.hub.open_memories(session_id, Session { owner, node_id, heard: sender, is_complete: false });
     let mut open = Open { state: state.clone(), node_id, session_id, is_running: false };
     open.is_running = state.hub.send(node_id, ControlToNode::MemoriesOpen { session_id });
     let mut is_waiting = stored.state == "waiting";
@@ -237,8 +239,11 @@ async fn talk(state: &AppState, owner: Uuid, wait: &mut Duration) -> sqlx::Resul
 
                     let error = error_text(&message, stored.node_name.as_deref().unwrap_or_default());
 
-                    if repository.forget(owner, Some(stored.created_at), error.as_deref()).await? {
-                        state.publish(Some(owner), StreamMessage::MemoriesAppChanged);
+                    let forgotten = repository.forget(owner, Some(stored.created_at), error.as_deref()).await?;
+
+                    if let Some(back) = forgotten {
+                        state.hub.cancel_move(MovedTo::Memories, owner);
+                        memories_app::went_back(state, owner, back);
                     }
 
                     return Ok(Ended::Over);
@@ -265,6 +270,7 @@ async fn talk(state: &AppState, owner: Uuid, wait: &mut Duration) -> sqlx::Resul
 
                     collected.clear();
                     is_complete = true;
+                    state.hub.complete_memories(session_id);
                     memories_saving::send_waiting(state, owner, Duration::ZERO);
                 }
                 ToApp::InReach(is_in_reach) => tracing::debug!("Memories on node {node_id} is in reach: {is_in_reach}"),

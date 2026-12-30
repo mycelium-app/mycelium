@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use mycelium_proto::api::MemoryPlace;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -29,6 +30,7 @@ pub(crate) enum FromApp {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AppRequest {
     Remember(Remember),
+    Import { memories: Vec<FromMycelium> },
     Used { chat: Uuid, group: Option<Uuid>, memories: Vec<Uuid> },
     Disconnect,
 }
@@ -58,6 +60,7 @@ pub(crate) enum AppAnswer {
     AskFirst,
     Refused { message: String },
     Unavailable {},
+    Imported(Vec<Outcome>),
     Done,
 }
 
@@ -73,16 +76,9 @@ pub(crate) struct Copied {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Filed {
-    pub place: Place,
+    pub place: MemoryPlace,
     pub subject: String,
     pub heading: String,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Place {
-    EveryGroup,
-    Group(Uuid),
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,6 +126,26 @@ pub(crate) enum Audience {
     EveryGroup,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct FromMycelium {
+    pub original: Uuid,
+    pub text: String,
+    pub place: MemoryPlace,
+    pub project: Option<String>,
+    pub chat: Option<Uuid>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+    Added,
+    Known,
+    Replaced,
+    Refused { message: String },
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct Rules {
     pub groups: Vec<KnownGroup>,
@@ -140,12 +156,14 @@ pub(crate) struct Rules {
 pub(crate) struct KnownGroup {
     pub id: Uuid,
     pub name: String,
+    #[serde(default)]
+    pub is_here: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Rule {
     pub group: Option<Uuid>,
-    pub read: Vec<Place>,
+    pub read: Vec<MemoryPlace>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -171,8 +189,8 @@ pub(crate) fn scopes_seen(rules: Option<&Rules>, group_places: &HashMap<Uuid, Uu
 
     read.iter()
         .map(|place| match place {
-            Place::EveryGroup => "global".to_string(),
-            Place::Group(group) => format!("place:{group}"),
+            MemoryPlace::EveryGroup => "global".to_string(),
+            MemoryPlace::Group(group) => format!("place:{group}"),
         })
         .collect()
 }

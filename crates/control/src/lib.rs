@@ -92,6 +92,8 @@ mod memories;
 mod memories_app;
 mod memories_contract;
 mod memories_link;
+mod memories_move;
+mod memories_rows;
 mod memories_saving;
 mod memories_store;
 mod memories_export;
@@ -419,7 +421,6 @@ pub async fn run(config: Config, listener: TcpListener) -> Result<()> {
 fn router(state: AppState) -> Router {
     let web_dir = state.config.web_dir.clone();
     let old_copy = axum::middleware::from_fn_with_state(state.clone(), artefacts_app::refuse_old_copies);
-    let moved_memory = axum::middleware::from_fn_with_state(state.clone(), memories_app::refuse_moved);
 
     Router::new()
         .route("/healthz", get(boot::healthz))
@@ -593,8 +594,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/conversations/{id}/responses/{request_id}/filter", post(response_editor::filter))
         .route("/api/v1/conversations/{id}/config", post(prompts::config))
         .route("/api/v1/memories", get(memories::list))
-        .route("/api/v1/memories/{id}", patch(memories::update).delete(memories::delete).route_layer(moved_memory.clone()))
-        .route("/api/v1/memories/{id}/bank", put(memories::move_to_bank).route_layer(moved_memory))
+        .route("/api/v1/memories/{id}", patch(memories::update).delete(memories::delete))
+        .route("/api/v1/memories/{id}/bank", put(memories::move_to_bank))
         .route("/api/v1/memory-approvals", get(memory_approvals::list))
         .route("/api/v1/memory-approvals/{id}/approve", post(memory_approvals::approve))
         .route("/api/v1/memory-approvals/{id}/decline", post(memory_approvals::decline))
@@ -849,6 +850,10 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/artefacts-app/go-back", post(artefacts_app::go_back))
         .route("/api/v1/memories-app", get(memories_app::get).delete(memories_app::disconnect))
         .route("/api/v1/memories-app/connect", post(memories_app::connect))
+        .route("/api/v1/memories-app/move", post(memories_app::start_move).delete(memories_app::cancel_move))
+        .route("/api/v1/memories-app/go-back", post(memories_app::go_back))
+        .route("/api/v1/memories-app/places/{key}", put(memories_app::choose_place))
+        .route("/api/v1/memories-app/refused/{id}", delete(memories_app::delete_refused))
         .route("/api/v1/indexing", get(search::indexing))
         .route("/api/v1/search", get(search::search))
         .route("/api/v1/stream", get(stream::connect))

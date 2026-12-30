@@ -66,18 +66,16 @@ struct ExportRow {
     updated_at: DateTime<Utc>,
 }
 
-impl ExportRow {
-    fn readers(&self) -> (bool, Vec<Uuid>) {
-        if let Some(groups) = &self.bank_groups {
-            return (groups.is_empty(), groups.clone());
-        }
-
-        if self.scopes.iter().any(|scope| scope == "global") {
-            return (true, Vec::new());
-        }
-
-        (false, self.scopes.iter().filter_map(|scope| scope.strip_prefix("group:")?.parse().ok()).collect())
+pub(crate) fn readers(scopes: &[String], bank_groups: Option<&[Uuid]>) -> (bool, Vec<Uuid>) {
+    if let Some(groups) = bank_groups {
+        return (groups.is_empty(), groups.to_vec());
     }
+
+    if scopes.iter().any(|scope| scope == "global") {
+        return (true, Vec::new());
+    }
+
+    (false, scopes.iter().filter_map(|scope| scope.strip_prefix("group:")?.parse().ok()).collect())
 }
 
 pub async fn export(State(state): State<AppState>, user: AuthUser, Query(query): Query<ExportQuery>) -> ApiResult<Json<MemoriesExport>> {
@@ -108,7 +106,7 @@ pub async fn export(State(state): State<AppState>, user: AuthUser, Query(query):
     let memories = rows
         .into_iter()
         .map(|row| {
-            let (global, readers) = row.readers();
+            let (global, readers) = readers(&row.scopes, row.bank_groups.as_deref());
             let groups = readers.into_iter().filter_map(|id| group_names.get(&id).map(|name| ExportedGroup { id, name: name.clone() })).collect();
 
             ExportedMemory {

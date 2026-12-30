@@ -1,5 +1,5 @@
 use crate::api_access::insert_token;
-use crate::common::memories::{EVERY_GROUP, Session, call, connected_with, create_bank, group_with_claim, heard, machine, memory, opened, private_chat_provider, says, status_where, text_of, update};
+use crate::common::memories::{EVERY_GROUP, Session, answered, asked, call, changed, connected_with, create_bank, group_with_claim, heard, machine, memory, opened, private_chat_provider, says, status_where, text_of, update};
 use crate::common::{NodeLink, Server, eventually, next_matching};
 use crate::group_connections::working_conversation;
 use chrono::{DateTime, Utc};
@@ -76,30 +76,10 @@ async fn stayed(server: &Server, text: &str, group: Option<Uuid>) -> Uuid {
     id
 }
 
-async fn asked(link: &mut NodeLink, session: &Session) -> Value {
-    loop {
-        let line = heard(link, session.id).await;
-
-        if !line["ask"]["request"]["remember"].is_null() {
-            return line["ask"].clone();
-        }
-    }
-}
-
-async fn changed(link: &mut NodeLink, session: &Session, memories: Value) {
-    says(link, session, json!({"update": {"memories": memories}})).await;
-
-    while heard(link, session.id).await != json!("applied") {}
-}
-
-async fn answered(link: &mut NodeLink, session: &Session, ask: &Value, answer: Value) {
-    says(link, session, json!({"answer": {"id": ask["id"], "answer": answer}})).await;
-}
-
 async fn remembered(fixture: &mut Fixture, arguments: Value, answer: impl Fn(Uuid) -> Value) -> (Value, Value) {
     let calling = call(&fixture.server, &fixture.agent.token, Some(fixture.chat), "remember", arguments);
     let answering = async {
-        let ask = asked(&mut fixture.laptop, &fixture.session).await;
+        let ask = asked(&mut fixture.laptop, &fixture.session, "remember").await;
         let sent = ask["request"]["remember"].clone();
         let id = sent["id"].as_str().unwrap().parse().unwrap();
         answered(&mut fixture.laptop, &fixture.session, &ask, answer(id)).await;
@@ -381,10 +361,10 @@ async fn waiting_memories_are_sent_in_order_once_the_machine_is_back_and_a_refus
     fixture.session = opened(&mut fixture.laptop).await;
     says(&mut fixture.laptop, &fixture.session, json!("connected")).await;
     says(&mut fixture.laptop, &fixture.session, json!("complete")).await;
-    let first = asked(&mut fixture.laptop, &fixture.session).await;
+    let first = asked(&mut fixture.laptop, &fixture.session, "remember").await;
     let (first_id, first_at) = learned_at(&fixture.server, texts[0]).await;
     answered(&mut fixture.laptop, &fixture.session, &first, json!({"saved": {"memory": memory(first_id, texts[0], json!({"group": fixture.atlas_place})), "is_asked": false}})).await;
-    let second = asked(&mut fixture.laptop, &fixture.session).await;
+    let second = asked(&mut fixture.laptop, &fixture.session, "remember").await;
     let (second_id, second_at) = learned_at(&fixture.server, texts[1]).await;
     answered(&mut fixture.laptop, &fixture.session, &second, json!({"refused": {"message": "Too vague."}})).await;
     eventually("the refusal", || async { (learned(&fixture.server).await[1].1 == "refused").then_some(()) }).await;
@@ -422,7 +402,7 @@ async fn the_person_allows_or_declines_what_every_conversation_would_know_and_an
 
     let approving = fixture.server.user.json(fixture.server.user.post(&format!("/api/v1/memory-approvals/{id}/approve")));
     let answering = async {
-        let ask = asked(&mut fixture.laptop, &fixture.session).await;
+        let ask = asked(&mut fixture.laptop, &fixture.session, "remember").await;
         let saved = json!({"saved": {"memory": memory(id.parse().unwrap(), text, json!(EVERY_GROUP)), "is_asked": false}});
         answered(&mut fixture.laptop, &fixture.session, &ask, saved).await;
 

@@ -259,6 +259,12 @@ impl Drop for SteerClaim {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum MovedTo {
+    Artefacts,
+    Memories,
+}
+
 #[derive(Default)]
 pub struct Hub {
     nodes: Mutex<HashMap<Uuid, NodeConnection>>,
@@ -280,7 +286,7 @@ pub struct Hub {
     workspace_asks: Mutex<std::collections::HashSet<Uuid>>,
     backups: Mutex<std::collections::HashMap<Uuid, bool>>,
     oauth_sign_ins: Mutex<HashMap<String, PendingOAuth>>,
-    artefacts_moves: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
+    app_moves: Mutex<HashMap<(MovedTo, Uuid), Arc<std::sync::atomic::AtomicBool>>>,
     pub(crate) artefacts_feeds: Mutex<HashMap<Uuid, crate::artefacts_cards::CardFeed>>,
     pub(crate) artefacts_instruction_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
     pub(crate) memories_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
@@ -469,6 +475,16 @@ impl Hub {
         let sessions = self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         sessions.values().find(|session| session.owner == owner).is_some_and(|session| session.heard.send(heard).is_ok())
+    }
+
+    pub(crate) fn complete_memories(&self, session_id: Uuid) {
+        if let Some(session) = self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&session_id) {
+            session.is_complete = true;
+        }
+    }
+
+    pub(crate) fn is_memories_complete(&self, owner: Uuid) -> bool {
+        self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|session| session.owner == owner && session.is_complete)
     }
 
     pub(crate) fn close_memories(&self, session_id: Uuid) {
@@ -831,15 +847,15 @@ impl Hub {
         }
     }
 
-    pub fn track_artefacts_move(&self, owner: Uuid) -> Arc<std::sync::atomic::AtomicBool> {
+    pub(crate) fn track_move(&self, app: MovedTo, owner: Uuid) -> Arc<std::sync::atomic::AtomicBool> {
         let cancel = Arc::<std::sync::atomic::AtomicBool>::default();
-        self.artefacts_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(owner, cancel.clone());
+        self.app_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((app, owner), cancel.clone());
 
         cancel
     }
 
-    pub fn cancel_artefacts_move(&self, owner: Uuid) {
-        if let Some(cancel) = self.artefacts_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&owner) {
+    pub(crate) fn cancel_move(&self, app: MovedTo, owner: Uuid) {
+        if let Some(cancel) = self.app_moves.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(app, owner)) {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }

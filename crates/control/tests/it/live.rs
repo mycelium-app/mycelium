@@ -180,6 +180,20 @@ const PUBLISHING_ROUTES: &[&str] = &[
     "DELETE /api/v1/error-reporting/routes/{id}",
     "POST /api/v1/error-reporting/tunnel",
     "POST /hooks/glitchtip/{id}/{secret}",
+    "POST /api/v1/artefacts-app/connect",
+    "DELETE /api/v1/artefacts-app",
+    "POST /api/v1/artefacts-app/move",
+    "DELETE /api/v1/artefacts-app/move",
+    "POST /api/v1/artefacts-app/go-back",
+    "POST /api/v1/memories-app/connect",
+    "DELETE /api/v1/memories-app",
+    "POST /api/v1/memories-app/move",
+    "DELETE /api/v1/memories-app/move",
+    "POST /api/v1/memories-app/go-back",
+    "PUT /api/v1/memories-app/places/{key}",
+    "DELETE /api/v1/memories-app/refused/{id}",
+    "POST /api/v1/memory-approvals/{id}/approve",
+    "POST /api/v1/memory-approvals/{id}/decline",
 ];
 
 const SILENT_ROUTES: &[&str] = &[

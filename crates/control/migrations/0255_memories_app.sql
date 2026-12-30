@@ -48,7 +48,7 @@ create table memories_learned (
     message_seq bigint,
     tool_call_id text,
     text text not null,
-    group_id uuid references groups(id) on delete set null,
+    group_id uuid,
     runtime_group uuid,
     every_group boolean not null,
     approved boolean not null default false,

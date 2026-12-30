@@ -5,7 +5,7 @@ use crate::artefacts_live::{self, Closed};
 use crate::device::insert_scoped_token;
 use crate::error::{ApiError, ApiResult};
 use crate::instructions;
-use crate::state::{AppState, new_token};
+use crate::state::{AppState, MovedTo, new_token};
 use axum::http::StatusCode;
 use mycelium_proto::stream::StreamMessage;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ const RESTARTED_THERE: &str = "Artefacts restarted during the import. Nothing ch
 const STALLED: &str = "The import made no progress for 5 minutes. Nothing changed in Mycelium. Try again.";
 
 pub fn start(state: AppState, owner: Uuid) {
-    let cancel = state.hub.track_artefacts_move(owner);
+    let cancel = state.hub.track_move(MovedTo::Artefacts, owner);
 
     tokio::spawn(run(state, owner, cancel));
 }
@@ -55,7 +55,7 @@ async fn run(state: AppState, owner: Uuid, cancel: Arc<AtomicBool>) {
     }
 }
 
-async fn cancelled(cancel: &AtomicBool) {
+pub(crate) async fn cancelled(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(CANCEL_CHECK_INTERVAL).await;
     }

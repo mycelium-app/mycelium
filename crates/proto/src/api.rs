@@ -1238,6 +1238,56 @@ pub struct ArtefactsProblem {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryPlace {
+    EveryGroup,
+    Group(Uuid),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoriesRowState {
+    None,
+    Waiting,
+    Importing,
+    Imported,
+    Stays,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoriesRow {
+    pub key: String,
+    pub name: String,
+    pub here: i64,
+    pub there: i64,
+    pub to: Option<MemoryPlace>,
+    pub can_choose: bool,
+    pub state: MemoriesRowState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoriesGroup {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefusedMemory {
+    pub id: Uuid,
+    pub text: String,
+    pub reason: String,
+    pub learned_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoriesProblem {
+    pub row: String,
+    pub text: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoriesApp {
     pub machines: Vec<MemoriesMachine>,
@@ -1248,6 +1298,11 @@ pub struct MemoriesApp {
     pub in_use_since: Option<chrono::DateTime<chrono::Utc>>,
     pub move_state: String,
     pub move_error: Option<String>,
+    pub rows: Vec<MemoriesRow>,
+    pub groups: Vec<MemoriesGroup>,
+    pub waiting: i64,
+    pub refused: Vec<RefusedMemory>,
+    pub problems: Vec<MemoriesProblem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

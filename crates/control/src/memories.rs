@@ -12,7 +12,7 @@ use mycelium_proto::stream::StreamMessage;
 use mycelium_proto::link::ControlToNode;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -218,6 +218,16 @@ pub async fn list(State(state): State<AppState>, user: AuthUser, Query(query): Q
     Ok(Json(memories))
 }
 
+async fn writable(state: &AppState, owner: Uuid) -> ApiResult<Transaction<'static, Postgres>> {
+    let (transaction, is_in_use) = MemoriesRepository(&state.pool).begin_write(owner).await?;
+
+    if is_in_use {
+        return Err(ApiError::moved_to_memories());
+    }
+
+    Ok(transaction)
+}
+
 pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>, Json(request): Json<UpdateMemoryRequest>) -> ApiResult<Json<Memory>> {
     let text = request.text.trim();
 
@@ -225,26 +235,30 @@ pub async fn update(State(state): State<AppState>, user: AuthUser, Path(id): Pat
         return Err(ApiError::bad_request("text_required", "Enter what to remember."));
     }
 
+    let mut transaction = writable(&state, user.id).await?;
     let row = sqlx::query_as::<_, MemoryRow>(sqlx::AssertSqlSafe(format!("update memories set text = $2, updated_at = now() where id = $1 and owner = $3 returning {MEMORY_COLUMNS}")))
         .bind(id)
         .bind(text)
         .bind(user.id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *transaction)
         .await?;
 
     let memory = row.ok_or_else(|| ApiError::not_found("That memory"))?.to_proto();
+    transaction.commit().await?;
     state.publish(Some(user.id), StreamMessage::Memory(memory.clone()));
 
     Ok(Json(memory))
 }
 
 pub async fn delete(State(state): State<AppState>, user: AuthUser, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    let deleted = sqlx::query("delete from memories where id = $1 and owner = $2").bind(id).bind(user.id).execute(&state.pool).await?;
+    let mut transaction = writable(&state, user.id).await?;
+    let deleted = sqlx::query("delete from memories where id = $1 and owner = $2").bind(id).bind(user.id).execute(&mut *transaction).await?;
 
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found("That memory"));
     }
 
+    transaction.commit().await?;
     state.publish(Some(user.id), StreamMessage::MemoryRemoved { memory_id: id });
 
     Ok(StatusCode::NO_CONTENT)
@@ -331,13 +345,15 @@ pub async fn move_to_bank(State(state): State<AppState>, user: AuthUser, Path(id
         }
     }
 
+    let mut transaction = writable(&state, user.id).await?;
     let row = sqlx::query_as::<_, MemoryRow>(sqlx::AssertSqlSafe(format!("update memories set bank_id = $2 where id = $1 and owner = $3 returning {MEMORY_COLUMNS}")))
         .bind(id)
         .bind(request.bank_id)
         .bind(user.id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *transaction)
         .await?;
     let memory = row.ok_or_else(|| ApiError::not_found("That memory"))?.to_proto();
+    transaction.commit().await?;
     state.publish(Some(user.id), StreamMessage::Memory(memory.clone()));
 
     Ok(Json(memory))

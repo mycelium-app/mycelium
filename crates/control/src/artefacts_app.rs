@@ -9,7 +9,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::instructions;
 use crate::mcp_oauth::{CallbackQuery, ClientCredentials, authorised_code, page, refuse};
 use crate::secrets::Sealed;
-use crate::state::{AppState, OAuthOutcome, PendingOAuth, new_token};
+use crate::state::{AppState, MovedTo, OAuthOutcome, PendingOAuth, new_token};
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use axum::Json;
@@ -455,7 +455,7 @@ pub async fn start_move(State(state): State<AppState>, user: AuthUser) -> ApiRes
 
 pub async fn cancel_move(State(state): State<AppState>, user: AuthUser) -> ApiResult<StatusCode> {
     user.require_full_access()?;
-    state.hub.cancel_artefacts_move(user.id);
+    state.hub.cancel_move(MovedTo::Artefacts, user.id);
 
     Ok(StatusCode::NO_CONTENT)
 }

@@ -632,4 +632,9 @@ const NOT_YET_COVERED: &[(&str, &str)] = &[
     ("GET", "/api/v1/memories-app"),
     ("DELETE", "/api/v1/memories-app"),
     ("POST", "/api/v1/memories-app/connect"),
+    ("POST", "/api/v1/memories-app/move"),
+    ("DELETE", "/api/v1/memories-app/move"),
+    ("POST", "/api/v1/memories-app/go-back"),
+    ("PUT", "/api/v1/memories-app/places/{key}"),
+    ("DELETE", "/api/v1/memories-app/refused/{id}"),
 ];
