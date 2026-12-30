@@ -86,6 +86,7 @@ sealed interface StreamMessage {
     data class ApiAccessRequestChanged(val request: ApiAccessRequest) : StreamMessage
 
     data class SshAccessRequestChanged(val request: SshAccessRequest) : StreamMessage
+    data class MemoryApprovalChanged(val approval: MemoryApproval) : StreamMessage
 
     data class DeviceJoinChanged(val device: PendingDevice) : StreamMessage
 
@@ -106,6 +107,7 @@ sealed interface StreamMessage {
     data object IntegrationsChanged : StreamMessage
 
     data object ArtefactsAppChanged : StreamMessage
+    data object MemoriesAppChanged : StreamMessage
 
     data class WatchesChanged(val conversationId: String) : StreamMessage
 
@@ -201,6 +203,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "start_proposal" -> StreamMessage.StartProposalChanged(MyceliumJson.decodeFromJsonElement(StartProposal.serializer(), element))
         "api_access_request" -> StreamMessage.ApiAccessRequestChanged(MyceliumJson.decodeFromJsonElement(ApiAccessRequest.serializer(), element))
         "ssh_access_request" -> StreamMessage.SshAccessRequestChanged(MyceliumJson.decodeFromJsonElement(SshAccessRequest.serializer(), element))
+        "memory_approval" -> StreamMessage.MemoryApprovalChanged(MyceliumJson.decodeFromJsonElement(MemoryApproval.serializer(), element))
         "device_join" -> StreamMessage.DeviceJoinChanged(MyceliumJson.decodeFromJsonElement(PendingDevice.serializer(), element))
         "device_join_ended" -> StreamMessage.DeviceJoinEnded(element.requireString("user_code"))
         "memory" -> StreamMessage.MemoryChanged(MyceliumJson.decodeFromJsonElement(Memory.serializer(), element))
@@ -211,6 +214,7 @@ fun parseStreamMessage(text: String): StreamMessage? {
         "node_removed" -> StreamMessage.NodeRemoved(element.requireString("node_id"))
         "integrations_changed" -> StreamMessage.IntegrationsChanged
         "artefacts_app_changed" -> StreamMessage.ArtefactsAppChanged
+        "memories_app_changed" -> StreamMessage.MemoriesAppChanged
         "watches_changed" -> StreamMessage.WatchesChanged(element.requireString("conversation_id"))
         "forge_changed" -> StreamMessage.ForgeChanged
         "error_reporting_changed" -> StreamMessage.ErrorReportingChanged

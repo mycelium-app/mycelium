@@ -38,6 +38,8 @@ fun MemoriesSettings(store: Store) {
     var destination by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
+    val inUseSince = live.memoriesApp?.inUseSince
+    val places = live.memoriesApp?.groups.orEmpty().associate { "place:${it.id}" to it.name }
 
     val searching = query.isNotBlank()
     val shown = if (searching) {
@@ -60,7 +62,11 @@ fun MemoriesSettings(store: Store) {
         }
     }
 
-    LaunchedEffect(query, if (searching) live.memoryRevision else 0, retry) {
+    LaunchedEffect(store) {
+        attempt { store.refreshMemoriesApp() }
+    }
+
+    LaunchedEffect(query, if (searching) live.memoryRevision else 0, retry, inUseSince) {
         failure = null
 
         failure = attempt("Could not load memories. Check your connection and try again.") {
@@ -97,23 +103,25 @@ fun MemoriesSettings(store: Store) {
                 Column(Modifier.fillMaxWidth().padding(vertical = Tokens.Space.S2), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S2), verticalAlignment = Alignment.Top) {
                         Label(memory.text, Modifier.weight(1f).padding(top = Tokens.Space.S1))
-                        RowMenu(memory.text) { close ->
-                            MenuItem("Edit", {
-                                close()
-                                editing = memory
-                                draft = memory.text
-                                deleting = null
-                            })
-                            MenuItem("Move to bank", {
-                                close()
-                                moving = memory
-                                destination = memory.bankId
-                            })
-                            MenuItem("Delete", {
-                                close()
-                                deleting = memory
-                                editing = null
-                            })
+                        if (inUseSince == null) {
+                            RowMenu(memory.text) { close ->
+                                MenuItem("Edit", {
+                                    close()
+                                    editing = memory
+                                    draft = memory.text
+                                    deleting = null
+                                })
+                                MenuItem("Move to bank", {
+                                    close()
+                                    moving = memory
+                                    destination = memory.bankId
+                                })
+                                MenuItem("Delete", {
+                                    close()
+                                    deleting = memory
+                                    editing = null
+                                })
+                            }
                         }
                     }
 
@@ -124,7 +132,7 @@ fun MemoriesSettings(store: Store) {
                             Tag(bank.name)
                         } else {
                             for (scope in memory.scopes) {
-                                Tag(scope)
+                                Tag(places[scope] ?: scope)
                             }
                         }
 

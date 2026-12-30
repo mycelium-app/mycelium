@@ -64,6 +64,8 @@ import mycelium.api.reusingIdAfterDroppedConnection
 import mycelium.api.RemoteImageResult
 import mycelium.api.Artifact
 import mycelium.api.ArtefactsApp
+import mycelium.api.MemoriesApp
+import mycelium.api.MemoryApproval
 import mycelium.api.ArtifactAccessRequest
 import mycelium.api.CreateArtifactRequest
 import mycelium.api.PatchArtifactRequest
@@ -167,6 +169,9 @@ class Store(
     private val attachmentCache = mutableMapOf<String, ByteArray>()
     private val remoteImageCache = mutableMapOf<Pair<String, String>, ByteArray>()
     private val previewCache = LinkedHashMap<String, ByteArray>()
+    private val memoriesAppLock = Mutex()
+    private var memoriesAppAsked = 0
+    private var memoriesAppChanges = 0
     private val experimentsLock = Mutex()
     private val swarmSettingsLock = Mutex()
     private val issueDraftLock = Mutex()
@@ -326,6 +331,7 @@ class Store(
     private suspend fun refreshOverStream() = coroutineScope {
         launch { refreshExperiments() }
         launch { loadArtefactsApp() }
+        launch { orNull { refreshMemoriesApp() } }
         launch { wellness.load() }
         launch { speech.load() }
 
@@ -428,6 +434,10 @@ class Store(
 
         if (message is StreamMessage.ErrorReportingChanged) {
             act { refreshErrorReporting() }
+        }
+
+        if (message is StreamMessage.MemoriesAppChanged) {
+            scope.launch { orNull { refreshMemoriesApp() } }
         }
 
         if (message is StreamMessage.ArtefactsAppChanged) {
@@ -1764,6 +1774,24 @@ class Store(
         mutableState.update { it.copy(apiAccessRequests = it.apiAccessRequests + (declined.id to declined)) }
     }
 
+    suspend fun refreshMemoryApprovals() {
+        val approvals = api.memoryApprovals()
+
+        mutableState.update { it.copy(memoryApprovals = approvals.associateBy { approval -> approval.id }) }
+    }
+
+    suspend fun approveMemoryApproval(approval: MemoryApproval) {
+        val approved = api.approveMemoryApproval(approval.id)
+
+        mutableState.update { it.copy(memoryApprovals = it.memoryApprovals + (approved.id to approved)) }
+    }
+
+    suspend fun declineMemoryApproval(approval: MemoryApproval) {
+        val declined = api.declineMemoryApproval(approval.id)
+
+        mutableState.update { it.copy(memoryApprovals = it.memoryApprovals + (declined.id to declined)) }
+    }
+
     suspend fun refreshSshAccessRequests() {
         val requests = api.sshAccessRequests()
 
@@ -1823,16 +1851,42 @@ class Store(
         mutableState.update { it.copy(artefactsApp = app) }
     }
 
+    suspend fun refreshMemoriesApp() {
+        val asked = ++memoriesAppAsked
+
+        memoriesAppLock.withLock {
+            if (asked != memoriesAppAsked) {
+                return
+            }
+
+            val changes = memoriesAppChanges
+            val app = api.memoriesApp()
+
+            if (changes == memoriesAppChanges) {
+                mutableState.update { it.copy(memoriesApp = app) }
+            }
+        }
+    }
+
+    suspend fun changeMemoriesApp(shown: (MemoriesApp) -> MemoriesApp, send: suspend () -> Unit) {
+        memoriesAppChanges++
+        showAtOnce({ it.memoriesApp }, { state, app -> state.copy(memoriesApp = app) }, shown, send)
+    }
+
     suspend fun changeArtefactsApp(shown: (ArtefactsApp) -> ArtefactsApp, send: suspend () -> Unit) {
-        val before = state.value.artefactsApp ?: return
+        showAtOnce({ it.artefactsApp }, { state, app -> state.copy(artefactsApp = app) }, shown, send)
+    }
+
+    private suspend fun <T : Any> showAtOnce(read: (AppState) -> T?, write: (AppState, T) -> AppState, shown: (T) -> T, send: suspend () -> Unit) {
+        val before = read(state.value) ?: return
         val after = shown(before)
 
-        mutableState.update { it.copy(artefactsApp = after) }
+        mutableState.update { write(it, after) }
 
         try {
             send()
         } catch (failure: Exception) {
-            mutableState.update { if (it.artefactsApp == after) it.copy(artefactsApp = before) else it }
+            mutableState.update { if (read(it) == after) write(it, before) else it }
 
             throw failure
         }

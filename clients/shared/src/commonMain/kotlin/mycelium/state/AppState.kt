@@ -21,6 +21,7 @@ import mycelium.api.Group
 import mycelium.api.InstructionProposal
 import mycelium.api.Memory
 import mycelium.api.ApiAccessRequest
+import mycelium.api.MemoryApproval
 import mycelium.api.SshAccessRequest
 import mycelium.api.MessageProposal
 import mycelium.api.StartProposal
@@ -93,6 +94,7 @@ data class AppState(
     val startProposals: Map<String, StartProposal> = emptyMap(),
     val apiAccessRequests: Map<String, ApiAccessRequest> = emptyMap(),
     val sshAccessRequests: Map<String, SshAccessRequest> = emptyMap(),
+    val memoryApprovals: Map<String, MemoryApproval> = emptyMap(),
     val pendingJoins: Map<String, mycelium.api.PendingDevice> = emptyMap(),
     val memories: Map<String, Memory> = emptyMap(),
     val memoryBanks: Map<String, mycelium.api.MemoryBank> = emptyMap(),
@@ -100,6 +102,7 @@ data class AppState(
     val memoryRevision: Int = 0,
     val integrationsRevision: Int = 0,
     val artefactsApp: mycelium.api.ArtefactsApp? = null,
+    val memoriesApp: mycelium.api.MemoriesApp? = null,
     val watchesRevision: Map<String, Int> = emptyMap(),
     val forgeRevision: Int = 0,
     val errorReportingRevision: Int = 0,
@@ -215,6 +218,7 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
     is StreamMessage.WalkthroughNotesChanged -> state
 
     is StreamMessage.ArtefactsAppChanged -> state
+    is StreamMessage.MemoriesAppChanged -> state
 
     is StreamMessage.MoveChanged -> state.copy(moves = state.moves + (message.progress.conversationId to message.progress))
 
@@ -267,6 +271,7 @@ fun reduce(state: AppState, message: StreamMessage): AppState = when (message) {
 
     is StreamMessage.ApiAccessRequestChanged -> state.copy(apiAccessRequests = state.apiAccessRequests + (message.request.id to message.request))
     is StreamMessage.SshAccessRequestChanged -> state.copy(sshAccessRequests = state.sshAccessRequests + (message.request.id to message.request))
+    is StreamMessage.MemoryApprovalChanged -> state.copy(memoryApprovals = state.memoryApprovals + (message.approval.id to message.approval))
     is StreamMessage.DeviceJoinChanged -> state.copy(pendingJoins = state.pendingJoins + (message.device.userCode to message.device))
     is StreamMessage.DeviceJoinEnded -> state.copy(pendingJoins = state.pendingJoins - message.userCode)
 

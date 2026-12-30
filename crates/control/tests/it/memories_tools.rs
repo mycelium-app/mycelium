@@ -396,7 +396,7 @@ async fn the_person_allows_or_declines_what_every_conversation_would_know_and_an
     let anonymous = fixture.server.anonymous();
     let (forbidden, body) = anonymous.json(anonymous.post(&format!("/api/v1/memory-approvals/{id}/approve")).header("authorization", format!("Bearer {agents}"))).await;
 
-    assert_eq!(said(&asking), ("Nothing is stored yet. The person is asked whether every conversation may know this, and you will be told.", false));
+    assert_eq!(said(&asking), (format!("Nothing is stored yet. The person is asked whether every conversation may know this (request {id}), and you will be told.").as_str(), false));
     assert_eq!((&card["state"], &card["text"], &card["conversation_id"]), (&json!("requested"), &json!(text), &json!(fixture.chat)), "{card}");
     assert_eq!((forbidden, body["error"].as_str()), (403, Some("full_access_required")), "{body}");
 

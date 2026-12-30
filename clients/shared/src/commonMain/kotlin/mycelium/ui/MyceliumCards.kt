@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import mycelium.api.ApiAccessRequest
+import mycelium.api.MemoryApproval
 import mycelium.api.Assistant
 import mycelium.api.SshAccessRequest
 import mycelium.api.Artifact
@@ -70,6 +71,23 @@ val LocalApiAccessRequests = compositionLocalOf<ApiAccessRequests?> { null }
 
 fun apiAccessRequests(store: Store, state: AppState) =
     ApiAccessRequests(state.apiAccessRequests, { store.refreshApiAccessRequests() }, { request, scopes -> store.approveApiAccessRequest(request, scopes) }, { request -> store.declineApiAccessRequest(request) })
+
+class MemoryApprovals(
+    val approvals: Map<String, MemoryApproval>,
+    val refresh: suspend () -> Unit,
+    val approve: suspend (MemoryApproval) -> Unit,
+    val decline: suspend (MemoryApproval) -> Unit,
+)
+
+val LocalMemoryApprovals = compositionLocalOf<MemoryApprovals?> { null }
+
+fun memoryApprovals(store: Store, state: AppState) =
+    MemoryApprovals(
+        state.memoryApprovals,
+        { store.refreshMemoryApprovals() },
+        { approval -> store.approveMemoryApproval(approval) },
+        { approval -> store.declineMemoryApproval(approval) },
+    )
 
 class SshAccessRequests(
     val requests: Map<String, SshAccessRequest>,
@@ -127,6 +145,11 @@ internal fun requestedAccess(parsed: MyceliumCall, requests: Map<String, ApiAcce
 @Composable
 private fun requestedAccess(parsed: MyceliumCall): ApiAccessRequest? = requestedAccess(parsed, LocalApiAccessRequests.current?.requests.orEmpty())
 
+internal fun requestedMemoryApproval(parsed: MyceliumCall, approvals: Map<String, MemoryApproval>): MemoryApproval? = (parsed as? MyceliumCall.Remember)?.requestId?.let { approvals[it] }
+
+@Composable
+private fun requestedMemoryApproval(parsed: MyceliumCall): MemoryApproval? = requestedMemoryApproval(parsed, LocalMemoryApprovals.current?.approvals.orEmpty())
+
 internal fun requestedSshAccess(parsed: MyceliumCall, requests: Map<String, SshAccessRequest>): SshAccessRequest? {
     val asking = parsed as? MyceliumCall.RequestSshAccess ?: return null
 
@@ -170,6 +193,7 @@ internal fun MyceliumCard(call: ThreadItem.ToolCall, parsed: MyceliumCall) {
     val artifactAccess = LocalArtifactAccessControls.current?.state?.artifactAccessRequests?.values?.firstOrNull { it.id == (parsed as? MyceliumCall.RequestArtifactAccess)?.requestId }
     val access = requestedAccess(parsed)
     val sshAccess = requestedSshAccess(parsed)
+    val memoryApproval = requestedMemoryApproval(parsed)
     val waiting = when (parsed) {
         is MyceliumCall.ProposeSchedule -> "Waiting for confirmation"
         is MyceliumCall.ProposeInstructionsEdit -> "Waiting for approval"
@@ -178,6 +202,7 @@ internal fun MyceliumCard(call: ThreadItem.ToolCall, parsed: MyceliumCall) {
         is MyceliumCall.RequestArtifactAccess -> "Waiting for approval"
         is MyceliumCall.RequestApiAccess -> "Waiting for approval"
         is MyceliumCall.RequestSshAccess -> "Waiting for approval"
+        is MyceliumCall.Remember -> "Waiting for approval".takeIf { parsed.requestId != null }
         else -> null
     }
 
@@ -211,6 +236,8 @@ internal fun MyceliumCard(call: ThreadItem.ToolCall, parsed: MyceliumCall) {
                 finished && sshAccess?.state == "approved" -> StatusMark("Approved", Tone.Muted, MyIcon.Check)
                 finished && sshAccess?.state == "declined" -> StatusMark("Declined", Tone.Muted, MyIcon.Close)
                 finished && sshAccess?.state == "revoked" -> StatusMark("Revoked", Tone.Muted, MyIcon.Close)
+                finished && memoryApproval?.state == "approved" -> StatusMark("Approved", Tone.Muted, MyIcon.Check)
+                finished && memoryApproval?.state == "declined" -> StatusMark("Declined", Tone.Muted, MyIcon.Close)
                 finished && waiting != null -> StatusMark(waiting, Tone.Muted, MyIcon.Clock)
             }
         }
@@ -236,7 +263,7 @@ private fun doneHeading(parsed: MyceliumCall, artifacts: Map<String, Artifact>):
     is MyceliumCall.SetProjectIcon -> "Set the project icon"
     is MyceliumCall.OpenOutline -> "Opened an Outline document"
     is MyceliumCall.Recall -> "Searched memory for “${parsed.query}”"
-    is MyceliumCall.Remember -> "Remembered"
+    is MyceliumCall.Remember -> if (parsed.requestId != null) "Asked to share a memory with every conversation" else "Remembered"
     is MyceliumCall.ProposeSchedule -> "Proposed a schedule"
     is MyceliumCall.ProposeInstructionsEdit -> "Proposed an edit to the ${parsed.layer ?: "agent"} instructions"
     is MyceliumCall.FindConversations -> if (parsed.query != null) "Searched conversations for “${parsed.query}”" else "Listed recent conversations"
@@ -275,6 +302,7 @@ private fun MyceliumBody(parsed: MyceliumCall) {
         is MyceliumCall.Remember -> {
             Label(parsed.text, style = Tokens.Type.Ui, maxLines = ExcerptLines)
             parsed.sharedWith?.let { Label("Shared with $it", style = Tokens.Type.Meta, color = colors.textMuted) }
+            parsed.requestId?.let { MemoryApprovalActions(parsed) }
         }
 
         is MyceliumCall.ProposeSchedule -> {
@@ -646,6 +674,28 @@ private fun RequestApiAccessBody(parsed: MyceliumCall.RequestApiAccess) {
                 size = ButtonSize.Sm,
             )
             MyButton({ if (!action.running) { action { access.decline(request) } } }, text = "Decline", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
+        }
+    }
+
+    action.failure?.let { ErrorBanner(it, onDismiss = { action.failure = null }) }
+}
+
+@Composable
+private fun MemoryApprovalActions(parsed: MyceliumCall.Remember) {
+    val approvals = LocalMemoryApprovals.current
+    val approval = requestedMemoryApproval(parsed)
+    val action = rememberAction()
+
+    LaunchedEffect(approval == null) {
+        if (approvals != null && approval == null) {
+            approvals.refresh()
+        }
+    }
+
+    if (approvals != null && approval != null && approval.waiting) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.S1_5)) {
+            MyButton({ if (!action.running) { action { approvals.approve(approval) } } }, text = "Approve", variant = ButtonVariant.Primary, size = ButtonSize.Sm)
+            MyButton({ if (!action.running) { action { approvals.decline(approval) } } }, text = "Decline", variant = ButtonVariant.Outline, size = ButtonSize.Sm)
         }
     }
 

@@ -83,6 +83,15 @@ class MyceliumToolsTest {
     }
 
     @Test
+    fun rememberThatAsksThePersonKeepsTheRequest() {
+        val output = "Nothing is stored yet. The person is asked whether every conversation may know this (request 11111111-1111-1111-1111-111111111111), and you will be told."
+        val parsed = assertIs<MyceliumCall.Remember>(myceliumCall(call("mcp__mycelium__remember", """{"text":"Use pnpm."}""", output)))
+
+        assertEquals("11111111-1111-1111-1111-111111111111", parsed.requestId)
+        assertNull(parsed.sharedWith)
+    }
+
+    @Test
     fun rememberShowsTheTextAndWhoItIsSharedWith() {
         val parsed = assertIs<MyceliumCall.Remember>(myceliumCall(call("mcp__mycelium__remember", """{"text":"Use pnpm."}""", "Remembered as 11111111-1111-1111-1111-111111111111, shared with the mycelium group.")))
 

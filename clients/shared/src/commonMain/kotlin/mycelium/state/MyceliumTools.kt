@@ -33,7 +33,7 @@ sealed interface MyceliumCall {
         override val tool = MyceliumTool.Recall
     }
 
-    data class Remember(val text: String, val sharedWith: String?) : MyceliumCall {
+    data class Remember(val text: String, val sharedWith: String?, val requestId: String? = null) : MyceliumCall {
         override val tool = MyceliumTool.Remember
     }
 
@@ -108,6 +108,7 @@ private val waitingToSend = Regex("^Waiting for the person to approve sending th
 private val waitingToStart = Regex("^Waiting for the person to approve starting .+ \\(proposal ([0-9a-fA-F-]{36})\\)\\.")
 private val waitingForApiAccess = Regex("^Waiting for the person to approve API access \\(request ([0-9a-fA-F-]{36})\\)\\.$")
 private val waitingForSshAccess = Regex("^Waiting for the person to approve SSH access to (.+?) \\(request ([0-9a-fA-F-]{36})\\)\\.$")
+private val waitingForMemoryApproval = Regex("^Nothing is stored yet\\. The person is asked whether every conversation may know this \\(request ([0-9a-fA-F-]{36})\\), and you will be told\\.$")
 private val createdArtifact = Regex("^Created (\\S+) \"(.*)\" \\((?:artifact|artefact) ([^,)\\s]+), version (\\d+)\\)\\.$")
 private val updatedArtifact = Regex("^(?:Updated|Saved) \"(.*)\" (?:to|as) version (\\d+)\\.$")
 private val savedVersion = Regex("version (\\d+)")
@@ -144,7 +145,7 @@ fun myceliumCall(call: ThreadItem.ToolCall): MyceliumCall? {
         MyceliumTool.Remember -> {
             val text = fields.requiredString("text", input) ?: return null
 
-            MyceliumCall.Remember(text, rememberedAs.matchEntire(output.trim())?.groupValues?.get(1))
+            MyceliumCall.Remember(text, rememberedAs.matchEntire(output.trim())?.groupValues?.get(1), waitingForMemoryApproval.matchEntire(output.trim())?.groupValues?.get(1))
         }
 
         MyceliumTool.ProposeSchedule -> {

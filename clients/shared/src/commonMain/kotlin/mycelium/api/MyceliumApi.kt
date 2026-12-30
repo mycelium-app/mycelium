@@ -20,6 +20,7 @@ import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -1098,6 +1099,12 @@ class MyceliumApi(
     suspend fun revokeSshAccessRequest(id: String): SshAccessRequest =
         call("/ssh-access-requests/$id/revoke") { client.post(it) { authorise() } }.body()
 
+    suspend fun memoryApprovals(): List<MemoryApproval> = call("/memory-approvals") { client.get(it) { authorise() } }.body()
+
+    suspend fun approveMemoryApproval(id: String): MemoryApproval = call("/memory-approvals/$id/approve") { client.post(it) { authorise() } }.body()
+
+    suspend fun declineMemoryApproval(id: String): MemoryApproval = call("/memory-approvals/$id/decline") { client.post(it) { authorise() } }.body()
+
     suspend fun setInstructionSource(request: SetInstructionSourceRequest): Instructions =
         call("/instruction-source") { client.put(it) { authorise(); json(request) } }.body()
 
@@ -1314,6 +1321,36 @@ class MyceliumApi(
 
     suspend fun goBackToMyceliumCopies() {
         call("/artefacts-app/go-back") { client.post(it) { authorise() } }
+    }
+
+    suspend fun memoriesApp(): MemoriesApp = call("/memories-app") { client.get(it) { authorise() } }.body()
+
+    suspend fun connectMemories(nodeId: String) {
+        call("/memories-app/connect") { client.post(it) { authorise(); json(ConnectMemoriesRequest(nodeId)) } }
+    }
+
+    suspend fun disconnectMemories() {
+        call("/memories-app") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun startMemoriesMove() {
+        call("/memories-app/move") { client.post(it) { authorise() } }
+    }
+
+    suspend fun cancelMemoriesMove() {
+        call("/memories-app/move") { client.delete(it) { authorise() } }
+    }
+
+    suspend fun goBackFromMemories() {
+        call("/memories-app/go-back") { client.post(it) { authorise() } }
+    }
+
+    suspend fun chooseMemoriesPlace(key: String, groupId: String?) {
+        call("/memories-app/places/${key.encodeURLParameter()}") { client.put(it) { authorise(); json(ChooseMemoriesPlaceRequest(groupId)) } }
+    }
+
+    suspend fun deleteRefusedMemory(id: String) {
+        call("/memories-app/refused/$id") { client.delete(it) { authorise() } }
     }
 
     suspend fun indexing(): Indexing = call("/indexing") { client.get(it) { authorise() } }.body()

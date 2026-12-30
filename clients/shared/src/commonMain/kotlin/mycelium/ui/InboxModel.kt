@@ -97,6 +97,7 @@ fun pendingRequest(item: ThreadItem, state: AppState): InboxRequest? {
         is MyceliumCall.StartProposed -> proposedStart(parsed, state.startProposals)?.waiting == true
         is MyceliumCall.RequestApiAccess -> requestedAccess(parsed, state.apiAccessRequests)?.waiting == true
         is MyceliumCall.RequestSshAccess -> requestedSshAccess(parsed, state.sshAccessRequests)?.waiting == true
+        is MyceliumCall.Remember -> requestedMemoryApproval(parsed, state.memoryApprovals)?.waiting == true
         is MyceliumCall.RequestArtifactAccess -> parsed.requestId?.let { state.artifactAccessRequests[it] }?.state == "requested"
         else -> false
     }
@@ -142,6 +143,8 @@ private fun waitingApprovals(state: AppState): List<WaitingApproval> =
         WaitingApproval("api-access", request.id, request.conversationId, request.createdAt, approvalCall(request.id, MyceliumCall.RequestApiAccess(request.scopes, request.hours, request.reason, request.id)))
     } + state.sshAccessRequests.values.filter { it.waiting }.map { request ->
         WaitingApproval("ssh-access", request.id, request.conversationId, request.createdAt, approvalCall(request.id, MyceliumCall.RequestSshAccess(request.nodeName, request.minutes, request.reason, request.id)))
+    } + state.memoryApprovals.values.filter { it.waiting }.map { approval ->
+        WaitingApproval("memory", approval.id, approval.conversationId, approval.createdAt, approvalCall(approval.id, MyceliumCall.Remember(approval.text, null, approval.id)))
     } + state.artifactAccessRequests.values.filter { it.state == "requested" }.map { request ->
         WaitingApproval("artifact-access", request.id, request.conversationId, request.createdAt, approvalCall(request.id, MyceliumCall.RequestArtifactAccess(request.artifactId, request.permission, request.reason, request.id)))
     } + state.instructionProposals.values.filter { it.waiting }.map { proposal ->
@@ -224,6 +227,7 @@ fun rememberInbox(store: Store, state: AppState): List<InboxItem> {
         attempt { store.refreshMessageProposals() }
         attempt { store.refreshApiAccessRequests() }
         attempt { store.refreshSshAccessRequests() }
+        attempt { store.refreshMemoryApprovals() }
         attempt { store.refreshArtifactAccessRequests() }
         attempt { store.refreshInstructionProposals() }
         attempt { store.refreshAssistantChanges() }
@@ -232,7 +236,7 @@ fun rememberInbox(store: Store, state: AppState): List<InboxItem> {
 
     val pending by store.rowActions.pending.collectAsState()
     val dismissing = hiddenRows(pending)
-    val items = remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.artifactAccessRequests, state.instructionProposals, state.assistantChanges, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
+    val items = remember(state.conversations, state.events, state.messageProposals, state.startProposals, state.apiAccessRequests, state.sshAccessRequests, state.memoryApprovals, state.artifactAccessRequests, state.instructionProposals, state.assistantChanges, state.workflows, state.projects, state.assistants, state.pendingJoins) { inboxItems(state, builders) }
 
     return items.filterNot { it.request is InboxRequest.Flag && dismissKey(it.conversation?.id.orEmpty()) in dismissing }
 }

@@ -264,7 +264,7 @@ pub async fn call(call: ToolCall<'_>) -> ApiResult<ToolReply> {
 
                                 ToolReply::text(&format!("Remembered as {id}, shared with {shared_with}. The person is asked in Memories whether every group may know it."), false)
                             }
-                            Some(Delivered::Asking) => ToolReply::text("Nothing is stored yet. The person is asked whether every conversation may know this, and you will be told.", false),
+                            Some(Delivered::Asking) => ToolReply::text(&format!("Nothing is stored yet. The person is asked whether every conversation may know this (request {id}), and you will be told."), false),
                             Some(Delivered::Refused(message)) => {
                                 repository.unlearn(owner, id).await?;
 

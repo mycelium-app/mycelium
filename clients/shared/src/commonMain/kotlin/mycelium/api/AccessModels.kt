@@ -41,3 +41,15 @@ data class SshAccessRequest(
 
 @Serializable
 data class ApproveSshAccessRequest(val minutes: Int? = null)
+
+@Serializable
+data class MemoryApproval(
+    val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    val text: String,
+    val state: String,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("decided_at") val decidedAt: String? = null,
+) {
+    val waiting: Boolean get() = state == "requested"
+}
