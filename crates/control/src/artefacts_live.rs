@@ -23,8 +23,8 @@ use uuid::Uuid;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const QUIET_BEFORE_PING: Duration = Duration::from_secs(90);
 const PONG_WITHIN: Duration = Duration::from_secs(20);
-const FIRST_RETRY: Duration = Duration::from_secs(1);
-const LAST_RETRY: Duration = Duration::from_secs(60);
+pub(crate) const FIRST_RETRY: Duration = Duration::from_secs(1);
+pub(crate) const LAST_RETRY: Duration = Duration::from_secs(60);
 const REVOKED_CLOSE_CODE: u16 = 4401;
 const REVISION_PREFIX: &str = "artefacts-";
 const REVISION_DIGITS: usize = 20;
@@ -265,7 +265,7 @@ pub(crate) fn follow_again(state: &AppState, owner: Uuid) {
     }
 }
 
-fn next_wait(wait: Duration) -> Duration {
+pub(crate) fn next_wait(wait: Duration) -> Duration {
     (wait * 2).min(LAST_RETRY)
 }
 

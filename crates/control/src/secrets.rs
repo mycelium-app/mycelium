@@ -20,7 +20,7 @@ pub const PREFIX: &str = "enc:v1:";
 pub const KEY_FILE: &str = "secret.key";
 const NONCE_LENGTH: usize = 12;
 const SEALED_SETTINGS: [&str; 1] = ["encryption_password"];
-const SEALED_COLUMNS: [(&str, &str, &str); 17] = [
+const SEALED_COLUMNS: [(&str, &str, &str); 18] = [
     ("forges", "token", "token = $2"),
     ("forges", "webhook_secret", "webhook_secret = $2"),
     ("model_providers", "api_key", "api_key = $2"),
@@ -38,6 +38,7 @@ const SEALED_COLUMNS: [(&str, &str, &str); 17] = [
     ("artefacts_connections", "signing_key", "signing_key = $2"),
     ("artefacts_connections", "person_token", "person_token = $2"),
     ("artefacts_connections", "network_token", "network_token = $2"),
+    ("memories_connections", "token", "token = $2"),
 ];
 
 static INSTALLED: OnceLock<RwLock<KeyRing>> = OnceLock::new();

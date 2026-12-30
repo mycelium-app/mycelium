@@ -15,6 +15,8 @@ use crate::login::LoginManager;
 use crate::resources::Watcher;
 use crate::ssh::SshServer;
 #[cfg(unix)]
+use crate::memories::MemoriesBridge;
+#[cfg(unix)]
 use crate::environment::EnvironmentManager;
 use crate::terminal::{TerminalManager, user_shell};
 #[cfg(unix)]
@@ -138,6 +140,8 @@ pub struct Daemon {
     #[cfg(unix)]
     environments: EnvironmentManager,
     ssh: SshServer,
+    #[cfg(unix)]
+    memories: MemoriesBridge,
     #[cfg(unix)]
     watcher: Watcher,
     transcripts: Mutex<TranscriptFollower>,
@@ -322,6 +326,8 @@ pub async fn run_daemon(config: NodeConfig, config_file: PathBuf, options: Daemo
         environments: EnvironmentManager::new(out.clone(), std::env::var_os("PATH").unwrap_or_default()),
         ssh: SshServer::new(out.clone(), config.ssh_host_key_path(), options.home.clone(), user_shell()),
         #[cfg(unix)]
+        memories: MemoriesBridge::new(out.clone(), std::env::var_os("XDG_DATA_HOME"), &options.home),
+        #[cfg(unix)]
         watcher: Watcher::new(out.clone(), PathBuf::from("/proc"), watched_disks(&config.projects_root), RESOURCE_INTERVAL),
         transcripts: Mutex::new(transcripts),
         sessions: Mutex::new(HashMap::new()),
@@ -423,6 +429,9 @@ async fn report_starting_sessions(daemon: Arc<Daemon>) {
         }
 
         let conversation_ids: Vec<Uuid> = daemon.session_handles().into_iter().filter(|(_, handle)| handle.running() && handle.acp_session_id().is_none()).map(|(id, _)| id).collect();
+
+        #[cfg(unix)]
+        daemon.memories.report(false);
 
         if !conversation_ids.is_empty() {
             let _ = daemon.out.send(NodeToControl::SessionsStarting { conversation_ids });
@@ -599,6 +608,8 @@ impl Daemon {
         self.write_status();
         #[cfg(unix)]
         self.environments.report();
+        #[cfg(unix)]
+        self.memories.report(true);
         #[cfg(windows)]
         self.report_environment_unavailable();
 
@@ -682,6 +693,8 @@ impl Daemon {
     pub fn on_disconnected(&self) {
         self.connected.store(false, Ordering::SeqCst);
         self.ssh.close_all();
+        #[cfg(unix)]
+        self.memories.close_all();
 
         if let Ok(mut marks) = self.working_copy_marks.lock() {
             marks.clear();
@@ -970,6 +983,18 @@ impl Daemon {
             ControlToNode::SshOpen { session_id } => self.ssh.open(session_id),
             ControlToNode::SshData { session_id, data } => self.ssh.data(session_id, &data),
             ControlToNode::SshClose { session_id } => self.ssh.close(session_id),
+            #[cfg(unix)]
+            ControlToNode::MemoriesOpen { session_id } => self.memories.open(session_id),
+            #[cfg(unix)]
+            ControlToNode::MemoriesLine { session_id, line } => self.memories.line(session_id, line),
+            #[cfg(unix)]
+            ControlToNode::MemoriesClose { session_id } => self.memories.close(session_id),
+            #[cfg(windows)]
+            ControlToNode::MemoriesOpen { session_id } => {
+                let _ = self.out.send(NodeToControl::MemoriesClosed { session_id, code: None });
+            }
+            #[cfg(windows)]
+            ControlToNode::MemoriesLine { .. } | ControlToNode::MemoriesClose { .. } => {}
             ControlToNode::Ping => {
                 let _ = self.out.send(NodeToControl::Pong);
             }

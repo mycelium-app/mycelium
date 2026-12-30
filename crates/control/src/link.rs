@@ -6,6 +6,7 @@ use crate::device::client_address;
 use crate::environments;
 use crate::error::{ApiError, ApiResult};
 use crate::imports;
+use crate::memories_link;
 use crate::prompts::pump;
 use crate::ssh_access;
 use crate::state::{AppState, BrowserActedAnswer, BrowserControlsAnswer, EnvironmentInputAnswer, EnvironmentLaunchAnswer, EnvironmentScreenshotAnswer, FolderAnswer, GitAnswer, ProcessAnswer, RunningCommandAnswer, ResetAnswer, SteerAnswer, TerminalBufferAnswer};
@@ -248,10 +249,20 @@ async fn run_link(state: AppState, node_id: Uuid, connection_id: Uuid, mut outgo
 
     tracing::warn!("the link to node {node_id} ended after {} seconds: {ended}. Its last frame came {} ms before.", lasted.as_secs(), quiet.as_millis());
 
+    let had_memories = state.hub.has_memories(node_id);
+
     if state.hub.unregister(node_id, connection_id) {
         state.finish_logins_of_node(node_id);
         crate::moves::hand_over_from(&state, node_id, None).await;
         let _ = publish_node(&state, node_id).await;
+
+        if had_memories {
+            let published = memories_link::machines_changed(&state, node_id).await;
+
+            if let Err(error) = published {
+                tracing::warn!("could not tell the person that Memories on node {node_id} is out of reach: {}", error.into_cause());
+            }
+        }
     }
 }
 
@@ -657,6 +668,17 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
         NodeToControl::SshTokenSaved { request_id, path } => ssh_access::token_saved(state, node_id, request_id, path).await,
         NodeToControl::SshData { session_id, data } => ssh_access::node_data(node_id, session_id, data),
         NodeToControl::SshClosed { session_id } => ssh_access::node_closed(node_id, session_id),
+        NodeToControl::MemoriesFound { found } => memories_link::found(state, node_id, found).await,
+        NodeToControl::MemoriesLine { session_id, line } => {
+            state.hub.hear_memories(node_id, session_id, memories_link::Heard::Line(line));
+
+            Ok(())
+        }
+        NodeToControl::MemoriesClosed { session_id, code } => {
+            state.hub.hear_memories(node_id, session_id, memories_link::Heard::Closed(code));
+
+            Ok(())
+        }
         NodeToControl::FirewallEvent(event) => crate::firewall::ingest(state, node_id, event).await,
         NodeToControl::AllowanceUsed { id } => crate::firewall::allowance_used(state, node_id, id).await,
         NodeToControl::FirewallKnownSecrets { conversation_id, variables } => crate::firewall::known_secrets(state, node_id, conversation_id, variables).await,

@@ -136,6 +136,7 @@ pub enum StreamMessage {
     },
     IntegrationsChanged,
     ArtefactsAppChanged,
+    MemoriesAppChanged,
     WatchesChanged {
         conversation_id: Uuid,
     },

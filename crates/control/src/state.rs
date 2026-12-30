@@ -283,6 +283,9 @@ pub struct Hub {
     artefacts_moves: Mutex<HashMap<Uuid, Arc<std::sync::atomic::AtomicBool>>>,
     pub(crate) artefacts_feeds: Mutex<HashMap<Uuid, crate::artefacts_cards::CardFeed>>,
     pub(crate) artefacts_instruction_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
+    pub(crate) memories_feeds: Mutex<HashMap<Uuid, tokio::task::AbortHandle>>,
+    memories_sessions: Mutex<HashMap<Uuid, crate::memories_link::Session>>,
+    memories_machines: Mutex<HashSet<Uuid>>,
     lastfm_sign_ins: Mutex<HashMap<String, PendingLastFm>>,
     freeagent_sign_ins: Mutex<HashMap<String, PendingFreeAgent>>,
     reset_requests: PendingRequests<ResetAnswer>,
@@ -449,9 +452,51 @@ impl Hub {
         pending.is_some_and(|pending| pending.answer.send(send).is_ok())
     }
 
+    pub(crate) fn open_memories(&self, session_id: Uuid, session: crate::memories_link::Session) {
+        self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(session_id, session);
+    }
+
+    pub(crate) fn hear_memories(&self, node_id: Uuid, session_id: Uuid, heard: crate::memories_link::Heard) {
+        let sessions = self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(session) = sessions.get(&session_id).filter(|session| session.node_id == node_id) {
+            let _ = session.heard.send(heard);
+        }
+    }
+
+    pub(crate) fn ask_memories(&self, owner: Uuid, heard: crate::memories_link::Heard) -> bool {
+        let sessions = self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        sessions.values().find(|session| session.owner == owner).is_some_and(|session| session.heard.send(heard).is_ok())
+    }
+
+    pub(crate) fn close_memories(&self, session_id: Uuid) {
+        self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&session_id);
+    }
+
+    pub(crate) fn note_memories(&self, node_id: Uuid, found: bool) {
+        let mut machines = self.memories_machines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if found {
+            machines.insert(node_id);
+        } else {
+            machines.remove(&node_id);
+        }
+    }
+
+    pub(crate) fn has_memories(&self, node_id: Uuid) -> bool {
+        self.memories_machines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&node_id)
+    }
+
+    fn forget_memories_of(&self, node_id: Uuid) {
+        self.note_memories(node_id, false);
+        self.memories_sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, session| session.node_id != node_id);
+    }
+
     pub fn register(&self, node_id: Uuid, sender: mpsc::UnboundedSender<ControlToNode>) -> Uuid {
         let connection_id = Uuid::new_v4();
         self.forget_send_now_on(node_id);
+        self.forget_memories_of(node_id);
 
         let replaced = self.nodes.lock().ok().and_then(|mut nodes| nodes.insert(node_id, NodeConnection { connection_id, sender, sessions: HashSet::new(), greeted: false }));
 
@@ -473,6 +518,7 @@ impl Hub {
             self.forget_send_now_on(node_id);
             self.forget_resources_of(node_id);
             self.forget_git_chunks_of(node_id);
+            self.forget_memories_of(node_id);
 
             return true;
         }
@@ -488,6 +534,7 @@ impl Hub {
         self.forget_send_now_on(node_id);
         self.forget_resources_of(node_id);
         self.forget_git_chunks_of(node_id);
+        self.forget_memories_of(node_id);
     }
 
     pub fn begin_request<A: NodeAnswer>(&self, node_id: Uuid, message: impl FnOnce(Uuid) -> ControlToNode) -> Option<(Uuid, oneshot::Receiver<A>)> {

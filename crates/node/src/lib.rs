@@ -23,6 +23,8 @@ pub mod link;
 pub mod login;
 pub mod logo;
 pub mod manifests;
+#[cfg(unix)]
+pub mod memories;
 pub mod model_probe;
 pub mod opencode;
 #[cfg(unix)]

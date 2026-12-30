@@ -307,6 +307,18 @@ pub enum NodeToControl {
     SshClosed {
         session_id: Uuid,
     },
+    MemoriesFound {
+        found: bool,
+    },
+    MemoriesLine {
+        session_id: Uuid,
+        line: String,
+    },
+    MemoriesClosed {
+        session_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+    },
     Resources {
         sample: ResourceSample,
     },
@@ -897,6 +909,16 @@ pub enum ControlToNode {
         data: String,
     },
     SshClose {
+        session_id: Uuid,
+    },
+    MemoriesOpen {
+        session_id: Uuid,
+    },
+    MemoriesLine {
+        session_id: Uuid,
+        line: String,
+    },
+    MemoriesClose {
         session_id: Uuid,
     },
     Update {

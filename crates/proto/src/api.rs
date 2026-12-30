@@ -1238,6 +1238,24 @@ pub struct ArtefactsProblem {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoriesApp {
+    pub machines: Vec<MemoriesMachine>,
+    pub machine: Option<MemoriesMachine>,
+    pub state: String,
+    pub error: Option<String>,
+    pub off_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub in_use_since: Option<chrono::DateTime<chrono::Utc>>,
+    pub move_state: String,
+    pub move_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoriesMachine {
+    pub id: Uuid,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OAuthSignInState {

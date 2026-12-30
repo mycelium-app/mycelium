@@ -116,6 +116,7 @@ pub async fn migrate_until_ready(state: AppState) {
 
                 tokio::spawn(crate::artefacts_move::end_interrupted(state.clone()));
                 tokio::spawn(crate::artefacts_app::resume(state.clone()));
+                tokio::spawn(crate::memories_link::resume(state.clone()));
 
                 if let Err(cause) = crate::error_reporting::bind_server(&state).await {
                     let cause = cause.into_cause();

@@ -89,6 +89,10 @@ mod mcp_client;
 mod mcp_oauth;
 mod mcp_tokens;
 mod memories;
+mod memories_app;
+mod memories_contract;
+mod memories_link;
+mod memories_store;
 mod memories_export;
 mod message_proposals;
 mod conversation_connections;
@@ -837,6 +841,8 @@ fn router(state: AppState) -> Router {
         .route("/api/v1/artefacts-app/connect", post(artefacts_app::connect))
         .route("/api/v1/artefacts-app/move", post(artefacts_app::start_move).delete(artefacts_app::cancel_move))
         .route("/api/v1/artefacts-app/go-back", post(artefacts_app::go_back))
+        .route("/api/v1/memories-app", get(memories_app::get).delete(memories_app::disconnect))
+        .route("/api/v1/memories-app/connect", post(memories_app::connect))
         .route("/api/v1/indexing", get(search::indexing))
         .route("/api/v1/search", get(search::search))
         .route("/api/v1/stream", get(stream::connect))

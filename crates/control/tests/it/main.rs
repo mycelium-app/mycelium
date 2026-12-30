@@ -74,6 +74,7 @@ mod mcp_coverage;
 mod mcp_live_tools;
 mod mcp_runner_switch;
 mod mcp_sessions;
+mod memories_app;
 mod memories_export;
 mod memory;
 mod mention_triggers;
