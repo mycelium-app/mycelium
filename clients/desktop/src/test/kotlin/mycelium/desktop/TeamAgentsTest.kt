@@ -115,6 +115,7 @@ internal fun teamStore(scopes: TestScopes, planes: MutableList<FakeControlPlane>
             path.endsWith("/events") || path.endsWith("/queue") || path.endsWith("/nodes") || path.endsWith("/conversations") -> HttpStatusCode.OK to "[]"
             path.substringAfterLast("/") in ListEndpoints -> HttpStatusCode.OK to "[]"
             path.endsWith("/goal") || path.endsWith("/walkthrough") -> HttpStatusCode.OK to "null"
+            path.endsWith("/memories-app") -> HttpStatusCode.OK to """{"state":"not_connected","machines":[]}"""
             else -> HttpStatusCode.OK to "{}"
         }
     }
