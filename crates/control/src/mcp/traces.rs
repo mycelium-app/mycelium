@@ -7,7 +7,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "read_traces",
-            "description": "Read how long the control plane took to answer the person's requests, to find where time goes: each trace is one HTTP request or tool call with its route or tool, status and duration, and for traces over 200 ms or that failed, the database queries (statement, rows, time), node round-trips and outside calls (forge, identity provider, integrations) inside it. Newest first, kept for 48 hours. It never holds message content.",
+            "description": "Read how long the control plane took to answer the person's requests, to find where time goes: each trace is one HTTP request or tool call with its route or tool, status and duration, and for traces over 200 ms or that failed, the database queries (statement, rows, time), node round-trips (node_ms is the time the node itself needed for a file or git command), firewall checks and outside calls (forge, identity provider, integrations) inside it. Newest first, kept for 48 hours. It never holds message content.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

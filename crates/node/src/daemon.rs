@@ -901,6 +901,7 @@ impl Daemon {
                 let root = self.config.projects_root.clone();
                 let home = self.options.home.clone();
                 let transcript_roots = crate::agents::transcript_roots(&self.options.home, &accounts_dir(&self.config.state_dir), &self.options.transcript_roots);
+                let received = Instant::now();
 
                 tokio::task::spawn_blocking(move || {
                     let session_id = match &command {
@@ -922,6 +923,10 @@ impl Daemon {
 
                             if let Some(transcript) = session_id.and_then(|session_id| crate::transcripts::describe(&home, &transcript_roots, &session_id)) {
                                 output["transcript"] = transcript;
+                            }
+
+                            if let Some(fields) = output.as_object_mut() {
+                                fields.insert("node_ms".into(), serde_json::json!(received.elapsed().as_millis() as u64));
                             }
 
                             NodeToControl::GitResult { request_id, ok: true, output, error: None }

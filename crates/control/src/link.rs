@@ -609,6 +609,7 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
             Ok(())
         }
         NodeToControl::GitResult { request_id, ok, mut output, mut error } => {
+            let node_ms = output.as_object_mut().and_then(|fields| fields.remove("node_ms")).and_then(|value| value.as_u64());
             let expected = output.get("chunks").and_then(serde_json::Value::as_u64);
             let pieces = state.hub.take_git_chunks(node_id, request_id);
 
@@ -624,13 +625,13 @@ async fn handle(state: &AppState, node_id: Uuid, message: NodeToControl) -> ApiR
                 } else {
                     error = Some("The file arrived from the node incomplete. Try again.".into());
                     output = serde_json::Value::Null;
-                    state.hub.answer(node_id, request_id, GitAnswer { ok: false, output, error });
+                    state.hub.answer(node_id, request_id, GitAnswer { ok: false, output, error, node_ms });
 
                     return Ok(());
                 }
             }
 
-            state.hub.answer(node_id, request_id, GitAnswer { ok, output, error });
+            state.hub.answer(node_id, request_id, GitAnswer { ok, output, error, node_ms });
 
             Ok(())
         }

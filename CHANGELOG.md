@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.227
+
+- Traces show where a slow tool call spends its time after the tool has answered: the firewall's checks and the look for changed tools are steps of their own. For files and git, they show how long the node itself needed, apart from the way there and back.
+
 ## v0.34.226
 
 - While Artefacts is in use, an agent's artefact and knowledge tools answer faster: each call needs one request to Artefacts instead of two.

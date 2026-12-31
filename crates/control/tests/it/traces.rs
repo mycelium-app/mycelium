@@ -1,5 +1,6 @@
 use crate::common::{Client, Server};
 use crate::watches::{begun, end_turn, text, tool};
+use mycelium_proto::link::{ControlToNode, NodeToControl};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -90,6 +91,42 @@ async fn read_traces_returns_the_persons_own_tool_calls_and_requests_only() {
     assert_eq!(read["isError"], false, "{read}");
     assert!(found["traces"].as_array().unwrap().iter().any(|trace| trace.to_string().contains("\"find_conversations\"")), "{found}");
     assert!(!all.to_string().contains("af3c2a10-1111-4222-8333-944455556666"), "alex's request was visible: {all}");
+}
+
+#[tokio::test]
+async fn a_tool_call_shows_the_firewall_and_the_look_for_changed_tools_as_steps_of_their_own() {
+    let server = traced().await;
+    let mut link = server.online_node("atlas").await;
+    let conversation = begun(&server, &mut link, "Why is it slow?").await;
+    end_turn(&mut link, conversation, 1).await;
+
+    tool(&server, &link, conversation, "find_conversations", json!({})).await;
+    let traces = traces_of(&server.user, "?name=find_conversations", |traces| !traces.is_empty()).await;
+    let call = traces[0]["children"].as_array().unwrap().iter().find(|child| child["name"] == "mcp_tool").cloned().unwrap_or(Value::Null);
+    let steps: Vec<&str> = call["children"].as_array().unwrap().iter().filter_map(|child| child["name"].as_str()).filter(|name| *name != "db").collect();
+
+    assert_eq!(steps, ["firewall", "tool_changes"], "{call}");
+}
+
+#[tokio::test]
+async fn a_node_round_trip_shows_the_time_the_node_itself_needed() {
+    let server = traced().await;
+    let user = &server.user;
+    let mut link = server.online_node("atlas").await;
+    let conversation = begun(&server, &mut link, "Why is it slow?").await;
+
+    let (answered, ()) = tokio::join!(user.json(user.get(&format!("/api/v1/conversations/{conversation}/git/status"))), async {
+        let ControlToNode::Git { request_id, .. } = link.next().await else {
+            panic!("expected the node to be asked for the status");
+        };
+
+        link.send(NodeToControl::GitResult { request_id, ok: true, output: json!({"branch": "main", "node_ms": 1250}), error: None }).await;
+    });
+    let traces = traces_of(user, "?name=git/status", |traces| !traces.is_empty()).await;
+    let round_trip = traces[0]["children"].as_array().unwrap().iter().find(|child| child["name"] == "node").cloned().unwrap_or(Value::Null);
+
+    assert_eq!(answered, (200, json!({"branch": "main"})));
+    assert_eq!(round_trip["fields"]["node_ms"], 1250, "{round_trip}");
 }
 
 #[tokio::test]

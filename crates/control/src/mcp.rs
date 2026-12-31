@@ -240,7 +240,7 @@ async fn with_changes(caller: &Caller<'_>, surface: Surface, mut result: Value) 
         return result;
     };
 
-    match tool_changes::untold(caller.state, conversation_id).await {
+    match tool_changes::untold(caller.state, conversation_id).instrument(tracing::info_span!("tool_changes")).await {
         Ok(Some(note)) => {
             if let Some(content) = result["content"].as_array_mut() {
                 content.push(json!({"type": "text", "text": note}));
@@ -550,26 +550,31 @@ pub async fn respond(caller: Caller<'_>, surface: Surface, request: Value) -> Ap
                         span.record("owner", tracing::field::display(owner));
                     }
 
-                    let outcome = call_area(area, ToolCall { caller, tool, params: &params, arguments }).instrument(span.clone()).await;
-                    span.record("error", outcome.as_ref().map_or(true, |reply| matches!(reply, ToolReply::Text { is_error: true, .. } | ToolReply::Invalid(_))));
-                    let outcome = outcome?;
+                    let answered = async {
+                        let outcome = call_area(area, ToolCall { caller, tool, params: &params, arguments }).await;
+                        span.record("error", outcome.as_ref().map_or(true, |reply| matches!(reply, ToolReply::Text { is_error: true, .. } | ToolReply::Invalid(_))));
 
-                    match outcome {
-                        ToolReply::Text { text, is_error } => {
-                            let checked = match &guard {
-                                Some(guard) => guard.check_text(Way::Incoming, text).await?,
-                                None => Ok(text),
-                            };
-                            let (text, is_error) = match checked {
-                                Ok(text) => (text, is_error),
-                                Err(refusal) => (refusal, true),
-                            };
+                        let response = match outcome? {
+                            ToolReply::Text { text, is_error } => {
+                                let checked = match &guard {
+                                    Some(guard) => guard.check_text(Way::Incoming, text).await?,
+                                    None => Ok(text),
+                                };
+                                let (text, is_error) = match checked {
+                                    Ok(text) => (text, is_error),
+                                    Err(refusal) => (refusal, true),
+                                };
 
-                            reply(&id, with_changes(&caller, surface, tool_text(&text, is_error)).await)
-                        }
-                        ToolReply::Image { data, media_type } => reply(&id, with_changes(&caller, surface, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})).await),
-                        ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
-                    }
+                                reply(&id, with_changes(&caller, surface, tool_text(&text, is_error)).await)
+                            }
+                            ToolReply::Image { data, media_type } => reply(&id, with_changes(&caller, surface, json!({"content": [{"type": "image", "data": data, "mimeType": media_type}], "isError": false})).await),
+                            ToolReply::Invalid(message) => failure(&id, INVALID_PARAMS, &message),
+                        };
+
+                        Ok::<_, ApiError>(response)
+                    };
+
+                    answered.instrument(span.clone()).await?
                 }
                 _ => failure(&id, INVALID_PARAMS, "Unknown tool. Use list_places, assistant_list, assistant_create, assistant_update, assistant_propose_action, recall, remember, propose_schedule, walkthrough, save_reflection, propose_exercise, note_learned, save_exercise_review, read_earlier_turns, get_instructions, propose_instructions_edit, find_conversations, read_conversation, read_usage, show_conversation, send_to_conversation, request_api_access, decide, request_ssh_access, create_artifact, update_artifact, design_set_artboard, design_remove_item, read_artifact or read_artifact_feedback."),
             }

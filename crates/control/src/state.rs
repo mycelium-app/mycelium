@@ -72,6 +72,7 @@ pub struct GitAnswer {
     pub ok: bool,
     pub output: Value,
     pub error: Option<String>,
+    pub node_ms: Option<u64>,
 }
 
 pub struct SteerAnswer {
@@ -216,6 +217,10 @@ impl<A> PendingRequests<A> {
 
 pub trait NodeAnswer: Sized {
     fn pending(hub: &Hub) -> &PendingRequests<Self>;
+
+    fn node_ms(&self) -> Option<u64> {
+        None
+    }
 }
 
 macro_rules! node_answers {
@@ -230,9 +235,18 @@ macro_rules! node_answers {
     };
 }
 
+impl NodeAnswer for GitAnswer {
+    fn pending(hub: &Hub) -> &PendingRequests<Self> {
+        &hub.git_requests
+    }
+
+    fn node_ms(&self) -> Option<u64> {
+        self.node_ms
+    }
+}
+
 node_answers! {
     Vec<String> => file_requests,
-    GitAnswer => git_requests,
     SteerAnswer => steer_requests,
     RunningCommandAnswer => running_command_requests,
     ProcessAnswer => stop_requests,
@@ -1106,8 +1120,9 @@ pub struct AppState {
 impl AppState {
     pub async fn ask_node<A: NodeAnswer>(&self, node_id: Uuid, timeout: Duration, message: impl FnOnce(Uuid) -> ControlToNode) -> Option<A> {
         let (request_id, answered) = self.hub.begin_request::<A>(node_id, message)?;
-        let span = tracing::info_span!("node", answer = std::any::type_name::<A>().rsplit("::").next().unwrap_or_default(), node = %node_id);
-        let answer = tracing::Instrument::instrument(tokio::time::timeout(timeout, answered), span).await.ok().and_then(Result::ok);
+        let span = tracing::info_span!("node", answer = std::any::type_name::<A>().rsplit("::").next().unwrap_or_default(), node = %node_id, node_ms = tracing::field::Empty);
+        let answer = tracing::Instrument::instrument(tokio::time::timeout(timeout, answered), span.clone()).await.ok().and_then(Result::ok);
+        span.record("node_ms", answer.as_ref().and_then(NodeAnswer::node_ms));
         self.hub.forget_request::<A>(request_id);
 
         answer

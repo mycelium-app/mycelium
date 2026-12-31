@@ -28,8 +28,8 @@ const BATCH_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_STATEMENT: usize = 500;
 const DEFAULT_READ: i64 = 20;
 const LARGEST_READ: i64 = 100;
-const RECORDED: [&str; 4] = ["http", "mcp_tool", "node", "external"];
-const KEPT_FIELDS: [&str; 12] = ["method", "route", "status", "owner", "request_id", "tool", "error", "answer", "node", "host", "path", "conversation"];
+const RECORDED: [&str; 6] = ["http", "mcp_tool", "node", "external", "firewall", "tool_changes"];
+const KEPT_FIELDS: [&str; 13] = ["method", "route", "status", "owner", "request_id", "tool", "error", "answer", "node", "node_ms", "host", "path", "conversation"];
 const REQUEST_ID: &str = "x-request-id";
 const UNTRACED_ROUTES: [&str; 1] = ["/api/v1/stream"];
 

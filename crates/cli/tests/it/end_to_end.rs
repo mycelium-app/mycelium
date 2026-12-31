@@ -606,3 +606,41 @@ async fn a_conversation_runs_without_the_node_installing_an_agent_from_the_inter
     let log = std::fs::read_to_string(environment.logs.join("node.log")).unwrap();
     assert!(!log.contains("an agent update was asked for"), "the node was asked to update an agent:\n{log}");
 }
+
+#[tokio::test]
+async fn a_trace_shows_how_long_a_commit_hook_kept_the_node_busy() {
+    let Some(environment) = Environment::start().await else {
+        return;
+    };
+    let api = &environment.api;
+    let hook = environment.projects.join(".git/hooks/pre-commit");
+
+    for arguments in [["init", "--quiet", "."], ["config", "user.name", "Sam"], ["config", "user.email", "sam@example.com"]] {
+        assert!(Command::new("git").args(arguments).current_dir(&environment.projects).status().await.unwrap().success());
+    }
+
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nsleep 0.5\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    environment.join_node().await;
+    let mut daemon = environment.run_daemon();
+    let node = environment.wait_for_node_with_claude().await;
+    let conversation = environment.start_conversation(node, "hello").await;
+    api.wait_for_status(conversation, "review").await;
+
+    std::fs::write(environment.projects.join("notes.md"), "Harbour\n").unwrap();
+    assert!(Command::new("git").args(["add", "notes.md"]).current_dir(&environment.projects).status().await.unwrap().success());
+    assert_eq!(api.post(&format!("/api/v1/conversations/{conversation}/git/commit"), json!({"message": "Add notes"})).await, 200);
+
+    let round_trip = eventually("the trace of the commit", || async {
+        let read = api.get("/api/v1/traces?name=git/commit").await;
+
+        read["traces"][0]["children"].as_array()?.iter().find(|child| child["name"] == "node").cloned()
+    })
+    .await;
+    let node_ms = round_trip["fields"]["node_ms"].as_f64().unwrap_or_default();
+
+    daemon.kill().await.unwrap();
+    assert!((500.0..=round_trip["duration_ms"].as_f64().unwrap()).contains(&node_ms), "{round_trip}");
+}

@@ -15,6 +15,7 @@ use mycelium_proto::link::ControlToNode;
 use mycelium_proto::stream::StreamMessage;
 use serde::Deserialize;
 use serde_json::Value;
+use tracing::Instrument;
 use uuid::Uuid;
 
 const PAGE: i64 = 50;
@@ -572,7 +573,7 @@ impl<'a> ToolGuard<'a> {
     }
 
     pub async fn check(&self, way: Way, value: &Value) -> ApiResult<Result<Value, String>> {
-        Box::pin(self.checked(way, value)).await
+        Box::pin(self.checked(way, value)).instrument(tracing::info_span!("firewall")).await
     }
 
     async fn checked(&self, way: Way, value: &Value) -> ApiResult<Result<Value, String>> {
