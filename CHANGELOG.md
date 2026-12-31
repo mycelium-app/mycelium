@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.226
+
+- While Artefacts is in use, an agent's artefact and knowledge tools answer faster: each call needs one request to Artefacts instead of two.
+
 ## v0.34.225
 
 - An agent in the Swarm whose machine is offline says so, with the time since when, next to the number of messages waiting for it. When the machine is back after more than 2 minutes, the Overseer gets one message that names the agents on it with messages waiting.

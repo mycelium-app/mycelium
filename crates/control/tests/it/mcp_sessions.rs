@@ -5,7 +5,9 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use crate::common::{Server, serve};
+use crate::artefacts_app::use_artefacts;
+use crate::common::{Server, call_tool, serve};
+use crate::group_connections::{text, working_conversation};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -13,6 +15,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct Remote {
     methods: Mutex<Vec<String>>,
+    signatures: Mutex<HashSet<String>>,
     issued: Mutex<u32>,
     expired: Mutex<HashSet<String>>,
 }
@@ -85,6 +88,10 @@ fn stateless_server() -> (Router, Arc<Remote>) {
     async fn handle(State(remote): State<Arc<Remote>>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
         let method = body["method"].as_str().unwrap_or_default().to_string();
         remote.methods.lock().unwrap().push(method.clone());
+
+        if let Some(signature) = body["params"]["_meta"]["mycelium/call"].as_str() {
+            remote.signatures.lock().unwrap().insert(signature.to_string());
+        }
 
         if headers.get("mcp-method").and_then(|value| value.to_str().ok()) != Some(method.as_str()) || body["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] != "2026-07-28" {
             return (StatusCode::BAD_REQUEST, Json(json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": -32020, "message": "Header mismatch"}}))).into_response();
@@ -165,4 +172,23 @@ async fn a_stateless_server_is_never_sent_initialize() {
     assert_eq!(remote.count("initialize"), 0);
     assert_eq!(remote.count("tools/list"), 1);
     assert_eq!(remote.count("tools/call"), 2);
+}
+
+#[tokio::test]
+async fn while_artefacts_is_in_use_a_second_tool_call_is_one_request_with_a_signature_of_its_own() {
+    let server = Server::start().await;
+    let mut link = server.online_node("willow").await;
+    let chat = working_conversation(&server, &mut link, "Plan the release", "/work/slop/app").await;
+    let (router, remote) = stateless_server();
+    use_artefacts(&server, &serve(router).await).await;
+
+    for city in ["Oslo", "Paris"] {
+        let reply = call_tool(&server, &link.token, chat, "find_artifacts", json!({"city": city})).await;
+
+        assert_eq!((&reply["isError"], text(&reply)), (&json!(false), format!("Sunny in {city}")), "{reply}");
+    }
+
+    assert_eq!(remote.count("tools/list"), 1);
+    assert_eq!(remote.count("tools/call"), 2);
+    assert_eq!(remote.signatures.lock().unwrap().len(), 2);
 }

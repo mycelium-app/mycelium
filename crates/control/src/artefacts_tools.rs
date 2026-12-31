@@ -170,7 +170,7 @@ pub(crate) async fn send(state: &AppState, stored: &StoredConnection, owner: Uui
 
     loop {
         let signature = signed_calls::sign(&pair, &call, Utc::now().timestamp(), &Uuid::new_v4().to_string());
-        let answered = client.call_tool(network_token, &signature, tool, arguments).await;
+        let answered = client.call_tool(&state.hub.mcp_sessions, stored.network, network_token, &signature, tool, arguments).await;
         let answer = match answered {
             Ok(answer) => answer,
             Err(error) => return Err(refused(state, owner, error).await),

@@ -66,12 +66,17 @@ async fn record_connection(server: &Server, move_state: &str, in_use: bool) {
 }
 
 pub(crate) async fn use_unreachable_artefacts(server: &Server) {
+    use_artefacts(server, "http://127.0.0.1:1").await;
+}
+
+pub(crate) async fn use_artefacts(server: &Server, origin: &str) {
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
 
     sqlx::query(
         "insert into artefacts_connections (owner, origin, signing_key, public_key, person_token, network_token, connected_at, in_use_since, move_state)
-         values ((select id from users limit 1), 'http://127.0.0.1:1', $1, '{}', $2, $3, now(), now(), 'done')",
+         values ((select id from users limit 1), $1, $2, '{}', $3, $4, now(), now(), 'done')",
     )
+    .bind(origin)
     .bind(Sealed::from(base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref())))
     .bind(Sealed::from(PERSON_TOKEN))
     .bind(Sealed::from(NETWORK_TOKEN))

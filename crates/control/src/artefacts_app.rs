@@ -360,20 +360,22 @@ pub async fn callback(State(state): State<AppState>, Query(query): Query<Callbac
             return refuse(&state, sign_in, pending, format!("{host} did not give Mycelium access: {detail}"), not_signed_in);
         }
     };
-    let stored = sqlx::query(
+    let stored = sqlx::query_scalar::<_, Uuid>(
         "update artefacts_connections set origin = $2, person_token = $3, network_token = $4, connected_at = now(), refused_at = null
-         where owner = $1 and ((in_use_since is null and move_state <> 'moving') or origin = $2)",
+         where owner = $1 and ((in_use_since is null and move_state <> 'moving') or origin = $2)
+         returning network",
     )
     .bind(pending.owner)
     .bind(&pending.url)
     .bind(Sealed::from(tokens.access_token))
     .bind(Sealed::from(tokens.network_token))
-    .execute(&state.pool)
+    .fetch_optional(&state.pool)
     .await;
-
-    if !stored.is_ok_and(|updated| updated.rows_affected() == 1) {
+    let Ok(Some(network)) = stored else {
         return refuse(&state, sign_in, pending, "Mycelium could not save the connection to Artefacts. Try again.".to_string(), not_signed_in);
-    }
+    };
+
+    state.hub.mcp_sessions.forget(network);
 
     let synced = sync_groups(&state, pending.owner).await;
 

@@ -1,11 +1,12 @@
 use crate::error::ApiError;
-use crate::mcp_client::{McpConnection, McpError};
+use crate::mcp_client::{McpConnection, McpError, McpSessions};
 use crate::outbound::read_limited;
 use crate::remote_images::IMAGE_LIMIT;
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -244,8 +245,8 @@ impl ArtefactsClient {
         Ok(())
     }
 
-    pub async fn call_tool(&self, network_token: &str, signature: &str, name: &str, arguments: &Value) -> Result<ToolAnswer, ArtefactsError> {
-        let mut connection = McpConnection::new(&self.http, &format!("{}/mcp", self.origin), Some(network_token), "authorization");
+    pub async fn call_tool(&self, sessions: &Arc<McpSessions>, network: Uuid, network_token: &str, signature: &str, name: &str, arguments: &Value) -> Result<ToolAnswer, ArtefactsError> {
+        let mut connection = McpConnection::new(&self.http, &format!("{}/mcp", self.origin), Some(network_token), "authorization").remembering(sessions, network);
         let answered = connection.call_for_parts(name, arguments, Some(json!({"mycelium/call": signature}))).await;
 
         match answered {
