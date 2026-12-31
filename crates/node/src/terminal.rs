@@ -118,7 +118,17 @@ impl Tmux {
         let target = format!("{}:", session_target(terminal_id));
         let state = self.output(&["display-message", "-p", "-t", &target, "#{pane_dead} #{pane_dead_status} #{pane_dead_signal}"])?;
 
-        dead_pane_exit(&state)
+        let exit_code = dead_pane_exit(&state);
+
+        if exit_code.is_none() && state.starts_with('1') {
+            self.collect_finished_processes();
+        }
+
+        exit_code
+    }
+
+    fn collect_finished_processes(&self) {
+        let _ = self.command(&["run-shell", "-b", "true"]).output();
     }
 
     fn history(&self, terminal_id: Uuid) -> Vec<u8> {
@@ -444,7 +454,7 @@ impl TerminalManager {
         let shell = if command.is_some() { [vec!["sh".to_string(), "-c".to_string(), COMMAND_PANE_WRAPPER.to_string(), "sh".to_string()], shell].concat() } else { shell };
         let history = TMUX_HISTORY_LINES.to_string();
         let conversation = conversation_id.to_string();
-        let command_options: &[&str] = if command.is_some() { &[";", "set-option", "-w", "-t", &target, "remain-on-exit", "on", ";", "set-option", "-t", &target, TMUX_COMMAND_OPTION, "1"] } else { &[] };
+        let command_options: &[&str] = if command.is_some() { &[";", "set-option", "-w", "-t", &target, "remain-on-exit", "on", ";", "set-option", "-q", "-w", "-t", &target, "remain-on-exit-format", "", ";", "set-option", "-t", &target, TMUX_COMMAND_OPTION, "1"] } else { &[] };
         let status = tmux
             .command(&[
                 "start-server", ";",
@@ -813,7 +823,7 @@ mod tests {
 
         let (seen, exit_code) = exit_of(&mut messages).await;
 
-        assert!(seen.contains("deleted"), "{seen}");
+        assert!(seen.contains("deleted") && !seen.contains("Pane is dead"), "{seen}");
         assert_eq!(exit_code, Some(0));
         end_tmux(&manager);
     }

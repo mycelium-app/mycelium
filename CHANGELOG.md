@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.230
+
+- A terminal that runs one command closes when the command ends. Before, it sometimes stayed open, because tmux had missed the end of the command.
+- The output of a quick command always shows. On a busy machine it could be missing, because tmux had moved it off the screen.
+
 ## v0.34.229
 
 - After a Linux node updates itself, processes that its previous version started no longer stay in the process list once they have finished.
