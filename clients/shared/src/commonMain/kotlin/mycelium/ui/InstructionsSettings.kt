@@ -126,6 +126,7 @@ fun InstructionsSettings(store: Store) {
     var document by remember { mutableStateOf<Instructions?>(null) }
     var pages by remember { mutableStateOf<List<KnowledgePageRef>>(emptyList()) }
     var forges by remember { mutableStateOf<List<Forge>>(emptyList()) }
+    var loadingForges by remember { mutableStateOf(true) }
     var loaded by remember { mutableStateOf(false) }
     var extensions by remember { mutableStateOf<Extensions?>(null) }
     var choosingSource by remember { mutableStateOf(false) }
@@ -146,17 +147,23 @@ fun InstructionsSettings(store: Store) {
                 supervisorScope {
                     val instructions = async { store.api.instructions() }
                     val collections = async { store.api.knowledgeCollections() }
-                    val connected = async { store.api.forges() }
                     val switches = async { store.api.extensions() }
-                    joinAll(instructions, collections, connected, switches)
+                    joinAll(instructions, collections, switches)
 
                     document = instructions.await()
                     pages = instructionsPages(collections.await())
-                    forges = connected.await()
                     extensions = switches.await()
                 }
             } finally {
                 loaded = true
+            }
+        }
+
+        store.load {
+            try {
+                forges = store.api.forges()
+            } finally {
+                loadingForges = false
             }
         }
     }
@@ -204,10 +211,12 @@ fun InstructionsSettings(store: Store) {
                     if (forges.isEmpty()) {
                         Label("Connect GitHub or GitLab in Settings, Forges, first.", color = colors.textMuted)
 
-                        return@Box
+                        if (!loadingForges) {
+                            return@Box
+                        }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+                    Column(Modifier.keptHidden(forges.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                         Box(Modifier.width(Tokens.Size.AccountControl)) {
                             val chosen = forges.firstOrNull { it.id == sourceForge }
 

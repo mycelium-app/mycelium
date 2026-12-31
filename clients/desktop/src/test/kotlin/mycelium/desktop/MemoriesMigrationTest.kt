@@ -318,7 +318,7 @@ class MemoriesMigrationTest {
         show(Unconnected) { MyceliumNextSettings(store) }
 
         await("Could not load the Memories connection. Check your connection, then try again.")
-        rule.onNodeWithText("Connect").assertExists()
+        await("Connect")
     }
 
     @Test
