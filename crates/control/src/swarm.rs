@@ -819,7 +819,7 @@ async fn stalls_of(state: &AppState, conversation_ids: &[Uuid]) -> ApiResult<Has
                         group by recent.item->>'toolCallId'
                     ) called where called.finished is not true and called.command is not null order by called.seq desc limit 1
                 ) end as command,
-                (copy.copy->>'changed_files')::bigint as uncommitted_files, (copy.copy->>'unmerged_commits')::bigint as unmerged_commits,
+                (copy.summary->>'changed_files')::bigint as uncommitted_files, (copy.summary->>'unmerged_commits')::bigint as unmerged_commits,
                 result.text as latest_result, result.created_at as latest_result_at,
                 exists (select 1 from watches w where w.watcher_id = c.id) as has_wake
          from conversations c

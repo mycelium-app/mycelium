@@ -104,8 +104,9 @@ pub async fn store(state: &AppState, node_id: Uuid, conversation_id: Uuid, copy:
 
     sqlx::query("delete from sync_pauses where conversation_id = $1").bind(conversation_id).execute(&state.pool).await?;
     sqlx::query(
-        "insert into working_copies (conversation_id, node_id, copy, taken_at) select id, node_id, $3, now() from conversations where id = $1 and node_id = $2
-         on conflict (conversation_id) do update set node_id = excluded.node_id, copy = excluded.copy, taken_at = excluded.taken_at",
+        "insert into working_copies (conversation_id, node_id, copy, summary, taken_at)
+         select id, node_id, $3, ($3 - array['patch', 'bundle']) || jsonb_build_object('change_bytes', (coalesce(octet_length($3->>'patch'), 0) + coalesce(octet_length($3->>'bundle'), 0))::bigint * 3 / 4), now() from conversations where id = $1 and node_id = $2
+         on conflict (conversation_id) do update set node_id = excluded.node_id, copy = excluded.copy, summary = excluded.summary, taken_at = excluded.taken_at",
     )
     .bind(conversation_id)
     .bind(node_id)
@@ -190,8 +191,7 @@ pub async fn load(state: &AppState, conversation_id: Uuid) -> ApiResult<Option<W
 
 pub async fn list_on_node(State(state): State<AppState>, user: AuthUser, Path(node_id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let conversations = sqlx::query_as::<_, (Uuid, String, Option<DateTime<Utc>>, i64, i64)>(
-        "select c.id, c.title, w.taken_at, coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0),
-                (coalesce(octet_length(w.copy ->> 'patch'), 0) + coalesce(octet_length(w.copy ->> 'bundle'), 0))::bigint * 3 / 4 from conversations c
+        "select c.id, c.title, w.taken_at, coalesce((w.summary -> 'transcript' ->> 'bytes')::bigint, 0), coalesce((w.summary ->> 'change_bytes')::bigint, 0) from conversations c
          left join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
          where c.node_id = $1 and c.owner = $2 and c.archived_at is null and c.cwd <> ''
          order by w.taken_at desc nulls last, c.title, c.id",

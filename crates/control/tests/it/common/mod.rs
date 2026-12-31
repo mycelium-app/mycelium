@@ -660,6 +660,14 @@ impl Server {
     }
 
     pub async fn event_rows_read(&self) -> i64 {
+        self.counted("select coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) from pg_stat_user_tables where relname = 'events'").await
+    }
+
+    pub async fn long_values_read(&self, table: &str) -> i64 {
+        self.counted(&format!("select coalesce(toast_blks_read, 0) + coalesce(toast_blks_hit, 0) from pg_statio_user_tables where relname = '{table}'")).await
+    }
+
+    async fn counted(&self, statistic: &str) -> i64 {
         let mut reader = self.pool.acquire().await.unwrap();
         let others: Vec<i32> = sqlx::query_scalar(
             "with others as materialized (select pid from pg_stat_activity where datname = current_database() and backend_type = 'client backend' and pid <> pg_backend_pid())
@@ -670,7 +678,7 @@ impl Server {
             tokio::task::yield_now().await;
         }
 
-        sqlx::query_scalar("select coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) from pg_stat_user_tables where relname = 'events'").fetch_one(&mut *reader).await.unwrap()
+        sqlx::query_scalar(sqlx::AssertSqlSafe(statistic.to_string())).fetch_one(&mut *reader).await.unwrap()
     }
 
     pub async fn node_conversation(&self, token: &str) -> Uuid {

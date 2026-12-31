@@ -763,6 +763,49 @@ async fn a_message_sent_before_00_00_utc_runs_and_the_agent_is_not_paused_again_
 }
 
 #[tokio::test]
+async fn the_swarm_and_the_list_of_saved_changes_leave_the_changes_themselves_unread() {
+    let mut swarm = Swarm::start().await;
+    let user = swarm.server.user.clone();
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    let patch: String = (0..20_000).map(|_| Uuid::new_v4().simple().to_string()).collect();
+    let bytes = patch.len() * 3 / 4;
+    let copy = json!({"branch": "billing", "head": "0123456789abcdef0123456789abcdef01234567", "changed_files": 7, "unmerged_commits": 3, "commits_last_hour": 2, "patch": patch, "bundle": null, "ignored_files": []});
+    swarm.link.send(NodeToControl::WorkingCopy { conversation_id: billing, copy }).await;
+    swarm.commits_become(billing, json!(2)).await;
+    let before = swarm.server.long_values_read("working_copies").await;
+    assert!(before > 0, "the saved changes are counted as long values");
+
+    let usage = swarm.row(billing).await;
+    let (_, graph) = user.json(user.get("/api/v1/swarm")).await;
+    let (_, saved) = user.json(user.get(&format!("/api/v1/nodes/{}/working-copies", swarm.link.id))).await;
+
+    assert_eq!(usage["commits_1h"], 2, "{usage}");
+    assert!(graph["agents"].as_array().unwrap().iter().any(|agent| agent["uncommitted_files"] == 7 && agent["unmerged_commits"] == 3), "{graph}");
+    assert!(saved.as_array().unwrap().iter().any(|row| row["conversation_id"] == json!(billing) && row["bytes"] == json!(bytes)), "{saved}");
+    assert_eq!(swarm.server.long_values_read("working_copies").await - before, 0);
+}
+
+#[tokio::test]
+async fn changes_saved_before_the_summary_existed_have_one_after_the_migration() {
+    let mut swarm = Swarm::start().await;
+    let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;
+    let pool = &swarm.server.pool;
+    sqlx::query("alter table working_copies drop column summary").execute(pool).await.unwrap();
+    sqlx::query("insert into working_copies (conversation_id, node_id, copy) values ($1, $2, $3)")
+        .bind(billing)
+        .bind(swarm.link.id)
+        .bind(json!({"branch": "billing", "commits_last_hour": 2, "patch": "AAAA", "bundle": "BBBBBBBB"}))
+        .execute(pool)
+        .await
+        .unwrap();
+
+    sqlx::raw_sql(include_str!("../../migrations/0257_working_copy_summary.sql")).execute(pool).await.unwrap();
+
+    let summary: Value = sqlx::query_scalar("select summary from working_copies").fetch_one(pool).await.unwrap();
+    assert_eq!(summary, json!({"branch": "billing", "commits_last_hour": 2, "change_bytes": 9}));
+}
+
+#[tokio::test]
 async fn commits_in_the_last_hour_come_from_the_nodes_report_and_only_worktrees_have_them() {
     let mut swarm = Swarm::start().await;
     let billing = swarm.agent("Fix billing export", "/work/slop/billing").await;

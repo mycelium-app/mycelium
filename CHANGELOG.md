@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.228
+
+- The Swarm's usage and its list of agents answer faster. They no longer read the saved uncommitted changes of every agent to show a few numbers about them.
+
 ## v0.34.227
 
 - Traces show where a slow tool call spends its time after the tool has answered: the firewall's checks and the look for changed tools are steps of their own. For files and git, they show how long the node itself needed, apart from the way there and back.

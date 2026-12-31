@@ -334,7 +334,7 @@ async fn agents_of(state: &AppState, owner: Uuid) -> ApiResult<Vec<SwarmAgent>> 
                     (select extract(epoch from now() - e.created_at)::bigint from events e where e.conversation_id = c.id and e.kind = 'user_message' order by e.seq desc limit 1)
                 end as turn_seconds,
                 coalesce(
-                    (select case when w.taken_at > $2 - interval '1 hour' then (w.copy->>'commits_last_hour')::bigint when w.copy->>'commits_last_hour' is not null then 0 end from working_copies w where w.conversation_id = c.id and w.node_id = c.node_id),
+                    (select case when w.taken_at > $2 - interval '1 hour' then (w.summary->>'commits_last_hour')::bigint when w.summary->>'commits_last_hour' is not null then 0 end from working_copies w where w.conversation_id = c.id and w.node_id = c.node_id),
                     (select 0 from worktrees t join project_checkouts p on p.id = t.checkout_id where p.node_id = c.node_id and (c.cwd = t.path or starts_with(c.cwd, t.path || '/')) limit 1)
                 )::bigint as commits_1h
          from conversations c left join assistants a on a.conversation_id = c.id and a.archived_at is null left join duties d on d.holder_id = coalesce(a.id, c.id)

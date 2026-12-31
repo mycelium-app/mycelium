@@ -315,9 +315,9 @@ pub async fn hand_over_all(State(state): State<AppState>, user: AuthUser, Path(n
 
 pub async fn hand_over_from(state: &AppState, node_id: Uuid, everything_of: Option<Uuid>) -> usize {
     let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, chrono::DateTime<chrono::Utc>, Option<serde_json::Value>)>(
-        "select c.id, c.owner, s.node_id, w.taken_at, w.copy -> 'ignored_files' from conversations c
+        "select c.id, c.owner, s.node_id, w.taken_at, w.summary -> 'ignored_files' from conversations c
          join working_copies w on w.conversation_id = c.id and w.node_id = c.node_id
-         join standby_copies s on s.conversation_id = c.id and s.bytes >= coalesce((w.copy -> 'transcript' ->> 'bytes')::bigint, 0)
+         join standby_copies s on s.conversation_id = c.id and s.bytes >= coalesce((w.summary -> 'transcript' ->> 'bytes')::bigint, 0)
          where c.node_id = $1 and c.archived_at is null and (c.owner = $2 or ($2::uuid is null and c.hand_over_by_itself))
          order by c.id, s.taken_at desc",
     )
