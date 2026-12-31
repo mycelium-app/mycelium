@@ -1800,6 +1800,17 @@ pub async fn run() -> Result<()> {
         mycelium_reporting::bind(None);
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        let inherited = crate::update::inherited_children();
+
+        tokio::spawn(async move {
+            if let Err(error) = crate::update::collect_when_finished(inherited).await {
+                tracing::warn!("could not collect the processes the previous version started: {error:#}");
+            }
+        });
+    }
+
     let path = config_path();
     let config = NodeConfig::load(&path)?;
     let options = DaemonOptions::from_environment()?;

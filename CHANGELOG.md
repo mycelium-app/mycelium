@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.229
+
+- After a Linux node updates itself, processes that its previous version started no longer stay in the process list once they have finished.
+
 ## v0.34.228
 
 - The Swarm's usage and its list of agents answer faster. They no longer read the saved uncommitted changes of every agent to show a few numbers about them.

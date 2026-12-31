@@ -63,6 +63,35 @@ pub fn relaunch(target: &Path) -> Result<()> {
     Err(anyhow!("Could not start {}: {error}", target.display()))
 }
 
+#[cfg(target_os = "linux")]
+pub fn inherited_children() -> Vec<nix::unistd::Pid> {
+    std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok())
+        .flat_map(|children| children.split_whitespace().filter_map(|pid| pid.parse().ok()).map(nix::unistd::Pid::from_raw).collect::<Vec<_>>())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub async fn collect_when_finished(mut children: Vec<nix::unistd::Pid>) -> Result<()> {
+    use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut a_child_finished = signal(SignalKind::child())?;
+
+    loop {
+        children.retain(|child| waitpid(*child, Some(WaitPidFlag::WNOHANG)) == Ok(WaitStatus::StillAlive));
+
+        if children.is_empty() {
+            return Ok(());
+        }
+
+        a_child_finished.recv().await;
+    }
+}
+
 #[cfg(windows)]
 pub fn relaunch(target: &Path) -> Result<()> {
     if std::env::var_os("MYCELIUM_SUPERVISED").is_some() {

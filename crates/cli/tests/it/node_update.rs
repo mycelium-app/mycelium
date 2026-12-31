@@ -108,3 +108,38 @@ fn an_updated_node_starts_the_new_binary_with_its_own_arguments_in_its_own_proce
     assert!(status.success());
     assert_eq!(line.trim(), format!("{pid} --exact {test}"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_updated_node_collects_what_its_previous_version_started_and_leaves_its_own_children_alone() {
+    if let Some(directory) = std::env::var_os("INHERITED_CHILDREN") {
+        let list = Path::new(&directory).join("children");
+
+        if !list.exists() {
+            let children = ["exit 0", "sleep 0.5"].map(|script| std::process::Command::new("sh").args(["-c", script]).spawn().unwrap().id().to_string());
+            std::fs::write(&list, children.join(" ")).unwrap();
+            let _ = mycelium_node::update::relaunch(&std::env::current_exe().unwrap());
+            std::process::exit(1);
+        }
+
+        let inherited = mycelium_node::update::inherited_children();
+        let own = tokio::runtime::Runtime::new().unwrap().block_on(async move {
+            let mut own = tokio::process::Command::new("sh").args(["-c", "sleep 0.2; exit 7"]).spawn().unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(20), mycelium_node::update::collect_when_finished(inherited)).await.unwrap().unwrap();
+
+            own.wait().await.unwrap()
+        });
+        let left: Vec<String> = std::fs::read_to_string(&list).unwrap().split(' ').filter(|pid| Path::new("/proc").join(pid).exists()).map(String::from).collect();
+
+        assert_eq!((own.code(), left), (Some(7), Vec::new()));
+
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let test = "node_update::an_updated_node_collects_what_its_previous_version_started_and_leaves_its_own_children_alone";
+    let status = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test]).env("INHERITED_CHILDREN", directory.path()).status().unwrap();
+
+    assert!(status.success());
+    assert!(directory.path().join("children").exists());
+}
