@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.34.232
+
+- Settings, Instructions no longer waits for your list of forges before it shows. v0.34.231 made it wait.
+- An app can no longer ask for the sign-in that was made for the first import into Artefacts. Nothing used it: Mycelium gives Artefacts its access itself when you move.
+
 ## v0.34.231
 
 - Settings, Instructions appears in one piece. Before, the node table showed first and moved down twice while the instructions and the extensions loaded.

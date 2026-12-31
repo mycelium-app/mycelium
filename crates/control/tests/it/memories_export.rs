@@ -94,7 +94,7 @@ async fn the_memories_token_reads_memories_and_opens_nothing_else() {
 #[tokio::test]
 async fn the_artefacts_token_and_a_full_token_cannot_read_the_memories_export() {
     let server = Server::start().await;
-    let (artefacts, _) = approved_token(&server, "export").await;
+    let (_, artefacts) = insert_token(&server, Some(&["artefacts:export"]), None).await;
     let (_, full) = insert_token(&server, Some(&["full"]), None).await;
 
     for token in [artefacts, full] {

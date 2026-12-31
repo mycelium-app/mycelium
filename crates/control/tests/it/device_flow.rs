@@ -183,6 +183,15 @@ async fn nodes_joining_with_the_same_label_get_distinct_names() {
 }
 
 #[tokio::test]
+async fn a_sign_in_of_an_unknown_kind_is_refused() {
+    let server = Server::start().await;
+    let anonymous = server.anonymous();
+    let (status, body) = anonymous.json(anonymous.post("/api/v1/device").json(&json!({"kind": "export", "label": "Artefacts", "hostname": "atlas", "os": "", "arch": ""}))).await;
+
+    assert!((400..500).contains(&status), "{status} {body}");
+}
+
+#[tokio::test]
 async fn a_device_request_without_any_name_is_rejected_with_a_fix() {
     let server = Server::start().await;
     let anonymous = server.anonymous();

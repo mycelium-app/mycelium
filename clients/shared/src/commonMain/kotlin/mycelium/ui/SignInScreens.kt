@@ -130,7 +130,7 @@ fun SignInScreen(platform: Platform, savedAddress: String?, notice: String?, onS
 }
 
 private const val ProjectUrl = "https://github.com/mycelium-app"
-private val ReadingKinds = setOf(DeviceKind.Export, DeviceKind.Memories, DeviceKind.Chats, DeviceKind.Setup)
+private val ReadingKinds = setOf(DeviceKind.Memories, DeviceKind.Chats, DeviceKind.Setup)
 
 @Composable
 private fun DeviceCodePanel(device: DeviceResponse, platform: Platform, onOpen: () -> Unit, onCancel: () -> Unit) {
@@ -227,9 +227,6 @@ fun ApproveScreen(api: MyceliumApi, code: String, returnTo: String?, onReturn: (
                     } else if (device.kind == DeviceKind.Setup) {
                         Label("Let $subject read your chats and setup?", Modifier.semantics { heading() }, Tokens.Type.Display)
                         Label("The $subject app on ${device.hostname} will be able to read all your groups and chats with their pictures, your assistants with their files, schedules, agents on duty and projects, and your integrations with their rules. It cannot read saved passwords, keys or secrets. Its access ends after 24 hours.")
-                    } else if (exporting) {
-                        Label("Let $subject read your data?", Modifier.semantics { heading() }, Tokens.Type.Display)
-                        Label("The app at ${device.hostname} will be able to read all your artefacts, knowledge pages and instructions, and make them read-only in Mycelium. Its access ends after 24 hours.")
                     } else {
                         Label("Approve $subject?", Modifier.semantics { heading() }, Tokens.Type.Display)
 

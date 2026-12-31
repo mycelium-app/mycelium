@@ -1,7 +1,6 @@
 use crate::api_access::insert_token;
 use crate::artifacts::{TOKEN, created, hosted};
 use crate::common::{self, Server, call_tool};
-use crate::device_flow::poll;
 use crate::group_connections::{group, working_conversation};
 use crate::instructions::{Shared, github_source, save};
 use crate::projects::{GITHUB_TOKEN, connect_forge, create_project, fake_forge};
@@ -17,31 +16,10 @@ const EXPORT_HOST: &str = "artefacts.example.com";
 const ISSUER: &str = "https://id.example.com";
 
 pub(crate) async fn export_token(server: &Server) -> (String, Uuid) {
-    let anonymous = server.anonymous();
-    let (status, started) = anonymous
-        .json(anonymous.post("/api/v1/device").json(&json!({"kind": "export", "label": "Artefacts", "hostname": EXPORT_HOST, "os": "", "arch": ""})))
-        .await;
-    assert_eq!(status, 200, "{started}");
-    let user_code = started["user_code"].as_str().unwrap().to_string();
+    let (id, token) = insert_token(server, Some(&["artefacts:export"]), Some("24 hours")).await;
+    sqlx::query("update client_tokens set label = 'Artefacts', hostname = $2 where id = $1").bind(id).bind(EXPORT_HOST).execute(&server.pool).await.unwrap();
 
-    let (status, _) = server
-        .user
-        .json(
-            server
-                .user
-                .post(&format!("/api/v1/device/{user_code}/approve")),
-        )
-        .await;
-    assert_eq!(status, 204);
-
-    let (status, token) = poll(server, &started).await;
-    assert_eq!(status, 200, "{token}");
-    assert_eq!(token["kind"], "export");
-
-    (
-        token["token"].as_str().unwrap().to_string(),
-        token["id"].as_str().unwrap().parse().unwrap(),
-    )
+    (token, id)
 }
 
 fn bearer(token: &str) -> String {

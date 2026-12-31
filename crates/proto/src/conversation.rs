@@ -125,7 +125,6 @@ impl LoginState {
 pub enum DeviceKind {
     Node,
     Client,
-    Export,
     Memories,
     Chats,
     Setup,

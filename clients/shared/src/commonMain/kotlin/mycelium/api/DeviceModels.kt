@@ -11,9 +11,6 @@ enum class DeviceKind {
     @SerialName("client")
     Client,
 
-    @SerialName("export")
-    Export,
-
     @SerialName("memories")
     Memories,
 

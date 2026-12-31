@@ -379,9 +379,6 @@ fn device_flow_bodies_use_the_documented_field_names() {
     let token = round_trip(&DeviceTokenResponse { kind: DeviceKind::Client, id: id(), token: "t".into() });
     assert_eq!(token["kind"], "client");
 
-    let export = round_trip(&DeviceTokenResponse { kind: DeviceKind::Export, id: id(), token: "t".into() });
-    assert_eq!(export["kind"], "export");
-
     let memories = round_trip(&DeviceTokenResponse { kind: DeviceKind::Memories, id: id(), token: "t".into() });
     assert_eq!(memories["kind"], "memories");
 
