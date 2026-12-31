@@ -34,6 +34,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
@@ -129,6 +130,7 @@ private class NextServer(var app: String = NotConnected, var instructions: Strin
     val requests = CopyOnWriteArrayList<String>()
     var refusal: String? = null
     var failing = false
+    var extensionsAnswer = CompletableDeferred(HttpStatusCode.OK)
 
     val engine = MockEngine { request ->
         val path = request.url.encodedPath
@@ -150,7 +152,7 @@ private class NextServer(var app: String = NotConnected, var instructions: Strin
             path.endsWith("/nodes") -> respond(FollowingNodes, HttpStatusCode.OK, json)
             path.endsWith("/artifacts") -> respond(Card, HttpStatusCode.OK, json)
             path.endsWith("/experiments") -> respond(EnabledExperiments, HttpStatusCode.OK, json)
-            path.endsWith("/extensions") -> respond("""{"generated_ui":true,"rich_markdown":true,"mycelium_tools":true}""", HttpStatusCode.OK, json)
+            path.endsWith("/extensions") -> respond("""{"generated_ui":true,"rich_markdown":true,"mycelium_tools":true}""", extensionsAnswer.await(), json)
             else -> respond("[]", HttpStatusCode.OK, json)
         }
     }
@@ -376,6 +378,33 @@ class MyceliumNextTest {
         rule.onNodeWithText("14:20 UTC").assertExists()
         rule.onNodeWithText("Open in Artefacts").performClick()
         assertEquals(listOf("$Origin/pages/g"), platform.opened.toList())
+    }
+
+    @Test
+    fun theInstructionsPageAppearsInOnePieceSoNothingMovesWhileItLoads() {
+        runBlocking { store.refresh() }
+        server.extensionsAnswer = CompletableDeferred()
+        show(InUse) { InstructionsSettings(store) }
+        rule.waitUntil(5_000) { server.sent("GET /api/v1/extensions").isNotEmpty() }
+        rule.waitForIdle()
+
+        assertEquals(0, count("Node synchronisation"))
+
+        server.extensionsAnswer.complete(HttpStatusCode.OK)
+        await("Node synchronisation")
+
+        rule.onNodeWithText("Open in Artefacts").assertExists()
+        rule.onNodeWithText("Mycelium extensions").assertExists()
+    }
+
+    @Test
+    fun theInstructionsStillShowWhenTheExtensionsCannotBeRead() {
+        runBlocking { store.refresh() }
+        server.extensionsAnswer = CompletableDeferred(HttpStatusCode.InternalServerError)
+        show(InUse) { InstructionsSettings(store) }
+
+        await("Open in Artefacts")
+        await("Node synchronisation")
     }
 
     private fun shell(route: Route, shown: NextPlatform) {

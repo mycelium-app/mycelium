@@ -31,7 +31,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import mycelium.api.ApiException
 import mycelium.api.Extensions
 import mycelium.api.Forge
@@ -123,7 +126,7 @@ fun InstructionsSettings(store: Store) {
     var document by remember { mutableStateOf<Instructions?>(null) }
     var pages by remember { mutableStateOf<List<KnowledgePageRef>>(emptyList()) }
     var forges by remember { mutableStateOf<List<Forge>>(emptyList()) }
-    var loadingForges by remember { mutableStateOf(true) }
+    var loaded by remember { mutableStateOf(false) }
     var extensions by remember { mutableStateOf<Extensions?>(null) }
     var choosingSource by remember { mutableStateOf(false) }
     var sourceForge by remember { mutableStateOf<String?>(null) }
@@ -140,14 +143,21 @@ fun InstructionsSettings(store: Store) {
     val load = {
         store.load {
             try {
-                document = store.api.instructions()
-                pages = instructionsPages(store.api.knowledgeCollections())
-                forges = store.api.forges()
-            } finally {
-                loadingForges = false
-            }
+                supervisorScope {
+                    val instructions = async { store.api.instructions() }
+                    val collections = async { store.api.knowledgeCollections() }
+                    val connected = async { store.api.forges() }
+                    val switches = async { store.api.extensions() }
+                    joinAll(instructions, collections, connected, switches)
 
-            extensions = store.api.extensions()
+                    document = instructions.await()
+                    pages = instructionsPages(collections.await())
+                    forges = connected.await()
+                    extensions = switches.await()
+                }
+            } finally {
+                loaded = true
+            }
         }
     }
 
@@ -184,18 +194,20 @@ fun InstructionsSettings(store: Store) {
 
         runner.failure?.let { ErrorBanner(it, onDismiss = { runner.failure = null }) }
 
+        if (!loaded) {
+            return@Column
+        }
+
         if (document != null) {
             if (choosingSource && !followsArtefacts) {
                 Box(Modifier.widthIn(max = Tokens.Size.FormColumn)) {
                     if (forges.isEmpty()) {
                         Label("Connect GitHub or GitLab in Settings, Forges, first.", color = colors.textMuted)
 
-                        if (!loadingForges) {
-                            return@Box
-                        }
+                        return@Box
                     }
 
-                    Column(Modifier.keptHidden(forges.isEmpty()), verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.S3)) {
                         Box(Modifier.width(Tokens.Size.AccountControl)) {
                             val chosen = forges.firstOrNull { it.id == sourceForge }
 

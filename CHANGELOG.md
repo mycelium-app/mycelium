@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.34.231
+
+- Settings, Instructions appears in one piece. Before, the node table showed first and moved down twice while the instructions and the extensions loaded.
+
 ## v0.34.230
 
 - A terminal that runs one command closes when the command ends. Before, it sometimes stayed open, because tmux had missed the end of the command.
