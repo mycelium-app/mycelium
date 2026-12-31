@@ -1,9 +1,7 @@
-> **An AI agent wrote this project end to end.** Claude built Mycelium from the design in
-> [`docs/DESIGN.md`](docs/DESIGN.md) through to each release, with Codex on a few changes. Be most
-> sceptical of reconnects: after a dropped connection or a daemon restart, the node replays each
-> agent's journal to the control plane, and a mistake in that replay loses or duplicates part of a
-> conversation. End-to-end tests cover the replay against a fake agent. Outside the tests, one manual
-> run against a real Claude Code session is the only check.
+> <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mycelium-app/mycelium/HEAD/docs/ai-x-dark.svg"><img align="left" width="72" height="72" alt="AI:X" src="docs/ai-x-light.svg"></picture>
+> **This software is [AI made](https://0rwx.com/).**<br>
+> This software is quite complex and superseded by the other repositories on this org.<br>
+> My confidence level of this project is 3/5.<br clear="left">
 
 <div align="center">
 
